@@ -1,0 +1,21 @@
+[package]
+name = "scitt-interop"
+description = "The scitt library against the test vectors of other projects."
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Its own workspace: its tests need files that fetch.py gets from the network.
+[workspace]
+
+[lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+allow_attributes_without_reason = "deny"
+
+[dependencies]
+base64 = "0.23.1"
+hex = "0.4.3"
+scitt = { path = "../crates/scitt" }
+serde_json = "1.0.154"
