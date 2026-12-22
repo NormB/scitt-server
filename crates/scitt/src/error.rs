@@ -33,6 +33,8 @@ pub enum Category {
     Note,
     /// Too few witnesses signed a checkpoint.
     Quorum,
+    /// The address of a service has a wrong form, or is not on its host.
+    Url,
     /// A size limit is exceeded.
     Limit,
 }
@@ -53,6 +55,7 @@ impl Category {
             Self::Issuer => "issuer",
             Self::Note => "note",
             Self::Quorum => "quorum",
+            Self::Url => "url",
             Self::Limit => "limit",
         }
     }

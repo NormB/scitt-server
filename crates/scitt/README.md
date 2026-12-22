@@ -11,6 +11,7 @@ and needs no asynchronous runtime.
 | `checkpoint` | Signed checkpoints of a log and the cosignatures of its witnesses, in the [C2SP](https://c2sp.org/) formats |
 | `policy` | Which logs and witnesses a caller trusts, and how many witnesses are enough |
 | `log_proof` | One file that proves an entry and its position with a cosigned checkpoint |
+| `client` | Registers a statement with a service ([SCRAPI](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11)): it says which request to send next, and the caller sends it with an HTTP library of its choice |
 | `tree` | The SHA-256 Merkle tree of [RFC 9162](https://www.rfc-editor.org/rfc/rfc9162.html#section-2.1): roots, inclusion and consistency proofs |
 | `tile` | The files in which a log serves its tree |
 | `key` | Public keys and the signature algorithms |
@@ -72,6 +73,14 @@ A valid receipt shows that the holder of the log's key signed a tree with this
 statement in it. It does not show that the statement is true, that the log
 shows everybody the same tree, or at which position the statement is. A checkpoint signed by independent witnesses shows the last
 two. The documentation of the module `receipt` has the whole list.
+
+## Registering
+
+The module `client` has a whole example. A `Registration` takes in what
+happened, an answer or an error or the end of a wait, and gives back what to do
+next. It knows the rules: when to try again, how long to wait, what a
+`Location` may be, and what an answer means. It opens no connection, so it
+works with blocking and with asynchronous code.
 
 ## A tree
 

@@ -61,3 +61,10 @@ path = "fuzz_targets/checkpoint.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "client"
+path = "fuzz_targets/client.rs"
+test = false
+doc = false
+bench = false

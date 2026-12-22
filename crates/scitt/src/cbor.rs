@@ -189,6 +189,30 @@ fn parse(mut bytes: &[u8]) -> Result<ciborium::Value, Error> {
     Ok(value)
 }
 
+/// The title (-1) and the detail (-2) of Concise Problem Details, RFC 9290:
+/// `None` if `bytes` is not a map.
+///
+/// This is the one place that is not strict. A problem is only shown to
+/// somebody, and it comes from services that write CBOR in their own ways.
+pub(crate) fn read_problem(bytes: &[u8]) -> Option<(Option<String>, Option<String>)> {
+    let Ok(ciborium::Value::Map(members)) = parse(bytes) else {
+        return None;
+    };
+    let text = |label: i64| {
+        let (_, value) = members.iter().find(|(key, _)| *key == ciborium::Value::from(label))?;
+        match value {
+            ciborium::Value::Text(text) => Some(text.clone()),
+            // A text with its language, and perhaps its direction.
+            ciborium::Value::Tag(38, tagged) => match tagged.as_array()?.as_slice() {
+                [_, ciborium::Value::Text(text), ..] => Some(text.clone()),
+                _ => None,
+            },
+            _ => None,
+        }
+    };
+    Some((text(-1), text(-2)))
+}
+
 /// `item`, at `level`, in this crate's type, if every item in it has one.
 fn convert(item: ciborium::Value, level: usize) -> Result<Value, Error> {
     use ciborium::Value as Item;
