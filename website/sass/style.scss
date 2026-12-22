@@ -114,6 +114,12 @@ pre code { background: none; padding: 0; overflow-wrap: normal; }
 .building .tag::before { background: conic-gradient(var(--accent) 25%, transparent 0); }
 .alpha .tag::before { background: conic-gradient(var(--accent) 50%, transparent 0); }
 .released .tag::before { background: var(--accent); }
+.try { max-width: 46rem; margin: 1.5rem 0; padding-left: 1.5rem; }
+.try li { margin: 0 0 1.5rem; padding-left: 0.25rem; }
+.try li::marker { font-weight: 700; }
+.try h3 { margin: 0 0 0.5rem; font-size: 1.05rem; }
+.try pre { margin: 0; }
+.try p { margin: 0.5rem 0 0; color: var(--muted); }
 .split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3rem 4rem; }
 .split h3 { margin: 1.75rem 0 0.5rem; font-size: 1.05rem; }
 .split ul:not(.links) { margin: 0; padding-left: 1.2rem; }

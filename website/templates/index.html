@@ -66,6 +66,25 @@
     </ul>
   </section>
 
+  {# The commands of website/data/try.toml, which scripts/try_it.py runs. #}
+  {% set try = load_data(path="data/try.toml") %}
+  <section aria-labelledby="try">
+    <h2 id="try">Try it</h2>
+    <p>{{ try.intro }}</p>
+    <ol class="try">
+      {% for step in try.steps %}
+      {% set_global code = step.code | trim %}
+      {% for c in today.crates %}{% if c.version is defined %}{% set_global code = code | replace(from="{" ~ c.name ~ "}", to=c.version) %}{% endif %}{% endfor %}
+      <li>
+        <h3>{{ step.title }}</h3>
+        <pre tabindex="0"><code>{{ code }}</code></pre>
+        {% if step.note is defined %}<p>{{ step.note }}</p>{% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+    <p>{{ try.outro }}</p>
+  </section>
+
   <div class="split">
     <section aria-labelledby="not">
       <h2 id="not">What it will not do</h2>
