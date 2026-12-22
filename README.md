@@ -4,14 +4,17 @@ A small transparency service that anyone can host, for
 [SCITT](https://www.rfc-editor.org/rfc/rfc9943.html): Supply Chain Integrity,
 Transparency and Trust.
 
-> **Status: experimental.** An alpha of the library
-> [`scitt`](https://crates.io/crates/scitt) is published. Do not use it for
-> anything real: its API will change, and nobody outside the project has
-> reviewed it. The same holds for the first, small version of the server,
-> [`scitt-server`](crates/scitt-server/README.md): it registers statements and
-> gives receipts, and has no witnesses and no TLS yet.
-> [`scitt-client`](crates/scitt-client/README.md) is a command for its users.
-> The [specification](docs/spec.md) is written and can still change.
+> **Status: experimental.** Alphas are published of the library
+> [`scitt`](https://crates.io/crates/scitt), the server
+> [`scitt-server`](https://crates.io/crates/scitt-server) and the client
+> [`scitt-client`](https://crates.io/crates/scitt-client). Do not use them for
+> anything real: they will change, and nobody outside the project has reviewed
+> them. The server has no TLS, no witnesses and no protection against an old
+> backup yet. The [specification](docs/spec.md) says what the finished service
+> will do.
+
+[Try it](https://scitt-server.com/#try) runs a service and a client on one
+machine.
 
 ## What it is for
 

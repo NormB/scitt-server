@@ -1,6 +1,6 @@
 base_url = "https://scitt-server.com"
 title = "scitt-server"
-description = "A small transparency service that anyone can host. An experimental alpha of the library is published; the server and the client are being built."
+description = "A small transparency service that anyone can host. An experimental alpha of the library, the server and the client is published."
 default_language = "en"
 compile_sass = true
 build_search_index = false

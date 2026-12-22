@@ -1,0 +1,52 @@
+# The section "Try it" of the front page. scripts/try_it.py runs exactly these
+# commands, so run it after a change here and after each release (RELEASING.md).
+# {name} stands for the version of the crate `name` in crates.toml. A step
+# with `serves = true` keeps running while the later steps run.
+
+intro = "Both programs on one machine, to see how it works. They need Linux or another Unix, Rust 1.99 and a C compiler."
+
+outro = "Here you run the service, so you take its public key from its own directory. The key of somebody else's service has to reach you another way than through that service."
+
+[[steps]]
+title = "Install"
+code = '''
+cargo install --locked scitt-client@{scitt-client}
+cargo install --locked scitt-server@{scitt-server}
+'''
+
+[[steps]]
+title = "Make your key, and a log that accepts what you sign with it"
+code = '''
+scitt-client keygen --algorithm es256 --out issuer.pem
+scitt-server init --data ./log --url http://127.0.0.1:8080 \
+  --issuer https://issuer.example issuer.pem.pub
+'''
+
+[[steps]]
+title = "Start the service, and leave it running"
+serves = true
+note = "If port 8080 is taken, use another one in all commands, and add --listen 127.0.0.1:PORT to this one."
+code = '''
+scitt-server serve --data ./log
+'''
+
+[[steps]]
+title = "In a second terminal, sign a file and register the statement"
+note = "The file, here release.tar.gz, can be any file of yours. Of the file itself, only the digest goes into the statement."
+code = '''
+scitt-client sign --key issuer.pem --issuer https://issuer.example \
+  --subject urn:example:release:2.1 --out release.statement release.tar.gz
+scitt-client register --url http://127.0.0.1:8080 \
+  --service-key log/receipt-public-key.pem \
+  --out release.receipt release.statement
+'''
+
+[[steps]]
+title = "Check the file, the statement and the receipt, then the whole log"
+note = "Neither check needs the service or a network."
+code = '''
+scitt-client verify --statement release.statement --issuer-key issuer.pem.pub \
+  --file release.tar.gz --receipt release.receipt \
+  --service-key log/receipt-public-key.pem
+scitt-server verify --data ./log
+'''
