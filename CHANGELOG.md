@@ -8,18 +8,25 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- `scitt-server`: a signed checkpoint for each registration, with Ed25519 and,
+- `scitt-server`: a signed checkpoint for each commit, with Ed25519 and,
   in a log with ML-DSA receipts, with ML-DSA-44 too. The tree is served as
   tiles in the format of C2SP, and the statements for everybody.
+- `scitt-server`: statements that come at the same time share one commit and one
+  sync of the disk.
 - `scitt-server policy`: `next`, `sign` and `apply` change who may register. The
   change is an entry of the log, signed by the operator.
 - `scitt-server verify --checkpoint` checks that the log continues a checkpoint
   that somebody kept.
+- `scitt`: the feature `openssl` takes the cryptography from the OpenSSL of the
+  system, 3.5 or later, instead of AWS-LC. It needs the default features off.
 
 ### Changed
 
 - `scitt-server`: the log has a new format, and one of 0.1.0-alpha.1 is
   refused. Make a new log.
+- `scitt`: an RSA key with an exponent of 2^33 or more is refused by a rule of
+  the library, whatever cryptographic library it is built on. AWS-LC refused
+  such keys before.
 
 ## [scitt-client 0.1.0-alpha.1] - 2026-12-22
 

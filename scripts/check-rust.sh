@@ -12,8 +12,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# All optional features but `openssl`: it takes the place of the default
+# feature `aws-lc`, and scripts/check-openssl.sh checks it. A new feature has
+# to be added here, or nothing tests it.
+features=(--features scitt/signer)
+
 cargo fmt --all --check
-cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo clippy --workspace --all-targets "${features[@]}" --locked -- -D warnings
 # The libraries as most programs build them, without their optional features.
 cargo clippy -p scitt --lib --locked -- -D warnings
 cargo clippy -p scitt-client --lib --no-default-features --locked -- -D warnings
@@ -27,10 +32,10 @@ case "${1:-}" in
   *) echo "usage: scripts/check-rust.sh [lint]" >&2; exit 2 ;;
 esac
 
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps --locked
-cargo nextest run --workspace --all-features --locked --no-fail-fast
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace "${features[@]}" --no-deps --locked
+cargo nextest run --workspace "${features[@]}" --locked --no-fail-fast
 # cargo-nextest runs no documentation tests.
-cargo test --workspace --all-features --locked --doc
+cargo test --workspace "${features[@]}" --locked --doc
 
 # Each crate builds with the Rust its manifest names, and with nothing newer
 # than it by accident.
@@ -38,7 +43,7 @@ for manifest in crates/*/Cargo.toml; do
   oldest="$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' "$manifest")"
   [ -n "$oldest" ] || { echo "check-rust: $manifest names no rust-version" >&2; exit 1; }
   rustup toolchain install "$oldest" --profile minimal --no-self-update
-  cargo "+$oldest" check -p "$(basename "$(dirname "$manifest")")" --all-features --locked
+  cargo "+$oldest" check -p "$(basename "$(dirname "$manifest")")" "${features[@]}" --locked
 done
 
 cargo-deny --all-features check

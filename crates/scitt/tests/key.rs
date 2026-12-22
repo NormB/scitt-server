@@ -139,7 +139,7 @@ fn every_type_has_an_x509_key() {
 }
 
 /// An `RSAPublicKey` has one form, and only an odd modulus of 2048 to 8192
-/// bits and an odd exponent above 2^16 are taken.
+/// bits and an odd exponent between 2^16 and 2^33 are taken.
 #[test]
 fn rsa_keys_have_one_form() {
     let der = |tag: u8, content: &[u8]| {
@@ -168,6 +168,9 @@ fn rsa_keys_have_one_form() {
     assert_eq!(with(modulus, &[3]), key_error, "the exponent 3");
     assert_eq!(with(modulus, &[0, 0xff, 0xff]), key_error, "the exponent 2^16 - 1");
     assert_eq!(with(modulus, &[1, 0, 2]), key_error, "an even exponent");
+    assert_eq!(with(modulus, &[1, 0xff, 0xff, 0xff, 0xff]), None, "the exponent 2^33 - 1");
+    assert_eq!(with(modulus, &[2, 0, 0, 0, 1]), key_error, "the exponent 2^33 + 1");
+    assert_eq!(with(modulus, &[1, 0, 0, 0, 0, 1]), key_error, "an exponent of 41 bits");
     assert_eq!(with(modulus, &[]), key_error, "no exponent");
     assert_eq!(with(modulus, &[&[1][..], &[0; 31], &[1]].concat()), key_error, "a long one");
     let mut even = modulus.to_vec();

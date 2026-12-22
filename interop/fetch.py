@@ -51,6 +51,27 @@ SOURCES = [
         ["interop/scitt-statement-identification-04/cases"],
         "c31f12d1dec620657882a3f9da68156671e7812fbd4da340c672c8bf7b006b5a",
     ),
+    # Apache-2.0
+    (
+        "wycheproof",
+        "C2SP/wycheproof",
+        "cb2308fa39a7451e03405ef4796d62dc9924d82d",
+        [
+            "testvectors_v1/ed25519_test.json",
+            "testvectors_v1/ecdsa_secp256r1_sha256_p1363_test.json",
+            "testvectors_v1/ecdsa_secp384r1_sha384_p1363_test.json",
+            "testvectors_v1/mldsa_65_verify_test.json",
+            "testvectors_v1/mldsa_87_verify_test.json",
+            "testvectors_v1/rsa_pss_2048_sha256_mgf1_32_test.json",
+            "testvectors_v1/rsa_pss_3072_sha256_mgf1_32_test.json",
+            "testvectors_v1/rsa_pss_4096_sha256_mgf1_32_test.json",
+            "testvectors_v1/rsa_signature_2048_sha256_test.json",
+            "testvectors_v1/rsa_signature_3072_sha256_test.json",
+            "testvectors_v1/rsa_signature_4096_sha256_test.json",
+            "testvectors_v1/rsa_signature_8192_sha256_test.json",
+        ],
+        "29d2d81cb58d2eeaca5cfeab97b7e583928043e0419b74dad9c203a4f59d8a73",
+    ),
     # Code components: Revised BSD License of the IETF Trust
     (
         "rfc9964",

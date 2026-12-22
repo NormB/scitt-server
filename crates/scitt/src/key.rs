@@ -19,7 +19,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
 use crate::cbor::{self, Map, Value};
-use crate::crypto::{self, KeyError, Scheme, VerifyingKey};
+use crate::crypto::{self, Scheme, VerifyingKey};
 use crate::rsa::{self, Numbers};
 use crate::{Category, Error};
 
@@ -75,7 +75,7 @@ impl KeyType {
     /// The DER encoding of a `SubjectPublicKeyInfo` up to the raw key. It has
     /// one form only, since every length in it is fixed. `None` for RSA, where
     /// it is not.
-    const fn spki_prefix(self) -> Option<&'static [u8]> {
+    pub(crate) const fn spki_prefix(self) -> Option<&'static [u8]> {
         Some(match self {
             Self::Rsa => return None,
             Self::P256 => {
@@ -329,7 +329,7 @@ fn is_strong_ed25519(raw: &[u8]) -> bool {
 }
 
 const RSA_RULE: &str = "the RSA key has not an odd modulus of 2048 to 8192 bits and an odd \
-                        exponent above 2^16, both in their shortest form";
+                        exponent between 2^16 and 2^33, both in their shortest form";
 
 const fn key(rule: &'static str) -> Error {
     Error::new(Category::Key, rule)
@@ -375,12 +375,8 @@ impl PublicKey {
     }
 
     fn new(key_type: KeyType, raw: Vec<u8>, rsa: Option<Numbers>) -> Result<Self, Error> {
-        let verifying = VerifyingKey::new(key_type, &raw).map_err(|error| match error {
-            KeyError::Invalid => key("the bytes are not a key of this type"),
-            KeyError::Unsupported => {
-                Error::new(Category::Unsupported, "this build does not have the key type")
-            }
-        })?;
+        let verifying = VerifyingKey::new(key_type, &raw)
+            .map_err(|error| error.error("the bytes are not a key of this type"))?;
         Ok(Self { key_type, raw, rsa, verifying, stated_id: None, stated_alg: None })
     }
 

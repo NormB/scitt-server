@@ -1,9 +1,9 @@
 name: CI
 
-# Two jobs. `repository` checks everything that is not Rust code; `rust`
-# checks the Rust code, and is skipped when a change touches only files that
-# cannot affect it. Both run a script that anyone can run by hand
-# (CONTRIBUTING.md).
+# Three jobs. `repository` checks everything that is not Rust code. `rust`
+# checks the Rust code, and `openssl` checks the library built on OpenSSL;
+# these two are skipped when a change touches only files that cannot affect
+# them. Each runs a script that anyone can run by hand (CONTRIBUTING.md).
 on:
   pull_request:
   push:
@@ -102,3 +102,24 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Format, clippy, documentation, tests, oldest Rust, cargo-deny
         run: scripts/check-rust.sh
+
+  openssl:
+    name: openssl
+    needs: repository
+    if: needs.repository.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    # Debian 13, with its own OpenSSL and the headers: 3.5.10 in the image of
+    # 2026-12-22. Dependabot does not update this digest (CONTRIBUTING.md).
+    container: rust:1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Clippy, tests and the oldest Rust with the library on OpenSSL
+        run: scripts/check-openssl.sh

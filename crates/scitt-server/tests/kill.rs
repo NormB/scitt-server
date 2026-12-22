@@ -10,7 +10,7 @@
 
 mod common;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher as _, RandomState};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -23,7 +23,8 @@ use scitt::signer::SigningKey;
 use scitt::statement::Statement;
 use scitt::tree::{Frontier, leaf_hash};
 
-const THREADS: u64 = 4;
+/// Enough to have several statements in one commit.
+const THREADS: u64 = 16;
 
 /// A random number below `limit`.
 fn random(limit: u64) -> u64 {
@@ -97,6 +98,11 @@ fn check(log: &Log, acknowledged: &[(Vec<u8>, Vec<u8>)], rounds: u64) {
         roots.push(tree.root());
     }
     assert_eq!(verified.root(), &tree.root(), "the root");
+    assert!(verified.checkpoints() < verified.size() - 2, "some commits have several entries");
+
+    let mut query = db.prepare("SELECT size FROM checkpoint").expect("a query");
+    let sizes = query.query_map([], |row| row.get(0)).expect("the checkpoints");
+    let sizes: HashSet<u64> = sizes.map(|size| size.expect("a size")).collect();
 
     let pem = std::fs::read_to_string(log.path().join("receipt-key.pem")).expect("the key file");
     let key = SigningKey::from_pkcs8_pem(&pem).expect("the receipt key");
@@ -109,6 +115,7 @@ fn check(log: &Log, acknowledged: &[(Vec<u8>, Vec<u8>)], rounds: u64) {
         let position = receipt.unproven_position();
         assert_eq!(index_of.get(&id), Some(&position.leaf_index), "the entry is in its place");
         let size = usize::try_from(position.tree_size).expect("a size");
+        assert!(sizes.contains(&position.tree_size), "a size that has a checkpoint");
         assert_eq!(roots.get(size), Some(receipt.root()), "the log of the receipt goes on");
     }
     let (last, _) = acknowledged.last().expect("an entry");

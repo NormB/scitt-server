@@ -19,6 +19,8 @@ include = ["/src/**/*.rs", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
 default = ["aws-lc"]
 # The cryptographic library. A build has exactly one.
 aws-lc = ["dep:aws-lc-rs"]
+# OpenSSL 3.5 or later, the one of the system.
+openssl = ["dep:openssl"]
 # Private keys: made, read, written and used.
 signer = ["dep:zeroize"]
 
@@ -28,6 +30,7 @@ features = ["aws-lc", "signer"]
 [dependencies]
 aws-lc-rs = { version = "1.20.0", optional = true }
 base64 = "0.23.1"
+openssl = { version = "0.10.83", optional = true }
 ciborium = { version = "0.2.2", default-features = false, features = ["std"] }
 zeroize = { version = "1.8.2", optional = true }
 

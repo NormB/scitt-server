@@ -5,6 +5,7 @@
 //! A backend is a module with these items:
 //!
 //! ```text
+//! fn sha256(parts: &[&[u8]]) -> [u8; 32];
 //! struct Hasher;            // Clone, Send, Sync
 //! Hasher::new(algorithm: HashAlgorithm) -> Hasher;
 //! Hasher::update(&mut self, part: &[u8]);
@@ -27,25 +28,40 @@
 //!
 //! `out` has the length of the hash. `bytes` has the length of the key type;
 //! for RSA it is an `RSAPublicKey` in DER with numbers that were checked. A
-//! backend without a key type says so with [`KeyError::Unsupported`]. It never
-//! uses another one instead.
+//! backend without a key type says so with [`KeyError::Unsupported`], and one
+//! whose library is too old with [`KeyError::Outdated`]. It never uses another
+//! key type instead.
 
-#[cfg(not(feature = "aws-lc"))]
-compile_error!("scitt needs a cryptographic library: turn on the feature aws-lc");
+#[cfg(not(any(feature = "aws-lc", feature = "openssl")))]
+compile_error!("scitt needs a cryptographic library: turn on the feature aws-lc or openssl");
+
+#[cfg(all(feature = "aws-lc", feature = "openssl"))]
+compile_error!(
+    "scitt uses one cryptographic library: aws-lc and openssl are both on. For openssl, every \
+     crate that depends on scitt has to turn its default features off"
+);
 
 #[cfg(feature = "aws-lc")]
 #[path = "aws_lc.rs"]
+mod backend;
+
+#[cfg(all(feature = "openssl", not(feature = "aws-lc")))]
+#[path = "openssl.rs"]
 mod backend;
 
 #[cfg(all(feature = "aws-lc", feature = "signer"))]
 #[path = "aws_lc_signer.rs"]
 mod signer_backend;
 
-pub(crate) use backend::{Hasher, VerifyingKey};
+#[cfg(all(feature = "openssl", not(feature = "aws-lc"), feature = "signer"))]
+#[path = "openssl_signer.rs"]
+mod signer_backend;
+
+pub(crate) use backend::{Hasher, VerifyingKey, sha256};
 #[cfg(feature = "signer")]
 pub(crate) use signer_backend::SigningKey;
 
-use crate::statement::HashAlgorithm;
+use crate::{Category, Error};
 
 /// How a key signs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,22 +84,27 @@ pub(crate) enum KeyError {
         expect(dead_code, reason = "aws-lc-rs verifies with every key type")
     )]
     Unsupported,
+    /// The library is too old to be used at all.
+    #[cfg_attr(feature = "aws-lc", expect(dead_code, reason = "aws-lc-rs brings its own library"))]
+    Outdated,
     /// The bytes are not a key of this type.
     Invalid,
+}
+
+impl KeyError {
+    /// The error for a caller; `invalid` says what is wrong with the key.
+    pub(crate) const fn error(self, invalid: &'static str) -> Error {
+        match self {
+            Self::Invalid => Error::new(Category::Key, invalid),
+            Self::Unsupported => {
+                Error::new(Category::Unsupported, "this build does not have the key type")
+            }
+            Self::Outdated => Error::new(Category::Unsupported, "OpenSSL 3.5 or later is needed"),
+        }
+    }
 }
 
 /// The cryptographic library failed with a private key. It does not say why.
 #[cfg(feature = "signer")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SignerError;
-
-/// The SHA-256 of `parts`, one after the other.
-pub(crate) fn sha256(parts: &[&[u8]]) -> [u8; 32] {
-    let mut hasher = Hasher::new(HashAlgorithm::Sha256);
-    for part in parts {
-        hasher.update(part);
-    }
-    let mut out = [0; 32];
-    hasher.finish(&mut out);
-    out
-}

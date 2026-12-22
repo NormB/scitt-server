@@ -23,15 +23,19 @@ pub(crate) struct Numbers {
 
 impl Numbers {
     /// The numbers if they can be a key: an odd modulus of 2048 to 8192 bits,
-    /// and an odd exponent above 2^16 and below 2^256 (FIPS 186-5 section
-    /// 5.4).
+    /// and an odd exponent above 2^16 (FIPS 186-5 section 5.4) and below 2^33.
+    /// AWS-LC takes no longer exponent; the rule makes `OpenSSL` agree.
     pub(crate) fn new(modulus: &[u8], exponent: &[u8]) -> Option<Self> {
         let odd = |number: &[u8]| number.last().is_some_and(|byte| byte & 1 == 1);
         // With 256 bytes the first bit makes it 2048 bits.
         let modulus_ok = MODULUS_LEN.contains(&modulus.len())
             && if modulus.len() == 256 { modulus[0] >= 0x80 } else { modulus[0] != 0 };
         // An odd number above 2^16 has three bytes or more.
-        let exponent_ok = (3..=32).contains(&exponent.len()) && exponent[0] != 0;
+        let exponent_ok = match exponent {
+            [first, _, _] | [first, _, _, _] => *first != 0,
+            [first, _, _, _, _] => *first == 1,
+            _ => false,
+        };
         (modulus_ok && odd(modulus) && exponent_ok && odd(exponent))
             .then(|| Self { modulus: modulus.to_vec(), exponent: exponent.to_vec() })
     }
