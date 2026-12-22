@@ -473,6 +473,7 @@ since 1970, both finer than a second, and one random byte.
 | `failed` | Accepted, and then not registered | Read the problem |
 | `not-registered` | Every attempt was turned away before processing | Try later |
 | `unknown` | An attempt may or may not have registered | Look up the entry, or send again |
+| `not-available` | Only when an algorithm was asked for (LIB-616): the service gave no receipt under it | Use the other receipt, if one is given |
 | `protocol` | The answer breaks SCRAPI | Report it; reason `no-location`, `location-origin`, `not-a-receipt` or `status` |
 
 `pending`, `not-registered` and `unknown` carry the last problem the service
@@ -520,7 +521,10 @@ To a `GET`:
 | LIB-613 | If one attempt was in doubt, a run that ends without an answer MUST end as `unknown`, not `not-registered`. | Own | `lost-then-busy` |
 | LIB-614 | An option for SCRAPI revision 09 MUST be off by default. With it, 303 to a `POST` counts as 202, and 302 to a `GET` as 204. scitt-ccf-ledger needs it. | Own (D14) | `draft-09`, `redirect-not-followed` |
 | LIB-615 | A run MUST be able to start from a location kept earlier. | SCRAPI 2.4 | `resumed` |
-| LIB-616 | The library MUST be able to ask for a receipt of a given algorithm, by adding `alg` to the query of a location. If the receipt that comes has another `alg`, the result MUST say that the service has no such receipt, and MUST hold the receipt that came. | Own (D18): a service that does not know `alg` may ignore it | Own test: a service that ignores it |
+| LIB-616 | A run that starts from a location MUST be able to ask for a receipt of a given algorithm. Each `GET` then has `alg=N` at the end of the query: other parts of the query stay as they are, and an `alg` already there is replaced. Registration itself does not change: the receipt of a 201 is under the service's first key, and another one is always a separate `GET`. | Own (D18) | `given`, `query-kept`, `alg-replaced` |
+| LIB-617 | In such a run the client MUST read the receipt that comes as in LIB-410 to LIB-412, without checking its signature, and compare its `alg` with the one asked for. If it differs, the outcome is `not-available` and holds the receipt and its `alg`: a service that does not know `alg` may ignore it. What cannot be read is `protocol`, `not-a-receipt`. The type of the receipt says in every outcome that it is unchecked. | Own (D18) | `ignored`, `unreadable` |
+| LIB-618 | In such a run a 4xx other than 408 and 429 MUST end as `not-available` with the problem, not as `failed`: it says nothing about whether the entry is registered. | Own (D18) | `no-such-key`, `refused` |
+| LIB-619 | The location in an outcome MUST be the one the run started from, without the `alg` that the client added, so that it can be kept and used for any receipt. | Own (D18) | Every case |
 
 ### 7.4 Waiting
 
@@ -586,6 +590,7 @@ n starts again at 0 when polling begins.
 | `rsa.json` | As `statement.json` |
 | `refusals.json` | Refuse each with its category. `statements_accept` is read at the SCITT level; `cose_level` is the result at the COSE level where it differs |
 | `client.json` | Give exactly these actions for these events |
+| `client-algorithm.json` | The same, for runs that ask for an algorithm (LIB-616 to LIB-619) |
 | scitt-cose | Section 5.5 |
 
 A change of one bit in the protected header, payload or signature of an
