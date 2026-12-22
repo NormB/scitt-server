@@ -24,5 +24,7 @@ extend-ignore-re = [
 # CBOR Object Signing and Encryption, RFC 9052.
 COSE = "COSE"
 cose = "cose"
+# The name of a directory in the scitt-cose test vectors.
+cll = "cll"
 # The file name of an in-toto attestation.
 intoto = "intoto"

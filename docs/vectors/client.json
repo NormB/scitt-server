@@ -1,0 +1,1673 @@
+{
+ "start_unix_time": 1798000000,
+ "defaults": {
+  "base": "https://log.example",
+  "repeatable": false,
+  "draft_09": false,
+  "deadline": 60000,
+  "jitter": 255,
+  "resume": null
+ },
+ "cases": [
+  {
+   "name": "created",
+   "options": {},
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 201,
+     "headers": {
+      "location": "/entries/ab",
+      "content-type": "application/cose"
+     },
+     "body": "d284",
+     "action": {
+      "end": "registered",
+      "receipt": "d284",
+      "location": "https://log.example/entries/ab"
+     }
+    }
+   ]
+  },
+  {
+   "name": "created-no-location",
+   "options": {},
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 201,
+     "headers": {},
+     "body": "d284",
+     "action": {
+      "end": "registered",
+      "receipt": "d284"
+     }
+    }
+   ]
+  },
+  {
+   "name": "accepted-then-receipt",
+   "options": {},
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 202,
+     "headers": {
+      "location": "/entries/ab"
+     },
+     "body": "",
+     "action": {
+      "wait": 250
+     }
+    },
+    {
+     "at": 260,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 270,
+     "event": "response",
+     "status": 204,
+     "headers": {},
+     "body": "",
+     "action": {
+      "wait": 500
+     }
+    },
+    {
+     "at": 770,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 780,
+     "event": "response",
+     "status": 204,
+     "headers": {},
+     "body": "",
+     "action": {
+      "wait": 1000
+     }
+    },
+    {
+     "at": 1780,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 1790,
+     "event": "response",
+     "status": 200,
+     "headers": {},
+     "body": "d284",
+     "action": {
+      "end": "registered",
+      "receipt": "d284",
+      "location": "https://log.example/entries/ab"
+     }
+    }
+   ]
+  },
+  {
+   "name": "retry-after-seconds",
+   "options": {},
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 202,
+     "headers": {
+      "location": "/entries/ab",
+      "retry-after": "2"
+     },
+     "body": "",
+     "action": {
+      "wait": 2000
+     }
+    },
+    {
+     "at": 2010,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 2020,
+     "event": "response",
+     "status": 204,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": "",
+     "action": {
+      "wait": 1000
+     }
+    },
+    {
+     "at": 3020,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 3030,
+     "event": "response",
+     "status": 200,
+     "headers": {},
+     "body": "d284",
+     "action": {
+      "end": "registered",
+      "receipt": "d284",
+      "location": "https://log.example/entries/ab"
+     }
+    }
+   ]
+  },
+  {
+   "name": "retry-after-date",
+   "options": {},
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 202,
+     "headers": {
+      "location": "/entries/ab",
+      "retry-after": "Wed, 23 Dec 2026 04:26:45 GMT"
+     },
+     "body": "",
+     "action": {
+      "wait": 4990
+     }
+    },
+    {
+     "at": 5000,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 5010,
+     "event": "response",
+     "status": 200,
+     "headers": {},
+     "body": "d284",
+     "action": {
+      "end": "registered",
+      "receipt": "d284",
+      "location": "https://log.example/entries/ab"
+     }
+    }
+   ]
+  },
+  {
+   "name": "retry-after-past-deadline",
+   "options": {},
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 202,
+     "headers": {
+      "location": "/entries/ab",
+      "retry-after": "60"
+     },
+     "body": "",
+     "action": {
+      "end": "pending",
+      "location": "https://log.example/entries/ab"
+     }
+    }
+   ]
+  },
+  {
+   "name": "retry-after-nonsense",
+   "options": {},
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 202,
+     "headers": {
+      "location": "/entries/ab",
+      "retry-after": "soon"
+     },
+     "body": "",
+     "action": {
+      "wait": 250
+     }
+    },
+    {
+     "at": 260,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 270,
+     "event": "response",
+     "status": 200,
+     "headers": {},
+     "body": "d284",
+     "action": {
+      "end": "registered",
+      "receipt": "d284",
+      "location": "https://log.example/entries/ab"
+     }
+    }
+   ]
+  },
+  {
+   "name": "registration-failed",
+   "options": {},
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 202,
+     "headers": {
+      "location": "/entries/ab"
+     },
+     "body": "",
+     "action": {
+      "wait": 250
+     }
+    },
+    {
+     "at": 260,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 270,
+     "event": "response",
+     "status": 404,
+     "headers": {},
+     "body": "",
+     "action": {
+      "end": "failed",
+      "status": 404,
+      "location": "https://log.example/entries/ab"
+     }
+    }
+   ]
+  },
+  {
+   "name": "refused",
+   "options": {},
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 400,
+     "headers": {},
+     "body": "",
+     "action": {
+      "end": "refused",
+      "status": 400
+     }
+    }
+   ]
+  },
+  {
+   "name": "busy-then-created",
+   "options": {},
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 503,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": "",
+     "action": {
+      "wait": 1000
+     }
+    },
+    {
+     "at": 1010,
+     "event": "timer",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 1020,
+     "event": "response",
+     "status": 429,
+     "headers": {},
+     "body": "",
+     "action": {
+      "wait": 500
+     }
+    },
+    {
+     "at": 1520,
+     "event": "timer",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 1530,
+     "event": "response",
+     "status": 201,
+     "headers": {
+      "location": "/entries/ab"
+     },
+     "body": "d284",
+     "action": {
+      "end": "registered",
+      "receipt": "d284",
+      "location": "https://log.example/entries/ab"
+     }
+    }
+   ]
+  },
+  {
+   "name": "busy-four-times",
+   "options": {},
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 429,
+     "headers": {},
+     "body": "",
+     "action": {
+      "wait": 250
+     }
+    },
+    {
+     "at": 260,
+     "event": "timer",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 270,
+     "event": "response",
+     "status": 429,
+     "headers": {},
+     "body": "",
+     "action": {
+      "wait": 500
+     }
+    },
+    {
+     "at": 770,
+     "event": "timer",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 780,
+     "event": "response",
+     "status": 429,
+     "headers": {},
+     "body": "",
+     "action": {
+      "wait": 1000
+     }
+    },
+    {
+     "at": 1780,
+     "event": "timer",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 1790,
+     "event": "response",
+     "status": 429,
+     "headers": {},
+     "body": "",
+     "action": {
+      "end": "not-registered"
+     }
+    }
+   ]
+  },
+  {
+   "name": "poll-survives-errors",
+   "options": {},
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 202,
+     "headers": {
+      "location": "/entries/ab"
+     },
+     "body": "",
+     "action": {
+      "wait": 250
+     }
+    },
+    {
+     "at": 260,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 270,
+     "event": "io-error",
+     "action": {
+      "wait": 500
+     }
+    },
+    {
+     "at": 770,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 780,
+     "event": "response",
+     "status": 500,
+     "headers": {},
+     "body": "",
+     "action": {
+      "wait": 1000
+     }
+    },
+    {
+     "at": 1780,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 1790,
+     "event": "response",
+     "status": 429,
+     "headers": {},
+     "body": "",
+     "action": {
+      "wait": 2000
+     }
+    },
+    {
+     "at": 3790,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 3800,
+     "event": "response",
+     "status": 200,
+     "headers": {},
+     "body": "d284",
+     "action": {
+      "end": "registered",
+      "receipt": "d284",
+      "location": "https://log.example/entries/ab"
+     }
+    }
+   ]
+  },
+  {
+   "name": "post-lost",
+   "options": {},
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "io-error",
+     "action": {
+      "end": "unknown"
+     }
+    }
+   ]
+  },
+  {
+   "name": "post-lost-repeatable",
+   "options": {
+    "repeatable": true
+   },
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "io-error",
+     "action": {
+      "wait": 250
+     }
+    },
+    {
+     "at": 260,
+     "event": "timer",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 270,
+     "event": "response",
+     "status": 201,
+     "headers": {
+      "location": "/entries/ab"
+     },
+     "body": "d284",
+     "action": {
+      "end": "registered",
+      "receipt": "d284",
+      "location": "https://log.example/entries/ab"
+     }
+    }
+   ]
+  },
+  {
+   "name": "post-500",
+   "options": {},
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 500,
+     "headers": {},
+     "body": "",
+     "action": {
+      "end": "unknown"
+     }
+    }
+   ]
+  },
+  {
+   "name": "post-500-repeatable",
+   "options": {
+    "repeatable": true
+   },
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 500,
+     "headers": {},
+     "body": "",
+     "action": {
+      "wait": 250
+     }
+    },
+    {
+     "at": 260,
+     "event": "timer",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 270,
+     "event": "response",
+     "status": 201,
+     "headers": {
+      "location": "/entries/ab"
+     },
+     "body": "d284",
+     "action": {
+      "end": "registered",
+      "receipt": "d284",
+      "location": "https://log.example/entries/ab"
+     }
+    }
+   ]
+  },
+  {
+   "name": "lost-then-busy",
+   "options": {
+    "repeatable": true
+   },
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "io-error",
+     "action": {
+      "wait": 250
+     }
+    },
+    {
+     "at": 260,
+     "event": "timer",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 270,
+     "event": "response",
+     "status": 429,
+     "headers": {},
+     "body": "",
+     "action": {
+      "wait": 500
+     }
+    },
+    {
+     "at": 770,
+     "event": "timer",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 780,
+     "event": "response",
+     "status": 429,
+     "headers": {},
+     "body": "",
+     "action": {
+      "wait": 1000
+     }
+    },
+    {
+     "at": 1780,
+     "event": "timer",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 1790,
+     "event": "response",
+     "status": 429,
+     "headers": {},
+     "body": "",
+     "action": {
+      "end": "unknown"
+     }
+    }
+   ]
+  },
+  {
+   "name": "created-elsewhere",
+   "options": {},
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 201,
+     "headers": {
+      "location": "https://other.example/entries/ab"
+     },
+     "body": "d284",
+     "action": {
+      "end": "registered",
+      "receipt": "d284"
+     }
+    }
+   ]
+  },
+  {
+   "name": "location-other-host",
+   "options": {},
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 202,
+     "headers": {
+      "location": "https://other.example/entries/ab"
+     },
+     "body": "",
+     "action": {
+      "end": "protocol",
+      "reason": "location-origin"
+     }
+    }
+   ]
+  },
+  {
+   "name": "location-other-scheme",
+   "options": {},
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 202,
+     "headers": {
+      "location": "http://log.example/entries/ab"
+     },
+     "body": "",
+     "action": {
+      "end": "protocol",
+      "reason": "location-origin"
+     }
+    }
+   ]
+  },
+  {
+   "name": "location-userinfo",
+   "options": {},
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 202,
+     "headers": {
+      "location": "https://u@log.example/entries/ab"
+     },
+     "body": "",
+     "action": {
+      "end": "protocol",
+      "reason": "location-origin"
+     }
+    }
+   ]
+  },
+  {
+   "name": "location-same-port",
+   "options": {},
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 202,
+     "headers": {
+      "location": "https://LOG.example:443/entries/ab"
+     },
+     "body": "",
+     "action": {
+      "wait": 250
+     }
+    },
+    {
+     "at": 260,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://LOG.example:443/entries/ab"
+     }
+    },
+    {
+     "at": 270,
+     "event": "response",
+     "status": 200,
+     "headers": {},
+     "body": "d284",
+     "action": {
+      "end": "registered",
+      "receipt": "d284",
+      "location": "https://LOG.example:443/entries/ab"
+     }
+    }
+   ]
+  },
+  {
+   "name": "accepted-no-location",
+   "options": {},
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 202,
+     "headers": {},
+     "body": "",
+     "action": {
+      "end": "protocol",
+      "reason": "no-location"
+     }
+    }
+   ]
+  },
+  {
+   "name": "html-instead-of-receipt",
+   "options": {},
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 200,
+     "headers": {
+      "content-type": "text/html"
+     },
+     "body": "3c",
+     "action": {
+      "end": "protocol",
+      "reason": "not-a-receipt"
+     }
+    }
+   ]
+  },
+  {
+   "name": "redirect-not-followed",
+   "options": {},
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 303,
+     "headers": {
+      "location": "/entries/ab"
+     },
+     "body": "",
+     "action": {
+      "end": "protocol",
+      "reason": "status"
+     }
+    }
+   ]
+  },
+  {
+   "name": "draft-09",
+   "options": {
+    "draft_09": true
+   },
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 303,
+     "headers": {
+      "location": "/entries/ab"
+     },
+     "body": "",
+     "action": {
+      "wait": 250
+     }
+    },
+    {
+     "at": 260,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 270,
+     "event": "response",
+     "status": 302,
+     "headers": {
+      "location": "/entries/ab"
+     },
+     "body": "",
+     "action": {
+      "wait": 500
+     }
+    },
+    {
+     "at": 770,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 780,
+     "event": "response",
+     "status": 200,
+     "headers": {},
+     "body": "d284",
+     "action": {
+      "end": "registered",
+      "receipt": "d284",
+      "location": "https://log.example/entries/ab"
+     }
+    }
+   ]
+  },
+  {
+   "name": "sixteen-polls",
+   "options": {},
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 202,
+     "headers": {
+      "location": "/entries/ab"
+     },
+     "body": "",
+     "action": {
+      "wait": 250
+     }
+    },
+    {
+     "at": 260,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 270,
+     "event": "response",
+     "status": 204,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": "",
+     "action": {
+      "wait": 0
+     }
+    },
+    {
+     "at": 270,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 280,
+     "event": "response",
+     "status": 204,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": "",
+     "action": {
+      "wait": 0
+     }
+    },
+    {
+     "at": 280,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 290,
+     "event": "response",
+     "status": 204,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": "",
+     "action": {
+      "wait": 0
+     }
+    },
+    {
+     "at": 290,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 300,
+     "event": "response",
+     "status": 204,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": "",
+     "action": {
+      "wait": 0
+     }
+    },
+    {
+     "at": 300,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 310,
+     "event": "response",
+     "status": 204,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": "",
+     "action": {
+      "wait": 0
+     }
+    },
+    {
+     "at": 310,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 320,
+     "event": "response",
+     "status": 204,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": "",
+     "action": {
+      "wait": 0
+     }
+    },
+    {
+     "at": 320,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 330,
+     "event": "response",
+     "status": 204,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": "",
+     "action": {
+      "wait": 0
+     }
+    },
+    {
+     "at": 330,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 340,
+     "event": "response",
+     "status": 204,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": "",
+     "action": {
+      "wait": 0
+     }
+    },
+    {
+     "at": 340,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 350,
+     "event": "response",
+     "status": 204,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": "",
+     "action": {
+      "wait": 0
+     }
+    },
+    {
+     "at": 350,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 360,
+     "event": "response",
+     "status": 204,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": "",
+     "action": {
+      "wait": 0
+     }
+    },
+    {
+     "at": 360,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 370,
+     "event": "response",
+     "status": 204,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": "",
+     "action": {
+      "wait": 0
+     }
+    },
+    {
+     "at": 370,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 380,
+     "event": "response",
+     "status": 204,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": "",
+     "action": {
+      "wait": 0
+     }
+    },
+    {
+     "at": 380,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 390,
+     "event": "response",
+     "status": 204,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": "",
+     "action": {
+      "wait": 0
+     }
+    },
+    {
+     "at": 390,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 400,
+     "event": "response",
+     "status": 204,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": "",
+     "action": {
+      "wait": 0
+     }
+    },
+    {
+     "at": 400,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 410,
+     "event": "response",
+     "status": 204,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": "",
+     "action": {
+      "wait": 0
+     }
+    },
+    {
+     "at": 410,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 420,
+     "event": "response",
+     "status": 204,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": "",
+     "action": {
+      "end": "pending",
+      "location": "https://log.example/entries/ab"
+     }
+    }
+   ]
+  },
+  {
+   "name": "base-path",
+   "options": {
+    "base": "https://log.example/log"
+   },
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/log/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 202,
+     "headers": {
+      "location": "/log/entries/ab"
+     },
+     "body": "",
+     "action": {
+      "wait": 250
+     }
+    },
+    {
+     "at": 260,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/log/entries/ab"
+     }
+    },
+    {
+     "at": 270,
+     "event": "response",
+     "status": 200,
+     "headers": {},
+     "body": "d284",
+     "action": {
+      "end": "registered",
+      "receipt": "d284",
+      "location": "https://log.example/log/entries/ab"
+     }
+    }
+   ]
+  },
+  {
+   "name": "jitter-lowest",
+   "options": {
+    "jitter": 0
+   },
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "POST",
+      "url": "https://log.example/entries"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 202,
+     "headers": {
+      "location": "/entries/ab"
+     },
+     "body": "",
+     "action": {
+      "wait": 125
+     }
+    },
+    {
+     "at": 135,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 145,
+     "event": "response",
+     "status": 204,
+     "headers": {},
+     "body": "",
+     "action": {
+      "wait": 250
+     }
+    },
+    {
+     "at": 395,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 405,
+     "event": "response",
+     "status": 200,
+     "headers": {},
+     "body": "d284",
+     "action": {
+      "end": "registered",
+      "receipt": "d284",
+      "location": "https://log.example/entries/ab"
+     }
+    }
+   ]
+  },
+  {
+   "name": "resumed",
+   "options": {
+    "resume": "https://log.example/entries/ab"
+   },
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 204,
+     "headers": {},
+     "body": "",
+     "action": {
+      "wait": 250
+     }
+    },
+    {
+     "at": 260,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab"
+     }
+    },
+    {
+     "at": 270,
+     "event": "response",
+     "status": 200,
+     "headers": {},
+     "body": "d284",
+     "action": {
+      "end": "registered",
+      "receipt": "d284",
+      "location": "https://log.example/entries/ab"
+     }
+    }
+   ]
+  }
+ ]
+}
