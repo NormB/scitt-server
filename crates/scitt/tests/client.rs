@@ -196,6 +196,7 @@ fn a_location_is_kept_only_if_it_is_on_the_host() {
         ("//LOG.example/1", "https://LOG.example/1"),
         ("entries/1", "https://log.example/entries/1"),
         ("../1", "https://log.example/1"),
+        ("/entries/a%2Fb", "https://log.example/entries/a%2Fb"),
     ] {
         assert_eq!(resume(location).as_deref(), Ok(url), "{location}");
     }

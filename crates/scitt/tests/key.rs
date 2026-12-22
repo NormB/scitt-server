@@ -178,6 +178,10 @@ fn rsa_keys_have_one_form() {
     assert_eq!(with(&short[1..], &e), key_error, "2047 bits");
     let long = [&[0x01][..], &[0; 1023], &[0x01]].concat();
     assert_eq!(with(&long, &e), key_error, "8193 bits");
+    let mut symmetric = key.to_cose_key();
+    assert_eq!(symmetric[..3], [0xa3, 0x01, 0x03], "a COSE key of the type RSA");
+    symmetric[2] = 0x04;
+    assert!(PublicKey::from_cose_key(&symmetric).is_err(), "the same numbers in another type");
     let more = [&raw[..], &[0]].concat();
     let got = PublicKey::from_raw(KeyType::Rsa, &more).err().map(|error| error.category());
     assert_eq!(got, key_error, "a byte after the key");

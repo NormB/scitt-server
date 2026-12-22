@@ -8,20 +8,30 @@ use libfuzzer_sys::fuzz_target;
 use scitt::statement::{CoseStatement, HashOnlyProfile, Statement};
 
 fuzz_target!(|bytes: &[u8]| {
-    let Ok(cose) = CoseStatement::read(bytes) else {
-        assert!(Statement::read(bytes).is_err(), "the second level is stricter");
-        return;
-    };
-    let form = cose.registered_form();
-    if cose.unprotected().is_empty() {
-        assert_eq!(form, bytes, "a statement has one encoding");
-    }
-    // Labels that are no longer in both headers cannot make it fail.
-    let again = CoseStatement::read(&form).expect("the registered form is a statement");
-    assert_eq!(again.entry(), cose.entry(), "the entry does not depend on what is unsigned");
-    if let Ok(statement) = Statement::try_from(cose) {
+    // Neither level reads all that the other does: only the second checks the
+    // claims, and only there can crit name more than alg.
+    if let Ok(statement) = Statement::read(bytes) {
+        check(statement.cose(), bytes);
+        let again = Statement::read(&statement.cose().registered_form());
+        assert!(again.is_ok(), "the registered form is a statement");
         let _ = HashOnlyProfile::default().check(&statement);
         let _ = statement.certificates();
+        let _ = statement.certificate_binding();
         let _ = statement.hash_envelope();
     }
+    if let Ok(cose) = CoseStatement::read(bytes) {
+        check(&cose, bytes);
+        let again = CoseStatement::read(&cose.registered_form()).expect("the registered form");
+        assert_eq!(again.entry(), cose.entry(), "the entry does not depend on what is unsigned");
+        if let Ok(with) = cose.with_receipts(&[b"receipt"]) {
+            let with = CoseStatement::read(&with).expect("a statement with a receipt");
+            assert_eq!(with.entry(), cose.entry(), "a receipt does not change the entry");
+        }
+    }
 });
+
+fn check(cose: &CoseStatement, bytes: &[u8]) {
+    if cose.unprotected().is_empty() {
+        assert_eq!(cose.registered_form(), bytes, "a statement has one encoding");
+    }
+}

@@ -171,6 +171,17 @@ fn files_of_another_form_are_refused() {
 }
 
 #[test]
+fn a_policy_has_at_most_262_144_bytes() {
+    let long = |len: usize| {
+        let text = format!("quorum none\n#{}", "x".repeat(len - 13));
+        assert_eq!(text.len(), len, "the length");
+        Policy::read(text.as_bytes()).map(|_| ()).map_err(|error| error.category())
+    };
+    assert_eq!(long(262_144), Ok(()), "262,144 bytes");
+    assert_eq!(long(262_145), Err(Category::Limit), "262,145 bytes");
+}
+
+#[test]
 fn a_policy_has_at_most_32_of_a_kind() {
     let world = World::new();
     let groups = |count: usize| {

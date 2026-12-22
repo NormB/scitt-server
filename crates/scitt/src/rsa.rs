@@ -74,11 +74,11 @@ impl Numbers {
 }
 
 /// The content of the first item in `der`, which has this tag, and what
-/// follows it.
+/// follows it. In a key that is accepted no item has 128 to 255 bytes: the
+/// exponent is shorter, and all that holds the modulus is longer.
 fn item(tag: u8, der: &[u8]) -> Option<(&[u8], &[u8])> {
     let (len, rest) = match der {
         [found, len @ 0..=0x7f, rest @ ..] if *found == tag => (usize::from(*len), rest),
-        [found, 0x81, len, rest @ ..] if *found == tag => (usize::from(*len), rest),
         [found, 0x82, high, low, rest @ ..] if *found == tag => {
             (usize::from(u16::from_be_bytes([*high, *low])), rest)
         }
@@ -92,15 +92,13 @@ fn whole(tag: u8, der: &[u8]) -> Option<&[u8]> {
     item(tag, der).and_then(|(content, rest)| rest.is_empty().then_some(content))
 }
 
-/// An item with the content `parts`, of less than 65,536 bytes.
+/// An item with the content `parts`: less than 128 bytes, or 256 to 65,535.
 fn write(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
     let content = parts.concat();
     let len = content.len().to_be_bytes();
     let mut out = vec![tag];
-    match content.len() {
-        0..=0x7f => {}
-        0x80..=0xff => out.push(0x81),
-        _ => out.extend_from_slice(&[0x82, len[len.len() - 2]]),
+    if content.len() > 0x7f {
+        out.extend_from_slice(&[0x82, len[len.len() - 2]]);
     }
     out.push(len[len.len() - 1]);
     out.extend_from_slice(&content);
