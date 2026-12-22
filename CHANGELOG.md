@@ -8,6 +8,16 @@ follow [Semantic Versioning](https://semver.org/).
 
 Nothing yet.
 
+## [scitt-client 0.1.0-alpha.1] - 2026-12-22
+
+Experimental: for trying out. Options, output and files will change.
+
+### Added
+
+- The command `scitt-client`: it makes keys, signs statements about files,
+  registers them over HTTPS, checks the receipts, and shows what is in them.
+- The library under it, which adds HTTP to the client of `scitt`.
+
 ## [scitt 0.1.0-alpha.2] - 2026-12-22
 
 Experimental: for trying out. The interface will change.

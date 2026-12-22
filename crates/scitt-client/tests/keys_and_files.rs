@@ -1,0 +1,316 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The scitt-server contributors
+//! What the command does without a network.
+#![cfg(feature = "cli")]
+
+mod common;
+
+use std::os::unix::fs::PermissionsExt as _;
+
+use common::{Log, NAME, Place, command, words};
+use scitt::key::KeyType;
+use scitt::signer::SigningKey;
+use scitt::statement::{HashAlgorithm, Statement};
+
+fn mode(place: &Place, name: &str) -> u32 {
+    place.path(name).metadata().expect("a file").permissions().mode() & 0o777
+}
+
+/// The base64 of a PEM text, one line after the other.
+fn secret_lines(pem: &[u8]) -> Vec<String> {
+    let text = String::from_utf8(pem.to_vec()).expect("a text");
+    text.lines().filter(|line| !line.starts_with('-')).map(str::to_owned).collect()
+}
+
+#[test]
+fn a_private_key_is_for_its_owner_only_and_in_no_output() {
+    for (algorithm, kind) in [("es256", KeyType::P256), ("ml-dsa-65", KeyType::MlDsa65)] {
+        let place = Place::new();
+        let output = place.output(&["keygen", "--algorithm", algorithm, "--out", "key"]);
+        assert!(output.status.success());
+        assert_eq!(mode(&place, "key"), 0o600, "whatever the umask allows");
+        let pem = place.read("key");
+        for line in secret_lines(&pem) {
+            let printed = [output.stdout.as_slice(), &output.stderr].concat();
+            assert!(!String::from_utf8_lossy(&printed).contains(&line), "the key is printed");
+        }
+        let key = SigningKey::from_pkcs8_pem(std::str::from_utf8(&pem).expect("a text"));
+        let key = key.expect("a private key");
+        assert_eq!(key.public_key().key_type(), kind);
+        assert_eq!(place.read("key.pub"), key.public_key().to_pem().into_bytes());
+    }
+}
+
+#[test]
+fn keygen_writes_over_nothing_and_leaves_no_half_pair() {
+    let keygen = ["keygen", "--algorithm", "es256", "--out", "key"];
+    for taken in ["key", "key.pub"] {
+        let place = Place::new();
+        place.write(taken, b"mine");
+        let ended = place.run(&keygen);
+        assert_eq!((ended.status, ended.json["error"].as_str()), (1, Some("exists")));
+        assert_eq!(place.read(taken), b"mine");
+        assert!(!(place.has("key") && place.has("key.pub")), "the other file is not left behind");
+    }
+    // A link to a file that is not there would let another program say where
+    // the key goes.
+    let place = Place::new();
+    std::os::unix::fs::symlink("elsewhere", place.path("key")).expect("a link");
+    assert_eq!(place.run(&keygen).status, 1);
+    assert!(!place.has("elsewhere"));
+}
+
+#[test]
+fn a_private_key_that_others_can_read_is_not_used() {
+    let place = Place::with_statement();
+    for mode in [0o640, 0o604, 0o620] {
+        let permissions = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(place.path("key"), permissions).expect("a mode");
+        let ended = place.run(&[
+            "sign",
+            "--key",
+            "key",
+            "--issuer",
+            "i",
+            "--subject",
+            "s",
+            "--out",
+            "other",
+            "file",
+        ]);
+        assert_eq!((ended.status, ended.json["error"].as_str()), (1, Some("key-permissions")));
+        assert!(!place.has("other"));
+    }
+}
+
+#[test]
+fn a_statement_holds_the_digest_and_not_the_file() {
+    let content: Vec<u8> = (0..200_000_u32).flat_map(u32::to_be_bytes).collect();
+    for (name, hash) in [
+        ("sha-256", HashAlgorithm::Sha256),
+        ("sha-384", HashAlgorithm::Sha384),
+        ("sha-512", HashAlgorithm::Sha512),
+    ] {
+        let place = Place::new();
+        place.write("file", &content);
+        place.ok(&["keygen", "--algorithm", "ml-dsa-65", "--out", "key"]);
+        let json = place.ok(&[
+            "sign",
+            "--key",
+            "key",
+            "--issuer",
+            "https://issuer.example",
+            "--subject",
+            "s",
+            "--hash",
+            name,
+            "--content-type",
+            "application/json",
+            "--out",
+            "statement",
+            "file",
+        ]);
+        let statement = Statement::read(&place.read("statement")).expect("a statement");
+        let digest = hash.digest(&content);
+        assert_eq!(statement.hash_envelope(), Ok(Some((hash, digest.as_slice()))));
+        assert_eq!((statement.issuer(), statement.subject()), ("https://issuer.example", "s"));
+        assert!(statement.issued_at().is_some_and(|time| time > 1_700_000_000), "the time");
+        assert_eq!(json["digest"]["algorithm"], name);
+        assert_eq!(json["issuer"], "https://issuer.example");
+        place.ok(&[
+            "verify",
+            "--statement",
+            "statement",
+            "--issuer-key",
+            "key.pub",
+            "--file",
+            "file",
+        ]);
+    }
+}
+
+#[test]
+fn a_statement_that_a_service_would_refuse_is_not_written() {
+    let place = Place::with_statement();
+    let long = "s".repeat(257);
+    for (issuer, subject, error) in [
+        ("", "s", "claims"),
+        ("i", "", "claims"),
+        ("i", long.as_str(), "claim-length"),
+        ("i\u{1b}[2J", "s", "claim-character"),
+    ] {
+        let ended = place.run(&[
+            "sign",
+            "--key",
+            "key",
+            "--issuer",
+            issuer,
+            "--subject",
+            subject,
+            "--out",
+            "other",
+            "file",
+        ]);
+        assert_eq!((ended.status, ended.json["error"].as_str()), (3, Some(error)));
+        assert!(!place.has("other"));
+    }
+    let sign = ["--issuer", "i", "--subject", "s", "--out", "statement", "file"];
+    let ended = place.run(&[&["sign", "--key", "key"], &sign[..]].concat());
+    assert_eq!((ended.status, ended.json["error"].as_str()), (1, Some("exists")));
+    let ended = place.run(&[&["sign", "--key", "key.pub"], &sign[..]].concat());
+    assert_ne!(ended.status, 0, "a public key signs nothing");
+}
+
+const VERIFY: [&str; 5] = ["verify", "--statement", "statement", "--issuer-key", "key.pub"];
+
+fn verify(more: &[&'static str]) -> Vec<&'static str> {
+    [&VERIFY[..], more].concat()
+}
+
+#[test]
+fn verify_says_what_is_proven_and_what_is_not() {
+    let place = Place::with_statement();
+    let log = Log::new(KeyType::MlDsa65);
+    place.write("receipt", &log.receipt(&place.read("statement")));
+    place.write("service.pem", log.0.public_key().to_pem().as_bytes());
+
+    let json = place.ok(&VERIFY);
+    assert_eq!(words(&json, "proven"), ["issuer-signature"]);
+    assert_eq!(words(&json, "not_proven"), ["issuer-identity", "truth", "file", "registered"]);
+
+    let receipt = ["--receipt", "receipt", "--service-key", "service.pem"];
+    let all = verify(&[&["--file", "file"], &receipt[..], &["--service-name", NAME]].concat());
+    let json = place.ok(&all);
+    assert_eq!(words(&json, "proven"), ["issuer-signature", "file", "registered"]);
+    let not_proven =
+        ["issuer-identity", "truth", "service-identity", "time", "position", "one-log", "newest"];
+    assert_eq!(words(&json, "not_proven"), not_proven);
+    assert_eq!(json["service"]["name"], NAME);
+    assert_eq!(json["service"]["registered_at"], 1_798_000_000);
+}
+
+#[test]
+fn verify_fails_for_every_wrong_part_and_keeps_what_was_proven() {
+    let place = Place::with_statement();
+    place.write("other-file", b"the content, which stays hers");
+    place.ok(&["keygen", "--algorithm", "es256", "--out", "other"]);
+    let log = Log::new(KeyType::P256);
+    let statement = place.read("statement");
+    place.write("receipt", &log.receipt(&statement));
+    place.write("service.pem", log.0.public_key().to_pem().as_bytes());
+    let sign = ["--issuer", "i", "--subject", "urn:example:1", "--out", "second", "file"];
+    place.ok(&[&["sign", "--key", "key"], &sign[..]].concat());
+    place.write("receipt-of-second", &log.receipt(&place.read("second")));
+    let mut changed = statement;
+    *changed.last_mut().expect("a signature") ^= 1;
+    place.write("changed", &changed);
+
+    let receipt = |receipt, key| vec!["--file", "file", "--receipt", receipt, "--service-key", key];
+    let named = [receipt("receipt", "service.pem"), vec!["--service-name", "another"]].concat();
+    for (arguments, error, proven) in [
+        (verify(&["--file", "other-file"]), "file-digest", &["issuer-signature"][..]),
+        (verify(&receipt("receipt", "other.pub")), "signature", &["issuer-signature", "file"]),
+        (
+            verify(&receipt("receipt-of-second", "service.pem")),
+            "signature",
+            &["issuer-signature", "file"],
+        ),
+        (verify(&named), "issuer", &["issuer-signature", "file"]),
+        (vec!["verify", "--statement", "statement", "--issuer-key", "other.pub"], "signature", &[]),
+        (vec!["verify", "--statement", "changed", "--issuer-key", "key.pub"], "signature", &[]),
+    ] {
+        let ended = place.run(&arguments);
+        assert_eq!(ended.status, 4, "{arguments:?}");
+        assert_eq!(ended.json["result"], "error");
+        assert_eq!(ended.json["error"], error, "{arguments:?}");
+        assert_eq!(words(&ended.json, "proven"), proven, "{arguments:?}");
+        assert!(ended.stderr.starts_with("scitt-client verify: "));
+    }
+}
+
+#[test]
+fn a_file_with_several_service_keys_chooses_by_the_receipt() {
+    let place = Place::with_statement();
+    let (old, new) = (Log::new(KeyType::P256), Log::new(KeyType::P256));
+    let both = old.0.public_key().to_pem() + &new.0.public_key().to_pem();
+    place.write("service.pem", both.as_bytes());
+    for log in [old, new] {
+        place.write("receipt", &log.receipt(&place.read("statement")));
+        place.ok(&verify(&["--receipt", "receipt", "--service-key", "service.pem"]));
+    }
+}
+
+#[test]
+fn inspect_shows_and_says_that_it_checks_nothing() {
+    let place = Place::with_statement();
+    let log = Log::new(KeyType::P256);
+    place.write("receipt", &log.receipt(&place.read("statement")));
+
+    let json = place.ok(&["inspect", "statement"]);
+    assert_eq!(
+        (json["kind"].as_str(), json["checked"].as_bool()),
+        (Some("statement"), Some(false))
+    );
+    assert_eq!(json["issuer"], "https://issuer.example");
+    assert_eq!(json["hash_only_profile"], "ok");
+    let json = place.ok(&["inspect", "receipt"]);
+    assert_eq!((json["kind"].as_str(), json["checked"].as_bool()), (Some("receipt"), Some(false)));
+    assert_eq!(json["protected"]["15"]["1"], NAME);
+    let made = place.ok(&["inspect", "key.pub"]);
+    assert_eq!(made["kind"], "public-key");
+    assert_eq!(made["keys"][0]["type"], "p-256");
+
+    // A private key by mistake: an error, and nothing of it in the output.
+    let output = place.output(&["inspect", "key"]);
+    assert_eq!(output.status.code(), Some(3));
+    let printed = String::from_utf8([output.stdout, output.stderr].concat()).expect("a text");
+    for line in secret_lines(&place.read("key")) {
+        assert!(!printed.contains(&line), "the key is printed");
+    }
+    for (name, bytes) in [("empty", Vec::new()), ("long", vec![0x40; 70_000])] {
+        place.write(name, &bytes);
+        assert_eq!(place.run(&["inspect", name]).status, 3, "{name}");
+    }
+    assert_eq!(place.run(&["inspect", "nothing-here"]).status, 1);
+}
+
+#[test]
+fn the_output_cannot_control_a_terminal() {
+    let place = Place::with_statement();
+    let subject = "a \u{202e}\u{9b}31m\u{1f512} name";
+    // U+009B is a control character, so `sign` would refuse it: an attacker
+    // writes the statement without this program.
+    let key = place.read("key");
+    let key = SigningKey::from_pkcs8_pem(std::str::from_utf8(&key).expect("a text"));
+    let key = key.expect("a private key");
+    let hash = HashAlgorithm::Sha256;
+    let statement = scitt::statement::Draft::hash_envelope("i", subject, hash, &[1; 32])
+        .and_then(|draft| draft.key(key.public_key()).prepare(scitt::key::Algorithm::Es256))
+        .and_then(|unsigned| unsigned.sign(&key))
+        .expect("a statement");
+    place.write("odd", &statement);
+    let output = place.output(&["inspect", "odd"]);
+    let printable = |byte: &u8| matches!(byte, b' '..=b'~' | b'\n');
+    assert!(output.stdout.iter().all(printable), "printable ASCII only");
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    assert_eq!(json["subject"], subject, "and still the same text");
+}
+
+#[test]
+fn a_wrong_command_line_ends_with_2_and_the_help_says_the_rest() {
+    let place = Place::with_statement();
+    for arguments in [
+        &["keygen", "--algorithm", "rs256", "--out", "k"][..],
+        &["keygen", "--out", "k"],
+        &verify(&["--receipt", "statement"]),
+        &verify(&["--service-key", "key.pub"]),
+        &[],
+    ] {
+        assert_eq!(place.output(arguments).status.code(), Some(2), "{arguments:?}");
+    }
+    let help = command(&place.path("")).arg("--help").output().expect("the help").stdout;
+    let help = String::from_utf8(help).expect("a text");
+    for word in ["Experimental", "Not in this version", "Exit status", "\n  9  "] {
+        assert!(help.contains(word), "{word:?} is in the help");
+    }
+}
