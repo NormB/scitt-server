@@ -17,13 +17,14 @@ Unix. Turn on the commit hooks and install the tools the checks use:
 
 ```sh
 git config core.hooksPath .githooks
-scripts/tools.sh ~/.local/bin actionlint cargo-deny cargo-nextest lychee typos zizmor
+scripts/tools.sh ~/.local/bin actionlint cargo-deny cargo-nextest gitleaks lychee typos zizmor
 ```
 
 `scripts/tools.sh` has binaries for Linux on x86_64 and aarch64, each checked
 against a SHA-256 in that file. Elsewhere, install the same versions another
 way. The hooks leave out a check whose tool is missing and say so; CI runs
-all of them.
+all of them. The check of the test vectors needs the Python package
+`cryptography`; `scripts/requirements.txt` has the version CI uses.
 
 ## Making a change
 
@@ -32,7 +33,7 @@ all of them.
 3. Run what CI runs:
 
    ```sh
-   scripts/check-repo.sh   # text, spelling, links, scripts, workflows
+   scripts/check-repo.sh   # text, secrets, spelling, links, scripts, workflows, test vectors
    scripts/check-rust.sh   # format, clippy, documentation, tests, oldest Rust, cargo-deny
    ```
 
@@ -122,7 +123,8 @@ have; GPL, LGPL and AGPL are not among them. New versions are taken as soon as
 they are released: Dependabot proposes them once a week, and CI has to pass.
 
 Actions in workflows are pinned by commit. The tools in `scripts/tools.sh` are
-pinned by SHA-256 and updated by hand.
+pinned by SHA-256 and updated by hand. OSV-Scanner looks for known
+vulnerabilities in every lock file, on each pull request and once a week.
 
 ## License of contributions
 
