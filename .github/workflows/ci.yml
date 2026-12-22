@@ -1,0 +1,109 @@
+name: CI
+
+# Two jobs. `repository` checks everything that is not Rust code; `rust`
+# checks the Rust code, and is skipped when a change touches only files that
+# cannot affect it. Both run a script that anyone can run by hand
+# (CONTRIBUTING.md).
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push to a pull request makes its older run pointless. A run on
+# main always finishes.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  repository:
+    name: repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      rust: ${{ steps.changes.outputs.rust }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The commits of the pull request, and what main had before.
+          fetch-depth: 0
+      - name: Install the pinned tools
+        run: |
+          scripts/tools.sh "$RUNNER_TEMP/tools" actionlint lychee typos zizmor
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+      - name: Text, spelling, links, scripts and workflows
+        run: scripts/check-repo.sh
+      - name: Commit messages and sign-offs
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          # The title and text become the message of the commit on main.
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          set -euo pipefail
+          python3 -I scripts/scan_forbidden.py commits "$BASE..$HEAD"
+          # Dependabot's text quotes the release notes of other projects.
+          if [ "$AUTHOR" != "dependabot[bot]" ]; then
+            printf '%s\n\n%s\n' "$TITLE" "$BODY" > "$RUNNER_TEMP/text"
+            python3 -I scripts/scan_forbidden.py message "$RUNNER_TEMP/text"
+          fi
+          git rev-list "$BASE..$HEAD" > "$RUNNER_TEMP/shas"
+          while read -r sha; do
+            gh api "repos/$GITHUB_REPOSITORY/commits/$sha"
+          done < "$RUNNER_TEMP/shas" > "$RUNNER_TEMP/commits.json"
+          python3 -I scripts/check_dco.py api "$GITHUB_REPOSITORY_OWNER" "$RUNNER_TEMP/commits.json"
+      - name: Does the change concern the Rust code?
+        id: changes
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          # Until the first crate is on main there may be nothing to check.
+          # Once it is, a tree without Cargo.toml fails in the rust job.
+          if [ ! -f Cargo.toml ] && ! git cat-file -e "$BEFORE:Cargo.toml" 2>/dev/null; then
+            echo "rust=false" >> "$GITHUB_OUTPUT"
+            echo "There is no Rust code yet."
+            exit 0
+          fi
+          git diff --name-only "$BEFORE" HEAD > "$RUNNER_TEMP/changed"
+          other='^(docs|website|\.githooks|\.github/ISSUE_TEMPLATE)/|^[A-Z_]+\.md$|^\.github/(workflows/(pages|links)\.yml|dependabot\.yml|zizmor\.yml|CODEOWNERS|pull_request_template\.md)$'
+          if grep -vE "$other" "$RUNNER_TEMP/changed"; then
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "rust=false" >> "$GITHUB_OUTPUT"
+            echo "No changed file concerns the Rust code."
+          fi
+
+  rust:
+    name: rust
+    needs: repository
+    if: needs.repository.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the toolchain and the pinned tools
+        # rust-toolchain.toml names the version and its components.
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          scripts/tools.sh "$RUNNER_TEMP/tools" cargo-deny cargo-nextest
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Format, clippy, documentation, tests, oldest Rust, cargo-deny
+        run: scripts/check-rust.sh

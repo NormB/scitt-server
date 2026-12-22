@@ -1,0 +1,24 @@
+# The spelling check (scripts/check-repo.sh).
+[files]
+ignore-hidden = false
+extend-exclude = [
+  ".git/",
+  "LICENSE*",
+  "LICENSES/",
+  "Cargo.lock",
+  # Test vectors are data.
+  "**/vectors/",
+  "fuzz/corpus/",
+]
+
+[default]
+# Both American and British spelling are in use.
+extend-ignore-re = [
+  # Digests and commit ids.
+  "\\b[0-9a-f]{7,64}\\b",
+]
+
+[default.extend-words]
+# CBOR Object Signing and Encryption, RFC 9052.
+COSE = "COSE"
+cose = "cose"

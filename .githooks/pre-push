@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The scitt-server contributors
+# Refuses a push of a commit that the remote does not have yet and that has
+# no good signature, or whose message holds refused text (a commit made with
+# --no-verify never met the commit hooks).
+set -euo pipefail
+root="$(git rev-parse --show-toplevel)"
+remote="$1"
+zero=0000000000000000000000000000000000000000
+bad=0
+while read -r _ sha remote_ref _; do
+  [ "$sha" != "$zero" ] || continue # a deletion sends no commit
+  # Assigned on its own, so that a failing rev-list ends the push.
+  commits="$(git rev-list "$sha" --not "--remotes=$remote")"
+  for commit in $commits; do
+    if ! git verify-commit "$commit" 2>/dev/null; then
+      echo "pre-push: $commit has no good signature" >&2
+      bad=1
+    fi
+    python3 -I "$root/scripts/scan_forbidden.py" commits "$commit^!" >&2 || bad=1
+  done
+  [ "$bad" = 0 ] || echo "pre-push: refused: $remote_ref" >&2
+done
+exit "$bad"

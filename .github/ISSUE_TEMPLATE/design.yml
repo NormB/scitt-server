@@ -1,0 +1,21 @@
+name: Question or flaw in the design
+description: Something in the design is wrong, unclear or missing.
+body:
+  - type: input
+    id: where
+    attributes:
+      label: Where
+      description: The document and the section.
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What is wrong, unclear or missing
+      description: If a standard says otherwise, name the document and the section.
+    validations:
+      required: true
+  - type: textarea
+    id: instead
+    attributes:
+      label: What you would do instead

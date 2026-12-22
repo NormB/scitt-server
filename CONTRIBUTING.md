@@ -1,0 +1,116 @@
+# Contributing to scitt-server
+
+The project is young: nothing is released, and the design can still change.
+The most useful contribution today is a flaw found in the design. Code is
+welcome too; for anything larger than a small fix, open an issue first, so
+that the discussion comes before the work.
+
+Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+[GOVERNANCE.md](GOVERNANCE.md) says who decides what.
+
+A security problem never goes in an issue: see [SECURITY.md](SECURITY.md).
+
+## Setting up
+
+You need git, Python 3 and [rustup](https://rustup.rs/), on Linux or another
+Unix. Turn on the commit hooks and install the tools the checks use:
+
+```sh
+git config core.hooksPath .githooks
+scripts/tools.sh ~/.local/bin actionlint cargo-deny cargo-nextest lychee typos zizmor
+```
+
+`scripts/tools.sh` has binaries for Linux on x86_64 and aarch64, each checked
+against a SHA-256 in that file. Elsewhere, install the same versions another
+way. The hooks leave out a check whose tool is missing and say so; CI runs
+all of them.
+
+## Making a change
+
+1. Write the test first, run it, and read why it fails.
+2. Make the change.
+3. Run what CI runs:
+
+   ```sh
+   scripts/check-repo.sh   # text, spelling, links, scripts, workflows
+   scripts/check-rust.sh   # format, clippy, documentation, tests, oldest Rust, cargo-deny
+   ```
+
+   There is no Rust code on `main` yet; until there is, only the first applies.
+4. If somebody who uses the project would notice the change, add a line under
+   `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md).
+5. Commit with a signature and a sign-off (below), and open a pull request
+   against `main`.
+
+A pull request is merged as one commit, whose message is the title and text of
+the pull request. Say there what changed and why.
+
+What the reviewer looks for:
+
+- Each change of behavior has a test that fails without it.
+- `unsafe` code is refused, and clippy's pedantic lints pass.
+- Comments and documentation say what the code does now, in plain words.
+- A claim about a standard names the document and the section.
+
+## Signing off commits
+
+Each commit carries a
+[Developer Certificate of Origin](https://developercertificate.org/) sign-off:
+a line with which you state that you have the right to submit the change under
+the licenses of this project. CI refuses a pull request with a commit that
+lacks it.
+
+The line names your GitHub noreply address, because a commit message is public
+for good. GitHub shows that address under Settings, Emails, when "Keep my
+email addresses private" is on.
+
+```sh
+git config user.email '<ID>+<login>@users.noreply.github.com'
+git commit -S -s
+```
+
+`-s` adds the line; `-S` signs the commit with your
+[SSH or GPG key](https://docs.github.com/en/authentication/managing-commit-signature-verification),
+which the pre-push hook requires. For commits you already made:
+
+```sh
+git rebase --exec 'git commit --amend --no-edit --reset-author -S -s' origin/main
+```
+
+Two kinds of commit pass without the line, if GitHub verified their signature:
+those of the repository owner, who holds the rights already, and those of
+bot accounts such as Dependabot. In the owner's own clone the commit hook is told so with
+`git config dco.exempt true`.
+
+## What a commit may hold
+
+`scripts/scan_forbidden.py` reads every file, commit message and pull request
+text. It refuses:
+
+- email addresses, except those reserved for examples (`example.com`) and the
+  noreply address of a sign-off
+- IP addresses, except those reserved for documentation (RFC 5737) and
+  loopback
+- names of people, paths on a private machine, private keys and access tokens
+- credit to an AI tool
+- a Rust, Python, shell, JavaScript or SCSS file without the license header:
+
+  ```text
+  SPDX-License-Identifier: MIT OR Apache-2.0
+  SPDX-FileCopyrightText: The scitt-server contributors
+  ```
+
+## Dependencies
+
+Few, and each for a reason. `deny.toml` lists the licenses a dependency may
+have; GPL, LGPL and AGPL are not among them. New versions are taken as soon as
+they are released: Dependabot proposes them once a week, and CI has to pass.
+
+Actions in workflows are pinned by commit. The tools in `scripts/tools.sh` are
+pinned by SHA-256 and updated by hand.
+
+## License of contributions
+
+Unless you say otherwise, a contribution you submit is under both licenses of
+this project, [MIT](LICENSE-MIT) and [Apache 2.0](LICENSE-APACHE), without
+other terms.

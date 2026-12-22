@@ -1,0 +1,11 @@
+# The rules of zizmor, which checks the workflows (scripts/check-repo.sh).
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        # Every action, GitHub's own too, by commit.
+        "*": hash-pin
+  # A new version is proposed as soon as it is released, with no waiting
+  # period (CONTRIBUTING.md, "Dependencies").
+  dependabot-cooldown:
+    disable: true

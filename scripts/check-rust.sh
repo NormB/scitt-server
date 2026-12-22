@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The scitt-server contributors
+# The checks of the Rust code.
+#
+#   scripts/check-rust.sh lint     format and clippy
+#   scripts/check-rust.sh          everything CI runs: lint, documentation,
+#                                  tests, the oldest supported Rust, and
+#                                  cargo-deny
+#
+# Needs cargo-nextest and cargo-deny (scripts/tools.sh) for the second form.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+if [ -f fuzz/Cargo.toml ]; then
+  # The fuzz package is a workspace of its own.
+  cargo fmt --manifest-path fuzz/Cargo.toml --check
+  cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnings
+fi
+case "${1:-}" in
+  lint) exit 0 ;;
+  "") ;;
+  *) echo "usage: scripts/check-rust.sh [lint]" >&2; exit 2 ;;
+esac
+
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps --locked
+cargo nextest run --workspace --all-features --locked --no-fail-fast
+# cargo-nextest runs no documentation tests.
+cargo test --workspace --all-features --locked --doc
+
+# The library builds with the Rust its manifest names, and with nothing newer
+# than it by accident.
+oldest="$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' crates/scitt/Cargo.toml)"
+[ -n "$oldest" ] || { echo "check-rust: crates/scitt/Cargo.toml names no rust-version" >&2; exit 1; }
+rustup toolchain install "$oldest" --profile minimal --no-self-update
+cargo "+$oldest" check -p scitt --all-features --locked
+
+cargo-deny --all-features check
+if [ -f fuzz/Cargo.toml ]; then
+  cargo-deny --manifest-path fuzz/Cargo.toml --config deny.toml check
+fi
+echo "check-rust: ok"
