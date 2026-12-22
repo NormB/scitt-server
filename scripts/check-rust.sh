@@ -14,8 +14,9 @@ cd "$(dirname "$0")/.."
 
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-# The library as most programs build it, without its optional features.
+# The libraries as most programs build them, without their optional features.
 cargo clippy -p scitt --lib --locked -- -D warnings
+cargo clippy -p scitt-client --lib --no-default-features --locked -- -D warnings
 # The fuzz package is a workspace of its own. So is interop/, which
 # scripts/interop.sh checks.
 cargo fmt --manifest-path fuzz/Cargo.toml --check
