@@ -15,7 +15,7 @@ cd "$(dirname "$0")/.."
 # All optional features but `openssl`: it takes the place of the default
 # feature `aws-lc`, and scripts/check-openssl.sh checks it. A new feature has
 # to be added here, or nothing tests it.
-features=(--features scitt/signer)
+features=(--features "scitt/experimental-ccf scitt/signer")
 
 cargo fmt --all --check
 cargo clippy --workspace --all-targets "${features[@]}" --locked -- -D warnings

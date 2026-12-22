@@ -5,10 +5,10 @@
 
 use std::path::{Path, PathBuf};
 
-use scitt::Category;
 use scitt::key::{KeyType, PublicKey};
 use scitt::receipt::{Receipt, TrustedLog};
 use scitt::statement::CoseStatement;
+use scitt::{Category, ccf};
 use scitt_interop::{base64, entries, json, name, read, text, vectors};
 
 /// The verdict on a receipt: the root to which it leads.
@@ -57,6 +57,12 @@ fn statements_and_their_receipts_have_the_same_verdict() {
         let got = root_of(&read(&folder.join("receipt.cose")), &statement.entry(), &log);
         if name == "valid-ccf-vds2" {
             assert_eq!(got, Err(Category::Unsupported), "{name}: another kind of tree");
+            let receipt = ccf::Receipt::read(&read(&folder.join("receipt.cose"))).expect(name);
+            let log = TrustedLog::with_key(log).named("127.0.0.1:8000");
+            let verified = receipt.verify(&statement.entry(), &log).expect(name);
+            assert_eq!(hex::encode(verified.root()), text(&expected, "reconstructed_root"));
+            assert_eq!(verified.subject(), Some("scitt.ccf.signature.v1"), "{name}: subject");
+            assert_eq!(verified.registered_at(), Some(1_782_496_248), "{name}: time");
         } else if expected["receipt_valid"].as_bool() == Some(true) {
             let root = text(&expected, "reconstructed_root").to_owned();
             assert_eq!(got, Ok(root), "{name}: receipt");

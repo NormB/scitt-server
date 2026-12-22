@@ -17,7 +17,7 @@ allow_attributes_without_reason = "deny"
 [dependencies]
 base64 = "0.23.1"
 hex = "0.4.3"
-scitt = { path = "../crates/scitt", default-features = false }
+scitt = { path = "../crates/scitt", default-features = false, features = ["experimental-ccf", "signer"] }
 serde_json = "1.0.154"
 
 # The cryptographic library of `scitt`, as there: one of the two.

@@ -1,0 +1,36 @@
+name: Interop with scitt-ccf-ledger
+
+# Builds and starts Microsoft's service, and registers statements with it.
+# Once a week, by hand, and when a change touches what only this tests. No
+# required check: the build takes long and needs several other sites.
+on:
+  schedule:
+    - cron: '23 4 * * 3'
+  workflow_dispatch:
+  pull_request:
+    paths: ['crates/scitt/src/ccf.rs', 'interop/tests/ccf_ledger.rs', 'scripts/interop-ccf.sh', '.github/workflows/interop-ccf.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: interop-ccf-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  ccf:
+    name: interop (scitt-ccf-ledger)
+    if: github.event_name != 'schedule' || github.repository == 'NormB/scitt-server'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the toolchain
+        run: rustup toolchain install
+      - name: Build and start the service, and register statements
+        run: scripts/interop-ccf.sh

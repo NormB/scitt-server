@@ -20,6 +20,7 @@ and needs no asynchronous runtime.
 | `tile` | The files in which a log serves its tree |
 | `key` | Public keys and the signature algorithms |
 | `signer` | Private keys: made, read, written and used. Only with the feature `signer`, which is off by default |
+| `ccf` | Checks the receipts of Microsoft's [scitt-ccf-ledger](https://github.com/microsoft/scitt-ccf-ledger), whose tree is another one. Only with the feature `experimental-ccf`, which is off by default |
 
 Statements, receipts and keys are read in one strict form of CBOR, and
 everything from outside within limits. The functions that read are fuzzed.

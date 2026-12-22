@@ -219,6 +219,10 @@ pub struct Options {
     pub repeatable: bool,
     /// Whether the answers of draft 09 are understood, in which a running
     /// registration is a 303 or a 302. Off.
+    ///
+    /// Microsoft's scitt-ccf-ledger answers so, but only if the query of every
+    /// request has `api-version=2026-03-26`. The program that sends the
+    /// requests has to add it.
     pub draft_09: bool,
     /// The rules that the statement must meet before it is sent. `None`
     /// allows statements with content.
