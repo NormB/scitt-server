@@ -39,6 +39,36 @@ def proof(first, second, path):
     return numbers + bytes(32) + b"".join(bytes.fromhex(hash) for hash in path)
 
 
+def der(tag, *parts):
+    content = b"".join(parts)
+    size = len(content)
+    if size < 128:
+        return bytes([tag, size]) + content
+    size = size.to_bytes((size.bit_length() + 7) // 8, "big")
+    return bytes([tag, 0x80 | len(size)]) + size + content
+
+
+def pkcs8(key):
+    """The private key of a case in keys.json as PKCS #8; None for RSA. It is
+    made here, because no private key is kept in the repository in this form."""
+    private = bytes.fromhex(key["private"])
+    ec = der(0x30, b"\x02\x01\x01", der(4, private))
+    seed = der(0x80, private)
+    ec_key, ml_dsa = "2a8648ce3d0201", "60864801650304031"
+    kinds = {
+        "p256": ([ec_key, "2a8648ce3d030107"], ec),
+        "p384": ([ec_key, "2b81040022"], ec),
+        "ed25519": (["2b6570"], der(4, private)),
+        "ml-dsa-65": ([ml_dsa + "2"], seed),
+        "ml-dsa-87": ([ml_dsa + "3"], seed),
+    }
+    if key["kind"] not in kinds:
+        return None
+    names, content = kinds[key["kind"]]
+    algorithm = der(0x30, *(der(6, bytes.fromhex(name)) for name in names))
+    return der(0x30, b"\x02\x01\x00", algorithm, der(4, content))
+
+
 def main():
     refusals = load("refusals.json")
     statements = refusals["statements_accept"] + refusals["statements"]
@@ -52,6 +82,7 @@ def main():
         *(bytes.fromhex(case["receipt"]) for case in refusals["receipts"]),
     ])
     keys = load("keys.json")
+    seed("signing_key", [made for made in map(pkcs8, keys["keys"]) if made])
     keys = keys["keys"] + keys["rsa_keys"] + keys["reject"]
     seed("public_key", [bytes.fromhex(key["cose_key"]) for key in keys])
     file = load("checkpoint.json")

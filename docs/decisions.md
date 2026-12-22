@@ -218,6 +218,7 @@ ask again.
 | Input and output | **None**; blocking client; asynchronous client | None: sipnab blocks, vcon-server is asynchronous |
 | Minimum Rust | **1.85**; 1.99 as in both projects | 1.85, checked in CI; raising it later is easy |
 | Cryptography | **One library, chosen when building**; several at once | See D17 |
+| Private keys | None at all; **a build feature `signer`, off by default**; the same code in each program | The feature (decided, 2026-12-22): two programs need the same key code, and the choice of the cryptographic library stays in one crate |
 
 **Cost later:** high after 1.0 for the first row, low for the others.
 

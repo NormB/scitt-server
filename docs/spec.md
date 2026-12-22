@@ -218,6 +218,21 @@ ML-DSA-44 (-48) is for witnesses and checkpoints only, section 6.
 | LIB-259 | An RSA key in the form of X.509 MUST be read if its algorithm is `rsaEncryption`, and refused as `key` if it is another. | Own | Own test |
 | LIB-260 | A backend MUST refuse, as `signature`: r or s that is 0 or not below the order; an Ed25519 S not below the order; an ML-DSA signature made with a context. | FIPS 186-5 6.4.2, RFC 8032 5.1.7, 9964 5 | `ecdsa-r-0`, `ecdsa-s-0`, `ecdsa-both-0`, `ecdsa-r-n`, `ecdsa-s-n`, `ed25519-s-plus-l`, `ml-dsa-context` |
 
+### 3.6 Private keys (feature `signer`)
+
+A build feature of the library, off by default. The programs of this project
+use it.
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| LIB-270 | Without the feature, code that makes, reads or uses a private key MUST NOT be compiled. With it, LIB-209 still holds: the caller can sign every form without this feature. | Own (D14) | Build without the feature |
+| LIB-271 | The library MUST make keys of the types P-256, P-384, Ed25519, ML-DSA-44, ML-DSA-65 and ML-DSA-87, and read and write them as one PEM block `PRIVATE KEY`, not encrypted. RSA is refused. An encrypted block, a second block or text around it is `key`. A text over 16,384 bytes is `limit`. An ML-DSA key MUST be written in the seed form; the seed form, `expandedKey` and `both` MUST be read. A key read as `expandedKey` has no seed, so writing it is `key`. | [RFC 7468](https://www.rfc-editor.org/rfc/rfc7468.html) 10, [RFC 5958](https://www.rfc-editor.org/rfc/rfc5958.html), [RFC 9881](https://www.rfc-editor.org/rfc/rfc9881.html) 6; limits: Own | The keys of `keys.json`, encoded by the test; own tests |
+| LIB-272 | A signature MUST have the form of LIB-210. | 9053 2.1, 9964 5 | Own test: a statement for each algorithm |
+| LIB-273 | A private key MUST NOT be in debug output or in an error. Memory of the library that held one MUST be overwritten before it is freed. The documentation MUST say that the caller's own copy of the PEM text is the caller's to erase. | Own | Own test; review |
+| LIB-274 | The library MUST NOT write a key to a file. The documentation MUST say how the caller has to do it. | LIB-601 | Review |
+| LIB-275 | A private key together with a public key, or with a second form of itself, that does not belong to it MUST be refused as `key`. | RFC 9881 6; as a condition: Own | Own test |
+| LIB-276 | Signing a statement or a receipt MUST refuse a key that is not one for its algorithm: `key`. -8 is refused as in LIB-254. | Section 3.5 | Own test |
+
 ## 4. Entries and the tree
 
 ### 4.1 What is hashed
@@ -483,7 +498,7 @@ sent, if there was one (LIB-631 applies to its text).
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
-| LIB-601 | The library MUST NOT open sockets or files, read a clock, or draw random numbers. | Own (D14) | Review; the crate has no such dependency |
+| LIB-601 | The library MUST NOT open sockets or files, read a clock, or draw random numbers. Only the feature `signer` draws them, from the cryptographic library. | Own (D14) | Review; the crate has no such dependency |
 | LIB-602 | The base URL MUST be `https`; `http` only if the caller allows it by name. User information, query and fragment MUST be refused. A path is kept. | SCRAPI 4.4.1.2; Own | `base-path`; own test |
 | LIB-603 | Registration MUST be `POST <base>/entries` with `Content-Type: application/cose`, `Accept: application/cose`, and the statement as the body, unchanged at each attempt. | SCRAPI 2.3 | All runs |
 | LIB-604 | Before the first request the statement MUST pass the SCITT level of section 3.3. It MUST pass the profile of section 3.4 too, unless the caller turns that off. | Own (D3) | Own test |

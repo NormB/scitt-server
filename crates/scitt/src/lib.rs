@@ -16,6 +16,8 @@ pub mod log_proof;
 pub mod policy;
 pub mod receipt;
 mod rsa;
+#[cfg(feature = "signer")]
+pub mod signer;
 pub mod statement;
 pub mod tile;
 pub mod tree;
