@@ -62,8 +62,8 @@ fn accepted_vectors_have_their_bytes_entry_and_verdict() {
 #[test]
 fn rejected_vectors_have_their_category() {
     let file = vectors("statement.json");
-    let key = vector_key(text(&file, "reject_key"));
     for case in cases(&file, "reject") {
+        let key = vector_key(case["key"].as_str().unwrap_or(text(&file, "reject_key")));
         let result = Statement::read(&bytes(case, "statement"))
             .and_then(|statement| statement.cose().verify(&key));
         let got = result.map_err(|error| error.category().as_str());

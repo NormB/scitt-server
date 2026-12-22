@@ -46,9 +46,9 @@ fn receipt(signer: &Signer, key: &PublicKey, algorithm: Algorithm) -> (Hash, Vec
 #[test]
 fn accepted_vectors_verify_and_show_what_is_proven() {
     let file = vectors("receipt.json");
-    let entry = bytes(&file, "entry");
     for case in cases(&file, "accept") {
         let name = text(case, "name");
+        let entry = bytes(case, "entry");
         let log = TrustedLog::with_key(vector_key(text(case, "key")));
         let receipt = Receipt::read(&bytes(case, "receipt")).expect(name);
         let verified = receipt.verify(&entry, &log).expect(name);

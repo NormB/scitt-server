@@ -4,8 +4,8 @@
 """Writes the test vectors beside this file, from docs/spec.md alone.
 
 It shares no code with the Rust crates, so the two check each other. Every
-output is the same on every run: signatures are Ed25519 (RFC 8032) and
-ECDSA with the nonce of RFC 6979. The keys are test keys, derived from
+output is the same on every run: signatures are Ed25519 (RFC 8032), ECDSA
+with the nonce of RFC 6979, and ML-DSA (FIPS 204) without randomness. The keys are test keys, derived from
 public labels: never use them.
 
 Needs Python 3.10 and the `cryptography` package.
@@ -74,68 +74,257 @@ def enc(v, sort=True):
     raise TypeError(type(v))
 
 
-# --- P-256 with RFC 6979 nonces ----------------------------------------------
+# --- ECDSA with RFC 6979 nonces ----------------------------------------------
 
-P = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF
-N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
-G = (
-    0x6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296,
-    0x4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5,
+
+class Curve:
+    """A curve y^2 = x^3 - 3x + b over the integers modulo p."""
+
+    def __init__(self, p, n, g, digest, size, number):
+        self.p, self.n, self.g = p, n, g
+        self.digest, self.size, self.number = digest, size, number
+
+    def add(self, a, b):
+        p = self.p
+        if a is None:
+            return b
+        if b is None:
+            return a
+        if a[0] == b[0]:
+            if (a[1] + b[1]) % p == 0:
+                return None
+            s = (3 * a[0] * a[0] - 3) * pow(2 * a[1], -1, p) % p
+        else:
+            s = (b[1] - a[1]) * pow(b[0] - a[0], -1, p) % p
+        x = (s * s - a[0] - b[0]) % p
+        return x, (s * (a[0] - x) - a[1]) % p
+
+    def mul(self, k, point=None):
+        point, out = point or self.g, None
+        while k:
+            if k & 1:
+                out = self.add(out, point)
+            point = self.add(point, point)
+            k >>= 1
+        return out
+
+    def sign(self, d, message):
+        n, size, name = self.n, self.size, self.digest
+        z = int.from_bytes(hashlib.new(name, message).digest(), "big")
+        seed = d.to_bytes(size, "big") + (z % n).to_bytes(size, "big")
+        v, k = b"\x01" * size, b"\x00" * size
+        for tag in (b"\x00", b"\x01"):
+            k = hmac.digest(k, v + tag + seed, name)
+            v = hmac.digest(k, v, name)
+        while True:
+            v = hmac.digest(k, v, name)
+            nonce = int.from_bytes(v, "big")
+            if 0 < nonce < n:
+                r = self.mul(nonce)[0] % n
+                s = pow(nonce, -1, n) * (z + r * d) % n
+                if r and s:
+                    return r.to_bytes(size, "big") + s.to_bytes(size, "big")
+            k = hmac.digest(k, v + b"\x00", name)
+            v = hmac.digest(k, v, name)
+
+
+P_256 = Curve(
+    0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF,
+    0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551,
+    (
+        0x6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296,
+        0x4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5,
+    ),
+    "sha256", 32, 1,
+)
+P_384 = Curve(
+    2**384 - 2**128 - 2**96 + 2**32 - 1,
+    0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFC7634D81F4372DDF581A0DB248B0A77AECEC196ACCC52973,
+    (
+        0xAA87CA22BE8B05378EB1C71EF320AD746E1D3B628BA79B9859F741E082542A385502F25DBF55296C3A545E3872760AB7,
+        0x3617DE4A96262C6F5D9E98BF9292DC29F8F41DBD289A147CE9DA3113B5F0B8C00A60B1CE1D7E819D7A431D7C90EA0E5F,
+    ),
+    "sha384", 48, 2,
 )
 
-
-def add(a, b):
-    if a is None:
-        return b
-    if b is None:
-        return a
-    if a[0] == b[0]:
-        if (a[1] + b[1]) % P == 0:
-            return None
-        s = (3 * a[0] * a[0] - 3) * pow(2 * a[1], -1, P) % P
-    else:
-        s = (b[1] - a[1]) * pow(b[0] - a[0], -1, P) % P
-    x = (s * s - a[0] - b[0]) % P
-    return x, (s * (a[0] - x) - a[1]) % P
-
-
-def mul(k, point):
-    out = None
-    while k:
-        if k & 1:
-            out = add(out, point)
-        point = add(point, point)
-        k >>= 1
-    return out
-
-
-def es256(d, message):
-    h1 = sha256(message)
-    z = int.from_bytes(h1, "big")
-    seed = d.to_bytes(32, "big") + (z % N).to_bytes(32, "big")
-    v, k = b"\x01" * 32, b"\x00" * 32
-    for tag in (b"\x00", b"\x01"):
-        k = hmac.digest(k, v + tag + seed, "sha256")
-        v = hmac.digest(k, v, "sha256")
-    while True:
-        v = hmac.digest(k, v, "sha256")
-        nonce = int.from_bytes(v, "big")
-        if 0 < nonce < N:
-            r = mul(nonce, G)[0] % N
-            s = pow(nonce, -1, N) * (z + r * d) % N
-            if r and s:
-                return r.to_bytes(32, "big") + s.to_bytes(32, "big")
-        k = hmac.digest(k, v + b"\x00", "sha256")
-        v = hmac.digest(k, v, "sha256")
-
-
-# RFC 6979 appendix A.2.5, P-256 with SHA-256, message "sample".
-assert es256(
+# RFC 6979 appendices A.2.5 and A.2.6, message "sample".
+assert P_256.sign(
     0xC9AFA9D845BA75166B5C215767B1D6934E50C3DB36E89B127B8A622B120F6721, b"sample"
 ).hex() == (
     "efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716"
     "f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8"
 )
+assert P_384.sign(
+    0x6B9D3DAD2E1B8C1C05B19875B6659F4DE23C3B667BF297BA9AA47740787137D896D5724E4C70A825F872C9EA60D2EDF5,
+    b"sample",
+).hex() == (
+    "94edbb92a5ecb8aad4736e56c691916b3f88140666ce9fa73d64c4ea95ad133c81a648152e44acf96e36dd1e80fabe46"
+    "99ef4aeb15f178cea1fe40db2603138f130e740a19624526203b6351d0a3a94fa329c145786e679e7b82c71a38628ac8"
+)
+
+# --- ML-DSA (FIPS 204), deterministic, for test vectors only -------------------
+
+Q = 8380417
+ZETAS = [pow(1753, int("{:08b}".format(i)[::-1], 2), Q) for i in range(256)]
+
+
+def ntt(w):
+    w, k, size = list(w), 0, 128
+    while size:
+        for start in range(0, 256, 2 * size):
+            k += 1
+            for j in range(start, start + size):
+                t = ZETAS[k] * w[j + size] % Q
+                w[j + size], w[j] = (w[j] - t) % Q, (w[j] + t) % Q
+        size //= 2
+    return w
+
+
+def inverse_ntt(w):
+    w, k, size = list(w), 256, 1
+    while size < 256:
+        for start in range(0, 256, 2 * size):
+            k -= 1
+            for j in range(start, start + size):
+                t = w[j]
+                w[j], w[j + size] = (t + w[j + size]) % Q, -ZETAS[k] * (t - w[j + size]) % Q
+        size *= 2
+    return [x * 8347681 % Q for x in w]
+
+
+def pack(values, bits):
+    n = 0
+    for i, v in enumerate(values):
+        n |= v << (bits * i)
+    return n.to_bytes(len(values) * bits // 8, "little")
+
+
+def shake(bits, data, size):
+    return (hashlib.shake_128 if bits == 128 else hashlib.shake_256)(data).digest(size)
+
+
+def signed(x):
+    return x - Q if x > Q // 2 else x
+
+
+class MlDsa:
+    """One private key. `sign` is ML-DSA.Sign of FIPS 204 with rnd = 0."""
+
+    # number: k, l, eta, tau, gamma1, gamma2, omega, length of c
+    SETS = {
+        -48: (4, 4, 2, 39, 1 << 17, (Q - 1) // 88, 80, 32),
+        -49: (6, 5, 4, 49, 1 << 19, (Q - 1) // 32, 55, 48),
+        -50: (8, 7, 2, 60, 1 << 19, (Q - 1) // 32, 75, 64),
+    }
+
+    def __init__(self, number, seed):
+        self.alg, self.seed = number, seed
+        k, l, eta = self.SETS[number][:3]
+        h = shake(256, seed + bytes([k, l]), 128)
+        rho, rho2, self.big_k = h[:32], h[32:96], h[96:]
+        self.a = [[self.uniform(rho + bytes([s, r])) for s in range(l)] for r in range(k)]
+        small = [self.bounded(rho2 + struct.pack("<H", r), eta) for r in range(k + l)]
+        self.s1, self.s2 = [ntt(p) for p in small[:l]], [ntt(p) for p in small[l:]]
+        t = [
+            [(x + y) % Q for x, y in zip(inverse_ntt(self.dot(row, self.s1)), s)]
+            for row, s in zip(self.a, small[l:])
+        ]
+        low = [[((x + 4095) & 8191) - 4095 for x in p] for p in t]
+        t1 = [[(x - y) >> 13 for x, y in zip(p, q)] for p, q in zip(t, low)]
+        self.t0 = [ntt(p) for p in low]
+        self.public = rho + b"".join(pack(p, 10) for p in t1)
+        self.tr = shake(256, self.public, 64)
+        self.cose = {1: 7, 3: number, -1: self.public}
+
+    @staticmethod
+    def dot(row, vector):
+        return [sum(row[i][j] * p[j] for i, p in enumerate(vector)) % Q for j in range(256)]
+
+    @staticmethod
+    def uniform(seed):
+        stream, out, at = shake(128, seed, 1344), [], 0
+        while len(out) < 256:
+            z = stream[at] | stream[at + 1] << 8 | (stream[at + 2] & 127) << 16
+            at += 3
+            if z < Q:
+                out.append(z)
+        return out
+
+    @staticmethod
+    def bounded(seed, eta):
+        out = []
+        for byte in shake(256, seed, 1088):
+            for z in (byte & 15, byte >> 4):
+                if eta == 2 and z < 15:
+                    out.append((2 - z % 5) % Q)
+                elif eta == 4 and z < 9:
+                    out.append((4 - z) % Q)
+        return out[:256]
+
+    def challenge(self, seed):
+        tau, stream = self.SETS[self.alg][3], shake(256, seed, 1088)
+        signs, at, c = int.from_bytes(stream[:8], "little"), 8, [0] * 256
+        for i in range(256 - tau, 256):
+            while stream[at] > i:
+                at += 1
+            j = stream[at]
+            at += 1
+            c[i], c[j] = c[j], (Q - 1 if signs & 1 else 1)
+            signs >>= 1
+        return c
+
+    def high_low(self, r):
+        gamma2 = self.SETS[self.alg][5]
+        low = r % (2 * gamma2)
+        if low > gamma2:
+            low -= 2 * gamma2
+        if r - low == Q - 1:
+            return 0, low - 1
+        return (r - low) // (2 * gamma2), low
+
+    def sign(self, message):
+        k, l, eta, tau, gamma1, gamma2, omega, length = self.SETS[self.alg]
+        beta, bits = tau * eta, 18 if gamma1 == 1 << 17 else 20
+        mu = shake(256, self.tr + b"\x00\x00" + message, 64)
+        rho = shake(256, self.big_k + bytes(32) + mu, 64)
+        kappa = 0
+        while True:
+            y = []
+            for r in range(l):
+                data = int.from_bytes(shake(256, rho + struct.pack("<H", kappa + r), 32 * bits), "little")
+                y.append([(gamma1 - (data >> (bits * i) & ((1 << bits) - 1))) % Q for i in range(256)])
+            kappa += l
+            hat = [ntt(p) for p in y]
+            w = [inverse_ntt(self.dot(row, hat)) for row in self.a]
+            high = [[self.high_low(x)[0] for x in p] for p in w]
+            c_seed = shake(256, mu + b"".join(pack(p, 6 if self.alg == -48 else 4) for p in high), length)
+            c = ntt(self.challenge(c_seed))
+
+            def times(vector):
+                return [inverse_ntt([x * v % Q for x, v in zip(c, p)]) for p in vector]
+
+            z = [[(a + b) % Q for a, b in zip(p, q)] for p, q in zip(y, times(self.s1))]
+            rest = [[(a - b) % Q for a, b in zip(p, q)] for p, q in zip(w, times(self.s2))]
+            if max(abs(signed(x)) for p in z for x in p) >= gamma1 - beta:
+                continue
+            if max(abs(self.high_low(x)[1]) for p in rest for x in p) >= gamma2 - beta:
+                continue
+            ct0 = times(self.t0)
+            if max(abs(signed(x)) for p in ct0 for x in p) >= gamma2:
+                continue
+            hints = [
+                [i for i in range(256) if self.high_low(p[i])[0] != self.high_low((p[i] + q[i]) % Q)[0]]
+                for p, q in zip(rest, ct0)
+            ]
+            if sum(map(len, hints)) > omega:
+                continue
+            places, ends = [], []
+            for row in hints:
+                places += row
+                ends.append(len(places))
+            packed = b"".join(pack([(gamma1 - signed(x)) for x in p], bits) for p in z)
+            return c_seed + packed + bytes(places + [0] * (omega - len(places)) + ends)
+
 
 # --- keys --------------------------------------------------------------------
 
@@ -153,18 +342,17 @@ class Ed25519:
         return self.key.sign(message)
 
 
-class P256:
-    alg = -7
-
-    def __init__(self, label):
-        self.seed = sha256(label.encode())
+class Ecdsa:
+    def __init__(self, label, curve=P_256):
+        self.curve, self.alg = curve, -7 if curve is P_256 else -35
+        self.seed = hashlib.new(curve.digest, label.encode()).digest()
         self.d = int.from_bytes(self.seed, "big")
-        assert 0 < self.d < N
-        x, y = mul(self.d, G)
-        self.cose = {1: 2, -1: 1, -2: x.to_bytes(32, "big"), -3: y.to_bytes(32, "big")}
+        assert 0 < self.d < curve.n
+        x, y = (v.to_bytes(curve.size, "big") for v in curve.mul(self.d))
+        self.cose = {1: 2, -1: curve.number, -2: x, -3: y}
 
     def sign(self, message):
-        return es256(self.d, message)
+        return self.curve.sign(self.d, message)
 
 
 def thumbprint(cose):
@@ -182,16 +370,46 @@ assert thumbprint(
 ).hex() == "496bd8afadf307e5b08c64b0421bf9dc01528a344a43bda88fadd1669da253ec"
 
 ISSUER_ED = Ed25519("scitt-server test vector: issuer ed25519")
-ISSUER_P256 = P256("scitt-server test vector: issuer p256")
-LOG_P256 = P256("scitt-server test vector: receipt p256")
+ISSUER_P256 = Ecdsa("scitt-server test vector: issuer p256")
+LOG_P256 = Ecdsa("scitt-server test vector: receipt p256")
 LOG_ED = Ed25519("scitt-server test vector: receipt ed25519")
 CA = Ed25519("scitt-server test vector: ca ed25519")
+
+
+def ml_dsa(number, label):
+    return MlDsa(number, sha256(("scitt-server test vector: " + label).encode()))
+
+
+ISSUER_P384 = Ecdsa("scitt-server test vector: issuer p384", P_384)
+LOG_P384 = Ecdsa("scitt-server test vector: receipt p384", P_384)
+ISSUER_65, ISSUER_87 = ml_dsa(-49, "issuer ml-dsa-65"), ml_dsa(-50, "issuer ml-dsa-87")
+LOG_65, LOG_87 = ml_dsa(-49, "receipt ml-dsa-65"), ml_dsa(-50, "receipt ml-dsa-87")
+
+# RFC 9964 appendix A.2: the keys with a seed of zeros. Thumbprint, and the
+# SHA-256 of the signature given there.
+for number, kid, digest in (
+    (-48, "b8969ab4b37da9f0684e42647eb8a0be8b5b661ebf5d76f0583bf5b8d3a8059a", "70322443c0af44300780ef1cbd5430f2b9a6d8e7b851f3afd25c36c36087d584"),
+    (-49, "b788acf242f1f1d6532926d816e76e1636874267f2a48c84c4e65789ab80cc02", "c2bc88f954417f756f94b9ae60d7de54b8700348c5b941488e191047bf32d25b"),
+    (-50, "d9bc439f97bd6d4093e68f0f3fcf09c9a97adf888ed7308dd565247a166cb4fa", "c788e2ed7d023ec2244076f0b656a68270a6865a65e74dbd698bae7dc782bbe6"),
+):
+    zero = MlDsa(number, bytes(32))
+    header = enc({1: number, 4: thumbprint(zero.cose)})
+    assert thumbprint(zero.cose).hex() == kid
+    message = enc(["Signature1", header, b"", b"hello post quantum signatures"])
+    assert sha256(zero.sign(message)).hex() == digest
+
 KEYS = {
     "issuer-ed25519": ISSUER_ED,
     "issuer-p256": ISSUER_P256,
     "receipt-p256": LOG_P256,
     "receipt-ed25519": LOG_ED,
     "ca-ed25519": CA,
+    "issuer-p384": ISSUER_P384,
+    "receipt-p384": LOG_P384,
+    "issuer-pq65": ISSUER_65,
+    "issuer-pq87": ISSUER_87,
+    "receipt-pq65": LOG_65,
+    "receipt-pq87": LOG_87,
 }
 
 # --- COSE --------------------------------------------------------------------
@@ -369,6 +587,23 @@ def statement_vectors():
         statement(ISSUER_ED, payload=sha256(PREIMAGE)[:31]),
         "digest-length",
     )
+
+    accept("es384-kid", "issuer-p384", "ES384, and a digest of the same strength",
+           statement(ISSUER_P384, header={258: -43}, payload=hashlib.sha384(PREIMAGE).digest()))
+    accept("esp384-kid", "issuer-p384", "the same signature form under -51", statement(ISSUER_P384, header={1: -51}))
+    accept("ml-dsa-65-kid", "issuer-pq65", "ML-DSA-65", statement(ISSUER_65))
+    accept("ml-dsa-87-kid", "issuer-pq87", "ML-DSA-87, SHA-512",
+           statement(ISSUER_87, header={258: -44}, payload=hashlib.sha512(PREIMAGE).digest()))
+
+    def with_key(name, error, note, key, s):
+        bad.append({"name": name, "error": error, "note": note, "key": key, "statement": s})
+
+    with_key("alg-key-ml-dsa", "key", "ML-DSA-65 under an ML-DSA-87 key", "issuer-pq87", statement(ISSUER_65)["bytes"])
+    with_key("alg-key-p384", "key", "ES256 under a P-384 key", "issuer-p384", statement(ISSUER_P384, header={1: -7})["bytes"])
+    with_key("ml-dsa-44", "unsupported", "ML-DSA-44 is for witnesses only", "issuer-pq65", statement(ISSUER_65, header={1: -48})["bytes"])
+    pq = statement(ISSUER_65)
+    with_key("short-ml-dsa", "signature", "one byte of the signature is missing", "issuer-pq65",
+             sign1(pq["protected"], {}, pq["payload"], ISSUER_65.sign(pq["tbs"])[:-1]))
 
     body = ed["bytes"]
     sig = ISSUER_ED.sign(ed["tbs"])
@@ -576,14 +811,14 @@ def tree_vectors():
 def receipt_vectors(entry):
     good, bad = [], []
 
-    def leaves(n, index):
+    def leaves(n, index, entry=entry):
         out = LEAVES[:n]
         out[index] = sha256(b"\x00" + entry)
         return out
 
     def make(key, n=7, index=4, *, phdr=None, drop=(), proofs=None, vdp=None, payload=None, protected=None,
-             unprotected=None, sign_root=None):
-        tree = leaves(n, index)
+             unprotected=None, sign_root=None, of=entry):
+        tree = leaves(n, index, of)
         header = {1: key.alg, 4: thumbprint(key.cose), 15: {1: LOG_ISS, 2: SUB, 6: IAT + 60}, 395: 1}
         header.update(phdr or {})
         for k in drop:
@@ -596,12 +831,12 @@ def receipt_vectors(entry):
         uhdr.update(unprotected or {})
         return sign1(protected, uhdr, payload, sig), root
 
-    def accept(name, key, note, made, size, index):
+    def accept(name, key, note, made, size, index, entry=entry):
         n, m = size, index
-        hashes = path(4, leaves(7, 4)) if name == "size-edited" else path(m, leaves(n, m))
+        hashes = path(4, leaves(7, 4)) if name == "size-edited" else path(m, leaves(n, m, entry))
         assert root_from_path(m, n, sha256(b"\x00" + entry), hashes) == made[1]
         good.append(
-            {"name": name, "note": note, "key": key, "receipt": made[0], "root": made[1],
+            {"name": name, "note": note, "key": key, "entry": entry, "receipt": made[0], "root": made[1],
              "stated_size": size, "stated_index": index}
         )
 
@@ -625,6 +860,12 @@ def receipt_vectors(entry):
     )
     accept("eddsa-polymorphic", "receipt-ed25519", "alg -8 with an Ed25519 key", make(LOG_ED, phdr={1: -8}), 7, 4)
     accept("esp256", "receipt-p256", "alg -9 with a P-256 key", make(LOG_P256, phdr={1: -9}), 7, 4)
+    accept("es384", "receipt-p384", "ES384", make(LOG_P384), 7, 4)
+    accept("ml-dsa-65", "receipt-pq65", "an Ed25519 statement with an ML-DSA-65 receipt", make(LOG_65), 7, 4)
+    accept("ml-dsa-87", "receipt-pq87", "the same with ML-DSA-87", make(LOG_87), 7, 4)
+    pq = sha256(statement(ISSUER_65)["bytes"])
+    accept("es256-of-ml-dsa-65", "receipt-p256", "an ML-DSA-65 statement (ml-dsa-65-kid) with an ES256 receipt",
+           make(LOG_P256, of=pq), 7, 4, pq)
     accept("no-claims", "receipt-p256", "no CWT claims: verifies, the result says they are absent",
            make(LOG_P256, drop=[15]), 7, 4)
     accept("iat-only", "receipt-p256", "CWT claims without iss and sub: verifies, the result says they are absent",
@@ -662,6 +903,7 @@ def receipt_vectors(entry):
     reject("no-alg", "header", "no algorithm", make(LOG_P256, drop=[1]))
     reject("unknown-alg", "unsupported", "algorithm -999", make(LOG_P256, phdr={1: -999}))
     reject("alg-of-other-key", "key", "alg -19 with a P-256 key", make(LOG_P256, phdr={1: -19}))
+    reject("ml-dsa-other-set", "key", "alg -49 with an ML-DSA-87 key", make(LOG_65), key="receipt-pq87")
     reject("wrong-key", "signature", "signed by another key", make(LOG_ED), key="issuer-ed25519")
     reject("kid-text", "header", "kid as text, as SCRAPI's examples print it", make(LOG_P256, phdr={4: "kid1"}))
     reject("iss-not-text", "claims", "iss as a byte string", make(LOG_P256, phdr={15: {1: b"x", 2: SUB}}))
@@ -730,6 +972,21 @@ ed25519.Ed25519PublicKey.from_public_bytes(
 )
 
 
+WITNESS_44 = ml_dsa(-48, "witness 4")
+CHECKPOINT_44 = ml_dsa(-48, "checkpoint ml-dsa-44")
+
+
+def ml_dsa_line(name, key, size, root, when):
+    def text(v):
+        return bytes([len(v)]) + v.encode()
+
+    message = b"subtree/v1\n\x00" + text(name) + struct.pack(">Q", when) + text(ORIGIN)
+    message += struct.pack(">QQ", 0, size) + root
+    return "\u2014 %s %s\n" % (
+        name, b64(key_id(name, 6, key.public) + struct.pack(">Q", when) + key.sign(message)),
+    )
+
+
 def checkpoint_vectors(entry):
     tree = LEAVES[:7]
     tree[4] = sha256(b"\x00" + entry)
@@ -751,13 +1008,24 @@ def checkpoint_vectors(entry):
     good.append(
         {"name": "extension-line", "note": ext + "\n" + log_line(ext) + witness_line(0, ext, when), "witnesses": [[1, when]]}
     )
+    fourth = "witness4.example"
+    good.append({
+        "name": "ml-dsa-witness", "witnesses": [[1, when], [4, when + 2]],
+        "note": plain + witness_line(0, body, when) + ml_dsa_line(fourth, WITNESS_44, 7, root, when + 2),
+    })
+    good.append({
+        "name": "log-signs-twice", "witnesses": [],
+        "note": plain + ml_dsa_line(ORIGIN, CHECKPOINT_44, 7, root, when),
+    })
     for g in good:
         g.update(size=7, root=root)
     bad = [
         ("no-log-signature", "signature", body + "\n" + witness_line(0, body, when)),
         ("wrong-signature", "signature", body_of(8, root) + "\n" + log_line(body)),
         ("bad-cosignature", "signature", plain + witness_line(0, body_of(8, root), when)),
+        ("bad-ml-dsa-cosignature", "signature", plain + ml_dsa_line(fourth, WITNESS_44, 8, root, when)),
         ("other-origin", "issuer", plain.replace(ORIGIN, "other.example/tlog/1")),
+        ("empty-log-other-root", "note", body_of(0, root) + "\n" + log_line(body_of(0, root))),
         ("leading-zero", "note", plain.replace("\n7\n", "\n07\n")),
         ("no-blank-line", "note", body + log_line(body)),
         ("no-final-newline", "note", plain[:-1]),
@@ -773,13 +1041,15 @@ def checkpoint_vectors(entry):
     return {
         "origin": ORIGIN,
         "log_vkey": vkey(ORIGIN, 1, CHECKPOINT.public),
-        "witness_vkeys": keys,
+        "log_vkey_ml_dsa": vkey(ORIGIN, 6, CHECKPOINT_44.public),
+        "witness_vkeys": keys + [vkey(fourth, 6, WITNESS_44.public)],
         "accept": good,
         "reject": [{"name": a, "error": b, "note": c} for a, b, c in bad],
         "policy_2_of_3": "log %s\n" % vkey(ORIGIN, 1, CHECKPOINT.public)
         + "".join("witness w%d %s\n" % (i + 1, k) for i, k in enumerate(keys))
         + "group all3 2 w1 w2 w3\nquorum all3\n",
-        "quorum": {"log-only": False, "two-witnesses": True, "unknown-signer": True, "extension-line": False},
+        "quorum": {"log-only": False, "two-witnesses": True, "unknown-signer": True, "extension-line": False,
+                   "ml-dsa-witness": False, "log-signs-twice": False},
         "add_checkpoint_request": {
             "old": 4,
             "old_root": first,
@@ -969,7 +1239,7 @@ def main():
     write("keys.json", {
         "warning": "Test keys. Derived from public labels: never use them.",
         "keys": [
-            {"name": n, "kind": "ed25519" if isinstance(k, Ed25519) else "p256", "private": k.seed,
+            {"name": n, "kind": n.split("-", 1)[1].replace("pq", "ml-dsa-"), "private": k.seed,
              "cose_key": enc(k.cose), "kid": thumbprint(k.cose)}
             for n, k in KEYS.items()
         ],

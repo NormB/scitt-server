@@ -2,7 +2,7 @@
 
 State: 22 December 2026, before the first release. This document gives the
 reasons. The exact rules are in [spec.md](spec.md); where the two differ, the
-specification holds. D1 to D16 are the decisions in
+specification holds. D1 to D17 are the decisions in
 [decisions.md](decisions.md).
 
 How to read the claims: a linked claim was read at that source, in the
@@ -20,7 +20,7 @@ answers each with a receipt that can be checked offline. The proposal:
 | Interface | All of SCRAPI 11, plus read-only resources for auditors |
 | What is logged | Signed statements over a **hash** only ([RFC 9995][rfc9995]); everything else is refused by default |
 | Log | RFC 9162 SHA-256 tree in one SQLite file, one writer, served as [C2SP tiles][tiles] |
-| Receipts | COSE receipts ([RFC 9942][rfc9942]), ES256 or Ed25519 |
+| Receipts | COSE receipts ([RFC 9942][rfc9942]), classic (ES256) and post-quantum (ML-DSA) |
 | Against a lying operator | Signed checkpoints, cosigned by independent witnesses over the [C2SP witness protocol][witness] |
 | Policy | Itself a signed statement in the log, as [RFC 9943][rfc9943] section 5.1.1.1 requires |
 | Shape | One program, and a library `scitt` that sipnab and vcon-server share |
@@ -71,7 +71,7 @@ The policy checks these before anything is written:
 | Protected headers | Only 1, 4, 15, 16, 33, 34, 258, 259. Any other label is refused, 260 (`payload-location`) too unless the operator allows it | No free-text label |
 | CWT claims | Only `iss`, `sub`, `iat` | Same |
 | Unprotected headers | Refused if not empty. One exception: receipts (394) are dropped, so a statement already logged elsewhere can be registered | Nothing unsigned is taken in |
-| Lengths | `iss` 512, `sub` 256 characters; statement 32 KiB; 4 certificates | Little room to hide data |
+| Lengths | `iss` 512, `sub` 256 characters; statement 48 KiB; 4 certificates | Little room to hide data |
 | `sub` pattern | Set per issuer, for example `urn:uuid:` | No names or phone numbers by accident |
 
 RFC 9943 section 6.3 lets a service accept unprotected headers but requires
@@ -313,19 +313,20 @@ it advises refusing requests rather than deleting. What an operator does:
 
 | Algorithm | COSE number | Use |
 |---|---|---|
-| ES256 | -7 | Default. Used in the examples of RFC 9942 and SCRAPI |
+| ES256 | -7 | Used in the examples of RFC 9942 and SCRAPI |
+| ML-DSA-65 | -49 ([RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html)) | For receipts that have to hold for decades |
+| ES384, ML-DSA-87 | -35, -50 | For users who must have the higher strength |
 | Ed25519 | -19 | Choice at setup |
-| ESP256 | -9 | Verified from the start, issued later |
-| ML-DSA-65 | -49 ([RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html)) | Later |
+| ESP256, ESP384 | -9, -51 | Verified |
 
 - [RFC 9864](https://www.rfc-editor.org/rfc/rfc9864.html) marks ES256 (-7) and
   EdDSA (-8) "Deprecated" in favour of -9 and -19. We never issue -8. We issue
   -7 for now because verifiers know it (D5).
 - ML-DSA-65 makes a receipt about 4 KB instead of 0.9 (measured with a
-  signature of its size). `aws-lc-rs` has offered it as a stable interface
-  since 1.18. The reason to wait is verifiers, not our library.
+  signature of its size). Few verifiers know it yet, so a service can have
+  both kinds of key (D17).
 - Statement algorithms are a policy list. RS256, which sipnab uses with an RSA
-  key, is "not recommended" in the IANA registry and off by default.
+  key, is "not recommended" in the IANA registry and is not supported (D17).
 
 **A receipt does not prove its position.** Tree size and index are outside the
 signature ([erratum 9316][errata], reported). Our receipts always match a
@@ -409,7 +410,7 @@ old. That needs a query to the log, a witness or a follower.
 | Sender of malformed input | Exploit parsers | No `unsafe` in our code, strict CBOR, depth and size limits, fuzzing | Bugs in dependencies |
 | Sender of two encodings of one statement | Confuse identity | One accepted framing | An ECDSA signature has a second valid form; it becomes a second, harmless entry |
 | Supplier of a dependency | Malicious release | Lock file, `cargo-deny`, few dependencies, reproducible build as a goal | A subtle change |
-| Quantum computer, later | Forge ES256 and Ed25519 | ML-DSA cosignatures and receipts; successor log | Old receipts without a post-quantum cosignature |
+| Quantum computer, later | Forge ES256 and Ed25519 | ML-DSA statements, receipts and cosignatures | What was signed with classic algorithms only |
 
 ## 9. Operation
 
@@ -474,15 +475,14 @@ its asynchronous client.
 
 | Dependency | Version read | Licence | Minimum Rust | State |
 |---|---|---|---|---|
-| [coset](https://crates.io/crates/coset) | 0.4.2, March 2026 | Apache-2.0 | 1.81 | Google; active; knows ML-DSA |
 | [ciborium](https://crates.io/crates/ciborium) | 0.2.2, **January 2024** | Apache-2.0 | 1.58 | Very widely used; no release in almost three years; recent commits are upkeep |
 | [aws-lc-rs](https://crates.io/crates/aws-lc-rs) | 1.20.0, December 2026 | ISC and (Apache-2.0 or ISC) | 1.71 | AWS; active; C code; already in both projects |
 | [rustls-webpki](https://crates.io/crates/rustls-webpki) | 0.103.17, November 2026 | ISC | 1.85 | Active; validates certificate chains |
 | [axum](https://crates.io/crates/axum) | 0.8.9, April 2026 | MIT | 1.80 | Active; already in both projects |
 | [rusqlite](https://crates.io/crates/rusqlite) | 0.44.0, December 2026 | MIT | 1.89 | Active; bundles SQLite, C code |
 
-- `coset` depends on `ciborium`. Both stay out of our public interface, so
-  either can be replaced (D10).
+- `ciborium` and the cryptographic library stay out of our public interface, so
+  both can be replaced (D10, D17).
 - Tile crates exist ([tlog_tiles](https://crates.io/crates/tlog_tiles),
   [rfc9162-tiles](https://crates.io/crates/rfc9162-tiles)) and
   [scitt-cose-receipt](https://crates.io/crates/scitt-cose-receipt) are young
@@ -540,7 +540,7 @@ if other work takes the time.
 
 | Stage | Entry | Exit | Size | Weeks |
 |---|---|---|---|---|
-| **1. Library** `scitt` | D1, D2, D3, D10 decided | All vectors pass; sipnab uses it and checks its receipts; verifies receipts of two other services | 2,000 to 3,000 lines | 3 to 5 |
+| **1. Library** `scitt` | D1, D2, D3, D10, D17 decided | All vectors pass; sipnab uses it and checks its receipts; verifies receipts of two other services | 2,000 to 3,000 lines | 3 to 5 |
 | **2. Small server**, marked experimental | Stage 1; SCRAPI RFC published or its text re-read; D4 to D7 and D11 to D13 decided | Conformance tests pass; killed at random points 10,000 times without losing an acknowledged entry; restored old backup refused through the anchor file; sipnab registers with it in CI | 3,500 to 5,500 lines | 5 to 8 |
 | **3. Trustworthy** | Stage 2 in the owner's use for a month | Cosigned by 2 witnesses run by others; follower, rotation, successor and restore each rehearsed; outside review done, its findings fixed or published | 2,000 to 3,000 lines | 3 to 5, plus the review |
 | **4. First independent operator** | Stage 3 | Somebody else runs it for 3 months, upgrades once, restores once in rehearsal; 1.0 | Mostly guides | 1 to 2, plus the 3 months |
@@ -550,7 +550,7 @@ Useful alone: stage 1 gives sipnab and vcon-server receipt checking against
 its operator has to be trusted. The time and price of the outside review are
 **not known**.
 
-**If time is short, cut in this order:** ML-DSA; `follow` (use a tile export
+**If time is short, cut in this order:** `follow` (use a tile export
 and `verify`); built-in TLS (use a proxy); tokens; `kid` issuers; CCF receipt
 verification. If still short, stop after stage 1 and use an existing service.
 **Do not cut:** the hash-only rule, policy in the log, the restore check,
