@@ -684,8 +684,9 @@ mod tests {
         let directory = std::env::temp_dir().join(format!("scitt-server-{}", std::process::id()));
         let key = SigningKey::generate(KeyType::P256).expect("a key").public_key().clone();
         let setup = Setup::new("https://log.example", Algorithm::Es256).issuer("urn:x", key);
-        init(&directory, &setup).expect("a log");
-        let service = Service::open(&directory).expect("the log");
+        std::fs::create_dir(&directory).expect("a directory");
+        init(&directory.join("log"), &setup).expect("a log");
+        let service = Service::open(&directory.join("log")).expect("the log");
         let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
         let address = listener.local_addr().expect("an address");
         let limits = Limits {

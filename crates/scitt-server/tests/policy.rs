@@ -12,7 +12,9 @@ use std::time::Duration;
 use common::{Directory, ISSUER, Log, draft, program, sign};
 use scitt::key::{Algorithm, KeyType, PublicKey};
 use scitt::signer::SigningKey;
-use scitt_server::{RegisterError, Service, next_policy, read_private_key, sign_policy, verify};
+use scitt_server::{
+    Change, RegisterError, Service, next_policy, read_private_key, sign_change, verify,
+};
 
 const NEW: &str = "https://new.example";
 
@@ -29,7 +31,8 @@ fn change(
     key: &SigningKey,
 ) -> Result<u64, scitt_server::Error> {
     let json = edit(next_policy(log.path(), add, remove)?);
-    Service::open(log.path())?.apply_policy(sign_policy(json.as_bytes(), key)?.statement())
+    let signed = sign_change(Change::Policy, json.as_bytes(), key)?;
+    Service::open(log.path())?.apply(Change::Policy, signed.statement())
 }
 
 /// The first word of a refusal.

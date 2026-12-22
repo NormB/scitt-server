@@ -87,7 +87,9 @@ pub fn verify(directory: &Path, known: &[Vec<u8>]) -> Result<Verified, Error> {
         let (id, statement) = check_entry(index, &entry).map_err(|e| e.within(&place))?;
         if let Some(rules) = &mut rules {
             if rules.policy.is_own(&statement) {
-                rules.next(&statement).map_err(|error| error.within(&place))?;
+                rules
+                    .next(&statement, || Ok((index, roots.check.root())))
+                    .map_err(|error| error.within(&place))?;
                 own.push(index);
             } else {
                 let refused = rules.policy.check(&statement);

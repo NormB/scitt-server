@@ -45,7 +45,8 @@ impl Drop for Directory {
 
 /// A new log with one issuer.
 pub struct Log {
-    pub directory: Directory,
+    directory: Directory,
+    data: PathBuf,
     pub issuer: SigningKey,
 }
 
@@ -54,12 +55,23 @@ impl Log {
         let directory = Directory::new();
         let issuer = SigningKey::generate(KeyType::Ed25519).expect("a key");
         let setup = Setup::new(LOG, algorithm).issuer(ISSUER, issuer.public_key().clone());
-        scitt_server::init(directory.path(), &setup).expect("a new log");
-        Self { directory, issuer }
+        let data = directory.path().join("log");
+        scitt_server::init(&data, &setup).expect("a new log");
+        Self { directory, data, issuer }
     }
 
+    /// The directory of the log.
     pub fn path(&self) -> &Path {
-        self.directory.path()
+        &self.data
+    }
+
+    /// A path outside the directory of the log.
+    pub fn beside(&self, name: &str) -> PathBuf {
+        self.directory.path().join(name)
+    }
+
+    pub fn anchor(&self) -> PathBuf {
+        self.beside("log.anchor")
     }
 
     pub fn database(&self) -> PathBuf {

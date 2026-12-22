@@ -37,10 +37,14 @@ pub(crate) fn create_directory(path: &Path) -> Result<(), Error> {
         return std::fs::set_permissions(path, private).map_err(Error::file(path));
     }
     DirBuilder::new().mode(0o700).create(path).map_err(Error::file(path))?;
-    // The new name is in the parent.
+    sync_directory(parent(path))
+}
+
+/// The directory that has the name of `path` in it.
+pub(crate) fn parent(path: &Path) -> &Path {
     match path.parent() {
-        Some(parent) if parent != Path::new("") => sync_directory(parent),
-        _ => sync_directory(Path::new(".")),
+        Some(parent) if parent != Path::new("") => parent,
+        _ => Path::new("."),
     }
 }
 
