@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The scitt-server contributors
+//! What the operator sees of a running service.
+
+mod common;
+
+use common::{ISSUER, Log, Server, program, send};
+use scitt::key::Algorithm;
+
+fn start(log: &Log, options: &[&str]) -> Server {
+    let mut command = program();
+    command.args(["serve", "--listen", "127.0.0.1:0", "--metrics", "127.0.0.1:0", "--data"]);
+    command.arg(log.path()).args(options);
+    Server::run(command).expect("it starts")
+}
+
+/// The metrics as text, and a function for the value of a line.
+fn metrics(server: &Server) -> (String, impl Fn(&str) -> Option<f64>) {
+    let address = server.metrics.expect("an address");
+    let reply = send(address, "GET", "/metrics", &[], b"").expect("the metrics");
+    assert_eq!(reply.status, 200, "{}", reply.head);
+    let text = String::from_utf8(reply.body).expect("a text");
+    let lines = text.clone();
+    let value = move |name: &str| {
+        lines.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(' ')?.parse().ok())
+    };
+    (text, value)
+}
+
+/// SRV-904, SRV-903.
+#[test]
+fn the_numbers_are_right_and_name_nobody() {
+    let log = Log::new(Algorithm::Es256);
+    let server = start(&log, &[]);
+    for number in 0..3 {
+        assert_eq!(server.post(&log.statement(&format!("urn:alice:{number}"))).status, 201);
+    }
+    assert_eq!(server.post(b"nothing").status, 400);
+    assert_eq!(server.post(b"nothing").status, 400);
+    assert_eq!(server.get("/entries/1").status, 400);
+    let (text, value) = metrics(&server);
+    for (name, expected) in [
+        ("scitt_entries", 5.0),
+        ("scitt_commit_seconds_count", 3.0),
+        ("scitt_commit_seconds_bucket{le=\"+Inf\"}", 3.0),
+        ("scitt_refusals_total{reason=\"encoding\"}", 2.0),
+        ("scitt_refusals_total{reason=\"locator\"}", 1.0),
+        ("scitt_queue", 0.0),
+        ("scitt_read_only{reason=\"disk\"}", 0.0),
+    ] {
+        assert_eq!(value(name), Some(expected), "{name} in\n{text}");
+    }
+    assert!(value("scitt_commit_seconds_sum").is_some_and(|sum| sum > 0.0), "{text}");
+    assert!(value("scitt_disk_free_bytes").is_some_and(|free| free > 0.0), "{text}");
+    for name in ["alice", ISSUER, "127.0.0.1"] {
+        assert!(!text.contains(name), "{name} in\n{text}");
+    }
+    // One line of help and one of type before the lines of each metric.
+    let names = |start: &str| text.lines().filter(|line| line.starts_with(start)).count();
+    assert_eq!(names("# HELP scitt_"), names("# TYPE scitt_"), "{text}");
+}
+
+#[test]
+fn the_metrics_have_an_address_of_their_own() {
+    let log = Log::new(Algorithm::Es256);
+    let server = start(&log, &[]);
+    assert_eq!(server.get("/metrics").status, 404, "not for everybody");
+    let address = server.metrics.expect("an address");
+    let reply = send(address, "GET", "/.well-known/scitt-keys", &[], b"").expect("an answer");
+    assert_eq!(reply.status, 404, "nothing else there");
+    drop(server);
+    let mut command = program();
+    command.args(["serve", "--listen", "127.0.0.1:0", "--metrics", "0.0.0.0:0", "--data"]);
+    let output = command.arg(log.path()).output().expect("it ends");
+    assert!(!output.status.success(), "on a loopback address only");
+}
+
+/// SRV-307.
+#[test]
+fn with_little_free_disk_the_log_is_read_only() {
+    let log = Log::new(Algorithm::Es256);
+    let statement = log.statement("urn:example:1");
+    let server = start(&log, &[]);
+    let reply = server.post(&statement);
+    let location = reply.header("location").expect("a location").to_owned();
+    drop(server);
+    // 4 PiB.
+    let server = start(&log, &["--min-free-disk", &u32::MAX.to_string()]);
+    let reply = server.post(&log.statement("urn:example:2"));
+    assert_eq!((reply.status, reply.word().as_str()), (503, "read-only"), "a new statement");
+    assert!(reply.header("retry-after").is_some(), "later");
+    let path = location.strip_prefix(common::LOG).expect("a location in the log");
+    assert_eq!(server.get(path).status, 200, "a receipt");
+    let (text, value) = metrics(&server);
+    assert_eq!(value("scitt_read_only{reason=\"disk\"}"), Some(1.0), "{text}");
+    assert_eq!(value("scitt_entries"), Some(3.0), "nothing new");
+}

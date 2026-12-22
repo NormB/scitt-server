@@ -5,6 +5,8 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
+use std::time::Instant;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension as _, TransactionBehavior, params};
 use scitt::checkpoint::KeyLine;
@@ -15,6 +17,7 @@ use scitt::tree::{Hash, leaf_hash};
 use crate::Error;
 use crate::batch::Place;
 use crate::checkpoint::{self, Signer};
+use crate::metrics::LogNumbers;
 use crate::policy::Rules;
 use crate::tiles::{self, Check, Request, Tree};
 
@@ -78,6 +81,7 @@ pub(crate) struct Store {
     in_journal: u64,
     /// A write failed, and nobody knows what is on the disk.
     failed: bool,
+    numbers: Arc<LogNumbers>,
 }
 
 impl Store {
@@ -116,7 +120,9 @@ impl Store {
         move_to_database(&db, "TRUNCATE")?;
 
         let size = db.query_row("SELECT count(*) FROM entry", [], |row| row.get(0))?;
-        Ok(Self { db, size, in_journal: 0, failed: false })
+        let numbers = Arc::new(LogNumbers::default());
+        numbers.set_entries(size);
+        Ok(Self { db, size, in_journal: 0, failed: false, numbers })
     }
 
     /// Computes the tree again from the entries, and compares it with the tiles
@@ -144,6 +150,11 @@ impl Store {
     /// The address of the service.
     pub(crate) fn url(&self) -> Result<String, Error> {
         Ok(self.db.query_row("SELECT url FROM log", [], |row| row.get(0))?)
+    }
+
+    /// The numbers for metrics, which can be read without waiting for a write.
+    pub(crate) fn numbers(&self) -> Arc<LogNumbers> {
+        Arc::clone(&self.numbers)
     }
 
     pub(crate) const fn size(&self) -> u64 {
@@ -212,9 +223,12 @@ impl Store {
     ) -> Result<(), Error> {
         self.usable()?;
         self.failed = true;
+        let start = Instant::now();
         let transaction = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let size = add(&transaction, self.size, new, maker, signer)?;
         transaction.commit()?;
+        self.numbers.add_commit(start.elapsed());
+        self.numbers.set_entries(size);
         self.in_journal += new.len() as u64;
         if self.in_journal >= ENTRIES_PER_CHECKPOINT {
             move_to_database(&self.db, "PASSIVE")?;

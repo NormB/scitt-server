@@ -27,7 +27,9 @@ fn a_statement_goes_to_the_service_and_its_receipt_comes_back() {
         let service = Service::open(&place.path("log")).expect("a service");
         let operator_says = service.receipt_key().to_pem();
         // It ends with the process.
-        std::thread::spawn(move || scitt_server::serve(service, listener, None));
+        std::thread::spawn(move || {
+            scitt_server::serve(service, listener, scitt_server::Options::default())
+        });
 
         place.ok(&["fetch-keys", "--url", &url, "--out", "service.pem"]);
         assert_eq!(place.read("service.pem"), operator_says.into_bytes());

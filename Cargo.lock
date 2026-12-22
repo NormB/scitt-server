@@ -861,6 +861,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "rusqlite",
+ "rustix",
  "rustls",
  "scitt",
  "serde",

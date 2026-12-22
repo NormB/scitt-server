@@ -27,10 +27,14 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{Notify, Semaphore, watch};
 use tokio_rustls::TlsAcceptor;
 
+use crate::metrics::Refusals;
 use crate::{Error, Refusal, RegisterError, Service, Tls, tiles};
 
 /// The most requests at a time that use the log. Others get 503.
 const MAX_QUEUE: usize = 128;
+
+/// Those that read the metrics have places of their own.
+const MAX_METRICS_CONNECTIONS: usize = 8;
 
 /// What one client can take from the others.
 #[derive(Debug, Clone, Copy)]
@@ -78,24 +82,47 @@ GET  /tlog/1/tile/...               the tree, see c2sp.org/tlog-tiles
 GET  /tlog/1/statements/{n}         256 statements with their times
 ";
 
+/// What [`serve`] does besides the SCITT Reference APIs over plain HTTP.
+#[derive(Debug, Default)]
+pub struct Options {
+    tls: Option<Tls>,
+    metrics: Option<TcpListener>,
+}
+
+impl Options {
+    /// Speaks TLS 1.3 or 1.2. At a SIGHUP the files are read again. If they are
+    /// wrong then, the service goes on with the ones it has and says so on
+    /// standard error.
+    #[must_use]
+    pub fn tls(mut self, tls: Tls) -> Self {
+        self.tls = Some(tls);
+        self
+    }
+
+    /// Serves numbers about the service at `/metrics` on `listener`, always
+    /// over plain HTTP.
+    #[must_use]
+    pub fn metrics(mut self, listener: TcpListener) -> Self {
+        self.metrics = Some(listener);
+        self
+    }
+}
+
 /// Serves the SCITT Reference APIs on `listener`, until the process gets SIGINT
 /// or SIGTERM.
 ///
-/// With `tls` it speaks TLS 1.3 or 1.2, and reads the files again at a SIGHUP.
-/// If they are wrong then, it goes on with the ones it has and says so on
-/// standard error.
-///
-/// Without `tls` nothing is encrypted, and a receipt can be exchanged on the
+/// Without [`Options::tls`] nothing is encrypted, and a receipt can be exchanged on the
 /// way by whoever sits between. `listener` then belongs on a loopback address,
 /// with a proxy that speaks TLS in front of it.
 ///
 /// # Errors
 ///
-/// [`Error`] if the files of `tls` are wrong. Or if the log could not be
+/// [`Error`] if the files for TLS are wrong. Or if the log could not be
 /// written or read: the service has then stopped, because it does not know
 /// what is on the disk.
-pub fn serve(service: Service, listener: TcpListener, tls: Option<&Tls>) -> Result<(), Error> {
-    let config = tls.map(Tls::load).transpose()?;
+pub fn serve(service: Service, listener: TcpListener, options: Options) -> Result<(), Error> {
+    let Options { tls, metrics } = options;
+    let config = tls.as_ref().map(Tls::load).transpose()?;
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build();
     let runtime = runtime.map_err(|error| Error::new(format!("threads: {error}")))?;
     runtime.block_on(async {
@@ -111,7 +138,7 @@ pub fn serve(service: Service, listener: TcpListener, tls: Option<&Tls>) -> Resu
                     _ = terminate.recv() => return,
                     _ = hangup.recv() => {}
                 }
-                match tls.map(Tls::load).transpose() {
+                match tls.as_ref().map(Tls::load).transpose() {
                     Ok(config) => {
                         new_config.send_replace(config);
                     }
@@ -119,7 +146,7 @@ pub fn serve(service: Service, listener: TcpListener, tls: Option<&Tls>) -> Resu
                 }
             }
         };
-        run(service, listener, config, LIMITS, stop).await
+        run(service, listener, metrics, config, LIMITS, stop).await
     })
 }
 
@@ -128,6 +155,7 @@ struct Shared {
     service: Service,
     read_time: Duration,
     queue: Arc<Semaphore>,
+    refusals: Refusals,
     failure: OnceLock<Error>,
     failed: Notify,
 }
@@ -135,70 +163,115 @@ struct Shared {
 async fn run(
     service: Service,
     listener: TcpListener,
+    metrics: Option<TcpListener>,
     tls: watch::Receiver<Option<Arc<ServerConfig>>>,
     limits: Limits,
     stop: impl Future<Output = ()>,
 ) -> Result<(), Error> {
-    let network = |error| Error::new(format!("network: {error}"));
-    listener.set_nonblocking(true).map_err(network)?;
-    let listener = tokio::net::TcpListener::from_std(listener).map_err(network)?;
-
+    let open = |listener: TcpListener| {
+        listener.set_nonblocking(true)?;
+        tokio::net::TcpListener::from_std(listener)
+    };
+    let open = |listener| open(listener).map_err(|error| Error::new(format!("network: {error}")));
     let shared = Arc::new(Shared {
         service,
         read_time: limits.read_time,
         queue: Arc::new(Semaphore::new(MAX_QUEUE)),
+        refusals: Refusals::default(),
         failure: OnceLock::new(),
         failed: Notify::new(),
     });
     let connections = Arc::new(Semaphore::new(limits.connections as usize));
     let (ending, end) = watch::channel(());
-    let accept = async {
-        loop {
-            let Ok(permit) = Arc::clone(&connections).acquire_owned().await else { return };
-            let Ok((stream, _)) = listener.accept().await else {
-                // Too many open files, or a client that is gone already.
-                tokio::time::sleep(Duration::from_millis(50)).await;
-                continue;
-            };
-            let shared = Arc::clone(&shared);
-            let tls = tls.borrow().clone();
-            let end = end.clone();
-            tokio::spawn(async move {
-                if let Some(tls) = tls {
-                    let hello = TlsAcceptor::from(tls).accept(stream);
-                    // An error is a client that speaks something else.
-                    if let Ok(Ok(stream)) = tokio::time::timeout(limits.read_time, hello).await {
-                        connection(shared, stream, limits, end).await;
-                    }
-                } else {
-                    connection(shared, stream, limits, end).await;
-                }
-                drop(permit);
-            });
-        }
+    let door = Door {
+        listener: open(listener)?,
+        tls,
+        resources: Resources::Public,
+        connections: Arc::clone(&connections),
     };
+    let side_door = metrics.map(open).transpose()?.map(|listener| Door {
+        listener,
+        tls: watch::channel(None).1,
+        resources: Resources::Metrics,
+        connections: Arc::new(Semaphore::new(MAX_METRICS_CONNECTIONS)),
+    });
     tokio::select! {
-        () = accept => {}
+        () = door.accept(&shared, limits, &end) => {}
+        () = async {
+            match &side_door {
+                Some(door) => door.accept(&shared, limits, &end).await,
+                None => std::future::pending().await,
+            }
+        } => {}
         () = stop => {}
         () = shared.failed.notified() => {}
     }
-    drop(listener);
+    drop((door, side_door));
     drop(ending);
     // All places are free when the last connection has ended.
     let _ = connections.acquire_many(limits.connections).await;
     shared.failure.get().map_or(Ok(()), |error| Err(error.clone()))
 }
 
+/// What can be asked for at a listener.
+#[derive(Debug, Clone, Copy)]
+enum Resources {
+    Public,
+    Metrics,
+}
+
+/// A listener and what is behind it.
+struct Door {
+    listener: tokio::net::TcpListener,
+    tls: watch::Receiver<Option<Arc<ServerConfig>>>,
+    resources: Resources,
+    connections: Arc<Semaphore>,
+}
+
+impl Door {
+    async fn accept(&self, shared: &Arc<Shared>, limits: Limits, end: &watch::Receiver<()>) {
+        loop {
+            let place = Arc::clone(&self.connections).acquire_owned().await;
+            let Ok(place) = place else { return };
+            let Ok((stream, _)) = self.listener.accept().await else {
+                // Too many open files, or a client that is gone already.
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            };
+            let (shared, resources) = (Arc::clone(shared), self.resources);
+            let (tls, end) = (self.tls.borrow().clone(), end.clone());
+            tokio::spawn(async move {
+                if let Some(tls) = tls {
+                    let hello = TlsAcceptor::from(tls).accept(stream);
+                    // An error is a client that speaks something else.
+                    if let Ok(Ok(stream)) = tokio::time::timeout(limits.read_time, hello).await {
+                        connection(shared, resources, stream, limits, end).await;
+                    }
+                } else {
+                    connection(shared, resources, stream, limits, end).await;
+                }
+                drop(place);
+            });
+        }
+    }
+}
+
 /// Answers the requests of one connection.
 async fn connection(
     shared: Arc<Shared>,
+    resources: Resources,
     stream: impl AsyncRead + AsyncWrite + Unpin,
     limits: Limits,
     mut end: watch::Receiver<()>,
 ) {
     let answer = service_fn(move |request| {
         let shared = Arc::clone(&shared);
-        async move { Ok::<_, Infallible>(shared.answer(request).await) }
+        async move {
+            Ok::<_, Infallible>(match resources {
+                Resources::Public => shared.answer(request).await,
+                Resources::Metrics => shared.metrics(&request),
+            })
+        }
     });
     let connection = hyper::server::conn::http1::Builder::new()
         .timer(TokioTimer::new())
@@ -231,6 +304,10 @@ fn encode(value: &Value) -> Vec<u8> {
     bytes
 }
 
+/// The first word of a problem, which is kept with the answer to count it.
+#[derive(Clone)]
+struct Word(String);
+
 impl From<Refusal> for Answer {
     fn from(refusal: Refusal) -> Self {
         let status = StatusCode::from_u16(refusal.status());
@@ -240,6 +317,7 @@ impl From<Refusal> for Answer {
         ]);
         let status = status.unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
         let mut answer = respond(status, PROBLEM, encode(&problem));
+        answer.extensions_mut().insert(Word(refusal.word().to_owned()));
         if status == StatusCode::SERVICE_UNAVAILABLE {
             answer.headers_mut().insert(RETRY_AFTER, HeaderValue::from_static("1"));
         }
@@ -390,6 +468,23 @@ fn log_file(content_type: &'static str, body: Vec<u8>, fixed: bool) -> Answer {
 
 impl Shared {
     async fn answer(self: Arc<Self>, request: Request<Incoming>) -> Answer {
+        let answer = Arc::clone(&self).route(request).await;
+        if let Some(Word(word)) = answer.extensions().get() {
+            self.refusals.add(word);
+        }
+        answer
+    }
+
+    fn metrics(&self, request: &Request<Incoming>) -> Answer {
+        if request.uri().path() != "/metrics" || request.method() != Method::GET {
+            return not_found("path: there is only GET /metrics here");
+        }
+        let queue = MAX_QUEUE - self.queue.available_permits();
+        let text = self.service.metrics(&self.refusals, queue);
+        respond(StatusCode::OK, "text/plain; version=0.0.4", text)
+    }
+
+    async fn route(self: Arc<Self>, request: Request<Incoming>) -> Answer {
         let path = request.uri().path().to_owned();
         let query = request.uri().query().unwrap_or_default().to_owned();
         let Some(resource) = Resource::of(&path) else {
@@ -606,6 +701,7 @@ mod tests {
             runtime.expect("threads").block_on(run(
                 service,
                 listener,
+                None,
                 watch::channel(None).1,
                 limits,
                 stopped.notified(),

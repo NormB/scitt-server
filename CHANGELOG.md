@@ -15,6 +15,9 @@ follow [Semantic Versioning](https://semver.org/).
   sync of the disk.
 - `scitt-server serve --tls-cert --tls-key`: TLS 1.3 and 1.2, with the key
   exchange X25519MLKEM768 first. The files are read again at a SIGHUP.
+- `scitt-server serve --metrics`: numbers about the service for Prometheus.
+- `scitt-server serve --min-free-disk`: with less free space nothing is
+  registered, and receipts are still given.
 - `scitt-server policy`: `next`, `sign` and `apply` change who may register. The
   change is an entry of the log, signed by the operator.
 - `scitt-server verify --checkpoint` checks that the log continues a checkpoint
