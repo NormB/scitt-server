@@ -121,6 +121,11 @@ there, and `verify` judges each entry by the policy before it.
   [tiles](https://c2sp.org/tlog-tiles) under `/tlog/1/tile/`, the statements
   with their times 256 at a time under `/tlog/1/statements/`, and one statement
   at `/entries/{id}/statement`.
+- With less than 256 MiB of free disk (`--min-free-disk`) it registers nothing
+  and still gives receipts.
+- `--metrics 127.0.0.1:9090` serves numbers for Prometheus: entries, commit
+  times, refusals by reason, waiting requests, free disk. No issuer, subject or
+  address is in them.
 - At every start the tree is computed again from the identifiers of all entries
   and compared with the tiles and the newest checkpoint. A stored statement is compared with its
   identifier before a receipt is signed for it.
@@ -137,7 +142,6 @@ there, and `verify` judges each entry by the policy before it.
 - **A changed time of registration is not found.** The time is in the signed
   receipt and in the database, but not in the tree. Whoever can write the
   database can change it, and new receipts then have the changed time.
-- **A full disk stops the whole service**, and with it the reading of receipts.
 - No rate limits, only limits on size, time, connections and waiting requests.
 - No certificates of issuers (`x5chain`, `x5t`): such statements are refused.
 - No way to change the keys of a log.

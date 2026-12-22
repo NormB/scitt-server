@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The scitt-server contributors
 
-use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use scitt::checkpoint::KeyLine;
@@ -16,10 +16,14 @@ use scitt::tree::Hash;
 use crate::batch::{self, Place, Queue};
 use crate::checkpoint::Signer;
 use crate::files::{self, WriteLock};
+use crate::metrics::{self, LogNumbers, Now, Refusals};
 use crate::policy::{self, Keys, Policy, Rules};
 use crate::store::{self, Entry, Maker, Store};
 use crate::tiles::Request;
-use crate::{Error, RegisterError};
+use crate::{Error, Refusal, RegisterError};
+
+/// Enough for the largest batch, its journal and the tiles.
+const MIN_FREE_DISK: u64 = 256 << 20;
 
 /// What a new log is made with.
 #[derive(Debug, Clone)]
@@ -180,6 +184,9 @@ pub struct Service {
     key: SigningKey,
     signer: Signer,
     url: String,
+    numbers: Arc<LogNumbers>,
+    directory: PathBuf,
+    min_free_disk: u64,
     /// The last field, so that it is given back after the database is closed.
     _lock: WriteLock,
 }
@@ -239,9 +246,40 @@ impl Service {
             let text = format!("{}: the log names another receipt key", path.display());
             return Err(Error::new(text));
         }
-        let url = store.url()?;
-        let store = Mutex::new(store);
-        Ok(Self { store, queue: Queue::default(), rules, key, signer, url, _lock: lock })
+        Ok(Self {
+            url: store.url()?,
+            numbers: store.numbers(),
+            store: Mutex::new(store),
+            queue: Queue::default(),
+            rules,
+            key,
+            signer,
+            directory: directory.to_owned(),
+            min_free_disk: MIN_FREE_DISK,
+            _lock: lock,
+        })
+    }
+
+    /// Registers nothing while fewer bytes than this are free on the disk of
+    /// the log. Receipts are given all the same. Without this it is 256 MiB.
+    #[must_use]
+    pub const fn min_free_disk(mut self, bytes: u64) -> Self {
+        self.min_free_disk = bytes;
+        self
+    }
+
+    /// The free bytes on the disk of the log, if the system says it, and
+    /// whether they are too few.
+    fn disk(&self) -> (Option<u64>, bool) {
+        let found = rustix::fs::statvfs(&self.directory);
+        let free = found.ok().map(|found| found.f_bavail.saturating_mul(found.f_frsize));
+        (free, free.is_some_and(|free| free < self.min_free_disk))
+    }
+
+    /// The numbers for the operator, while `queue` requests use the log.
+    pub(crate) fn metrics(&self, refusals: &Refusals, queue: usize) -> String {
+        let (free_disk, disk_low) = self.disk();
+        metrics::text(&self.numbers, refusals, Now { queue, free_disk, disk_low })
     }
 
     /// Registers a statement, and returns when it is on the disk. The same
@@ -253,7 +291,7 @@ impl Service {
     /// [`RegisterError::Refused`] if the policy says no, and
     /// [`RegisterError::Failed`] if the log cannot be written.
     pub fn register(&self, statement: &[u8]) -> Result<Registered, RegisterError> {
-        let statement = Statement::read(statement).map_err(crate::Refusal::from)?;
+        let statement = Statement::read(statement).map_err(Refusal::from)?;
         let (id, form) = policy::registered(&statement);
         if let Err(refusal) = self.rules.policy.check(&statement) {
             // The service's own statements do not pass, but are in the log.
@@ -263,6 +301,10 @@ impl Service {
                 return Ok(Registered { id, receipt });
             }
             return Err(refusal.into());
+        }
+        if self.disk().1 {
+            let detail = "read-only: the disk of the log has too little free space";
+            return Err(Refusal::new(503, "Service Unavailable", detail).into());
         }
         let place = self.queue.register(&self.store, &self.signer, now, (id, form))?;
         Ok(Registered { id, receipt: self.sign(&id, statement.subject(), &place)? })

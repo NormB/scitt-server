@@ -95,6 +95,7 @@ pub fn program() -> Command {
 pub struct Server {
     pub child: Child,
     pub address: SocketAddr,
+    pub metrics: Option<SocketAddr>,
 }
 
 impl Server {
@@ -108,14 +109,19 @@ impl Server {
     pub fn run(mut command: Command) -> std::io::Result<Self> {
         let mut child = command.stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
         let output = child.stdout.take().ok_or(ErrorKind::BrokenPipe)?;
-        let address = BufReader::new(output)
-            .lines()
-            .map_while(Result::ok)
-            .find_map(|line| line.strip_prefix("listening on ")?.split(',').next()?.parse().ok());
-        match address {
-            Some(address) => Ok(Self { child, address }),
-            None => Err(Error::other(format!("it ended: {}", child.wait()?))),
+        let mut metrics = None;
+        for line in BufReader::new(output).lines() {
+            let line = line?;
+            if let Some(address) = line.strip_prefix("metrics on ") {
+                metrics = address.parse().ok();
+            }
+            if let Some(line) = line.strip_prefix("listening on ") {
+                let address = line.split(',').next().and_then(|address| address.parse().ok());
+                let address = address.ok_or(ErrorKind::InvalidData)?;
+                return Ok(Self { child, address, metrics });
+            }
         }
+        Err(Error::other(format!("it ended: {}", child.wait()?)))
     }
 
     pub fn send(&self, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Reply {

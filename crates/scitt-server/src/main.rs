@@ -9,7 +9,7 @@ use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use scitt::key::{Algorithm, PublicKey};
 use scitt_server::{ErrorKind, Service, Setup, Tls};
 
@@ -55,27 +55,7 @@ enum Command {
     },
     /// Run the service.
     #[command(before_help = WARNING)]
-    Serve {
-        /// The directory of the log.
-        #[arg(long)]
-        data: PathBuf,
-        /// The address and port to listen on.
-        #[arg(long, default_value = "127.0.0.1:8080")]
-        listen: SocketAddr,
-        /// A PEM file with the certificate of the service, and those between it
-        /// and the root. With it the service speaks TLS. It is read again at a
-        /// SIGHUP.
-        #[arg(long, value_name = "FILE", requires = "tls_key")]
-        tls_cert: Option<PathBuf>,
-        /// A PEM file with the private key of the certificate.
-        #[arg(long, value_name = "FILE", requires = "tls_cert")]
-        tls_key: Option<PathBuf>,
-        /// Listen on an address that is not loopback although nothing is
-        /// encrypted: anybody on the way can read and change every request and
-        /// every answer.
-        #[arg(long, conflicts_with = "tls_cert")]
-        insecure_plain_http_on_network: bool,
-    },
+    Serve(ServeOptions),
     /// Check every entry of a log and its tree, without a network. The exit
     /// code is 0 for a good log, 3 if a checkpoint shows that entries are
     /// lost, 4 if it shows a fork, and 1 for any other fault.
@@ -92,6 +72,36 @@ enum Command {
     /// Change who may register, in three steps: next, sign, apply.
     #[command(before_help = WARNING, subcommand)]
     Policy(PolicyCommand),
+}
+
+#[derive(Debug, Args)]
+struct ServeOptions {
+    /// The directory of the log.
+    #[arg(long)]
+    data: PathBuf,
+    /// The address and port to listen on.
+    #[arg(long, default_value = "127.0.0.1:8080")]
+    listen: SocketAddr,
+    /// A PEM file with the certificate of the service, and those between it
+    /// and the root. With it the service speaks TLS. It is read again at a
+    /// SIGHUP.
+    #[arg(long, value_name = "FILE", requires = "tls_key")]
+    tls_cert: Option<PathBuf>,
+    /// A PEM file with the private key of the certificate.
+    #[arg(long, value_name = "FILE", requires = "tls_cert")]
+    tls_key: Option<PathBuf>,
+    /// Serve numbers about the service at /metrics on this loopback address.
+    #[arg(long, value_name = "ADDRESS")]
+    metrics: Option<SocketAddr>,
+    /// Register nothing while less space than this is free on the disk of
+    /// the log, in MiB. Receipts are given all the same.
+    #[arg(long, value_name = "MIB", default_value_t = 256)]
+    min_free_disk: u32,
+    /// Listen on an address that is not loopback although nothing is
+    /// encrypted: anybody on the way can read and change every request and
+    /// every answer.
+    #[arg(long, conflicts_with = "tls_cert")]
+    insecure_plain_http_on_network: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -162,10 +172,7 @@ fn main() -> ExitCode {
         Command::Init { data, url, name, algorithm, issuer } => {
             init(&data, &url, name.as_deref(), algorithm.into(), &issuer)
         }
-        Command::Serve { data, listen, tls_cert, tls_key, insecure_plain_http_on_network } => {
-            let tls = tls_cert.zip(tls_key).map(|(cert, key)| Tls::new(&cert, &key));
-            serve(&data, listen, tls.as_ref(), insecure_plain_http_on_network)
-        }
+        Command::Serve(options) => serve(options),
         Command::Verify { data, checkpoint } => verify(&data, &checkpoint),
         Command::Policy(command) => policy(command),
     };
@@ -251,24 +258,44 @@ fn policy(command: PolicyCommand) -> Outcome {
     Ok(())
 }
 
-fn serve(data: &Path, listen: SocketAddr, tls: Option<&Tls>, insecure: bool) -> Outcome {
+fn listen(address: SocketAddr) -> Result<TcpListener, String> {
+    TcpListener::bind(address).map_err(|error| format!("{address}: {error}"))
+}
+
+fn serve(options: ServeOptions) -> Outcome {
     eprintln!("{WARNING}");
-    if tls.is_none() && !listen.ip().is_loopback() {
-        if !insecure {
+    let address = options.listen;
+    let tls = options.tls_cert.zip(options.tls_key).map(|(cert, key)| Tls::new(&cert, &key));
+    if tls.is_none() && !address.ip().is_loopback() {
+        if !options.insecure_plain_http_on_network {
             let text = "is not a loopback address. Use TLS (--tls-cert, --tls-key), or listen on \
                 127.0.0.1 behind a proxy with TLS, or accept that anybody on the way can read \
                 and change everything, with --insecure-plain-http-on-network";
-            return Err(format!("{listen} {text}").into());
+            return Err(format!("{address} {text}").into());
         }
-        eprintln!("INSECURE: plain HTTP on {listen}: anybody on the way can change everything.");
+        eprintln!("INSECURE: plain HTTP on {address}: anybody on the way can change everything.");
     }
-    let service = Service::open(data)?;
-    let listener = TcpListener::bind(listen).map_err(|error| format!("{listen}: {error}"))?;
+    let service = Service::open(&options.data)?;
+    let service = service.min_free_disk(u64::from(options.min_free_disk) << 20);
     println!("log:         {}, {} entries", service.name(), service.size()?);
     println!("receipt key: {}", hex(&service.receipt_key().thumbprint()));
+
+    let mut more = scitt_server::Options::default();
     let scheme = if tls.is_some() { "https" } else { "http" };
+    if let Some(tls) = tls {
+        more = more.tls(tls);
+    }
+    if let Some(address) = options.metrics {
+        if !address.ip().is_loopback() {
+            return Err(format!("{address}: metrics are served on a loopback address only").into());
+        }
+        let listener = listen(address)?;
+        println!("metrics on {}", listener.local_addr()?);
+        more = more.metrics(listener);
+    }
+    let listener = listen(address)?;
     println!("listening on {}, {scheme}", listener.local_addr()?);
-    scitt_server::serve(service, listener, tls)?;
+    scitt_server::serve(service, listener, more)?;
     Ok(())
 }
 

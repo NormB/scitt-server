@@ -51,6 +51,7 @@ mod checkpoint;
 mod error;
 mod files;
 mod http;
+mod metrics;
 mod policy;
 mod service;
 mod store;
@@ -60,7 +61,7 @@ mod verify;
 
 pub use error::{Error, ErrorKind, Refusal, RegisterError};
 pub use files::read_private_key;
-pub use http::serve;
+pub use http::{Options, serve};
 pub use service::{Registered, Service, Setup, init, next_policy, sign_policy};
 pub use tls::Tls;
 pub use verify::{Verified, verify};
