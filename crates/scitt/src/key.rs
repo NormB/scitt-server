@@ -10,8 +10,8 @@
 //! both, on two statements or two receipts. RSA is for issuers who have such a
 //! key already.
 //!
-//! This crate never holds a private key: what it writes is signed by the
-//! caller, over bytes that it hands out.
+//! What this crate writes is signed by the caller, over bytes that it hands
+//! out. It holds a private key only with the feature `signer`.
 
 use std::fmt;
 
