@@ -8,7 +8,11 @@ and needs no asynchronous runtime.
 |---|---|
 | `statement` | Writes, reads and checks signed statements and hash envelopes ([RFC 9995](https://www.rfc-editor.org/rfc/rfc9995.html)), and computes their log entry |
 | `receipt` | Writes, reads and checks receipts ([RFC 9942](https://www.rfc-editor.org/rfc/rfc9942.html)) without a network |
+| `checkpoint` | Signed checkpoints of a log and the cosignatures of its witnesses, in the [C2SP](https://c2sp.org/) formats |
+| `policy` | Which logs and witnesses a caller trusts, and how many witnesses are enough |
+| `log_proof` | One file that proves an entry and its position with a cosigned checkpoint |
 | `tree` | The SHA-256 Merkle tree of [RFC 9162](https://www.rfc-editor.org/rfc/rfc9162.html#section-2.1): roots, inclusion and consistency proofs |
+| `tile` | The files in which a log serves its tree |
 | `key` | Public keys and the signature algorithms |
 
 Input from outside is read in one strict form of CBOR, within limits, and no
@@ -60,8 +64,8 @@ fn check(statement: &[u8], receipt: &[u8], log: &TrustedLog) -> Result<Option<u6
 A valid receipt shows that the holder of the log's key signed a tree with this
 statement in it. It does not show that the statement is true, that its issuer
 signed it, that the log shows everybody the same tree, or at which position
-the statement is. The documentation of the module `receipt` has the whole
-list.
+the statement is. A checkpoint signed by independent witnesses shows the last
+two. The documentation of the module `receipt` has the whole list.
 
 ## A tree
 
@@ -88,6 +92,8 @@ tree::verify_inclusion(&tree::leaf_hash(b"second"), 1, 3, &path, &root)?;
 | Ed25519, `EdDSA` | -19, -8 | Ed25519 |
 | ML-DSA-65 | -49 | ML-DSA-65, against quantum computers |
 | ML-DSA-87 | -50 | ML-DSA-87, against quantum computers |
+
+Checkpoints are signed with Ed25519 or ML-DSA-44, as C2SP specifies.
 
 The cryptography comes from [AWS-LC](https://crates.io/crates/aws-lc-rs),
 behind the default feature `aws-lc`. None of its types is in the interface of

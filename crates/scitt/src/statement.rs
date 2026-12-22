@@ -300,8 +300,10 @@ impl Draft {
     /// # Errors
     ///
     /// The statement would break a rule that [`Statement`] checks:
-    /// [`Category::Header`] or [`Category::Claims`].
+    /// [`Category::Header`] or [`Category::Claims`]. [`Category::Unsupported`]
+    /// for [`Algorithm::EdDsa`].
     pub fn prepare(mut self, algorithm: Algorithm) -> Result<Unsigned, Error> {
+        algorithm.check_writable()?;
         if self.certificate_hash {
             let first = self
                 .certificates
@@ -353,7 +355,7 @@ impl Unsigned {
     /// algorithm's. An ECDSA signature must be r and s, each as long as the
     /// curve's numbers. The DER form has another length.
     pub fn finish(&self, signature: &[u8]) -> Result<Vec<u8>, Error> {
-        self.algorithm.check_len(signature)?;
+        self.algorithm.key_type().check_signature_len(signature)?;
         let no_headers = Value::Map(Map::default());
         Ok(cose::encode(&self.protected, &no_headers, Some(&self.payload), signature))
     }

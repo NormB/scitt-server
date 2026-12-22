@@ -95,14 +95,13 @@ pub fn key_pair(algorithm: Algorithm) -> (Signer, PublicKey) {
     (signer, key)
 }
 
-/// Every algorithm.
-pub const ALGORITHMS: [Algorithm; 8] = [
+/// Every algorithm that is written.
+pub const ALGORITHMS: [Algorithm; 7] = [
     Algorithm::Es256,
     Algorithm::Esp256,
     Algorithm::Es384,
     Algorithm::Esp384,
     Algorithm::Ed25519,
-    Algorithm::EdDsa,
     Algorithm::MlDsa65,
     Algorithm::MlDsa87,
 ];
