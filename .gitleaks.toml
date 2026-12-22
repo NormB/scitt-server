@@ -1,12 +1,20 @@
 # The search for secrets (scripts/check-repo.sh): gitleaks' own rules, with
-# one exception.
+# two exceptions, both for one rule and for the test vectors alone.
 [extend]
 useDefault = true
 
 [[allowlists]]
-description = "The keys of the test vectors, derived from public labels"
+description = "The published test keys, derived from public labels"
 targetRules = ["generic-api-key"]
 condition = "AND"
 regexTarget = "match"
 regexes = ['''^cose_key"''']
 paths = ['''^docs/vectors/keys\.json$''']
+
+[[allowlists]]
+description = "The name of a test key: short lower-case words with hyphens"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+regexes = ['''^key"?\s*[:=]\s*"[a-z0-9]{1,10}(-[a-z0-9]{1,10})+"$''']
+paths = ['''^docs/vectors/(generate\.py|[a-z-]+\.json)$''']

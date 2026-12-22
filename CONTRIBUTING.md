@@ -37,7 +37,6 @@ all of them. The check of the test vectors needs the Python package
    scripts/check-rust.sh   # format, clippy, documentation, tests, oldest Rust, cargo-deny
    ```
 
-   There is no Rust code on `main` yet; until there is, only the first applies.
 4. If somebody who uses the project would notice the change, add a line under
    `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md).
 5. Commit with a signature and a sign-off (below), and open a pull request
@@ -124,7 +123,8 @@ they are released: Dependabot proposes them once a week, and CI has to pass.
 
 Actions in workflows are pinned by commit. The tools in `scripts/tools.sh` are
 pinned by SHA-256 and updated by hand. OSV-Scanner looks for known
-vulnerabilities in every lock file, on each pull request and once a week.
+vulnerabilities in every lock file, and CodeQL reads the code, on each pull
+request and once a week.
 
 ## License of contributions
 

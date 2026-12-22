@@ -71,13 +71,6 @@ jobs:
           BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -euo pipefail
-          # Until the first crate is on main there may be nothing to check.
-          # Once it is, a tree without Cargo.toml fails in the rust job.
-          if [ ! -f Cargo.toml ] && ! git cat-file -e "$BEFORE:Cargo.toml" 2>/dev/null; then
-            echo "rust=false" >> "$GITHUB_OUTPUT"
-            echo "There is no Rust code yet."
-            exit 0
-          fi
           git diff --name-only "$BEFORE" HEAD > "$RUNNER_TEMP/changed"
           other='^docs/[^/]+\.md$|^(website|\.githooks|\.github/ISSUE_TEMPLATE)/|^[A-Z_]+\.md$|^scripts/(test_)?website\.py$|^\.github/(workflows/(pages|links|release|osv-scanner|scorecard|codeql)\.yml|dependabot\.yml|zizmor\.yml|CODEOWNERS|pull_request_template\.md)$'
           if grep -vE "$other" "$RUNNER_TEMP/changed"; then
