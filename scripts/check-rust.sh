@@ -14,11 +14,10 @@ cd "$(dirname "$0")/.."
 
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-if [ -f fuzz/Cargo.toml ]; then
-  # The fuzz package is a workspace of its own.
-  cargo fmt --manifest-path fuzz/Cargo.toml --check
-  cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnings
-fi
+# The fuzz package is a workspace of its own. So is interop/, which
+# scripts/interop.sh checks.
+cargo fmt --manifest-path fuzz/Cargo.toml --check
+cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnings
 case "${1:-}" in
   lint) exit 0 ;;
   "") ;;
@@ -38,7 +37,7 @@ rustup toolchain install "$oldest" --profile minimal --no-self-update
 cargo "+$oldest" check -p scitt --all-features --locked
 
 cargo-deny --all-features check
-if [ -f fuzz/Cargo.toml ]; then
-  cargo-deny --manifest-path fuzz/Cargo.toml --config deny.toml check
-fi
+for package in fuzz interop; do
+  cargo-deny --manifest-path "$package/Cargo.toml" --config deny.toml check
+done
 echo "check-rust: ok"

@@ -4,11 +4,11 @@
 # runs CI again; `@dependabot rebase` on a pull request asks for one.
 version: 2
 updates:
-  # The workspace and the fuzz package, which has a Cargo.lock of its own. One
-  # entry for both, because the fuzz package uses the crates by path and both
-  # lock files must change together.
+  # The workspace, and the packages fuzz and interop, which have a Cargo.lock of
+  # their own. One entry for all, because those two use the crates by path and
+  # the lock files must change together.
   - package-ecosystem: cargo
-    directories: ["/", "/fuzz"]
+    directories: ["/", "/fuzz", "/interop"]
     schedule:
       interval: weekly
     rebase-strategy: "disabled"
