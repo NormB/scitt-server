@@ -1364,6 +1364,125 @@ def refusal_vectors():
             "receipts": receipts}, keys
 
 
+# --- receipts with the tree of the CCF profile (spec section 5.4) ------------
+
+
+def ccf_leaf(entry, i):
+    """The parts of transaction i: internal hash, evidence, hash of the statement."""
+    return [sha256(b"scitt-server test vector transaction %d" % i), "ce:2.%d:%s" % (i, sha256(b"%d" % i).hex()), entry]
+
+
+def ccf_leaf_hash(leaf):
+    internal, evidence, data = leaf
+    if isinstance(evidence, str):
+        evidence = evidence.encode()
+    return sha256(internal + sha256(evidence) + data)
+
+
+def ccf_root(hashes):
+    """MTH of the profile: as in RFC 9162, without the bytes 00 and 01."""
+    if len(hashes) == 1:
+        return hashes[0]
+    k = split(len(hashes))
+    return sha256(ccf_root(hashes[:k]) + ccf_root(hashes[k:]))
+
+
+def ccf_path(m, hashes):
+    if len(hashes) == 1:
+        return []
+    k = split(len(hashes))
+    if m < k:
+        return ccf_path(m, hashes[:k]) + [[False, ccf_root(hashes[k:])]]
+    return ccf_path(m - k, hashes[k:]) + [[True, ccf_root(hashes[:k])]]
+
+
+def ccf_fold(leaf, steps):
+    h = ccf_leaf_hash(leaf)
+    for left, other in steps:
+        h = sha256(other + h if left else h + other)
+    return h
+
+
+def ccf_vectors(entry):
+    good, bad = [], []
+    key = LOG_P384
+
+    def log(size, index):
+        leaves = [ccf_leaf(sha256(b"other statement %d" % i), i) for i in range(size)]
+        leaves[index] = ccf_leaf(entry, index)
+        hashes = [ccf_leaf_hash(x) for x in leaves]
+        steps = ccf_path(index, hashes)
+        assert ccf_fold(leaves[index], steps) == ccf_root(hashes)
+        return leaves[index], steps
+
+    def make(proofs, root, *, phdr=None, vdp=None, payload=None, signer=key):
+        header = {1: signer.alg, 4: thumbprint(signer.cose), 15: {1: LOG_ISS, 2: SUB, 6: IAT}, 395: 2}
+        header.update(phdr or {})
+        protected = enc(header)
+        return sign1(protected, {396: vdp or {-1: proofs}}, payload, signer.sign(to_be_signed(protected, root)))
+
+    def one(leaf, steps):
+        return enc({1: leaf, 2: steps})
+
+    def accept(name, note, receipt, root, key="receipt-p384"):
+        good.append({"name": name, "note": note, "key": key, "entry": entry, "receipt": receipt, "root": root})
+
+    def reject(name, error, note, receipt, signed_root=False):
+        bad.append({"name": name, "error": error, "note": note, "key": "receipt-p384", "receipt": receipt,
+                    "signed_root": signed_root})
+
+    leaf, steps = log(7, 4)
+    top = ccf_fold(leaf, steps)
+    accept("entry-4-of-7", "siblings on both sides", make([one(leaf, steps)], top), top)
+    last, last_steps = log(7, 6)
+    accept("entry-6-of-7", "siblings on the left only", make([one(last, last_steps)], ccf_fold(last, last_steps)), ccf_fold(last, last_steps))
+    alone, _ = log(1, 0)
+    accept("single-entry", "an empty path", make([one(alone, [])], ccf_leaf_hash(alone)), ccf_leaf_hash(alone))
+    long, long_steps = [leaf[0], "e" * 1024, entry], steps
+    accept("evidence-1024", "evidence of the greatest length", make([one(long, long_steps)], ccf_fold(long, long_steps)), ccf_fold(long, long_steps))
+    accept("proof-twice", "two proofs with the same root", make([one(leaf, steps)] * 2, top), top)
+    accept("es256", "ES256 in place of ES384", make([one(leaf, steps)], top, signer=LOG_P256), top, "receipt-p256")
+
+    # Each of these is signed over the root that a verifier without the check
+    # would compute. Only the check refuses it.
+    def malformed(name, note, leaf, steps):
+        reject(name, "proof", note, make([one(leaf, steps)], ccf_fold(leaf, steps)), True)
+
+    malformed("path-hash-64", "a path hash of 64 bytes", leaf, [[True, steps[0][1] * 2], *steps[1:]])
+    malformed("path-hash-31", "a path hash of 31 bytes", leaf, [[False, steps[0][1][:31]], *steps[1:]])
+    malformed("internal-hash-33", "an internal hash of 33 bytes", [leaf[0] + b"\x00", leaf[1], entry], steps)
+    malformed("internal-hash-31", "an internal hash of 31 bytes", [leaf[0][:31], leaf[1], entry], steps)
+    malformed("evidence-empty", "evidence without a character", [leaf[0], "", entry], steps)
+    malformed("evidence-1025", "evidence of 1025 bytes", [leaf[0], "e" * 1025, entry], steps)
+    malformed("evidence-bytes", "evidence as a byte string", [leaf[0], leaf[1].encode(), entry], steps)
+    other = ccf_leaf(sha256(b"another statement"), 4)
+    malformed("other-entry", "the leaf is of another statement", other, steps)
+
+    def odd(name, note, value):
+        reject(name, "proof", note, make([enc(value)], top), True)
+
+    odd("proof-extra-key", "a third key in the proof", {1: leaf, 2: steps, 3: 0})
+    odd("proof-no-path", "no path in the proof", {1: leaf})
+    odd("proof-no-leaf", "no leaf in the proof", {2: steps})
+    odd("leaf-of-4", "a leaf of four parts", {1: [*leaf, b""], 2: steps})
+    odd("step-of-3", "a path element of three parts", {1: leaf, 2: [[*steps[0], 0], *steps[1:]]})
+    odd("side-integer", "the side as 0, not as false", {1: leaf, 2: [[0, steps[0][1]], *steps[1:]]})
+    odd("rfc9162-proof", "a proof of the other tree type", [7, 4, [x for _, x in steps]])
+    reject("roots-differ", "proof", "a second proof with another root",
+           make([one(leaf, steps), one(last, last_steps[:-1])], top), True)
+    reject("consistency", "unsupported", "a consistency proof beside the inclusion proof",
+           make(None, top, vdp={-1: [one(leaf, steps)], -2: [enc({1: top, 2: [[False, top]]})]}), True)
+    reject("no-proofs", "proof", "an empty array of proofs", make([], top))
+    reject("attached-root", "header", "the root attached as the payload", make([one(leaf, steps)], top, payload=top), True)
+    reject("side-changed", "signature", "one sibling on the other side",
+           make([one(leaf, [[not steps[0][0], steps[0][1]], *steps[1:]])], top))
+    reject("evidence-changed", "signature", "one character of the evidence changed",
+           make([one([leaf[0], "x" + leaf[1][1:], entry], steps)], top))
+    reject("signed-as-rfc9162", "signature", "the root computed with the bytes 00 and 01 of RFC 9162",
+           make([one(leaf, steps)], mth([sha256(b"\x00" + entry)] * 7)))
+    return {"statement": "ed25519-kid in statement.json", "entry": entry, "accept": good, "reject": bad}
+
+
 # --- the client's state machine (spec section 7) -----------------------------
 
 BASE = "https://log.example"
@@ -1616,6 +1735,7 @@ def main():
     write("tree.json", tree_vectors())
     receipts = receipt_vectors(sha256(STATEMENT))
     write("receipt.json", receipts)
+    write("ccf.json", ccf_vectors(sha256(STATEMENT)))
     write("client.json", client_vectors())
     two = [next(r for r in receipts["accept"] if r["name"] == name) for name in ("es256", "ed25519")]
     other = next(r for r in receipts["reject"] if r["name"] == "unknown-vds")
