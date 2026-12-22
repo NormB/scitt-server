@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The scitt-server contributors
 //! The command with the service of this project.
-#![cfg(feature = "cli")]
+#![cfg(all(feature = "cli", feature = "aws-lc"))]
 
 mod common;
 

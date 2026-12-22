@@ -14,9 +14,14 @@ categories = ["command-line-utilities", "cryptography", "authentication"]
 include = ["/src/**/*.rs", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
 
 [features]
-default = ["cli"]
+default = ["aws-lc", "cli"]
 # The command. Without it the crate is the library alone.
 cli = ["dep:clap", "dep:serde_json", "dep:zeroize", "scitt/signer"]
+
+# The cryptographic library, for the signatures and for TLS. A build has
+# exactly one: `scitt` stops one with none or both.
+aws-lc = ["rustls/aws_lc_rs", "scitt/aws-lc"]
+openssl = ["dep:rustls-openssl", "scitt/openssl"]
 
 [[bin]]
 name = "scitt-client"
@@ -25,9 +30,10 @@ required-features = ["cli"]
 
 [dependencies]
 clap = { version = "4.6.10", default-features = false, features = ["derive", "error-context", "help", "std", "usage"], optional = true }
-rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls = { version = "0.23.49", default-features = false, features = ["std", "tls12"] }
 rustls-native-certs = "0.8.5"
-scitt = { path = "../scitt", version = "=0.1.0-alpha.2" }
+rustls-openssl = { version = "0.4.2", default-features = false, features = ["tls12"], optional = true }
+scitt = { path = "../scitt", version = "=0.1.0-alpha.2", default-features = false }
 serde_json = { version = "1.0.154", optional = true }
 # The provider and the certificates that it trusts are given to it, so none of
 # its own are built in.
@@ -36,10 +42,16 @@ zeroize = { version = "1.8.2", optional = true }
 
 [dev-dependencies]
 base64 = "0.23.1"
-# By path only, so it is left out of what is published.
-scitt-server = { path = "../scitt-server" }
+# The server in the tests has AWS-LC, whatever the client has.
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 serde_json = "1.0.154"
 tempfile = "3.27.0"
+
+# The service has AWS-LC, and one build has one library, so the test with it is
+# left out where scripts/check-openssl.sh sets this name. By path only, so it is
+# left out of what is published.
+[target.'cfg(not(scitt_openssl))'.dev-dependencies]
+scitt-server = { path = "../scitt-server" }
 
 [lints]
 workspace = true

@@ -21,9 +21,12 @@ follow [Semantic Versioning](https://semver.org/).
   that somebody kept.
 - `scitt`: the feature `openssl` takes the cryptography from the OpenSSL of the
   system, 3.5 or later, instead of AWS-LC. It needs the default features off.
+- `scitt-client`: the same feature `openssl`, for the signatures and for TLS.
 
 ### Changed
 
+- `scitt-client`: a program that uses the library with the default features off
+  now has to name `aws-lc` or `openssl`.
 - `scitt-server`: the log has a new format, and one of 0.1.0-alpha.1 is
   refused. Make a new log.
 - `scitt`: an RSA key with an exponent of 2^33 or more is refused by a rule of
