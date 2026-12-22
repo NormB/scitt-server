@@ -1527,7 +1527,9 @@ class AlgorithmClient(Client):
 
 def client_algorithm_vectors(receipts):
     known = {r["receipt"].hex(): alg for r, alg in receipts}
-    first, second = known
+    first, second, other_tree = known
+    assert first.startswith("d28458")
+    loose = "d2845900" + first[6:]  # the length of the protected header in a longer form
     there = BASE + "/entries/ab"
     out = []
 
@@ -1543,6 +1545,8 @@ def client_algorithm_vectors(receipts):
     run("still-running", (204, {}), (200, {}, second))
     run("busy", (429, {"retry-after": "1"}), (200, {}, second))
     run("unreadable", (200, {}, "d284"))
+    run("not-strict", (200, {}, loose))
+    run("other-tree", (200, {}, other_tree), alg=-7)
     return {"start_unix_time": START_UNIX, "defaults": {"base": BASE, "deadline": 60000, "jitter": 255}, "cases": out}
 
 
@@ -1609,7 +1613,8 @@ def main():
     write("receipt.json", receipts)
     write("client.json", client_vectors())
     two = [next(r for r in receipts["accept"] if r["name"] == name) for name in ("es256", "ed25519")]
-    write("client-algorithm.json", client_algorithm_vectors([(two[0], -7), (two[1], -19)]))
+    other = next(r for r in receipts["reject"] if r["name"] == "unknown-vds")
+    write("client-algorithm.json", client_algorithm_vectors([(two[0], -7), (two[1], -19), (other, -7)]))
     write("checkpoint.json", checkpoint_vectors(sha256(STATEMENT)))
 
 

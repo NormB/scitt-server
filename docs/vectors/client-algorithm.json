@@ -305,6 +305,64 @@
      }
     }
    ]
+  },
+  {
+   "name": "not-strict",
+   "options": {
+    "resume": "https://log.example/entries/ab",
+    "alg": -19
+   },
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab?alg=-19"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 200,
+     "headers": {},
+     "body": "d28459005fa401260458203871d92fecedd789ad849602326439b59b899eaf5633f03f8adcdc7bb84554280fa3017368747470733a2f2f6c6f672e6578616d706c65027675726e3a6578616d706c653a61727469666163743a31061a6b2b4dbc19018b01a119018ca12081586a830704835820e13797acadd15c34ce15e8733ec11087a325ccf194d448e29c8c49cb316ed3cb58209cf5efc2e3a632235f8558d291db03faacbb2440af4f4e1f59a8b62056e0d5c25820564e11a14064fc1e09f2bdedc11ce8ddce21be7b62523278506d460b85d203a8f65840e0d15a982ab3a45ead5b4bf826aa7b6c7cf1ce303a889b6f83c828580b63de70442c9a4d68724003f4fc3532abbe026cad601b4a1991aa338dea37aa87f96e20",
+     "action": {
+      "end": "protocol",
+      "reason": "not-a-receipt",
+      "location": "https://log.example/entries/ab"
+     }
+    }
+   ]
+  },
+  {
+   "name": "other-tree",
+   "options": {
+    "resume": "https://log.example/entries/ab",
+    "alg": -7
+   },
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab?alg=-7"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 200,
+     "headers": {},
+     "body": "d2845860a401260458203871d92fecedd789ad849602326439b59b899eaf5633f03f8adcdc7bb84554280fa3017368747470733a2f2f6c6f672e6578616d706c65027675726e3a6578616d706c653a61727469666163743a31061a6b2b4dbc19018b1863a119018ca12081586a830704835820e13797acadd15c34ce15e8733ec11087a325ccf194d448e29c8c49cb316ed3cb58209cf5efc2e3a632235f8558d291db03faacbb2440af4f4e1f59a8b62056e0d5c25820564e11a14064fc1e09f2bdedc11ce8ddce21be7b62523278506d460b85d203a8f65840af71ff064a1dd57a6f5e44d997d88e1285be5f4d11eae2d6f0f815f14531a3ef6bfc11580ac93aa318a2f69788bba449e2b0cccb71e1d88139cfa44f484c94d4",
+     "action": {
+      "end": "registered",
+      "receipt": "d2845860a401260458203871d92fecedd789ad849602326439b59b899eaf5633f03f8adcdc7bb84554280fa3017368747470733a2f2f6c6f672e6578616d706c65027675726e3a6578616d706c653a61727469666163743a31061a6b2b4dbc19018b1863a119018ca12081586a830704835820e13797acadd15c34ce15e8733ec11087a325ccf194d448e29c8c49cb316ed3cb58209cf5efc2e3a632235f8558d291db03faacbb2440af4f4e1f59a8b62056e0d5c25820564e11a14064fc1e09f2bdedc11ce8ddce21be7b62523278506d460b85d203a8f65840af71ff064a1dd57a6f5e44d997d88e1285be5f4d11eae2d6f0f815f14531a3ef6bfc11580ac93aa318a2f69788bba449e2b0cccb71e1d88139cfa44f484c94d4",
+      "location": "https://log.example/entries/ab"
+     }
+    }
+   ]
   }
  ]
 }
