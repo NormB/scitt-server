@@ -136,6 +136,13 @@ fn bytes_that_are_no_key_are_refused() {
     assert_eq!(refused("a3010120062141 00"), Some(Category::Key), "a short key");
     assert_eq!(refused("a3010703382f2040"), Some(Category::Key), "a short ML-DSA key");
     assert_eq!(refused("a201072040"), Some(Category::Key), "ML-DSA without alg");
+    let ed25519 = format!("2006215820{}", "19".repeat(32));
+    assert_eq!(refused(&format!("a30101{ed25519}")), None, "an Ed25519 key");
+    let with_private = format!("a40101{ed25519}235820{point}");
+    assert_eq!(refused(&with_private), Some(Category::Key), "a private Ed25519 key");
+    let ml_dsa = key(KeyType::MlDsa65).to_cose_key();
+    let with_private = format!("a4{}215820{point}", hex::encode(&ml_dsa[1..]));
+    assert_eq!(refused(&with_private), Some(Category::Key), "a private ML-DSA key");
     assert_eq!(refused("a3010120062158"), Some(Category::Encoding), "cut");
     for key_type in [KeyType::P256, KeyType::P384] {
         let mut raw = key(key_type).as_raw().to_vec();

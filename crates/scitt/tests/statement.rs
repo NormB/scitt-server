@@ -54,6 +54,8 @@ fn accepted_vectors_have_their_bytes_entry_and_verdict() {
         let verdict = HashOnlyProfile::default().check(&statement);
         let verdict = verdict.map_or_else(ProfileError::as_str, |()| "pass");
         assert_eq!(verdict, text(case, "hash_only_profile"), "{name}: hash-only profile");
+        let no_digest = matches!(name, "embedded-payload" | "digest-length");
+        assert_eq!(statement.hash_envelope().is_none(), no_digest, "{name}: digest");
     }
 }
 
@@ -427,8 +429,15 @@ fn the_limits_of_the_hash_only_profile() {
     let chain = |count| envelope().certificates(vec![vec![0; 2000]; count]);
     assert_eq!(check(chain(4)), Ok(()), "4 certificates");
     assert_eq!(check(chain(5)), Err(ProfileError::Certificates), "5 certificates");
-    let large = envelope().certificates(vec![vec![0; 32_768]]);
-    assert_eq!(check(large), Err(ProfileError::StatementLength), "a large certificate");
+    let length = |size: usize| {
+        let bytes = unsigned(envelope().certificates(vec![vec![0; size]])).expect("a statement");
+        (bytes.len(), profile.check(&read(&bytes)))
+    };
+    let (rest, _) = length(40_000);
+    let largest = 49_152 - (rest - 40_000);
+    assert_eq!(length(largest), (49_152, Ok(())), "the longest statement");
+    let longer = (49_153, Err(ProfileError::StatementLength));
+    assert_eq!(length(largest + 1), longer, "a longer statement");
 
     let header = |label, value| {
         let bytes = unsigned(base()).expect("a statement");
