@@ -28,6 +28,7 @@ to start building it; what is open is listed in section 19.
 | 9360 | [RFC 9360](https://www.rfc-editor.org/rfc/rfc9360.html), certificates in COSE |
 | 9597 | [RFC 9597](https://www.rfc-editor.org/rfc/rfc9597.html), CWT claims in headers |
 | 9679 | [RFC 9679](https://www.rfc-editor.org/rfc/rfc9679.html), key thumbprint |
+| 8230, 8812 | [RFC 8230](https://www.rfc-editor.org/rfc/rfc8230.html) and [RFC 8812](https://www.rfc-editor.org/rfc/rfc8812.html), RSA in COSE |
 | 9864 | [RFC 9864](https://www.rfc-editor.org/rfc/rfc9864.html), algorithm numbers |
 | 9942 | [RFC 9942](https://www.rfc-editor.org/rfc/rfc9942.html), COSE receipts, with its [errata](https://www.rfc-editor.org/errata_search.php?rfc=9942) |
 | 9943 | [RFC 9943](https://www.rfc-editor.org/rfc/rfc9943.html), SCITT architecture |
@@ -147,20 +148,22 @@ from scitt-ccf-ledger among the scitt-cose vectors has no `sub`.
 | LIB-220 | The item MUST be tag 18 around an array of four: byte string, map, byte string or `null`, byte string. | 9943 6.1, 9052 4.2 | `untagged`, `wrong-tag` |
 | LIB-221 | An empty protected byte string MUST be read as an empty map. | 9052 3 | Own test: refused as `header`, no `alg` |
 | LIB-222 | A label MUST NOT be in both headers. | 9052 3 (SHOULD); MUST: Own | `label-in-both` |
-| LIB-223 | `alg` MUST be in the protected header and be an integer. | 9943 6.1 | `no-alg` |
-| LIB-224 | `crit`, if present, MUST be a protected, non-empty array of labels. Each MUST be present in the protected header and MUST be one of 1, 3, 4, 15, 16, 33, 34, 258, 259, 260. | 9052 3.1 | `crit-unknown`, `crit-absent` |
-| LIB-225 | LIB-204, LIB-205 and LIB-206 MUST be checked, an empty `iss` or `sub` included. | 9943 6 | `no-claims`, `no-iss`, `no-sub`, `no-key-hint`, `x5chain-iss-not-uri` |
+| LIB-223 | `alg` MUST be in the protected header and be an integer. | 9943 6.1 | `no-alg`, `alg-unprotected` |
+| LIB-224 | `crit`, if present, MUST be a protected, non-empty array of labels. Each MUST be present in the protected header. At the SCITT level each MUST be one of 1, 3, 4, 15, 16, 33, 34, 258, 259, 260, whose rules are checked there. At the COSE level only 1 is allowed, because nothing else is checked. | 9052 3.1 | `crit-unknown`, `crit-absent`, `crit-unprotected`, `crit-258`, `crit-alg` |
+| LIB-225 | LIB-204, LIB-205 and LIB-206 MUST be checked, an empty `iss` or `sub` included. | 9943 6 | `no-claims`, `no-iss`, `no-sub`, `no-key-hint`, `x5chain-iss-not-uri`, `claims-unprotected`, `kid-unprotected` |
 | LIB-226 | 258, 259 and 260 MUST NOT be in the unprotected header. With 258 present, 3 MUST NOT be in either. 259 or 260 without 258 MUST be refused. | 9995 4 | `unprotected-258`, `hash-envelope-content-type`, `preimage-type-alone` |
-| LIB-227 | `x5chain` MUST be a byte string or an array of at least two. If the protected header has `x5t` with SHA-256 and there is an `x5chain`, the hash MUST be that of its first certificate. | 9360 2 | `es256-x5chain-2`, `x5chain-array-of-1`, `x5t-mismatch` |
-| LIB-228 | A statement with payload `null` MUST be readable. Checking its signature needs the payload from the caller; without it the result is `header`. A payload given for a statement that has one MUST be refused. | 9052 4.1 | Own test |
+| LIB-227 | `x5chain` MUST be a byte string or an array of at least two. `x5t` with -16, -43 or -44 MUST have the length of that hash, and, if there is an `x5chain` in either header, MUST be the hash of its first certificate; else `header`. Any other hash beside an `x5chain` is `unsupported`: nobody would have compared it. | 9360 2; the refusals: Own | `es256-x5chain-2`, `x5t-sha384`, `x5t-binds-unprotected-chain`, `x5chain-array-of-1`, `x5t-mismatch`, `x5t-sha384-mismatch`, `x5t-sha512-mismatch`, `x5t-unprotected-chain`, `x5t-length`, `x5t-unknown-hash` |
+| LIB-228 | A statement with payload `null` MUST be readable. Checking its signature needs the payload from the caller; without it the result is `header`. A payload given for a statement that has one MUST be refused. | 9052 4.1 | `detached`; own test |
 | LIB-229 | Labels and claims the library does not know MUST be kept and shown to the caller, not refused. | 9052 3 | `extra-label`, `extra-claim` |
 | LIB-230 | The signature MUST be checked over the protected bytes as received. | 9052 4.4 | `map-order`, `bad-signature`, `changed-payload` |
-| LIB-231 | Certificates MUST be returned as bytes. The library does not build or check a path, and MUST say so in the documentation of the function. | Own (D14) | Review |
+| LIB-231 | Certificates MUST be returned as bytes, and with them whether they are signed (protected header), bound by `x5t`, or not bound at all. The library does not build or check a path, and MUST say so in the documentation of the function. | 9360 2; Own (D14) | `x5t-binds-unprotected-chain`; own test |
 
 | LIB-232 | The two levels MUST be separate functions, and the result type MUST show which was used. | Own | scitt-cose `v1` vectors at the COSE level |
-| LIB-233 | The library MUST attach receipts: label 394, an array of byte strings, those already there first. Protected bytes, payload and signature MUST NOT change. | 9942 4.3, 9943 7 | Own test: the entry stays the same |
+| LIB-233 | The library MUST attach receipts: label 394, an array of byte strings, those already there first. Protected bytes, payload and signature MUST NOT change. If the result is longer than the limit for reading, the result is `limit`; if 394 is in the protected header, `header`. | 9942 4.3, 9943 7 | Own test: the entry stays the same |
 | LIB-234 | It MUST take the receipts out again, as bytes and unchecked. A label 394 that is not a non-empty array of byte strings is `header`. | 9942 4.3 | Own test |
-| LIB-235 | The digest of a hash envelope MUST be returned as a digest only if its length fits the algorithm. | Own | `digest-length` |
+| LIB-235 | Asked for the digest, the library MUST tell apart: a digest; a statement that is no hash envelope; and an envelope without payload (`header`), with an unknown hash (`unsupported`), or with a payload of the wrong length (`header`). Reading and checking such an envelope succeeds. | Own | `digest-length`; own test |
+| LIB-236 | At the SCITT level a statement with 395 or 396 in either header MUST be refused: `header`. With its root put in as the payload, a receipt would otherwise be a valid statement of the log, about a subject that somebody else chose. The documentation MUST say that a log's receipt key must not be trusted as an issuer's key, and that the COSE level does not refuse this. | Own; 9943 6 calls a receipt a kind of statement | `receipt-as-statement`, `receipt-as-statement-bare` |
+| LIB-237 | A successful check of the signature MUST return a type of its own, which gives issuer, subject, payload, key and entry. The type before the check MUST say in its documentation that nothing in it is proven. | Own | Compile-time |
 
 ### 3.4 The hash-only profile
 
@@ -170,7 +173,7 @@ that a client can check before it sends and the server uses the same code.
 | No. | Requirement | Reason word | Test |
 |---|---|---|---|
 | LIB-240 | 258 MUST be present. | `content-payload` | `embedded-payload` |
-| LIB-241 | The hash algorithm MUST be -16, -43 or -44. | `hash-algorithm` | Own test |
+| LIB-241 | The hash algorithm of the payload, and of `x5t` if present, MUST be -16, -43 or -44. | `hash-algorithm` | `x5t-other-hash-alone`; own test |
 | LIB-242 | The payload MUST be present and have exactly the length of that hash. | `payload-missing`, `digest-length` | `digest-length` |
 | LIB-243 | Protected labels MUST be among 1, 4, 15, 16, 33, 34, 258, 259. | `header-not-allowed` | `extra-label`, `payload-location` |
 | LIB-244 | Claims MUST be among 1, 2, 6. | `claim-not-allowed` | `extra-claim` |
@@ -178,12 +181,15 @@ that a client can check before it sends and the server uses the same code.
 | LIB-246 | `iss` at most 512 characters; `sub` at most 256; neither with a control character (U+0000 to U+001F, U+007F to U+009F). | `claim-length`, `claim-character` | Own test |
 | LIB-247 | Text values of 16 and 259 at most 127 characters; `kid` at most 64 bytes; at most 4 certificates; the statement at most 49,152 bytes in the form of LIB-301. Four certificates with ML-DSA-87 keys and signatures fit. | `header-length`, `certificates`, `statement-length` | Own test |
 
+The content of certificates is not looked at here. The server refuses those that
+are not part of the issuer's path (SRV-217).
+
 Source of all: Own (D3). The limits are values the caller can change; the
 defaults are these.
 
 ### 3.5 Algorithms and keys
 
-For statements and for receipts:
+For statements and for receipts, the last two rows for statements only:
 
 | `alg` | Name | Key | Signature | COSE key |
 |---|---|---|---|---|
@@ -192,17 +198,25 @@ For statements and for receipts:
 | -19, -8 | Ed25519, EdDSA | Ed25519 | 64 bytes | type 1, curve 6 |
 | -49 | ML-DSA-65 | 1952 bytes | 3309 bytes | type 7, `alg` -49, `pub` (-1) |
 | -50 | ML-DSA-87 | 2592 bytes | 4627 bytes | type 7, `alg` -50, `pub` (-1) |
+| -37 | PS256 | RSA, 2048 to 8192 bits | As long as the modulus | type 3, `n` (-1), `e` (-2) |
+| -257 | RS256 | The same | The same | The same |
 
 ML-DSA is that of FIPS 204, algorithms 2 and 3, with an empty context (9964 5).
 ML-DSA-44 (-48) is for witnesses and checkpoints only, section 6.
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
-| LIB-250 | These algorithms MUST be supported, and no others. Another number is `unsupported`. | Own (D17); numbers: 9053, 9864, 9964 | `esp384-kid`, `ml-dsa-65-kid`, `ml-dsa-87-kid`, `ml-dsa-44`, `unknown-alg` |
-| LIB-251 | The algorithm fixes the key as in the table. Another key is `key`. If a COSE key states an algorithm, it MUST be exactly the one used. | 9053 2.1, 9864, 9964 3 | `alg-key-ml-dsa`, `alg-key-p384`, `alg-of-other-key`, `ml-dsa-other-set` |
-| LIB-252 | The thumbprint MUST be taken over the members 1, -1, -2, -3 for type 2; 1, -1, -2 for type 1; 1, 3, -1 for type 7. | 9679 4, 9964 6 | `keys.json`; the keys of 9964 A.2 |
+| LIB-250 | These algorithms MUST be supported, and no others. Another number is `unsupported`, and so are -37 and -257 in a receipt. | Own (D17); numbers: 9053, 9864, 9964, 8230, 8812 | `esp384-kid`, `ml-dsa-65-kid`, `ml-dsa-87-kid`, `ml-dsa-44`, `unknown-alg`, `ps256`, `alg-38`, `alg-39`, `alg-258`, `alg-259`, `alg-65535` |
+| LIB-251 | The algorithm fixes the key as in the table. Another key is `key`. If a COSE key states an algorithm, it MUST be exactly the one used. | 9053 2.1, 9864, 9964 3 | `alg-key-ml-dsa`, `alg-key-p384`, `alg-of-other-key`, `ml-dsa-other-set`, `es256-under-rsa` |
+| LIB-252 | The thumbprint MUST be taken over the members 1, -1, -2, -3 for type 2; 1, -1, -2 for types 1 and 3; 1, 3, -1 for type 7. | 9679 4, 9964 6 | `keys.json`; the keys of 9964 A.2 |
 | LIB-253 | The library MUST NOT choose an algorithm for the caller. The documentation MUST say which ones resist a quantum computer. | Own (D17) | Review |
 | LIB-254 | -8 MUST be refused when writing: it is deprecated and does not name the curve. | 9864 4.2.2 | Own test |
+| LIB-255 | An Ed25519 key MUST be refused as `key` if it is one of the eight points of small order, if its y is not below 2^255 - 19, or if it stands for x = 0 with the sign bit. Under a key of small order one signature can fit every message. A key that is no point of the curve may be read: nothing verifies under it. | [RFC 8032](https://www.rfc-editor.org/rfc/rfc8032.html) 5.1.3; small order: Own | `ed25519-small-order-1` to `-8`, `ed25519-y-not-below-p`, `ed25519-y-18-over-p`, `ed25519-x-0-signed` |
+| LIB-256 | An RSA key MUST have an odd modulus of 2048 to 8192 bits and an odd exponent above 2^16 and below 2^256, both in their shortest form; else `key`. | 8230 4, 8812 2, [FIPS 186-5](https://csrc.nist.gov/pubs/fips/186-5/final) 5.4 (e); 8192: Own | `rsa-*` in `keys.json` |
+| LIB-257 | PS256 MUST use SHA-256, MGF1 with SHA-256, and a salt of exactly 32 bytes. | 8230 2 | `ps256-kid`, `ps256-salt-20`, `ps256-signed-as-rs256`, `ps256-short`, `ps256-long` |
+| LIB-258 | RS256 MUST be PKCS #1 v1.5 with SHA-256. The documentation MUST recommend PS256 instead, and one key for one of the two only. | 8812 2 and 5.2 ("not recommended"); [RFC 8017](https://www.rfc-editor.org/rfc/rfc8017.html) 6 (one scheme per key) | `rs256-kid`; review |
+| LIB-259 | An RSA key in the form of X.509 MUST be read if its algorithm is `rsaEncryption`, and refused as `key` if it is another. | Own | Own test |
+| LIB-260 | A backend MUST refuse, as `signature`: r or s that is 0 or not below the order; an Ed25519 S not below the order; an ML-DSA signature made with a context. | FIPS 186-5 6.4.2, RFC 8032 5.1.7, 9964 5 | `ecdsa-r-0`, `ecdsa-s-0`, `ecdsa-both-0`, `ecdsa-r-n`, `ecdsa-s-n`, `ed25519-s-plus-l`, `ml-dsa-context` |
 
 ## 4. Entries and the tree
 
@@ -222,7 +236,7 @@ A payload of `null` is written `h'f6'` in place of `bstr(payload)`.
 | LIB-301 | The library MUST compute R from any statement it can read, by replacing the unprotected header and nothing else. | 9943 6.3 | `transparent-form` |
 | LIB-302 | `entry` MUST be the SHA-256 of R, and not R itself. | Own (D2) | `entry` in every case |
 | LIB-303 | The tree functions MUST take the entry as a byte string of any length, so that receipts of logs with another entry rule can be checked. | Own (D2) | scitt-cose vectors |
-| LIB-304 | The documentation MUST say that an ECDSA statement has a second valid signature, `(r, n - s)`, that anybody can compute and that gives another entry. The library MUST NOT treat the two as one. | Own (D2) | Own test |
+| LIB-304 | The documentation MUST say that an ECDSA statement has a second valid signature, `(r, n - s)`, that anybody can compute and that gives another entry. The library MUST NOT treat the two as one. It MUST also say that anybody can replace the payload of any statement with `null`: that is another entry, and the signature still verifies with the payload given apart. An entry names bytes, not what was said. | Own (D2) | `detached`; own test |
 
 ### 4.2 Tree
 
@@ -277,18 +291,20 @@ keys, and optionally the log's name.
 |---|---|---|---|
 | LIB-410 | The item MUST be tag 18 around an array of four, with a map as the unprotected header. | 9942 4.3 | `untagged` |
 | LIB-411 | The payload MUST be `null`. An attached payload MUST be refused, also when it is the root. | 9942 4.4 (SHOULD); MUST: Own | `attached-root`, `attached-empty` |
-| LIB-412 | 1 and 395 MUST be in the protected header, both integers. | 9942 5.2.1 | `no-alg`, `no-vds` |
+| LIB-412 | 1 and 395 MUST be in the protected header, both integers. | 9942 5.2.1 | `no-alg`, `no-vds`, `alg-unprotected`, `vds-unprotected` |
 | LIB-413 | 395 MUST be 1. Any other value is `unsupported`, except as in section 5.4. | 9942 5.1 | `unknown-vds` |
 | LIB-414 | `crit` as in LIB-224, but the labels understood are 1, 15 and 395. | 9052 3.1 | `crit-unknown` |
-| LIB-415 | 396 MUST be in the unprotected header: a map whose only key is -1, with an array of 1 to 16 byte strings. | 9942 5.2.1; 16: Own | `no-proofs`, `proof-not-wrapped`, `extra-proof-type` |
+| LIB-415 | 396 MUST be in the unprotected header: a map whose only key is -1, with an array of 1 to 16 byte strings. More is `limit`; without 396 the result is `header`. | 9942 5.2.1; 16: Own | `vdp-protected`, `no-proofs`, `proof-not-wrapped`, `extra-proof-type` |
 | LIB-416 | Each proof MUST decode, on its own under section 2, to an array of size, index and an array of hashes, and MUST pass LIB-313, also after one that verifies. | 9942 5.2 | `second-proof-bad`, `size-zero`, `path-not-array` |
 | LIB-417 | An empty path MUST be accepted for size 1 and index 0. | 9162 2.1.3.1, erratum 9386 | `single-entry` |
-| LIB-418 | For each proof the root MUST be computed from the entry. The receipt is valid when the signature verifies over at least one of these roots. The result names that proof. If none verifies, the result is `signature`. | 9942 5.2.1 | `two-proofs`, `last-of-7`, `two-entries`, `changed-path`, `wrong-index`, `wrong-key`, `statement-bytes-entry` |
+| LIB-418 | For each proof the root MUST be computed from the entry. The receipt is valid when the signature verifies over at least one of these roots. The result names that proof. If none verifies, the result is `signature`, also when another key with the same `kid` is of the wrong type, whatever the order of the keys. | 9942 5.2.1 | `two-proofs`, `last-of-7`, `two-entries`, `changed-path`, `wrong-index`, `wrong-key`, `statement-bytes-entry` |
 | LIB-419 | `kid`, if present, MUST be a byte string. With a key set, only keys with that `kid` are tried, all of them; without a `kid`, or without a match, the result is `key`. A caller MAY instead give one single key, which is used whatever the `kid`. | 9052 3.1 | `kid-text`; own test |
 | LIB-420 | Algorithms and keys as in section 3.5. The statement and its receipt can have different ones. | Section 3.5 | `esp256`, `eddsa-polymorphic`, `es384`, `ml-dsa-65`, `ml-dsa-87`, `es256-of-ml-dsa-65`, `unknown-alg` |
 | LIB-421 | If the caller gave the log's name, `iss` in the receipt MUST be present and equal, byte for byte. If not, the result is `issuer`. | 9943 5.1, 7.1 | Own test |
 | LIB-422 | CWT claims, if present, MUST be a map; in it `iss` and `sub`, if present, MUST be text and `iat` an integer not below 0. A wrong type is `claims`. If the map, `iss`, `sub` or `iat` is absent, the check MUST NOT fail for that reason; the result says which are absent. 9943 6 requires `iss` and `sub`, 9942 does not, and receipts without them are in use. | 9943 6; Own | `no-claims`, `iat-only`, `iss-not-text` |
 | LIB-423 | Unknown unprotected labels MUST be ignored. Nothing read from the unprotected header may be reported as signed. | 9052 3 | `unknown-unprotected` |
+| LIB-424 | The result of a successful check MUST hold the entry it was made for. | Own | Compile-time |
+| LIB-425 | Given a statement whose signature was checked, the library MUST check the receipt for its entry, and say whether `sub` in the receipt is equal to the statement's, different, or absent. A difference is not an error: 9942 does not ask for equality. | Own | Own test |
 
 ### 5.3 What the result says
 
@@ -429,12 +445,12 @@ behaviour; `client.json` holds 30 complete runs.
 | Response | Status, headers, body |
 | Error | No complete response came |
 
-Every event also carries the time since the start in milliseconds, the time of
-day in seconds, and one random byte.
+Every event also carries the time since the start, the time of day as a time
+since 1970, both finer than a second, and one random byte.
 
 | Action out | With |
 |---|---|
-| Send | Method, URL, headers, body, and the most bytes of the answer to read |
+| Send | Method, URL, headers, body, the time left until the deadline, and the most bytes of the answer to read: one more than the limit, so that a cut answer is known to be too long |
 | Wait | Milliseconds |
 | End | An outcome, below |
 
@@ -447,6 +463,9 @@ day in seconds, and one random byte.
 | `not-registered` | Every attempt was turned away before processing | Try later |
 | `unknown` | An attempt may or may not have registered | Look up the entry, or send again |
 | `protocol` | The answer breaks SCRAPI | Report it; reason `no-location`, `location-origin`, `not-a-receipt` or `status` |
+
+`pending`, `not-registered` and `unknown` carry the last problem the service
+sent, if there was one (LIB-631 applies to its text).
 
 ### 7.2 Requests
 
@@ -514,9 +533,10 @@ n starts again at 0 when polling begins.
 | LIB-630 | `refused` and `failed` MUST carry the status and, if the body is a map of RFC 9290, title (-1) and detail (-2), as text or as tag 38 around a language and a text. This is the one place where tag 38 is read; other members are skipped. | SCRAPI 2, [RFC 9290](https://www.rfc-editor.org/rfc/rfc9290.html) | Own test |
 | LIB-631 | If the body is not such a map, its first 200 characters MUST be given instead. Control characters MUST be replaced in all text that comes from the service. | Own | Own test |
 | LIB-632 | The library MUST give the request for the key set, `GET /.well-known/scitt-keys` at the root of the host, with `Accept: application/cbor`, and for one key by its `kid` in base64url. | SCRAPI 2.1, 2.2 | Own test |
-| LIB-633 | It MUST read a COSE key set: an array of maps. Keys of section 3.5 are read, those of type 2 with both coordinates; others are skipped and counted. A point that is not on its curve is `key`. | 9052 7, 9053 7.1, 9964 3 | `keys.json`; own test |
+| LIB-633 | It MUST read a COSE key set: an array of maps. Keys of section 3.5 are read, those of type 2 with both coordinates; others are skipped and counted. A P-256 or P-384 point that is not on its curve is `key`. | 9052 7, 9053 7.1, 9964 3 | `keys.json`, `p256-not-on-curve`, `p256-31-and-33`, `p256-compressed` |
 | LIB-634 | A fetched key set MUST have another type than a trusted one, with an explicit step between them. The documentation MUST say that fetching a key from the service that signs with it proves nothing by itself. | 9943 7.1 (the key must be trusted); type: Own | Compile-time |
-| LIB-635 | A COSE key with a private part (-4 in types 1 and 2, -2 in type 7) MUST be refused as `key`, in a set too. | 9964 3 for type 7; the others: Own | Own test |
+| LIB-635 | A COSE key with a private part (-4 in types 1 and 2, -3 to -12 in type 3, -2 in type 7) MUST be refused as `key`, in a set too. | 9964 3, 8230 4; types 1 and 2: Own | `p256-private`, `ed25519-private`, `ml-dsa-private`, `rsa-private` |
+| LIB-636 | `key_ops` (4), if present, MUST be an array that contains 2 (verify); else `key`. | 9052 7.1, 9053 2.1 and 2.2 | `key-ops-sign`, `key-ops-empty`, `key-ops-not-array` |
 
 ## 8. Limits and interface
 
@@ -545,11 +565,14 @@ n starts again at 0 when polling begins.
 
 | File | A conforming library must |
 |---|---|
-| `statement.json`, `accept` | Read each at the SCITT level; compute the given signed bytes, registered form, entry and leaf; verify under the named key; give the profile's verdict. Writing the same content gives the same bytes, except `map-order` and `transparent-form`, and except ECDSA and ML-DSA signatures made with randomness |
+| `statement.json`, `accept` | Read each at the SCITT level; compute the given signed bytes, registered form, entry and leaf; verify under the named key; give the profile's verdict. Writing the same content gives the same bytes, except `map-order` and `transparent-form`, and except ECDSA, ML-DSA and PS256 signatures made with randomness |
 | `statement.json`, `reject` | Refuse each with the given category, under `key` if the case names one, else under `reject_key` |
 | `tree.json` | Compute every root and path; accept every path; refuse each after any one bit is changed |
 | `receipt.json` | As above, each `accept` case with its own `entry`. For `accept`, also return the root, and size and index as unproven |
 | `checkpoint.json` | Read and write as given; the witnesses and times listed; the quorum as listed; the same categories |
+| `keys.json` | Read `keys` and `rsa_keys`, with these thumbprints; refuse each of `reject` with its category |
+| `rsa.json` | As `statement.json` |
+| `refusals.json` | Refuse each with its category. `statements_accept` is read at the SCITT level; `cose_level` is the result at the COSE level where it differs |
 | `client.json` | Give exactly these actions for these events |
 | scitt-cose | Section 5.5 |
 
@@ -618,7 +641,7 @@ They are signed with an **operator key**, which is not needed on the server.
 | `name` | URI | `iss` of receipts |
 | `origin` | text | Origin of checkpoints |
 | `operator_keys` | array | COSE keys, base64url. Who may sign the next service statement |
-| `algorithms` | array of integers | Statement signatures. Default: all of section 3.5 except -8 |
+| `algorithms` | array of integers | Statement signatures. Default: all of section 3.5 except -8 and -257 |
 | `hash_algorithms` | array of integers | Default -16, -43, -44 |
 | `extra_headers` | array of integers | Labels allowed beyond LIB-243. Default none |
 | `limits` | object | `statement`, `iss`, `sub`, `certificates`; defaults of LIB-246 and LIB-247; `statement` at most 65,536 |
@@ -648,6 +671,7 @@ An issuer row:
 | SRV-214 | Revocation lists MUST NOT be read. | Own (D11): an auditor could not repeat the answer | Review |
 | SRV-215 | No network request MUST be made to decide on a statement. | Own (D11) | Own test without a network |
 | SRV-216 | A policy that would refuse its own next service statement, or lists no operator key, MUST be refused. | Own | Own test |
+| SRV-217 | Every certificate in `x5chain` MUST be part of the path that was checked; reason `chain`. Otherwise a certificate could carry any content into the log. | Own (D3) | A foreign certificate added to a good chain |
 
 ### 11.3 Repeating the decisions
 

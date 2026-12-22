@@ -5,7 +5,8 @@
 
 It shares no code with the Rust crates, so the two check each other. Every
 output is the same on every run: signatures are Ed25519 (RFC 8032), ECDSA
-with the nonce of RFC 6979, and ML-DSA (FIPS 204) without randomness. The keys are test keys, derived from
+with the nonce of RFC 6979, ML-DSA (FIPS 204) without randomness, and RSA,
+where PS256 has a fixed salt. The keys are test keys, derived from
 public labels: never use them.
 
 Needs Python 3.10 and the `cryptography` package.
@@ -22,8 +23,8 @@ import struct
 import urllib.parse
 
 from cryptography import x509
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ec, ed25519
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
 from cryptography.x509.oid import NameOID
 
 HERE = pathlib.Path(__file__).parent
@@ -282,10 +283,10 @@ class MlDsa:
             return 0, low - 1
         return (r - low) // (2 * gamma2), low
 
-    def sign(self, message):
+    def sign(self, message, context=b""):
         k, l, eta, tau, gamma1, gamma2, omega, length = self.SETS[self.alg]
         beta, bits = tau * eta, 18 if gamma1 == 1 << 17 else 20
-        mu = shake(256, self.tr + b"\x00\x00" + message, 64)
+        mu = shake(256, self.tr + bytes([0, len(context)]) + context + message, 64)
         rho = shake(256, self.big_k + bytes(32) + mu, 64)
         kappa = 0
         while True:
@@ -1063,6 +1064,301 @@ def checkpoint_vectors(entry):
         },
     }
 
+# --- RSA (FIPS 186-5 section 5, RFC 8017) ------------------------------------
+
+
+def prime(seed, bits):
+    """The first prime from a number that `seed` gives, p - 1 prime to 65537."""
+    p = int.from_bytes(shake(256, seed, bits // 8), "big") | 3 << (bits - 2) | 1
+    small = [n for n in range(3, 2000, 2) if all(n % d for d in range(3, int(n**0.5) + 1, 2))]
+    while (
+        p % 65537 == 1
+        or any(p % n == 0 for n in small)
+        or any(pow(a, p - 1, p) != 1 for a in (2, 3, 5, 7, 11))
+    ):
+        p += 2
+    return p
+
+
+def shortest(n):
+    return n.to_bytes((n.bit_length() + 7) // 8, "big")
+
+
+class Rsa:
+    def __init__(self, label, bits=2048):
+        seed = ("scitt-server test vector: " + label).encode()
+        p, q = prime(seed + b" p", bits // 2), prime(seed + b" q", bits // 2)
+        self.alg, self.n = -37, p * q
+        self.d = pow(65537, -1, (p - 1) * (q - 1))
+        self.size = (self.n.bit_length() + 7) // 8
+        self.cose = {1: 3, -1: shortest(self.n), -2: shortest(65537)}
+
+    def raw(self, encoded):
+        return pow(int.from_bytes(encoded, "big"), self.d, self.n).to_bytes(self.size, "big")
+
+    def pss(self, message, salt):
+        """EMSA-PSS with SHA-256; the salt is given, so the output is fixed."""
+        h = sha256(bytes(8) + sha256(message) + salt)
+        block = bytes(self.size - len(salt) - 34) + b"\x01" + salt
+        mask = b"".join(sha256(h + struct.pack(">I", i)) for i in range(self.size // 32))
+        masked = bytearray(x ^ y for x, y in zip(block, mask))
+        masked[0] &= 0xFF >> (8 * self.size - self.n.bit_length() + 1)
+        return self.raw(bytes(masked) + h + b"\xbc")
+
+    def pkcs1(self, message):
+        info = bytes.fromhex("3031300d060960864801650304020105000420") + sha256(message)
+        return self.raw(b"\x00\x01" + b"\xff" * (self.size - len(info) - 3) + b"\x00" + info)
+
+    def sign(self, message):
+        return self.pss(message, sha256(b"scitt-server test vector: salt"))
+
+
+class Pkcs1(Rsa):
+    """The same key, signing as RS256."""
+
+    def __init__(self, key):
+        self.__dict__.update(key.__dict__)
+        self.alg = -257
+
+    sign = Rsa.pkcs1
+
+
+def rsa_vectors():
+    pss, small = Rsa("issuer rsa"), Rsa("issuer rsa 1024", 1024)
+    old = Pkcs1(pss)
+    numbers = rsa.RSAPublicNumbers(65537, pss.n).public_key()
+    modulus, exponent = pss.cose[-1], pss.cose[-2]
+    good, bad, keys = [], [], []
+
+    def accept(name, note, signer, how, **options):
+        s = statement(signer, **options)
+        numbers.verify(signer.sign(s["tbs"]), s["tbs"], how, hashes.SHA256())
+        entry = sha256(s["bytes"])
+        good.append({
+            "name": name, "note": note, "key": "issuer-rsa", "statement": s["bytes"],
+            "protected": s["protected"], "payload": s["payload"], "to_be_signed": s["tbs"],
+            "registered_form": s["bytes"], "entry": entry, "leaf": sha256(b"\x00" + entry),
+            "hash_only_profile": "pass",
+        })
+
+    pss_rule = padding.PSS(padding.MGF1(hashes.SHA256()), 32)
+    accept("ps256-kid", "PS256 with a salt of 32 bytes", pss, pss_rule)
+    accept("rs256-kid", "RS256", old, padding.PKCS1v15())
+
+    def reject(name, error, note, body):
+        bad.append({"name": name, "error": error, "note": note, "statement": body})
+
+    ps = statement(pss)
+
+    def signed(signature):
+        return sign1(ps["protected"], {}, ps["payload"], signature)
+
+    reject("ps256-signed-as-rs256", "signature", "alg says PS256, the signature is RS256", signed(pss.pkcs1(ps["tbs"])))
+    reject("ps256-salt-20", "signature", "PS256 with a salt of 20 bytes", signed(pss.pss(ps["tbs"], bytes(20))))
+    reject("ps256-short", "signature", "one byte of the signature is missing", signed(pss.sign(ps["tbs"])[:-1]))
+    reject("ps256-long", "signature", "a zero byte before the signature", signed(b"\x00" + pss.sign(ps["tbs"])))
+    reject("es256-under-rsa", "key", "ES256 under an RSA key", statement(pss, header={1: -7})["bytes"])
+    for alg in (-38, -39, -258, -259, -65535):
+        reject("alg%d" % alg, "unsupported", "another RSA algorithm of COSE", statement(pss, header={1: alg})["bytes"])
+
+    def key(name, note, value):
+        keys.append({"name": name, "error": "key", "note": note, "cose_key": enc(value)})
+
+    key("rsa-1024", "a modulus of 1024 bits", small.cose)
+    key("rsa-2047", "a modulus of 2047 bits", {**pss.cose, -1: b"\x7f" + modulus[1:]})
+    key("rsa-8200", "a modulus of 8200 bits", {**pss.cose, -1: b"\x80" + bytes(1023) + b"\x01"})
+    key("rsa-even-modulus", "an even modulus", {**pss.cose, -1: modulus[:-1] + b"\x00"})
+    key("rsa-leading-zero", "the modulus not in its shortest form", {**pss.cose, -1: b"\x00" + modulus})
+    key("rsa-exponent-3", "a public exponent under 65537", {**pss.cose, -2: b"\x03"})
+    key("rsa-exponent-even", "an even public exponent", {**pss.cose, -2: b"\x01\x00\x02"})
+    key("rsa-exponent-long", "a public exponent of 257 bits", {**pss.cose, -2: b"\x01" + bytes(31) + b"\x01"})
+    key("rsa-no-exponent", "no public exponent", {k: v for k, v in pss.cose.items() if k != -2})
+    key("rsa-private", "a private exponent", {**pss.cose, -3: b"\x01"})
+    mine = {"name": "issuer-rsa", "kind": "rsa-2048", "private": shortest(pss.d),
+            "cose_key": enc(pss.cose), "kid": thumbprint(pss.cose)}
+    return {"accept": good, "reject_key": "issuer-rsa", "reject": bad}, mine, keys
+
+
+# --- refusals that are easy to miss ------------------------------------------
+
+P_25519 = 2**255 - 19
+L_25519 = 2**252 + 27742317777372353535851937790883648493
+D_25519 = -121665 * pow(121666, -1, P_25519) % P_25519
+
+
+def edwards_add(a, b):
+    (x1, y1), (x2, y2) = a, b
+    t = D_25519 * x1 * x2 * y1 * y2
+    return (
+        (x1 * y2 + x2 * y1) * pow(1 + t, -1, P_25519) % P_25519,
+        (y1 * y2 + x1 * x2) * pow(1 - t, -1, P_25519) % P_25519,
+    )
+
+
+def edwards_point(data):
+    """RFC 8032 section 5.1.3, without its two refusals."""
+    n = int.from_bytes(data, "little")
+    y, sign = n % 2**255 % P_25519, n >> 255
+    x2 = (y * y - 1) * pow(D_25519 * y * y + 1, -1, P_25519) % P_25519
+    x = pow(x2, (P_25519 + 3) // 8, P_25519)
+    if (x * x - x2) % P_25519:
+        x = x * pow(2, (P_25519 - 1) // 4, P_25519) % P_25519
+    if (x * x - x2) % P_25519:
+        return None
+    return (P_25519 - x) % P_25519 if x & 1 != sign else x, y
+
+
+def small_order():
+    """The eight points of small order, encoded: multiples of one of order 8."""
+    y = 2
+    while True:
+        point = edwards_point(y.to_bytes(32, "little"))
+        y += 1
+        if point is None:
+            continue
+        out, base = (0, 1), (0, 1)
+        n, power = L_25519, point
+        while n:
+            if n & 1:
+                base = edwards_add(base, power)
+            power, n = edwards_add(power, power), n >> 1
+        points = []
+        for _ in range(8):
+            points.append((out[1] | (out[0] & 1) << 255).to_bytes(32, "little"))
+            out = edwards_add(out, base)
+        if len(set(points)) == 8:
+            return sorted(points)
+
+
+def refusal_vectors():
+    leaf, root_ca = certificates()
+    statements, receipts, keys = [], [], []
+
+    names = {id(k): n for n, k in KEYS.items()}
+
+    def name_of(key):
+        return names.get(id(key), "issuer-rsa")
+
+    def refuse(name, error, note, body, key=ISSUER_ED, **more):
+        statements.append({"name": name, "error": error, "note": note, "key": name_of(key), "statement": body, **more})
+
+    # A receipt is not a statement.
+    entry = sha256(STATEMENT)
+    tree = LEAVES[:7]
+    tree[4] = sha256(b"\x00" + entry)
+    top = mth(tree)
+    header = enc({1: -7, 4: thumbprint(LOG_P256.cose), 15: {1: LOG_ISS, 2: SUB, 6: IAT + 60}, 395: 1})
+    proofs = {396: {-1: [enc([7, 4, path(4, tree)])]}}
+    signature = LOG_P256.sign(to_be_signed(header, top))
+    refuse("receipt-as-statement", "header", "a receipt with its root put in as the payload",
+           sign1(header, proofs, top, signature), LOG_P256)
+    refuse("receipt-as-statement-bare", "header", "the same with an empty unprotected header",
+           sign1(header, {}, top, signature), LOG_P256)
+
+    # x5t
+    def with_hash(x5t, protected_chain=True, chain=leaf):
+        extra = {34: x5t, **({33: chain} if protected_chain else {})}
+        return statement(ISSUER_P256, header=extra, drop=[4], unprotected=None if protected_chain else {33: chain})["bytes"]
+
+    sha384, sha512 = hashlib.sha384(leaf).digest(), hashlib.sha512(leaf).digest()
+    other = hashlib.sha512(root_ca).digest()
+    refuse("x5t-sha384-mismatch", "header", "x5t with SHA-384 of another certificate",
+           with_hash([-43, hashlib.sha384(root_ca).digest()]), ISSUER_P256)
+    refuse("x5t-sha512-mismatch", "header", "x5t with SHA-512 of another certificate", with_hash([-44, other]), ISSUER_P256)
+    refuse("x5t-unprotected-chain", "header", "the chain in the unprotected header is not the one x5t names",
+           with_hash([-44, other], False), ISSUER_P256)
+    refuse("x5t-length", "header", "x5t with SHA-512 and one byte", with_hash([-44, b"\x00"], False), ISSUER_P256)
+    refuse("x5t-unknown-hash", "unsupported", "x5t with SHA-512/256 beside a chain",
+           with_hash([-17, sha256(leaf)]), ISSUER_P256)
+
+    # Detached payload, headers in the wrong place
+    ed = statement(ISSUER_ED)
+    ed_sig = ISSUER_ED.sign(ed["tbs"])
+    detached = sign1(ed["protected"], {}, None, ed_sig)
+    refuse("detached", "header", "the payload taken out: valid only with the payload beside it, and another entry",
+           detached, entry=sha256(detached))
+    phdr = {1: -19, 4: thumbprint(ISSUER_ED.cose), 15: claims(), 258: -16}
+    for label, name, error in ((1, "alg", "header"), (15, "claims", "claims"), (4, "kid", "header")):
+        inside = enc({k: v for k, v in phdr.items() if k != label})
+        refuse(name + "-unprotected", error, "the header is in the unprotected header only",
+               sign1(inside, {label: phdr[label]}, ed["payload"], ISSUER_ED.sign(to_be_signed(inside, ed["payload"]))))
+    refuse("crit-unprotected", "critical", "crit in the unprotected header", sign1(ed["protected"], {2: [1]}, ed["payload"], ed_sig))
+
+    # Signatures that a library could take
+    p2 = statement(ISSUER_P256)
+    p2_sig = ISSUER_P256.sign(p2["tbs"])
+    order, zero = P_256.n.to_bytes(32, "big"), bytes(32)
+    for name, sig in (
+        ("ecdsa-r-0", zero + p2_sig[32:]), ("ecdsa-s-0", p2_sig[:32] + zero), ("ecdsa-both-0", zero * 2),
+        ("ecdsa-r-n", order + p2_sig[32:]), ("ecdsa-s-n", p2_sig[:32] + order),
+    ):
+        refuse(name, "signature", "r or s is not from 1 to n - 1", sign1(p2["protected"], {}, p2["payload"], sig), ISSUER_P256)
+    big = (int.from_bytes(ed_sig[32:], "little") + L_25519).to_bytes(32, "little")
+    refuse("ed25519-s-plus-l", "signature", "S raised by the order of the group",
+           sign1(ed["protected"], {}, ed["payload"], ed_sig[:32] + big))
+    pq = statement(ISSUER_65)
+    refuse("ml-dsa-context", "signature", "ML-DSA with a context that is not empty",
+           sign1(pq["protected"], {}, pq["payload"], ISSUER_65.sign(pq["tbs"], b"context")), ISSUER_65)
+
+    # Receipts
+    def receipt(protected, unprotected, key=LOG_P256):
+        return sign1(protected, unprotected, None, key.sign(to_be_signed(protected, top)))
+
+    def refuse_receipt(name, error, note, body, key=LOG_P256):
+        receipts.append({"name": name, "error": error, "note": note, "key": name_of(key), "receipt": body})
+
+    full = {1: -7, 4: thumbprint(LOG_P256.cose), 15: {1: LOG_ISS, 2: SUB, 6: IAT + 60}, 395: 1}
+    for label, name in ((1, "alg"), (395, "vds")):
+        inside = enc({k: v for k, v in full.items() if k != label})
+        refuse_receipt(name + "-unprotected", "header", "the header is in the unprotected header only",
+                       receipt(inside, {**proofs, label: full[label]}))
+    refuse_receipt("vdp-protected", "header", "the proofs are in the protected header only",
+                   receipt(enc({**full, **proofs}), {}))
+    signer = Rsa("issuer rsa")
+    inside = enc({**full, 1: -37, 4: thumbprint(signer.cose)})
+    refuse_receipt("ps256", "unsupported", "RSA is for statements only", receipt(inside, proofs, signer), signer)
+
+    # Keys
+    def key(name, note, value):
+        keys.append({"name": name, "error": "key", "note": note, "cose_key": enc(value)})
+
+    points = small_order()
+    for i, point in enumerate(points):
+        key("ed25519-small-order-%d" % (i + 1), "a point of small order", {1: 1, -1: 6, -2: point})
+    key("ed25519-y-not-below-p", "y = p + 1, another form of y = 1", {1: 1, -1: 6, -2: (P_25519 + 1).to_bytes(32, "little")})
+    key("ed25519-y-18-over-p", "y = p + 18, the largest form not below p", {1: 1, -1: 6, -2: (2**255 - 1).to_bytes(32, "little")})
+    key("ed25519-x-0-signed", "x = 0 with the sign bit", {1: 1, -1: 6, -2: (1 | 1 << 255).to_bytes(32, "little")})
+    x, y = ISSUER_P256.cose[-2], ISSUER_P256.cose[-3]
+    key("p256-not-on-curve", "one bit of y changed", {**ISSUER_P256.cose, -3: y[:-1] + bytes([y[-1] ^ 1])})
+    key("p256-31-and-33", "coordinates of 31 and 33 bytes", {**ISSUER_P256.cose, -2: x[:31], -3: x[31:] + y})
+    key("p256-compressed", "y as a sign only", {**ISSUER_P256.cose, -3: True})
+    key("p256-private", "a private part", {**ISSUER_P256.cose, -4: b"\x01" * 32})
+    key("ed25519-private", "a private part", {**ISSUER_ED.cose, -4: b"\x01" * 32})
+    key("ml-dsa-private", "a private part", {**ISSUER_65.cose, -2: bytes(32)})
+    key("key-ops-sign", "key_ops allows signing only", {**ISSUER_ED.cose, 4: [1]})
+    key("key-ops-empty", "key_ops is empty", {**ISSUER_ED.cose, 4: []})
+    key("key-ops-not-array", "key_ops is a number", {**ISSUER_ED.cose, 4: 2})
+
+    # Valid at the SCITT level, with a word of the hash-only profile
+    def allowed(name, word, note, s, key):
+        return {"name": name, "note": note, "key": name_of(key), "statement": s,
+                "hash_only_profile": word}
+
+    accepted = [
+        allowed("x5t-sha384", "pass", "x5t with SHA-384 of the certificate", with_hash([-43, sha384]), ISSUER_P256),
+        allowed("x5t-binds-unprotected-chain", "unprotected-not-allowed",
+                "x5t with SHA-512 of a certificate in the unprotected header", with_hash([-44, sha512], False), ISSUER_P256),
+        allowed("x5t-other-hash-alone", "hash-algorithm", "x5t with a hash named by text, no chain",
+                statement(ISSUER_P256, header={34: ["other", b"x" * 40]})["bytes"], ISSUER_P256),
+    ]
+    accepted.append({**allowed("crit-258", "header-not-allowed", "crit names payload-hash-alg",
+                               statement(ISSUER_ED, header={2: [258]})["bytes"], ISSUER_ED), "cose_level": "critical"})
+    accepted.append({**allowed("crit-alg", "header-not-allowed", "crit names alg",
+                               statement(ISSUER_ED, header={2: [1]})["bytes"], ISSUER_ED), "cose_level": "accept"})
+    return {"statements_accept": accepted, "statements": statements, "receipts_entry": entry,
+            "receipts": receipts}, keys
+
+
 # --- the client's state machine (spec section 7) -----------------------------
 
 BASE = "https://log.example"
@@ -1236,6 +1532,8 @@ def client_vectors():
 
 
 def main():
+    rsa_cases, rsa_key, refused_rsa = rsa_vectors()
+    refusals, refused = refusal_vectors()
     write("keys.json", {
         "warning": "Test keys. Derived from public labels: never use them.",
         "keys": [
@@ -1243,8 +1541,12 @@ def main():
              "cose_key": enc(k.cose), "kid": thumbprint(k.cose)}
             for n, k in KEYS.items()
         ],
+        "rsa_keys": [rsa_key],
+        "reject": refused + refused_rsa,
     })
     write("statement.json", statement_vectors())
+    write("rsa.json", rsa_cases)
+    write("refusals.json", refusals)
     write("tree.json", tree_vectors())
     write("receipt.json", receipt_vectors(sha256(STATEMENT)))
     write("client.json", client_vectors())
