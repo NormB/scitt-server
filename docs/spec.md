@@ -629,7 +629,7 @@ They are signed with an **operator key**, which is not needed on the server.
 | `type` | Says |
 |---|---|
 | `policy` | The rules, section 11.2 |
-| `keys` | The receipt keys and the checkpoint key, section 14 |
+| `keys` | The receipt keys and the checkpoint keys, section 11.3 |
 | `removal` | A body was removed, section 17 |
 | `override` | The operator let the log go on although nobody confirmed its state, section 16 |
 | `successor`, `predecessor` | The log ends, or continues another, section 16 |
@@ -683,8 +683,32 @@ An issuer row:
 | SRV-215 | No network request MUST be made to decide on a statement. | Own (D11) | Own test without a network |
 | SRV-216 | A policy that would refuse its own next service statement, or lists no operator key, MUST be refused. | Own | Own test |
 | SRV-217 | Every certificate in `x5chain` MUST be part of the path that was checked; reason `chain`. Otherwise a certificate could carry any content into the log. | Own (D3) | A foreign certificate added to a good chain |
+| SRV-218 | A policy with an issuer row for the log's own name MUST be refused, so that no issuer can speak as the service. | Own | Own test |
+| SRV-219 | A version of the program that does not check certificates MUST refuse a policy that has `roots`, and every statement with `x5chain` or `x5t`, reason `chain`. | Own: an operator must not believe that something is checked that is not | Own test |
 
-### 11.3 Repeating the decisions
+### 11.3 The keys statement
+
+```json
+{"type": "keys", "version": 1, "number": 1, "previous": null,
+ "receipt_keys": [{"alg": -7, "key": "<COSE key, base64url>", "state": "active"}],
+ "checkpoint_keys": ["<key line>"]}
+```
+
+| Member | Meaning |
+|---|---|
+| `receipt_keys` | Every receipt key the log ever had, in order. The first active one signs |
+| `alg` | The algorithm the key signs with, section 3.5 |
+| `state` | `active`, `retired` (signs no more; its receipts stay good) or `withdrawn` (stolen or in doubt) |
+| `at`, `reason` | Only with `withdrawn`: seconds since 1970, and a text of at most 256 characters |
+| `checkpoint_keys` | Key lines of section 6.1, all with the log's origin as the name |
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| SRV-230 | The statement MUST be complete each time. One that leaves out a receipt key of the statement before, or makes a withdrawn key active again, MUST be refused. | SRV-505; Own | Own test |
+| SRV-231 | At least one receipt key MUST be active. `checkpoint_keys` MUST be present, and may be empty only until the first checkpoint is published. | SRV-504, SRV-601 | Own test |
+| SRV-232 | The service MUST NOT start if it does not have the private key of the first active receipt key. | Own | Refused start |
+
+### 11.4 Repeating the decisions
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
@@ -741,8 +765,15 @@ crash: it is ignored, and removed before the next line is written.
 | Token | 401 | Unauthorized | `token` |
 | Unknown entry | 404 | Not Found | `entry` |
 | Unknown key | 404 | No such key | `key` |
+| Unknown path | 404 | Not Found | `path` |
+| Wrong method | 405, with `Allow` | Method Not Allowed | `method` |
+| Body not received in time | 408 | Request Timeout | `time` |
+| Writing failed (SRV-306) | 500 | Internal Server Error | `storage` |
 | Rate | 429 | Too Many Requests | `rate` |
 | Queue full, read-only | 503 | Service Unavailable | `queue`, `read-only` |
+
+A failed write is 500 and not 503: a client takes 503 as "not registered", and
+after a failed write nobody knows.
 
 After the first word comes `: ` and a sentence. The first words are part of
 the interface and do not change.
@@ -751,7 +782,7 @@ the interface and do not change.
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
-| SRV-410 | TLS 1.2 or later, or plain HTTP on a loopback address or a Unix socket only. | SCRAPI 4.4.1.2; Own | Refused start |
+| SRV-410 | TLS 1.2 or later, or plain HTTP on a loopback address or a Unix socket. Plain HTTP on another address MUST need the option `--insecure-plain-http-on-network`, for example behind a proxy in a container, and MUST be logged as a warning at every start. | SCRAPI 4.4.1.2; Own | Refused start |
 | SRV-411 | Time to read a request, number of connections and length of the queue MUST be limited. | SCRAPI 4.4.1.1 | Own test: slow sender |
 | SRV-412 | Browsers MAY read from any origin; `POST` from another origin MUST NOT be enabled. | Own | Own test |
 
@@ -779,9 +810,9 @@ the interface and do not change.
 | SRV-501 | A receipt MUST have the form of section 5.1: `iss` the policy's `name`, `sub` the statement's, `iat` the time of registration, also when issued again later. | 9943 6, 7 | Conformance program |
 | SRV-502 | Its size MUST be that of a published checkpoint: the newest with a satisfied quorum that covers the entry; if there is none, the newest that covers it. | Own (D13) | LIB-431 succeeds for every receipt |
 | SRV-503 | The receipt key, the checkpoint key and each operator key MUST be different keys. | 9943 9.4 | Refused start |
-| SRV-504 | The receipt key in use MUST be listed in the newest `keys` statement. A new key signs from the entry after that statement. | 9943 9.4 | Own test |
+| SRV-504 | The receipt key in use MUST be the first active one of the newest `keys` statement. A new key signs from the entry after that statement. | 9943 9.4 | Own test |
 | SRV-505 | All receipt keys ever listed MUST be served for ever, also withdrawn ones. | SCRAPI 2.1 | Own test after a rotation |
-| SRV-506 | A `keys` statement can mark a key as withdrawn, with a time and a reason. From then on no receipt MUST be signed with it. | 9943 9.4.2 | Own test |
+| SRV-506 | A `keys` statement can mark a key as withdrawn. From then on no receipt MUST be signed with it. | 9943 9.4.2 | Own test |
 | SRV-507 | If the policy says `receipt_after_quorum`, no receipt MUST be given before the quorum. `POST` waits up to 2 seconds, then answers 202 with `Location` and `Retry-After`. | SCRAPI 2.3.2; Own (D13) | Conformance program with a slow witness |
 | SRV-508 | Private keys MUST be read from files that only the service's user can read, or from a file descriptor. A file others can read MUST stop the start. | Own | Own test |
 

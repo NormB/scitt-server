@@ -299,8 +299,9 @@ What must stay true: a client that knows only SCRAPI sends `POST /entries` or
 
 **Proposal:** c. In detail:
 
-- Without `alg` the answer is the receipt of the service's first algorithm. The
-  policy names the order, so it cannot change unseen.
+- Without `alg` the answer is the receipt under the first active key of the
+  `keys` statement. That statement is in the log, so the order cannot change
+  unseen.
 - `alg` is the COSE number. No number: 400. A number the service has no key
   for: 404, like a receipt that does not exist.
 - Both receipts are for the same tree size, so one checkpoint serves both.
