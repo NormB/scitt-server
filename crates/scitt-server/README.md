@@ -172,6 +172,25 @@ there, and `verify` judges each entry by the policy before it.
 The [specification](https://github.com/NormB/scitt-server/blob/main/docs/spec.md)
 says what the finished service will do.
 
+## Cryptography
+
+A build has one cryptographic library, for the signatures and for TLS:
+
+- [AWS-LC](https://crates.io/crates/aws-lc-rs), with the default feature
+  `aws-lc`, or
+- the [OpenSSL](https://openssl-library.org/) of the system, 3.5 or later, with
+  the feature `openssl`:
+
+  ```sh
+  cargo install --locked scitt-server --no-default-features --features openssl
+  ```
+
+With both features or none the build stops. The connection to OpenSSL's TLS
+algorithms is [rustls-openssl](https://crates.io/crates/rustls-openssl), which
+has neither the key exchange SecP256r1MLKEM768 nor certificates with ML-DSA. Using a library that also
+exists in a validated form does not make this program validated: it is not,
+under FIPS 140-3 or anything else.
+
 ## As a library
 
 The parts of the program can be used in another program, or in a test: see the
