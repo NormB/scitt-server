@@ -1,8 +1,9 @@
 # Security policy
 
-There is no released software yet, so there is nothing to patch and no
-supported version. Reports about the design and about the code on `main` are
-welcome now, while changes are cheap.
+Only experimental alphas of the library `scitt` are published. They are not
+for real use, and no version is supported: a fix goes into the next alpha.
+Reports about the design and about the code on `main` are welcome now, while
+changes are cheap.
 
 ## Reporting a problem
 

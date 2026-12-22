@@ -56,6 +56,20 @@ class Pages(unittest.TestCase):
                 self.write_pages(names)
 
 
+class Crates(unittest.TestCase):
+    def problems(self, **crate):
+        return list(website.unpublished([{"name": "scitt"} | crate], lambda name, version: (name, version) == ("scitt", "0.1.0")))
+
+    def test_only_a_published_version_may_be_named(self):
+        self.assertEqual(self.problems(state="alpha", version="0.1.0"), [])
+        self.assertEqual(self.problems(state="released", version="0.2.0"), ["scitt 0.2.0 is not on crates.io"])
+
+    def test_a_version_goes_with_the_state(self):
+        self.assertEqual(self.problems(state="building"), [])
+        self.assertEqual(len(self.problems(state="building", version="0.1.0")), 1)
+        self.assertEqual(len(self.problems(state="alpha")), 1)
+
+
 class Check(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()

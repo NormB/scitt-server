@@ -1,0 +1,32 @@
+# What the front page says about each crate, in this order. To change a crate,
+# change its `state`, and its `version` when one is published:
+#
+#   planned     nothing exists yet
+#   building    code exists, nothing is on crates.io
+#   alpha       `version` is on crates.io, as an experiment
+#   released    `version` is on crates.io, for use
+#
+# The website workflow fails while a `version` here is not on crates.io.
+# `status` is the line at the top of the front page. README.md, SECURITY.md and
+# `description` in website/config.toml say the same in their own words.
+
+status = "An experimental alpha of the library is published. Do not use it for anything real: its API will change."
+
+[[crates]]
+name = "scitt"
+what = "Library"
+state = "alpha"
+version = "0.1.0-alpha.1"
+text = "Makes and checks statements, receipts, checkpoints and proofs. Opens no socket and no file."
+
+[[crates]]
+name = "scitt-server"
+what = "Server"
+state = "building"
+text = "The transparency service itself, one program that keeps the log."
+
+[[crates]]
+name = "scitt-client"
+what = "Client"
+state = "building"
+text = "A command that signs a statement, registers it and checks the receipt."

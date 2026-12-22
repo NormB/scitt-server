@@ -6,6 +6,8 @@
                          website/ with Zola into OUT (default:
                          website/public) and checks the result
   website.py check OUT      only the check
+  website.py published      each version that website/data/crates.toml names is
+                            on crates.io (asks crates.io)
 
 The pages of docs/ are written to website/content/, which git ignores for
 them, so docs/ stays the one source. Exits 0, or 1 with one line for each
@@ -20,7 +22,12 @@ import posixpath
 import re
 import subprocess
 import sys
+import tomllib
 import urllib.parse
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import release  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SITE = "https://scitt-server.com"
@@ -192,6 +199,29 @@ def check(out, today):
             yield f"security.txt expires on {m[1]}: check it and set a later date, at most a year away"
 
 
+def on_crates_io(name, version):
+    return release.checksum(release.fetch_index(name), version) is not None
+
+
+def unpublished(crates, has):
+    """What is wrong with the versions of `crates`, a line each. `has` tells
+    whether crates.io has a version of a crate."""
+    for crate in crates:
+        name, version = crate["name"], crate.get("version")
+        if (crate["state"] in ("alpha", "released")) != (version is not None):
+            yield f"{name}: the states alpha and released need a version, and no other state has one"
+        elif version is not None and not has(name, version):
+            yield f"{name} {version} is not on crates.io"
+
+
+def report(problems):
+    for problem in problems:
+        print(f"website: {problem}", file=sys.stderr)
+    if not problems:
+        print("website: ok")
+    return 1 if problems else 0
+
+
 def main(argv):
     match argv:
         case ["build"]:
@@ -200,18 +230,16 @@ def main(argv):
             out, build = pathlib.Path(path).absolute(), True
         case ["check", path]:
             out, build = pathlib.Path(path), False
+        case ["published"]:
+            data = tomllib.loads((ROOT / "website/data/crates.toml").read_text(encoding="utf-8"))
+            return report(list(unpublished(data["crates"], on_crates_io)))
         case _:
-            print("usage: website.py build [OUT] | check OUT", file=sys.stderr)
+            print("usage: website.py build [OUT] | check OUT | published", file=sys.stderr)
             return 2
     if build:
         write_pages(ROOT / "docs", ROOT / "website/content")
         subprocess.run(["zola", "--root", ROOT / "website", "build", "--force", "--output-dir", out], check=True)
-    problems = list(check(out, datetime.date.today()))
-    for problem in problems:
-        print(f"website: {problem}", file=sys.stderr)
-    if not problems:
-        print("website: ok")
-    return 1 if problems else 0
+    return report(list(check(out, datetime.date.today())))
 
 
 if __name__ == "__main__":

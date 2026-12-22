@@ -1,6 +1,6 @@
 # Design of scitt-server
 
-State: 22 December 2026, before the first release. This document gives the
+State: 22 December 2026, while only alphas are published. This document gives the
 reasons. The exact rules are in [spec.md](spec.md); where the two differ, the
 specification holds. D1 to D18 are the decisions in
 [decisions.md](decisions.md).
@@ -586,10 +586,10 @@ witnesses before the word
 
 [scitt-server.com](https://scitt-server.com/) has a front page and pages made
 from this directory: design, decisions and specification. What the front page
-says while there is no release:
+says while there are only alphas:
 
 - What a transparency service is, in a few sentences.
-- That this is not ready for use, and what exists already.
+- That this is experimental and not for real use, and the state of each crate.
 - What it will not do: store content, or tell whether a statement is true.
 - Where to read more, and which other services exist today.
 - That it is an independent project and not a product of the IETF.
