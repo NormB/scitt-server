@@ -635,7 +635,7 @@ says when, over what, and who may ask.
 | SRV-102 | Accepted media types: `application/cose` and `application/scitt-statement+cose`, with or without parameters. | SCRAPI 2.3, 9943 10.1 | Own test |
 | SRV-103 | What is stored and hashed MUST be the registered form of section 4.1. Attached receipts (394) are dropped. | 9943 6.3 | `transparent-form` gives the entry of `ed25519-kid` |
 | SRV-104 | Nothing outside the statement, the policy and the time MUST decide whether a statement is registered. Tokens, addresses and headers may only cause a refusal for that request. | SCRAPI 4.4.2.3 | Own test: the same statement with and without a token |
-| SRV-105 | The policy that counts is the newest in the log at the moment of writing. If it changed since the checks, they MUST be made again. | 9943 5.1.1.1 | Own test with a policy change between check and write |
+| SRV-105 | The policy that counts is the newest in the log at the moment of writing. If it changed since the checks, they MUST be made again. While SRV-207 holds, it cannot change under a running service. | 9943 5.1.1.1 | Own test with a policy change between check and write |
 | SRV-106 | The same registered form MUST give the same entry, index and location every time, and never a second entry. | SCRAPI 2.3.1; Own | Own test, also with 100 requests at once |
 | SRV-107 | A refusal MUST NOT write to the log. | 9943 6.3 | Size unchanged |
 
@@ -663,6 +663,8 @@ They are signed with an **operator key**, which is not needed on the server.
 | SRV-204 | A service statement takes effect from the entry after it. | 9943 5.1.1.1 | Replay test |
 | SRV-205 | JSON MUST be refused with a repeated member, a member not named here, or a wrong type. | Own | Own test |
 | SRV-206 | `policy` and `keys` statements MUST each carry `number`, from 1 upward without gaps, and `previous`, the entry of the one before, `null` for the first. | Own | Own test |
+| SRV-207 | A command that writes to the log (the `apply` step of `policy`, `keys`, `remove`, `override` and `successor`) MUST take the lock of SRV-305 itself, and MUST refuse while the service runs. SRV-304 and SRV-701 to SRV-704 hold for it as for the service; only `override` passes SRV-704 without a confirmation. | Own: no second way into the running service; the price is a restart | Refused beside a running service; killed at random moments as in SRV-309 |
+| SRV-208 | A service statement MUST be signed by a command that needs neither the log nor a network, so that the operator key can stay on another machine. It MUST show what it signs. | Own (D12) | Own test |
 
 ### 11.2 The policy
 
@@ -729,12 +731,23 @@ An issuer row:
 | SRV-231 | At least one receipt key MUST be active. `checkpoint_keys` MUST be present, and may be empty only until the first checkpoint is published. | SRV-504, SRV-601 | Own test |
 | SRV-232 | The service MUST NOT start if it does not have the private key of the first active receipt key. | Own | Refused start |
 
-### 11.4 Repeating the decisions
+### 11.4 Changing the policy or the keys
+
+| Command | Where | Does |
+|---|---|---|
+| `policy next`, `keys next` | On the server | Prints the statement in force as JSON, with `number` and `previous` of the next one, to be edited |
+| `policy sign --key FILE`, `keys sign --key FILE` | On the operator's machine | Checks the JSON, shows it, writes the signed statement |
+| `policy apply`, `keys apply` | On the server, with the service stopped | Checks the statement against the log and writes it (SRV-207) |
+
+`remove`, `override` and `successor` have the same three steps.
+
+### 11.5 Repeating the decisions
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
 | SRV-220 | `scitt-server verify`, given only what is public (sections 13.3 and 13.4), MUST repeat every decision: each entry against the policy in force before it, the tree against each checkpoint given, service statements in order. It MUST name the first entry that fails. | 9943 5.1.1.2, 5.1.3 | One changed byte in each kind of data |
 | SRV-221 | The time of registration MUST be stored and published for each entry, because certificates are checked against it. | 9943 5.1.1.2, 7 | SRV-220 with an expired certificate |
+| SRV-222 | `verify --checkpoint FILE` MUST tell whether the log continues a checkpoint that somebody kept. The signature of the file by a checkpoint key of this log MUST be checked first; without it the answer is about the file and never `fork`. Then: if the log has at least that size, and its root at that size is another one, the answer is `fork`; if the log is smaller, `entries lost`; else the log continues it. The three answers MUST have different exit codes. | LIB-531; Own | A checkpoint of the same log, of a log restored to a smaller size, of a fork, and one with a wrong signature |
 
 ## 12. The log
 
@@ -785,6 +798,8 @@ crash: it is ignored, and removed before the next line is written.
 | Signature | 400 | Rejected | `signature` |
 | Token | 401 | Unauthorized | `token` |
 | Unknown entry | 404 | Not Found | `entry` |
+| No such checkpoint, tile or bundle of statements | 404 | Not Found | `checkpoint`, `tile`, `statements` |
+| Entry in the path is not 64 hexadecimal digits (SRV-402) | 400 | Invalid locator | `locator` |
 | `alg` in the query is no number, or twice | 400 | Malformed request | `query` |
 | No active key for `alg` | 404 | Not Found | `algorithm` |
 | Unknown key | 404 | No such key | `key` |
@@ -848,6 +863,7 @@ the interface and do not change.
 | No. | Requirement | Source | Test |
 |---|---|---|---|
 | SRV-601 | Each committed batch MUST give one checkpoint, signed with Ed25519, type `h'01'`, and also with ML-DSA-44, type `h'06'`, if the service has such a key. | [tlog-checkpoint][cp]; the [witness network](https://witness-network.org/participate) asks for this type | Own test |
+| SRV-607 | `init` MUST make the Ed25519 checkpoint key always, and one for ML-DSA-44 too if a receipt key is one for ML-DSA. The C2SP formats have no other ML-DSA for checkpoints. | tlog-cosignature; Own (D17) | Own test for each type of receipt key |
 | SRV-602 | The newest checkpoint MUST be sent to each witness of the policy, at most once in 10 seconds by default, with a proof from the size the witness last confirmed. | [tlog-witness][witness] | Against an outside witness |
 | SRV-603 | A cosignature MUST be checked before it is stored or served. | LIB-506 | Own test |
 | SRV-604 | On 409 with a size not above ours the service MUST send again with a proof from that size. | tlog-witness | Own test |
@@ -882,7 +898,7 @@ the interface and do not change.
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
-| SRV-901 | Commands: `init`, `serve`, `policy`, `keys`, `backup`, `restore`, `verify`, `follow`, `export`, `successor`, `remove`. | Own | Help text |
+| SRV-901 | Commands: `init`, `serve`, `policy`, `keys`, `backup`, `restore`, `verify`, `follow`, `export`, `successor`, `remove`, `override`. | Own | Help text |
 | SRV-902 | An unknown setting, or one of the wrong type, MUST stop the start. | Own | Own test |
 | SRV-903 | `iss`, `sub`, certificates, tokens and addresses MUST NOT be in metrics. Logs MUST NOT hold statements or tokens. | Own | Own test searches the output |
 | SRV-904 | Metrics MUST include: entries; refusals by first word; queue; commit time; age of the newest cosignature of each witness; free disk; read-only and why. | Own | Own test |
@@ -898,7 +914,6 @@ the interface and do not change.
 | O-1 | The entry rule (LIB-302) after the working group has been asked | Release 1.0 of the library; the first log meant to last |
 | O-2 | SCRAPI as an RFC: read again and compare with section 7 and 13 | Stage 2 |
 | O-3 | Extended key usage of issuer certificates: ignored, or named in the policy row | SRV-211 |
-| O-4 | How the local command reaches the running service (SRV-203): Unix socket or a stop | Stage 2 |
 | O-5 | Media types of service statements: `application/json`, or registered ones | First public log |
 | O-6 | How a client learns of a withdrawn key; SCRAPI has no field for it | Stage 3 |
 | O-7 | One `GET /entries/{id}` over several logs of one service: the newest log first is assumed | Stage 3 |
