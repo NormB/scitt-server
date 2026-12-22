@@ -146,6 +146,8 @@ fn a_statement_is_checked_before_it_is_sent() {
     let content = content.finish(&[0; 64]).expect("a signature");
     let profile = Some(StatementError::Profile(ProfileError::ContentPayload));
     assert_eq!(refused(content.clone(), Options::default()), profile, "content");
+    let shown = profile.map(|error| error.to_string());
+    assert_eq!(shown.as_deref(), Some("the statement breaks the rule content-payload"), "shown");
     let mut options = Options::default();
     options.profile = None;
     assert_eq!(refused(content, options), None, "content that the caller allows");
@@ -336,6 +338,7 @@ fn an_answer_is_a_receipt_only_with_its_type_and_length() {
     for bad in ["", "text/html", "application/cose-key", "application/cbor"] {
         assert_eq!(answer(b"r", Some(bad)), wrong, "{bad:?}");
     }
+    assert_eq!(ProtocolError::NotAReceipt.to_string(), "not-a-receipt", "shown");
     assert_eq!(answer(b"", None), wrong, "an empty body");
     assert_eq!(answer(&vec![0; 65_536], None), None, "the longest receipt");
     assert_eq!(answer(&vec![0; 65_537], None), wrong, "a longer one");
@@ -381,6 +384,15 @@ fn a_problem_is_read_in_its_forms() {
     assert_eq!(read(long.as_bytes()), texts(None, Some(&long[..400])), "200 characters");
     let (_, cut) = read(&vec![0xa0; 100_000]);
     assert_eq!(cut.map(|text| text.chars().count()), Some(200), "a long body");
+    // {-1: "Bad", 0: h'00..'}, as long as a problem can be, and one byte more.
+    let padded = |len: usize| {
+        let rest = u16::try_from(len - 10).expect("a short problem").to_be_bytes();
+        let head = [&b"\xa2\x20\x63Bad\x00\x59"[..], &rest].concat();
+        [head, vec![0; len - 10]].concat()
+    };
+    assert_eq!(padded(16_384).len(), 16_384, "the length");
+    assert_eq!(read(&padded(16_384)).0.as_deref(), Some("Bad"), "16,384 bytes");
+    assert_eq!(read(&padded(16_385)).0, None, "16,385 bytes");
     assert_eq!(problem(400, b"\xa2\x20\x63Bad\x21\x63why").to_string(), "400 Bad: why", "shown");
     assert_eq!(problem(413, b"").to_string(), "413", "without a text");
 }
@@ -391,6 +403,7 @@ fn the_requests_for_keys_are_at_the_root_of_the_host() {
     let all = service.keys_request();
     assert_eq!(all.url, "https://log.example:8443/.well-known/scitt-keys", "all keys");
     assert_eq!(all.headers, [("Accept", "application/cbor")], "the header");
+    assert_eq!(all.max_answer_len, 65_537, "one byte more than a key set can have");
     let one = service.key_request(&[0xfb, 0xff]);
     assert_eq!(one.url, "https://log.example:8443/.well-known/scitt-keys/-_8", "one key");
     assert_eq!(one.method, Method::Get, "the method");

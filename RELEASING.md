@@ -1,7 +1,7 @@
 # Releasing a crate
 
-Nothing has been released yet. This page says how a release will be made: who
-does what, and how anyone can check the result.
+This page says how a release is made: who does what, and how anyone can check
+the result.
 
 Each crate has its own version and its own tag, `<crate>-v<version>`, for
 example `scitt-v0.1.0`. A signed tag on a commit of `main` starts
@@ -17,7 +17,11 @@ example `scitt-v0.1.0`. A signed tag on a commit of `main` starts
 5. creates a GitHub release with the crate file, the checksums and the
    attestation
 
-A version on crates.io can never be replaced, only yanked.
+A version on crates.io can never be replaced. It can be yanked: projects that
+use it already keep it, and new ones do not get it. An owner can delete a whole
+crate, but only under the [conditions of crates.io](https://crates.io/policies),
+for example within 72 hours of its first version, so a release is planned as if
+it were for good.
 
 ## Settings, made once
 
@@ -25,8 +29,8 @@ A version on crates.io can never be replaced, only yanked.
 
 The repository is public. Under Settings, Environments, there is an
 environment `crates-io` whose deployment branches and tags allow only tags of
-the form `*-v*`, with the maintainer as required reviewer. A release then waits
-for a click before anything is uploaded.
+the form `*-v*`. It has no required reviewer: whoever can push a signed tag that
+GitHub verifies, on a commit of `main`, makes a release.
 
 ### On crates.io, for the first version of each crate
 
@@ -80,8 +84,7 @@ the crate publishes the first version by hand:
    git push origin scitt-v0.1.0
    ```
 
-4. Approve the environment `crates-io` when the workflow asks, and watch it to
-   the end.
+4. Watch the workflow to the end. Nothing asks before the upload.
 
 If the workflow fails before the upload, fix the cause, delete the tag and tag
 again. If it fails after the upload, run the failed jobs again: a version that
