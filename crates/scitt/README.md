@@ -26,9 +26,10 @@ everything from outside within limits. The functions that read are fuzzed.
 
 ## A statement
 
-Only the digest of the content is in the statement. The caller signs, with a
-key that the library never sees; this example uses `aws-lc-rs` for it. The
-feature `signer` has keys for callers who have no other place for them.
+Only the digest of the content is in the statement. The caller signs where its
+key is, and the library does not need to see that key; this example uses
+`aws-lc-rs` for it. The feature `signer` has keys for callers who have no other
+place for them.
 
 ```rust
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
@@ -118,9 +119,20 @@ tree::verify_inclusion(&tree::leaf_hash(b"second"), 1, 3, &path, &root)?;
 
 Checkpoints are signed with Ed25519 or ML-DSA-44, as C2SP specifies.
 
-The cryptography comes from [AWS-LC](https://crates.io/crates/aws-lc-rs),
-behind the default feature `aws-lc`. None of its types is in the interface of
-this library.
+The cryptography comes from one library, chosen when building:
+
+- [AWS-LC](https://crates.io/crates/aws-lc-rs), with the default feature
+  `aws-lc`. It is built from source and linked into the program.
+- [OpenSSL](https://openssl-library.org/) 3.5 or later, with the feature
+  `openssl`: the one of the system, as in Debian 13. With an older one the
+  program builds, and everything that needs a key gives the error
+  `unsupported`.
+
+For OpenSSL, the dependency needs `default-features = false` and
+`features = ["openssl"]`, in every crate of the program that depends on
+`scitt`: it does not build with both. Both give the same verdicts: the same tests
+run on each, with those of [Wycheproof](https://github.com/C2SP/wycheproof).
+No type of either library is in the interface of this one.
 
 ## Standing
 
