@@ -27,6 +27,19 @@ Experimental: for trying out. The interface will change.
 - The feature `signer`, off by default, with private keys that are
   made, read and written as PKCS #8, and used.
 
+## [scitt-server 0.1.0-alpha.1] - 2026-12-22
+
+Experimental: for trying out. The format of the log will change, without a way
+to convert it.
+
+### Added
+
+- The program `scitt-server` and the library under it. `init` makes a log with
+  its keys and a policy that names the issuers. `serve` registers statements
+  over HTTP and answers with receipts signed with ES256 or ML-DSA-65. `verify`
+  checks a whole log offline. What is missing so far is in the README of the
+  crate.
+
 ## [scitt 0.1.0-alpha.1] - 2026-12-22
 
 Experimental: for trying out. The interface will change.

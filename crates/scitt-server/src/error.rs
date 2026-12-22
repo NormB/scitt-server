@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The scitt-server contributors
+
+use std::borrow::Cow;
+use std::fmt;
+use std::io;
+use std::path::Path;
+
+use scitt::Category;
+use scitt::statement::ProfileError;
+
+/// Why the service cannot do its work. The text is for its operator.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Error(String);
+
+impl Error {
+    pub(crate) fn new(text: impl Into<String>) -> Self {
+        Self(text.into())
+    }
+
+    /// An error of the file system at `path`.
+    pub(crate) fn file(path: &Path) -> impl FnOnce(io::Error) -> Self {
+        move |error| Self(format!("{}: {error}", path.display()))
+    }
+
+    /// Says where the error was.
+    pub(crate) fn within(self, place: &str) -> Self {
+        Self(format!("{place}: {}", self.0))
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<rusqlite::Error> for Error {
+    fn from(error: rusqlite::Error) -> Self {
+        Self(format!("database: {error}"))
+    }
+}
+
+impl From<scitt::Error> for Error {
+    fn from(error: scitt::Error) -> Self {
+        Self(error.to_string())
+    }
+}
+
+impl From<scitt::tree::TreeError> for Error {
+    fn from(error: scitt::tree::TreeError) -> Self {
+        Self(error.to_string())
+    }
+}
+
+/// The answer to a request that is refused: an HTTP status, and the title and
+/// the detail of [RFC 9290](https://www.rfc-editor.org/rfc/rfc9290.html).
+///
+/// The detail starts with a fixed word and a colon. It never holds a part of
+/// the request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    status: u16,
+    title: &'static str,
+    detail: Cow<'static, str>,
+}
+
+impl Refusal {
+    pub(crate) fn new(
+        status: u16,
+        title: &'static str,
+        detail: impl Into<Cow<'static, str>>,
+    ) -> Self {
+        Self { status, title, detail: detail.into() }
+    }
+
+    /// The policy says no.
+    pub(crate) fn rejected(detail: &'static str) -> Self {
+        Self::new(400, "Rejected", detail)
+    }
+
+    /// The HTTP status.
+    #[must_use]
+    pub const fn status(&self) -> u16 {
+        self.status
+    }
+
+    /// The kind of refusal, for people.
+    #[must_use]
+    pub const fn title(&self) -> &'static str {
+        self.title
+    }
+
+    /// The word for the rule that is broken, a colon, and a sentence.
+    #[must_use]
+    pub fn detail(&self) -> &str {
+        &self.detail
+    }
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.title, self.detail)
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+/// A statement that cannot be read.
+impl From<scitt::Error> for Refusal {
+    fn from(error: scitt::Error) -> Self {
+        match error.category() {
+            Category::Limit => {
+                Self::new(413, "Statement Too Large", "length: the statement is too long")
+            }
+            _ => Self::new(400, "Malformed request", error.to_string()),
+        }
+    }
+}
+
+impl From<ProfileError> for Refusal {
+    fn from(error: ProfileError) -> Self {
+        let title = match error {
+            ProfileError::PayloadMissing => "Payload Missing",
+            _ => "Rejected",
+        };
+        let rule = match error {
+            ProfileError::ContentPayload => "only the hash of content is registered, not content",
+            ProfileError::HashAlgorithm => "the hash algorithm is not one that this log takes",
+            ProfileError::PayloadMissing => "the payload must be in the statement",
+            ProfileError::DigestLength => "the payload has not the length of its hash algorithm",
+            ProfileError::HeaderNotAllowed => "a protected header is not one that this log takes",
+            ProfileError::ClaimNotAllowed => "a claim is not iss, sub or iat",
+            ProfileError::UnprotectedNotAllowed => "an unprotected header is not receipts",
+            ProfileError::ClaimLength => "iss or sub is too long",
+            ProfileError::ClaimCharacter => "iss or sub has a control character",
+            ProfileError::HeaderLength => "a content type, typ or kid is too long",
+            ProfileError::Certificates => "there are too many certificates",
+            ProfileError::StatementLength => "the statement is too long for this log",
+            _ => "the statement breaks a rule of this log",
+        };
+        Self::new(400, title, format!("{error}: {rule}"))
+    }
+}
+
+/// Why a statement is not registered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RegisterError {
+    /// The statement is refused. The log is unchanged.
+    Refused(Refusal),
+    /// The log cannot be written or read. The statement may or may not be in
+    /// it. The [`Service`](crate::Service) does nothing more: open it again.
+    Failed(Error),
+}
+
+impl fmt::Display for RegisterError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused(refusal) => refusal.fmt(f),
+            Self::Failed(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for RegisterError {}
+
+impl From<Refusal> for RegisterError {
+    fn from(refusal: Refusal) -> Self {
+        Self::Refused(refusal)
+    }
+}
+
+impl From<Error> for RegisterError {
+    fn from(error: Error) -> Self {
+        Self::Failed(error)
+    }
+}

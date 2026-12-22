@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The scitt-server contributors
+//! The parts of the program `scitt-server`, for those who want to run the
+//! service inside another program or a test.
+//!
+//! **Experimental. Do not rely on it: nobody independent has reviewed it, and
+//! the interface and the format of the log will change.**
+//!
+//! [`init`] makes a log in a directory, [`Service`] registers statements and
+//! gives receipts, [`serve`] offers a service over HTTP, and [`verify`] checks
+//! a whole log. The README of the crate says what this version can do and
+//! what it cannot do yet.
+//!
+//! ```
+//! use scitt::key::{Algorithm, KeyType};
+//! use scitt::receipt::{Receipt, TrustedLog};
+//! use scitt::signer::SigningKey;
+//! use scitt::statement::{Draft, HashAlgorithm, Statement};
+//! use scitt_server::{Service, Setup};
+//!
+//! # let parent = std::env::temp_dir().join(format!("scitt-server-doc-{}", std::process::id()));
+//! # std::fs::create_dir(&parent)?;
+//! # let directory = parent.join("log");
+//! let issuer = SigningKey::generate(KeyType::P256)?;
+//! let setup = Setup::new("https://log.example", Algorithm::Es256)
+//!     .issuer("https://issuer.example", issuer.public_key().clone());
+//! scitt_server::init(&directory, &setup)?;
+//! let service = Service::open(&directory)?;
+//!
+//! let hash = HashAlgorithm::Sha256;
+//! let digest = hash.digest(b"the content, which stays here");
+//! let unsigned = Draft::hash_envelope("https://issuer.example", "urn:example:1", hash, &digest)?
+//!     .key(issuer.public_key())
+//!     .prepare(Algorithm::Es256)?;
+//! let statement = unsigned.sign(&issuer)?;
+//! let registered = service.register(&statement)?;
+//!
+//! let log = TrustedLog::with_key(service.receipt_key().clone()).named("https://log.example");
+//! let receipt = Receipt::read(registered.receipt())?;
+//! let statement = Statement::read(&statement)?;
+//! receipt.verify_statement(&statement.verify(issuer.public_key())?, &log)?;
+//! # std::fs::remove_dir_all(&parent)?;
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+
+#[cfg(not(unix))]
+compile_error!("scitt-server needs Unix: it checks who can read a private key");
+
+mod error;
+mod files;
+mod http;
+mod policy;
+mod service;
+mod store;
+mod verify;
+
+pub use error::{Error, Refusal, RegisterError};
+pub use http::serve;
+pub use service::{Registered, Service, Setup, init};
+pub use verify::{Verified, verify};

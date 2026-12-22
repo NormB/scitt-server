@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The scitt-server contributors
+
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use scitt::client::ServiceUrl;
+use scitt::key::{Algorithm, PublicKey};
+use scitt::receipt::{InclusionProof, LogClaims, UnsignedReceipt};
+use scitt::signer::SigningKey;
+use scitt::statement::Statement;
+use scitt::tree::Hash;
+
+use crate::files::{self, WriteLock};
+use crate::policy::{self, Policy, ReceiptKey};
+use crate::store::{Entry, Store};
+use crate::{Error, RegisterError};
+
+/// What a new log is made with.
+#[derive(Debug, Clone)]
+pub struct Setup {
+    url: String,
+    name: Option<String>,
+    algorithm: Algorithm,
+    issuers: Vec<(String, Vec<PublicKey>)>,
+}
+
+impl Setup {
+    /// A log whose service is reached at `url` and signs with `algorithm`:
+    /// ES256 or ML-DSA-65.
+    #[must_use]
+    pub fn new(url: &str, algorithm: Algorithm) -> Self {
+        Self { url: url.to_owned(), name: None, algorithm, issuers: Vec::new() }
+    }
+
+    /// The name of the log in its receipts, a URI. It can never change.
+    /// Without this it is the URL.
+    #[must_use]
+    pub fn name(mut self, name: &str) -> Self {
+        self.name = Some(name.to_owned());
+        self
+    }
+
+    /// Lets the holder of `key` register statements as the issuer `name`. An
+    /// issuer can have several keys.
+    #[must_use]
+    pub fn issuer(mut self, name: &str, key: PublicKey) -> Self {
+        match self.issuers.iter_mut().find(|(known, _)| known == name) {
+            Some((_, keys)) => keys.push(key),
+            None => self.issuers.push((name.to_owned(), vec![key])),
+        }
+        self
+    }
+}
+
+/// Makes a log in `directory`, which must be empty or not there: the database,
+/// the key that signs receipts with its public key, and the operator's key.
+///
+/// The first entry is the policy and the second names the receipt key, both
+/// signed by the operator. The service does not need the operator's key.
+///
+/// # Errors
+///
+/// [`Error`] if the setup has a wrong value, or if a file cannot be written.
+/// The directory can then hold a part of the files: remove it.
+pub fn init(directory: &Path, setup: &Setup) -> Result<(), Error> {
+    if !matches!(setup.algorithm, Algorithm::Es256 | Algorithm::MlDsa65) {
+        return Err(Error::new("a log signs with ES256 or ML-DSA-65"));
+    }
+    if setup.issuers.is_empty() {
+        return Err(Error::new("without an issuer nobody could register a statement"));
+    }
+    let url = ServiceUrl::allowing_http(&setup.url)?.to_string();
+    let name = setup.name.as_deref().unwrap_or(&url);
+    let (_, host) = url.split_once("://").ok_or_else(|| Error::new("the URL has no host"))?;
+    let origin = format!("{host}/tlog/1");
+
+    let algorithm = setup.algorithm;
+    let operator = SigningKey::generate(algorithm.key_type())?;
+    let receipt = SigningKey::generate(algorithm.key_type())?;
+    let time = now()?;
+    let own = |json| -> Result<Entry, Error> {
+        let bytes = policy::write_own(name, &origin, time, json, &operator, algorithm)?;
+        let (id, statement) = policy::registered(&Statement::read(&bytes)?);
+        Ok(Entry { index: 0, id, time, statement })
+    };
+    let first = own(Policy::first(name, &origin, operator.public_key(), &setup.issuers)?)?;
+    let key = ReceiptKey { algorithm, key: receipt.public_key().clone() };
+    let second = Entry { index: 1, ..own(key.first()?)? };
+    policy::read_first(&first.statement, &second.statement)?;
+
+    files::create_directory(directory)?;
+    let write = |name, text: &str| files::write_new(&directory.join(name), text);
+    write(files::OPERATOR_KEY, operator.to_pkcs8_pem()?.as_str())?;
+    write(files::RECEIPT_KEY, receipt.to_pkcs8_pem()?.as_str())?;
+    write(files::RECEIPT_PUBLIC_KEY, &receipt.public_key().to_pem())?;
+    Store::create(&directory.join(files::DATABASE), &url, &[first, second])?;
+    files::sync_directory(directory)
+}
+
+fn now() -> Result<u64, Error> {
+    let time = SystemTime::now().duration_since(UNIX_EPOCH);
+    Ok(time.map_err(|_| Error::new("the clock is before 1970"))?.as_secs())
+}
+
+/// A log that takes statements and gives receipts. One process has it open at
+/// a time.
+#[derive(Debug)]
+pub struct Service {
+    store: Mutex<Store>,
+    policy: Policy,
+    key: SigningKey,
+    algorithm: Algorithm,
+    url: String,
+    /// The last field, so that it is given back after the database is closed.
+    _lock: WriteLock,
+}
+
+/// A statement that is in the log and on the disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Registered {
+    id: Hash,
+    receipt: Vec<u8>,
+}
+
+impl Registered {
+    /// The identifier of the entry: the SHA-256 of the statement as it is
+    /// registered.
+    #[must_use]
+    pub const fn id(&self) -> &Hash {
+        &self.id
+    }
+
+    /// The receipt.
+    #[must_use]
+    pub fn receipt(&self) -> &[u8] {
+        &self.receipt
+    }
+}
+
+impl Service {
+    /// Opens the log that [`init`] made in `directory`.
+    ///
+    /// The tree is computed from the identifiers of all entries, and its root
+    /// is compared with the one that was stored. A statement is compared with
+    /// its identifier when it is used, and [`verify`](crate::verify) compares
+    /// all of them.
+    ///
+    /// Not found are a changed time of registration, which is not in the tree,
+    /// and that the directory is an older copy.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] if another process has the log open, if others than the owner
+    /// can read the key file, or if anything in the log does not fit.
+    pub fn open(directory: &Path) -> Result<Self, Error> {
+        let database = directory.join(files::DATABASE);
+        if !database.is_file() {
+            let text = format!("{}: there is no log here", directory.display());
+            return Err(Error::new(text));
+        }
+        let lock = WriteLock::take(directory)?;
+        let path = directory.join(files::RECEIPT_KEY);
+        let key = files::read_key(&path)?;
+        let store = Store::open(&database)?;
+        let (policy, stated) =
+            policy::read_first(&store.at(0)?.statement, &store.at(1)?.statement)?;
+        if stated.key != *key.public_key() {
+            let text = format!("{}: the log names another receipt key", path.display());
+            return Err(Error::new(text));
+        }
+        let url = store.url().to_owned();
+        let store = Mutex::new(store);
+        Ok(Self { store, policy, key, algorithm: stated.algorithm, url, _lock: lock })
+    }
+
+    /// Registers a statement, and returns when it is on the disk. The same
+    /// statement again gives a new receipt for the same entry.
+    ///
+    /// # Errors
+    ///
+    /// [`RegisterError::Refused`] if the policy says no, and
+    /// [`RegisterError::Failed`] if the log cannot be written.
+    pub fn register(&self, statement: &[u8]) -> Result<Registered, RegisterError> {
+        let statement = Statement::read(statement).map_err(crate::Refusal::from)?;
+        let (id, form) = policy::registered(&statement);
+        if let Err(refusal) = self.policy.check(&statement) {
+            // The service's own statements do not pass, but are in the log.
+            if statement.issuer() == self.policy.name()
+                && let Some(receipt) = self.receipt(&id)?
+            {
+                return Ok(Registered { id, receipt });
+            }
+            return Err(refusal.into());
+        }
+        let mut store = self.store()?;
+        let entry = match store.find(&id)? {
+            Some(entry) => entry,
+            None => store.append(&id, now()?, form)?,
+        };
+        let proof = store.proof(entry.index)?;
+        drop(store);
+        Ok(Registered { id, receipt: self.sign(&entry, statement.subject(), &proof)? })
+    }
+
+    /// A new receipt for the entry `id`; `None` if there is no such entry.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] if the log cannot be read.
+    pub fn receipt(&self, id: &Hash) -> Result<Option<Vec<u8>>, Error> {
+        let store = self.store()?;
+        let Some(entry) = store.find(id)? else {
+            return Ok(None);
+        };
+        let proof = store.proof(entry.index)?;
+        drop(store);
+        let statement = Statement::read(&entry.statement)?;
+        self.sign(&entry, statement.subject(), &proof).map(Some)
+    }
+
+    fn sign(&self, entry: &Entry, subject: &str, proof: &InclusionProof) -> Result<Vec<u8>, Error> {
+        let claims = LogClaims::new(self.policy.name(), subject, entry.time);
+        let key = self.key.public_key();
+        let unsigned = UnsignedReceipt::new(&entry.id, proof, &claims, key, self.algorithm)?;
+        Ok(unsigned.sign(&self.key)?)
+    }
+
+    fn store(&self) -> Result<MutexGuard<'_, Store>, Error> {
+        self.store.lock().map_err(|_| Error::new("an earlier use of the log panicked"))
+    }
+
+    /// The name of the log in its receipts.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        self.policy.name()
+    }
+
+    /// The address at which clients reach the service.
+    #[must_use]
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// The algorithm that signs the receipts.
+    #[must_use]
+    pub const fn algorithm(&self) -> Algorithm {
+        self.algorithm
+    }
+
+    /// The key that verifies the receipts.
+    #[must_use]
+    pub fn receipt_key(&self) -> &PublicKey {
+        self.key.public_key()
+    }
+
+    /// The number of entries, with the two of the service itself.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] if an earlier use of the log panicked.
+    pub fn size(&self) -> Result<u64, Error> {
+        Ok(self.store()?.size())
+    }
+}

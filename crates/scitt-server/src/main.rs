@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The scitt-server contributors
+//! The program `scitt-server`: see the README of the crate.
+
+use std::fmt::Write as _;
+use std::net::{SocketAddr, TcpListener};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand, ValueEnum};
+use scitt::key::{Algorithm, PublicKey};
+use scitt_server::{Service, Setup};
+
+const WARNING: &str = "EXPERIMENTAL: do not rely on it. Nobody independent has reviewed this \
+    program, its log format will change, and users have to trust the operator.";
+
+const MISSING: &str = "\
+This version has no TLS, no signed checkpoints, no witnesses, no certificates \
+of issuers, no rate limits, no backup command, and no way to change the policy \
+of a log. Never start a log from an older copy of its directory: it would \
+contradict receipts that it gave.";
+
+/// A SCITT transparency service: records signed statements in a log that can
+/// only grow, and answers with receipts that can be checked offline.
+#[derive(Debug, Parser)]
+#[command(version, before_help = WARNING, after_help = MISSING)]
+struct Arguments {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Make a new log: database, keys, and a policy that names the issuers.
+    #[command(before_help = WARNING)]
+    Init {
+        /// The directory of the log. It must be empty or not exist.
+        #[arg(long)]
+        data: PathBuf,
+        /// The address at which clients reach the service.
+        #[arg(long)]
+        url: String,
+        /// The name of the log in its receipts, a URI, for ever [default: the URL]
+        #[arg(long)]
+        name: Option<String>,
+        /// The algorithm that signs the receipts.
+        #[arg(long, value_enum, default_value = "es256")]
+        algorithm: ReceiptAlgorithm,
+        /// Who may register: the issuer's name (`iss`) and a file with its
+        /// public key in PEM. Can be repeated.
+        #[arg(long, num_args = 2, value_names = ["NAME", "KEY_FILE"], required = true)]
+        issuer: Vec<String>,
+    },
+    /// Run the service.
+    #[command(before_help = WARNING)]
+    Serve {
+        /// The directory of the log.
+        #[arg(long)]
+        data: PathBuf,
+        /// The address and port to listen on.
+        #[arg(long, default_value = "127.0.0.1:8080")]
+        listen: SocketAddr,
+        /// Listen on an address that is not loopback although nothing is
+        /// encrypted: anybody on the way can read and change every request and
+        /// every answer.
+        #[arg(long)]
+        insecure_plain_http_on_network: bool,
+    },
+    /// Check every entry of a log and its tree, without a network.
+    #[command(before_help = WARNING)]
+    Verify {
+        /// The directory of the log.
+        #[arg(long)]
+        data: PathBuf,
+    },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ReceiptAlgorithm {
+    /// ECDSA with P-256 and SHA-256, which every verifier knows.
+    Es256,
+    /// ML-DSA-65, meant to resist quantum computers. Few verifiers know it.
+    #[value(name = "ml-dsa-65")]
+    MlDsa65,
+}
+
+impl From<ReceiptAlgorithm> for Algorithm {
+    fn from(algorithm: ReceiptAlgorithm) -> Self {
+        match algorithm {
+            ReceiptAlgorithm::Es256 => Self::Es256,
+            ReceiptAlgorithm::MlDsa65 => Self::MlDsa65,
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let arguments = Arguments::parse();
+    let done = match arguments.command {
+        Command::Init { data, url, name, algorithm, issuer } => {
+            init(&data, &url, name.as_deref(), algorithm.into(), &issuer)
+        }
+        Command::Serve { data, listen, insecure_plain_http_on_network } => {
+            serve(&data, listen, insecure_plain_http_on_network)
+        }
+        Command::Verify { data } => verify(&data),
+    };
+    match done {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("scitt-server: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+type Outcome = Result<(), Box<dyn std::error::Error>>;
+
+fn init(
+    data: &Path,
+    url: &str,
+    name: Option<&str>,
+    algorithm: Algorithm,
+    issuers: &[String],
+) -> Outcome {
+    let mut setup = Setup::new(url, algorithm);
+    if let Some(name) = name {
+        setup = setup.name(name);
+    }
+    for [issuer, file] in issuers.as_chunks::<2>().0 {
+        let pem = std::fs::read_to_string(file).map_err(|error| format!("{file}: {error}"))?;
+        let key = PublicKey::from_pem(&pem).map_err(|error| format!("{file}: {error}"))?;
+        setup = setup.issuer(issuer, key);
+    }
+    scitt_server::init(data, &setup)?;
+    let service = Service::open(data)?;
+    let data = data.display();
+    eprintln!("{WARNING}");
+    println!("log:         {}", service.name());
+    println!("receipt key: {}", hex(&service.receipt_key().thumbprint()));
+    println!("Give {data}/receipt-public-key.pem to those who check receipts.");
+    println!(
+        "Move {data}/operator-key.pem off this machine and keep it. The service does not need it;\n\
+         whoever has it can speak for the log."
+    );
+    println!("Start the service with: scitt-server serve --data {data}");
+    Ok(())
+}
+
+fn serve(data: &Path, listen: SocketAddr, insecure: bool) -> Outcome {
+    eprintln!("{WARNING}");
+    if !listen.ip().is_loopback() {
+        if !insecure {
+            let text = "is not a loopback address, and this version has no TLS. Listen on \
+                127.0.0.1 behind a proxy with TLS, or accept that anybody on the way can read \
+                and change everything, with --insecure-plain-http-on-network";
+            return Err(format!("{listen} {text}").into());
+        }
+        eprintln!("INSECURE: plain HTTP on {listen}: anybody on the way can change everything.");
+    }
+    let service = Service::open(data)?;
+    let listener = TcpListener::bind(listen).map_err(|error| format!("{listen}: {error}"))?;
+    println!("log:         {}, {} entries", service.name(), service.size()?);
+    println!("receipt key: {}", hex(&service.receipt_key().thumbprint()));
+    println!("listening on {}", listener.local_addr()?);
+    scitt_server::serve(service, listener)?;
+    Ok(())
+}
+
+fn verify(data: &Path) -> Outcome {
+    let verified = scitt_server::verify(data)?;
+    println!("ok: {}, {} entries", verified.name(), verified.size());
+    println!("root: {}", hex(verified.root()));
+    println!(
+        "Every entry follows the policy and is in the tree. This does not show that others saw\n\
+         the same log: whoever can write the file can write another one."
+    );
+    Ok(())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::new(), |mut text, byte| {
+        // Writing to a string does not fail.
+        let _ = write!(text, "{byte:02x}");
+        text
+    })
+}
