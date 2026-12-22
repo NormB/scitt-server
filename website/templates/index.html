@@ -5,10 +5,13 @@
 {% block og_title %}scitt-server: {{ section.title | lower }}{% endblock og_title %}
 {% block content %}
 {% set x = section.extra %}
+{# What each crate is today; website/data/crates.toml explains the states. #}
+{% set today = load_data(path="data/crates.toml") %}
+{% set labels = {"planned": "Not started", "building": "Being built", "alpha": "Experimental alpha", "released": "Released"} %}
 <div class="page">
   <section class="hero">
     <div>
-      <p class="status">{{ x.status }}</p>
+      <p class="status">{{ today.status }}</p>
       <h1>{{ section.title }}</h1>
       <p class="lead">Someone signs a statement: “this file is version 2”. A transparency service records it in a log that can only grow and returns a receipt. Anyone can check later that the statement was recorded and has not changed.</p>
       <p class="cta">
@@ -47,15 +50,20 @@
 
   <section aria-labelledby="state">
     <h2 id="state">Where the project is</h2>
-    <ol class="state">
-      {% for s in x.state %}
-      <li class="{{ s.kind }}">
-        <h3>{{ s.name }}</h3>
-        <p class="tag">{{ s.state }}</p>
-        <p>{{ s.text | markdown(inline=true) | safe }}</p>
+    <p>The <a href="{{ get_url(path='@/spec.md') }}">specification</a> is written and can still change. Three crates follow it.</p>
+    <ul class="state">
+      {% for c in today.crates %}
+      {% set public = c.state == "alpha" or c.state == "released" %}
+      <li class="{{ c.state }}">
+        <h3>{{ c.what }} <code>{{ c.name }}</code></h3>
+        <p class="tag">{{ labels[c.state] }}</p>
+        <p>{{ c.text }}</p>
+        {% if public %}
+        <p><a href="https://crates.io/crates/{{ c.name }}/{{ c.version }}">Version {{ c.version }}</a>, <a href="https://docs.rs/{{ c.name }}/{{ c.version }}">documentation</a></p>
+        {% endif %}
       </li>
       {% endfor %}
-    </ol>
+    </ul>
   </section>
 
   <div class="split">

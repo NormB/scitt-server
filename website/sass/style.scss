@@ -101,17 +101,19 @@ pre code { background: none; padding: 0; overflow-wrap: normal; }
 .page > section, .split { margin-top: 4rem; }
 .page > .hero { margin-top: 0; }
 .page h2 { margin: 0 0 1rem; font-size: 1.6rem; }
-// Three stages in order. The circle is full, half or empty; the words beside
-// it say the same.
-.state { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.5rem 2.5rem; margin: 0; padding: 0; list-style: none; }
+// One column for each crate. The circle fills from planned to released; the
+// words beside it say the same.
+.state { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.5rem 2.5rem; margin: 1.75rem 0 0; padding: 0; list-style: none; }
 .state li { padding-top: 1rem; border-top: 1px solid var(--line); }
 .state h3 { margin: 0; font-size: 1.15rem; }
+.state h3 code { font-size: 0.85em; }
 .state p { margin: 0.4rem 0 0; color: var(--muted); }
 .state .tag { display: flex; align-items: center; gap: 0.5rem; margin: 0.2rem 0 0; color: var(--fg); font-weight: 600; }
 .tag::before { content: ""; flex: none; width: 0.85rem; height: 0.85rem; border: 2px solid var(--accent); border-radius: 50%; }
-.done .tag::before { background: var(--accent); }
-.now .tag::before { background: linear-gradient(90deg, var(--accent) 50%, transparent 50%); }
-.later .tag::before { border-color: var(--edge); }
+.planned .tag::before { border-color: var(--edge); }
+.building .tag::before { background: conic-gradient(var(--accent) 25%, transparent 0); }
+.alpha .tag::before { background: conic-gradient(var(--accent) 50%, transparent 0); }
+.released .tag::before { background: var(--accent); }
 .split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3rem 4rem; }
 .split h3 { margin: 1.75rem 0 0.5rem; font-size: 1.05rem; }
 .split ul:not(.links) { margin: 0; padding-left: 1.2rem; }

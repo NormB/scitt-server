@@ -4,28 +4,6 @@ template = "index.html"
 page_template = "page.html"
 sort_by = "weight"
 
-[extra]
-status = "Nothing is released yet. There is no software to install."
-
-# What exists today. Change a row when it stops being true.
-[[extra.state]]
-name = "Specification"
-state = "Written"
-kind = "done"
-text = "The exact rules for the library and the server. They can still change."
-
-[[extra.state]]
-name = "Library"
-state = "Being built"
-kind = "now"
-text = "`scitt`, in Rust: makes and checks statements, receipts and proofs."
-
-[[extra.state]]
-name = "Server"
-state = "Not started"
-kind = "later"
-text = "Comes after the library, and uses it."
-
 [[extra.others]]
 name = "scitt-ccf-ledger"
 url = "https://github.com/microsoft/scitt-ccf-ledger"
