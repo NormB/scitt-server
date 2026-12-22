@@ -104,6 +104,13 @@ fn check(log: &Log, acknowledged: &[(Vec<u8>, Vec<u8>)], rounds: u64) {
     let sizes = query.query_map([], |row| row.get(0)).expect("the checkpoints");
     let sizes: HashSet<u64> = sizes.map(|size| size.expect("a size")).collect();
 
+    let anchor = std::fs::read_to_string(log.anchor()).expect("the anchor file");
+    let anchored: HashSet<u64> = anchor
+        .lines()
+        .map(|line| line.split(' ').next().and_then(|size| size.parse().ok()).expect("a size"))
+        .collect();
+    assert_eq!(anchored, sizes, "a line for each checkpoint");
+
     let pem = std::fs::read_to_string(log.path().join("receipt-key.pem")).expect("the key file");
     let key = SigningKey::from_pkcs8_pem(&pem).expect("the receipt key");
     let trusted = TrustedLog::with_key(key.public_key().clone());

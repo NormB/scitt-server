@@ -18,6 +18,11 @@ follow [Semantic Versioning](https://semver.org/).
 - `scitt-server serve --metrics`: numbers about the service for Prometheus.
 - `scitt-server serve --min-free-disk`: with less free space nothing is
   registered, and receipts are still given.
+- `scitt-server backup` copies the log while the service runs.
+- `scitt-server`: an anchor file outside the log, with a line for each
+  checkpoint. A service that was started from an older copy finds it there and
+  registers nothing. `scitt-server override` lets the operator go on when the
+  anchor file is lost.
 - `scitt-server policy`: `next`, `sign` and `apply` change who may register. The
   change is an entry of the log, signed by the operator.
 - `scitt-server verify --checkpoint` checks that the log continues a checkpoint

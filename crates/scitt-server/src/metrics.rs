@@ -75,6 +75,8 @@ pub(crate) struct Now {
     pub(crate) free_disk: Option<u64>,
     /// Less space is free than the operator set as the limit.
     pub(crate) disk_low: bool,
+    /// The anchor file does not confirm the state of the log.
+    pub(crate) unconfirmed: bool,
 }
 
 /// The whole text.
@@ -119,7 +121,9 @@ pub(crate) fn text(log: &LogNumbers, refusals: &Refusals, now: Now) -> String {
         let help = "Free space on the disk of the log.";
         metric("disk_free_bytes", "gauge", help, &one(free.to_string()));
     }
-    let low = ("{reason=\"disk\"}".to_owned(), u8::from(now.disk_low).to_string());
-    metric("read_only", "gauge", "1 if nothing is registered, and why.", &[low]);
+    let reasons = [("disk", now.disk_low), ("anchor", now.unconfirmed)];
+    let reasons = reasons
+        .map(|(reason, holds)| (format!("{{reason=\"{reason}\"}}"), u8::from(holds).to_string()));
+    metric("read_only", "gauge", "1 if nothing is registered, and why.", &reasons);
     out
 }

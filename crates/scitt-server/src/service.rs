@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The scitt-server contributors
 
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -17,8 +18,8 @@ use crate::batch::{self, Place, Queue};
 use crate::checkpoint::Signer;
 use crate::files::{self, WriteLock};
 use crate::metrics::{self, LogNumbers, Now, Refusals};
-use crate::policy::{self, Keys, Policy, Rules};
-use crate::store::{self, Entry, Maker, Store};
+use crate::policy::{self, Change, Keys, Policy, Rules};
+use crate::store::{self, Entry, Maker, Standing, Store};
 use crate::tiles::Request;
 use crate::{Error, Refusal, RegisterError};
 
@@ -32,6 +33,7 @@ pub struct Setup {
     name: Option<String>,
     algorithm: Algorithm,
     issuers: Vec<(String, Vec<PublicKey>)>,
+    anchor: Option<PathBuf>,
 }
 
 impl Setup {
@@ -40,7 +42,7 @@ impl Setup {
     /// ML-DSA-44 too, beside Ed25519.
     #[must_use]
     pub fn new(url: &str, algorithm: Algorithm) -> Self {
-        Self { url: url.to_owned(), name: None, algorithm, issuers: Vec::new() }
+        Self { url: url.to_owned(), name: None, algorithm, issuers: Vec::new(), anchor: None }
     }
 
     /// The name of the log in its receipts, a URI. It can never change.
@@ -48,6 +50,16 @@ impl Setup {
     #[must_use]
     pub fn name(mut self, name: &str) -> Self {
         self.name = Some(name.to_owned());
+        self
+    }
+
+    /// Where the anchor file is, best on another disk: a line for each
+    /// checkpoint, which shows at a start that the log is not an older copy.
+    /// Without this it is beside the directory of the log, with `.anchor`
+    /// added to its name.
+    #[must_use]
+    pub fn anchor(mut self, path: &Path) -> Self {
+        self.anchor = Some(path.to_owned());
         self
     }
 
@@ -63,7 +75,8 @@ impl Setup {
     }
 }
 
-/// Makes a log in `directory`, which must be empty or not there: the database,
+/// Makes a log in `directory`, which must be empty or not there, and its anchor
+/// file, which must not be there: the database,
 /// the key that signs receipts with its public key, the keys that sign
 /// checkpoints with their public keys, and the operator's key.
 ///
@@ -99,16 +112,24 @@ pub fn init(directory: &Path, setup: &Setup) -> Result<(), Error> {
     let first = own(Policy::first(name, &origin, operator.public_key(), &setup.issuers)?)?;
     let keys =
         Keys { receipt: receipt.public_key().clone(), algorithm, checkpoint: signer.lines() };
-    let second = Entry { index: 1, ..own(keys.first()?)? };
+    let second = Entry { index: 1, ..own(keys.first(name, &origin)?)? };
     Rules::first(&first.statement, &second.statement)?;
 
+    let absolute = |path: &Path| std::path::absolute(path).map_err(Error::file(path));
+    let anchor = match &setup.anchor {
+        Some(path) => absolute(path)?,
+        None => absolute(directory)?.with_added_extension("anchor"),
+    };
+    if anchor.exists() {
+        return Err(Error::new(format!("{}: the anchor file exists already", anchor.display())));
+    }
     files::create_directory(directory)?;
     let write = |name, text: &str| files::write_new(&directory.join(name), text);
     write(files::OPERATOR_KEY, operator.to_pkcs8_pem()?.as_str())?;
     write(files::RECEIPT_KEY, receipt.to_pkcs8_pem()?.as_str())?;
     write(files::RECEIPT_PUBLIC_KEY, &receipt.public_key().to_pem())?;
     signer.write(directory)?;
-    Store::create(&directory.join(files::DATABASE), &url, &[first, second], &signer)?;
+    Store::create(&directory.join(files::DATABASE), &url, &anchor, &[first, second], &signer)?;
     files::sync_directory(directory)
 }
 
@@ -141,37 +162,65 @@ pub fn next_policy(
     draft.to_pretty_json()
 }
 
-/// Signs a policy, the JSON of [`next_policy`] with the operator's
-/// changes. This needs no log, so the operator's key can be on another machine.
+/// The JSON with which the operator lets the log in `directory` go on although
+/// no anchor file confirms its state. **If the log ever had more entries, it
+/// then contradicts receipts that are out.** The service can run meanwhile.
 ///
 /// # Errors
 ///
-/// [`Error`] if it is not a policy that this version supports.
-pub fn sign_policy(json: &[u8], operator: &SigningKey) -> Result<SignedPolicy, Error> {
-    let (statement, summary) = policy::sign(json, operator, now()?)?;
-    Ok(SignedPolicy { statement, summary })
+/// [`Error`] if the log cannot be read.
+pub fn next_override(directory: &Path) -> Result<String, Error> {
+    let db = store::open_to_read(&directory.join(files::DATABASE))?;
+    let (size, root) = store::newest(&db)?;
+    store::rules(&db)?.draft_override(size, &root)
 }
 
-/// A policy that an operator signed.
+/// Signs the JSON of [`next_policy`], with the operator's changes, or of
+/// [`next_override`]. This needs no log, so the operator's key can be on
+/// another machine.
+///
+/// # Errors
+///
+/// [`Error`] if it is not a `change` that this version supports.
+pub fn sign_change(change: Change, json: &[u8], operator: &SigningKey) -> Result<Signed, Error> {
+    let (statement, summary) = policy::sign(change, json, operator, now()?)?;
+    Ok(Signed { statement, summary })
+}
+
+/// A change that an operator signed.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SignedPolicy {
+pub struct Signed {
     statement: Vec<u8>,
     summary: String,
 }
 
-impl SignedPolicy {
-    /// The statement, for [`Service::apply_policy`].
+impl Signed {
+    /// The statement, for [`Service::apply`].
     #[must_use]
     pub fn statement(&self) -> &[u8] {
         &self.statement
     }
 
-    /// What was signed, in lines for the operator: the log, the operator keys,
-    /// and each issuer with its keys.
+    /// What was signed, in lines for the operator.
     #[must_use]
     pub fn summary(&self) -> &str {
         &self.summary
     }
+}
+
+/// Copies the log in `directory` into the new directory `to`, as it is at one
+/// moment. The service can run meanwhile. The private keys are not copied.
+///
+/// # Errors
+///
+/// [`Error`] if `to` is there and not empty, or if a file cannot be read or
+/// written.
+pub fn backup(directory: &Path, to: &Path) -> Result<(), Error> {
+    let db = store::open_to_read(&directory.join(files::DATABASE))?;
+    files::create_directory(to)?;
+    let copy = to.join(files::DATABASE);
+    store::copy(&db, &copy)?;
+    files::sync_directory(to)
 }
 
 /// A log that takes statements and gives receipts. One process has it open at
@@ -187,6 +236,8 @@ pub struct Service {
     numbers: Arc<LogNumbers>,
     directory: PathBuf,
     min_free_disk: u64,
+    anchor: PathBuf,
+    standing: Standing,
     /// The last field, so that it is given back after the database is closed.
     _lock: WriteLock,
 }
@@ -221,14 +272,27 @@ impl Service {
     /// its identifier when it is used, and [`verify`](crate::verify) compares
     /// all of them.
     ///
-    /// Not found are a changed time of registration, which is not in the tree,
-    /// and that the directory is an older copy.
+    /// Not found is a changed time of registration, which is not in the tree.
+    ///
+    /// The anchor file then says whether this is the newest state of the log.
+    /// If it does not, the service gives receipts and registers nothing: see
+    /// [`read_only`](Self::read_only).
     ///
     /// # Errors
     ///
     /// [`Error`] if another process has the log open, if others than the owner
     /// can read the key file, or if anything in the log does not fit.
     pub fn open(directory: &Path) -> Result<Self, Error> {
+        Self::open_with_anchor(directory, None)
+    }
+
+    /// [`open`](Self::open) with the anchor file at another path than the one
+    /// that the log was made with.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`open`](Self::open).
+    pub fn open_with_anchor(directory: &Path, anchor: Option<&Path>) -> Result<Self, Error> {
         let database = directory.join(files::DATABASE);
         if !database.is_file() {
             let text = format!("{}: there is no log here", directory.display());
@@ -237,7 +301,7 @@ impl Service {
         let lock = WriteLock::take(directory)?;
         let path = directory.join(files::RECEIPT_KEY);
         let key = files::read_private_key(&path)?;
-        let store = Store::open(&database)?;
+        let mut store = Store::open(&database)?;
         let rules = store.rules()?;
         let keys = &rules.keys;
         store.check(&keys.checkpoint)?;
@@ -246,7 +310,11 @@ impl Service {
             let text = format!("{}: the log names another receipt key", path.display());
             return Err(Error::new(text));
         }
+        let anchor = anchor.map_or_else(|| store.anchor_path(), |path| Ok(path.to_owned()))?;
+        let standing = store.confirm(&anchor)?;
         Ok(Self {
+            anchor,
+            standing,
             url: store.url()?,
             numbers: store.numbers(),
             store: Mutex::new(store),
@@ -258,6 +326,26 @@ impl Service {
             min_free_disk: MIN_FREE_DISK,
             _lock: lock,
         })
+    }
+
+    /// Why nothing is registered, if the anchor file does not confirm that this
+    /// is the newest state of the log.
+    #[must_use]
+    pub fn read_only(&self) -> Option<&str> {
+        match &self.standing {
+            Standing::Confirmed => None,
+            Standing::Unconfirmed(why) | Standing::Contradicted(why) => Some(why),
+        }
+    }
+
+    /// Whether the anchor file is on the same file system as the log. One
+    /// snapshot of that file system then takes both back, and a start finds
+    /// nothing.
+    #[must_use]
+    pub fn anchor_is_beside_log(&self) -> bool {
+        let device = |path: &Path| path.metadata().map(|found| found.dev()).ok();
+        let log = device(&self.directory);
+        log.is_some() && device(files::parent(&self.anchor)) == log
     }
 
     /// Registers nothing while fewer bytes than this are free on the disk of
@@ -279,7 +367,9 @@ impl Service {
     /// The numbers for the operator, while `queue` requests use the log.
     pub(crate) fn metrics(&self, refusals: &Refusals, queue: usize) -> String {
         let (free_disk, disk_low) = self.disk();
-        metrics::text(&self.numbers, refusals, Now { queue, free_disk, disk_low })
+        metrics::text(&self.numbers, refusals, {
+            Now { queue, free_disk, disk_low, unconfirmed: self.read_only().is_some() }
+        })
     }
 
     /// Registers a statement, and returns when it is on the disk. The same
@@ -301,6 +391,10 @@ impl Service {
                 return Ok(Registered { id, receipt });
             }
             return Err(refusal.into());
+        }
+        if self.read_only().is_some() {
+            let detail = "read-only: nothing confirms that this is the newest state of the log";
+            return Err(Refusal::new(503, "Service Unavailable", detail).into());
         }
         if self.disk().1 {
             let detail = "read-only: the disk of the log has too little free space";
@@ -326,24 +420,43 @@ impl Service {
         self.sign(id, statement.subject(), &place).map(Some)
     }
 
-    /// Logs a policy that [`sign_policy`] made. It is in force from the next
+    /// Logs a change that [`sign_change`] made. It is in force from the next
     /// statement on. Returns the number of its entry. One that is in the log
     /// already is not logged again.
     ///
     /// # Errors
     ///
-    /// [`Error`] if it is not the one that follows the policy in force, if no
-    /// operator key of that one signed it, or if the log cannot be written.
-    pub fn apply_policy(&mut self, statement: &[u8]) -> Result<u64, Error> {
+    /// [`Error`] if it does not follow the state of the log, if no operator key
+    /// of the policy in force signed it, or if the log cannot be written. While
+    /// the log is [`read_only`](Self::read_only) only [`Change::Override`] is
+    /// taken, and not even that if the anchor file knows a state that this log
+    /// does not have.
+    pub fn apply(&mut self, change: Change, statement: &[u8]) -> Result<u64, Error> {
         let statement = Statement::read(statement)?;
+        if Change::of(statement.cose().payload().unwrap_or_default())? != change {
+            return Err(Error::new("the statement is of another type"));
+        }
         let (id, form) = policy::registered(&statement);
+        let mut store = batch::lock(&self.store)?;
         if self.rules.policy.is_own(&statement)
-            && let Some(entry) = self.store()?.find(&id)?
+            && let Some(entry) = store.find(&id)?
         {
             return Ok(entry.index);
         }
-        self.rules.next(&statement)?;
-        let mut store = self.store()?;
+        match (&self.standing, change) {
+            (Standing::Confirmed, Change::Override) => {
+                return Err(Error::new("the log is confirmed: there is nothing to override"));
+            }
+            (Standing::Confirmed, _) | (Standing::Unconfirmed(_), Change::Override) => {}
+            (Standing::Unconfirmed(why) | Standing::Contradicted(why), _) => {
+                return Err(Error::new(format!("the log is read-only: {why}")));
+            }
+        }
+        self.rules.next(&statement, || store.state())?;
+        if change == Change::Override {
+            store.override_anchor(&self.anchor)?;
+            self.standing = Standing::Confirmed;
+        }
         let index = store.size();
         let entry = Entry { index, id, time: now()?, statement: form };
         store.append(&[entry], Maker::Own, &self.signer)?;
