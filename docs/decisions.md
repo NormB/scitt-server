@@ -1,7 +1,8 @@
 # Decisions
 
 **Decided** means the project's owner decided it. **Working assumption** means
-the recommendation is followed until there is a reason to change it. Each entry
+the recommendation is followed until there is a reason to change it.
+**Proposal** means that nothing is built on it yet. Each entry
 gives the options, the reason, and what a change costs later. More reasons and
 the sources are in [design.md](design.md); the exact rules in
 [spec.md](spec.md).
@@ -25,6 +26,7 @@ the sources are in [design.md](design.md); the exact rules in
 | D15 | Name | Keep `scitt-server` | Working assumption, 2026-12-22 | Rises with every user |
 | D16 | Outside review | One, before "experimental" is dropped | Working assumption, 2026-12-22 | - |
 | D17 | Post-quantum signatures, standards, cryptographic library | ML-DSA from the start; NIST algorithms; a library chosen at build | Decided, 2026-12-22; details open | Low for the library, high for formats |
+| D18 | Two receipts with different algorithms | `GET /entries/{id}?alg=` for the second one | Proposal, 2026-12-22 | Low |
 
 ## D1. Build, or join an existing project
 
@@ -274,3 +276,43 @@ Nothing here is validated under FIPS 140-3, and the project does not say it is.
 
 **Cost later:** the library can be changed at any time. An algorithm that has
 been used stays readable for as long as the log.
+
+## D18. Two receipts with different algorithms
+
+*Proposal, 22 December 2026. Not decided.*
+
+A service that has a classic and a post-quantum receipt key (D17) can give two
+receipts for one entry. SCRAPI returns one, and says nothing about a second. A
+COSE_Sign1 has one signature, so one receipt cannot carry both.
+
+What must stay true: a client that knows only SCRAPI sends `POST /entries` or
+`GET /entries/{id}` and gets one receipt, always of the same algorithm.
+
+| Option | For | Against |
+|---|---|---|
+| a. `Accept: application/cose; alg=-49` | The usual place in HTTP to choose a form | `application/cose` has one parameter, `cose-type`, and `scitt-receipt+cose` has none. RFC 6838 section 4.3 requires every parameter to be in the registration, so this would be our own meaning in a registered type. Needs `Vary`, and caches keep two forms under one URL |
+| b. A header of our own | Easy | RFC 9205 section 4.7 requires new header fields to be registered. Needs `Vary` too |
+| **c. `GET /entries/{id}?alg=-49`** | Another URL is another resource, so SCRAPI's own is untouched and caches are right. No registration. capsule-anchor does the same with a name in place of the number | A service that does not know it probably ignores it, so the client must look at the `alg` it got |
+| d. A second path, `/entries/{id}/receipts` with all of them | Everything in one request | A list format of our own |
+| e. The statement with all receipts attached (394), `/entries/{id}/transparent` | A standard format (RFC 9943 section 7) that holds several receipts; good for an archive | Larger; impossible once a body was removed |
+| f. One algorithm per service; register with two services | Nothing to define; two operators are better than one | Two logs to run or trust |
+
+**Proposal:** c. In detail:
+
+- Without `alg` the answer is the receipt of the service's first algorithm. The
+  policy names the order, so it cannot change unseen.
+- `alg` is the COSE number. No number: 400. A number the service has no key
+  for: 404, like a receipt that does not exist.
+- Both receipts are for the same tree size, so one checkpoint serves both.
+- `POST /entries` takes no parameter. A client that wants the second receipt
+  asks for it after the first, at the location it was given.
+- A client finds out which algorithms there are from the key set at
+  `/.well-known/scitt-keys`.
+- Our client compares the `alg` of the receipt with the one it asked for. If
+  they differ, it says that the service has no such receipt.
+
+Option f stays the better protection against a dishonest operator, and needs
+nothing from us. Option e can be added later without touching c.
+
+**Cost later:** low. The parameter is an addition; if SCRAPI ever defines a
+way, the service can offer both.

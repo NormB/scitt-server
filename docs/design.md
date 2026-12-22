@@ -2,7 +2,7 @@
 
 State: 22 December 2026, before the first release. This document gives the
 reasons. The exact rules are in [spec.md](spec.md); where the two differ, the
-specification holds. D1 to D17 are the decisions in
+specification holds. D1 to D18 are the decisions in
 [decisions.md](decisions.md).
 
 How to read the claims: a linked claim was read at that source, in the
@@ -324,7 +324,8 @@ it advises refusing requests rather than deleting. What an operator does:
   -7 for now because verifiers know it (D5).
 - ML-DSA-65 makes a receipt about 4 KB instead of 0.9 (measured with a
   signature of its size). Few verifiers know it yet, so a service can have
-  both kinds of key (D17).
+  both kinds of key (D17). D18 proposes how a client asks for the second
+  receipt.
 - Statement algorithms are a policy list. RSA is for statements only: PS256, and
   RS256, which sipnab uses with an RSA key. RS256 is "not recommended" in the
   IANA registry, so a policy has to allow it by name (D17).

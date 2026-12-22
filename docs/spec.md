@@ -355,6 +355,17 @@ above, checked with the same program:
 | `v1`, statements, 8 cases | The same verdict at the COSE level. The entry of LIB-302 equals `leaf_entry` for the seven intact statements |
 | `statement-encoding`, 69 cases, COSE level | All that are refused there are refused here. Of those accepted there, 18 are refused here on purpose: see below |
 
+The 62 cases of the
+[draft on statement identification](https://datatracker.ietf.org/doc/html/draft-gruszka-scitt-statement-identification-07)
+have other results here in three places:
+
+| Case | Here | Why |
+|---|---|---|
+| C7, C22 | Not run | They sign over external data. The library always takes it as empty, as section 3.1 says |
+| C19 | The signature verifies | Its R is the neutral element, which that draft refuses. The equation of RFC 8032 holds, and only the holder of the key can make such a signature |
+
+Of the scitt-cose cases that are refused here and accepted there:
+
 | Refused here only | Because of |
 |---|---|
 | `float16`, `float64-shortest`, `nan16-payload`, `nan16-keys-twice`, `undefined`, `simple-32`, `keys-simple-and-float` | LIB-104 |
@@ -834,7 +845,7 @@ the interface and do not change.
 | O-6 | How a client learns of a withdrawn key; SCRAPI has no field for it | Stage 3 |
 | O-7 | One `GET /entries/{id}` over several logs of one service: the newest log first is assumed | Stage 3 |
 | O-8 | Whether `sub` may be missing from a receipt after a removal (SRV-804): 9943 section 6 requires it | SRV-804 |
-| O-9 | A service with receipt keys of two algorithms: how a client asks for the second receipt. SCRAPI has no way | Stage 2 |
+| O-9 | A service with receipt keys of two algorithms: how a client asks for the second receipt. SCRAPI has no way; [D18](decisions.md#d18-two-receipts-with-different-algorithms) has a proposal | Stage 2 |
 | O-10 | Form of access tokens | Stage 2, if they are kept |
 | O-11 | Which algorithms a policy for US government use allows, and the choice of the cryptographic library (D17) | Stage 2 |
 
