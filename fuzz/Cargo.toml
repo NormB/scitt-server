@@ -1,0 +1,35 @@
+[package]
+name = "scitt-fuzz"
+description = "cargo fuzz targets for everything the scitt library reads from outside."
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Its own workspace: cargo fuzz builds this package on its own, with a
+# nightly toolchain.
+[workspace]
+
+[package.metadata]
+cargo-fuzz = true
+
+# cargo fuzz sets `--cfg fuzzing`; a plain check or clippy of this package
+# does not, so the name is declared.
+[lints.rust]
+unexpected_cfgs = { level = "deny", check-cfg = ["cfg(fuzzing)"] }
+
+[lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+allow_attributes_without_reason = "deny"
+
+[dependencies]
+libfuzzer-sys = "0.4.10"
+scitt = { path = "../crates/scitt" }
+
+[[bin]]
+name = "tree_proofs"
+path = "fuzz_targets/tree_proofs.rs"
+test = false
+doc = false
+bench = false

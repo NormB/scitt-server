@@ -1,0 +1,44 @@
+# cargo-deny's rules for the workspace and for the fuzz package:
+#   cargo deny check
+#   cargo deny --manifest-path fuzz/Cargo.toml check
+# A crate under a licence that is not listed here fails the check until
+# someone reads that licence and adds it with a reason.
+
+[graph]
+all-features = true
+
+[advisories]
+yanked = "deny"
+
+[licenses]
+allow = [
+  # The project's own licences, and those of most crates it uses.
+  "MIT",
+  "Apache-2.0",
+  # Permissive, notice-only (aws-lc-rs, aws-lc-sys, untrusted).
+  "BSD-3-Clause",
+  "ISC",
+  "OpenSSL",
+  # Permissive, no conditions.
+  "0BSD",
+  "CC0-1.0",
+  "MIT-0",
+  "Unlicense",
+  # Permissive, notice-only; the Unicode data in unicode-ident.
+  "Unicode-3.0",
+  # Permissive, notice-only. LLVM's libFuzzer, in the fuzz package only.
+  "NCSA",
+]
+# One list serves both packages, and each uses only a part of it.
+unused-allowed-license = "allow"
+confidence-threshold = 0.93
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-git = []
