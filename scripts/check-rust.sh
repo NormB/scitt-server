@@ -14,6 +14,8 @@ cd "$(dirname "$0")/.."
 
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+# The library as most programs build it, without its optional features.
+cargo clippy -p scitt --lib --locked -- -D warnings
 # The fuzz package is a workspace of its own. So is interop/, which
 # scripts/interop.sh checks.
 cargo fmt --manifest-path fuzz/Cargo.toml --check
@@ -29,12 +31,14 @@ cargo nextest run --workspace --all-features --locked --no-fail-fast
 # cargo-nextest runs no documentation tests.
 cargo test --workspace --all-features --locked --doc
 
-# The library builds with the Rust its manifest names, and with nothing newer
+# Each crate builds with the Rust its manifest names, and with nothing newer
 # than it by accident.
-oldest="$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' crates/scitt/Cargo.toml)"
-[ -n "$oldest" ] || { echo "check-rust: crates/scitt/Cargo.toml names no rust-version" >&2; exit 1; }
-rustup toolchain install "$oldest" --profile minimal --no-self-update
-cargo "+$oldest" check -p scitt --all-features --locked
+for manifest in crates/*/Cargo.toml; do
+  oldest="$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' "$manifest")"
+  [ -n "$oldest" ] || { echo "check-rust: $manifest names no rust-version" >&2; exit 1; }
+  rustup toolchain install "$oldest" --profile minimal --no-self-update
+  cargo "+$oldest" check -p "$(basename "$(dirname "$manifest")")" --all-features --locked
+done
 
 cargo-deny --all-features check
 for package in fuzz interop; do

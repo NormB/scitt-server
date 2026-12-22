@@ -19,6 +19,7 @@ and needs no asynchronous runtime.
 | `tree` | The SHA-256 Merkle tree of [RFC 9162](https://www.rfc-editor.org/rfc/rfc9162.html#section-2.1): roots, inclusion and consistency proofs |
 | `tile` | The files in which a log serves its tree |
 | `key` | Public keys and the signature algorithms |
+| `signer` | Private keys: made, read, written and used. Only with the feature `signer`, which is off by default |
 
 Statements, receipts and keys are read in one strict form of CBOR, and
 everything from outside within limits. The functions that read are fuzzed.
@@ -26,7 +27,8 @@ everything from outside within limits. The functions that read are fuzzed.
 ## A statement
 
 Only the digest of the content is in the statement. The caller signs, with a
-key that the library never sees; this example uses `aws-lc-rs` for it.
+key that the library never sees; this example uses `aws-lc-rs` for it. The
+feature `signer` has keys for callers who have no other place for them.
 
 ```rust
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
@@ -126,7 +128,7 @@ Before 0.1.0 every version can change the interface, so depend on one exactly:
 
 ```toml
 [dependencies]
-scitt = "=0.1.0-alpha.1"
+scitt = "=0.1.0-alpha.2"
 ```
 
 No outside audit has been made. The library is tested against its own vectors

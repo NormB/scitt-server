@@ -233,6 +233,18 @@ impl UnsignedReceipt {
         self.algorithm.key_type().check_signature_len(signature)?;
         Ok(cose::encode(&self.protected, &self.unprotected, None, signature))
     }
+
+    /// The receipt, signed with `key`.
+    ///
+    /// # Errors
+    ///
+    /// [`Category::Key`] if the key is not one for the algorithm given to
+    /// [`new`](Self::new), and those of
+    /// [`SigningKey::sign`](crate::signer::SigningKey::sign).
+    #[cfg(feature = "signer")]
+    pub fn sign(&self, key: &crate::signer::SigningKey) -> Result<Vec<u8>, Error> {
+        self.finish(&key.sign_as(self.algorithm, &self.to_be_signed())?)
+    }
 }
 
 /// The log that a caller trusts, and how it knows a receipt of it.

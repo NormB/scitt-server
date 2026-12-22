@@ -24,8 +24,9 @@ unwrap_used = "deny"
 allow_attributes_without_reason = "deny"
 
 [dependencies]
+base64 = "0.23.1"
 libfuzzer-sys = "0.4.10"
-scitt = { path = "../crates/scitt" }
+scitt = { path = "../crates/scitt", features = ["signer"] }
 
 [[bin]]
 name = "tree_proofs"
@@ -44,6 +45,13 @@ bench = false
 [[bin]]
 name = "public_key"
 path = "fuzz_targets/public_key.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "signing_key"
+path = "fuzz_targets/signing_key.rs"
 test = false
 doc = false
 bench = false

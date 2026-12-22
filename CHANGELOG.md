@@ -8,6 +8,15 @@ follow [Semantic Versioning](https://semver.org/).
 
 Nothing yet.
 
+## [scitt 0.1.0-alpha.2] - 2026-12-22
+
+Experimental: for trying out. The interface will change.
+
+### Added
+
+- The feature `signer`, off by default, with private keys that are
+  made, read and written as PKCS #8, and used.
+
 ## [scitt 0.1.0-alpha.1] - 2026-12-22
 
 Experimental: for trying out. The interface will change.

@@ -406,6 +406,18 @@ impl Unsigned {
         let no_headers = Value::Map(Map::default());
         Ok(cose::encode(&self.protected, &no_headers, Some(&self.payload), signature))
     }
+
+    /// The statement, signed with `key`.
+    ///
+    /// # Errors
+    ///
+    /// [`Category::Key`] if the key is not one for the algorithm given to
+    /// [`Draft::prepare`], and those of
+    /// [`SigningKey::sign`](crate::signer::SigningKey::sign).
+    #[cfg(feature = "signer")]
+    pub fn sign(&self, key: &crate::signer::SigningKey) -> Result<Vec<u8>, Error> {
+        self.finish(&key.sign_as(self.algorithm, &self.to_be_signed())?)
+    }
 }
 
 /// A `COSE_Sign1` with an algorithm: the first level of reading.

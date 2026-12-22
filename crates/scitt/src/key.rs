@@ -112,7 +112,7 @@ impl KeyType {
     }
 
     /// The types with raw keys of one length.
-    const FIXED: [Self; 6] =
+    pub(crate) const FIXED: [Self; 6] =
         [Self::P256, Self::P384, Self::Ed25519, Self::MlDsa44, Self::MlDsa65, Self::MlDsa87];
 }
 
