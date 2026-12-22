@@ -26,6 +26,15 @@ pub enum Label {
     Text(String),
 }
 
+impl Label {
+    fn write(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Int(number) => write_int(out, *number),
+            Self::Text(text) => write_text(out, text),
+        }
+    }
+}
+
 /// A CBOR data item.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -90,10 +99,28 @@ impl Map {
     /// A map to be written, its keys in the bytewise order of their encodings
     /// ([RFC 8949 section 4.2.1](https://www.rfc-editor.org/rfc/rfc8949.html#section-4.2.1)).
     /// The labels are different ones.
-    pub(crate) fn sorted(mut pairs: Vec<(i64, Value)>) -> Self {
-        // For integers that order is 0, 1, 2 and so on, then -1, -2 and so on.
-        pairs.sort_unstable_by_key(|(label, _)| (*label < 0, label.unsigned_abs()));
-        Self(pairs.into_iter().map(|(label, value)| (Label::Int(label), value)).collect())
+    pub(crate) fn sorted(pairs: Vec<(i64, Value)>) -> Self {
+        let mut map =
+            Self(pairs.into_iter().map(|(label, value)| (Label::Int(label), value)).collect());
+        map.sort();
+        map
+    }
+
+    /// This map with `value` under `label`, to be written.
+    pub(crate) fn with(mut self, label: i64, value: Value) -> Self {
+        let label = Label::Int(label);
+        self.0.retain(|(key, _)| *key != label);
+        self.0.push((label, value));
+        self.sort();
+        self
+    }
+
+    fn sort(&mut self) {
+        self.0.sort_by_cached_key(|(label, _)| {
+            let mut encoding = Vec::new();
+            label.write(&mut encoding);
+            encoding
+        });
     }
 
     /// Refuses a key that is there twice.
@@ -220,10 +247,7 @@ impl Value {
             Self::Map(map) => {
                 write_head(out, 5, map.len() as u64);
                 for (key, value) in map.iter() {
-                    match key {
-                        Label::Int(number) => write_int(out, *number),
-                        Label::Text(text) => write_text(out, text),
-                    }
+                    key.write(out);
                     value.write(out);
                 }
             }

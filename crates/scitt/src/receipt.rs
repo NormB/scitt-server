@@ -1,0 +1,461 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The scitt-server contributors
+//! Receipts ([RFC 9942](https://www.rfc-editor.org/rfc/rfc9942.html)) of logs
+//! with the tree of [RFC 9162](https://www.rfc-editor.org/rfc/rfc9162.html):
+//! written, read and checked without a network.
+//!
+//! # What a valid receipt shows
+//!
+//! The holder of the log's key signed the root of a tree that contains the
+//! entry. The claims in its protected header, such as the time of
+//! registration, are the log's word.
+//!
+//! # What it does not show
+//!
+//! - That the statement is true, or that its issuer signed it: check that
+//!   with [`CoseStatement::verify`](crate::statement::CoseStatement::verify).
+//! - That the log shows everybody the same tree. A dishonest log can keep two.
+//! - That no newer statement about the same subject exists.
+//! - When the entry was made, but for the log's own word.
+//! - **Where in the log the entry is, and how large the log was.** Neither
+//!   number is signed, and one receipt can verify with several
+//!   ([erratum 9316](https://www.rfc-editor.org/errata/eid9316)).
+//!
+//! ```
+//! use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
+//! use scitt::key::{Algorithm, KeyType, PublicKey};
+//! use scitt::receipt::{InclusionProof, LogClaims, Receipt, TrustedLog, UnsignedReceipt};
+//! use scitt::tree;
+//!
+//! // The log: it has two entries, and this is a receipt for the first.
+//! let pair = Ed25519KeyPair::generate()?;
+//! let key = PublicKey::from_raw(KeyType::Ed25519, pair.public_key().as_ref())?;
+//! let entries = [[1; 32], [2; 32]];
+//! let proof = InclusionProof::new(0, 2, vec![tree::leaf_hash(&entries[1])]);
+//! let claims = LogClaims::new("https://log.example", "urn:example:1", 1_798_000_000);
+//! let unsigned = UnsignedReceipt::new(&entries[0], &proof, &claims, &key, Algorithm::Ed25519)?;
+//! let bytes = unsigned.finish(pair.sign(&unsigned.to_be_signed()).as_ref())?;
+//!
+//! // Anybody who trusts the log's key.
+//! let log = TrustedLog::with_key(key).named("https://log.example");
+//! let receipt = Receipt::read(&bytes)?;
+//! let verified = receipt.verify(&entries[0], &log)?;
+//! assert_eq!(verified.registered_at(), Some(1_798_000_000));
+//! assert!(receipt.verify(&entries[1], &log).is_err());
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+
+use crate::cbor::{self, Map, Value};
+use crate::cose::{self, Sign1, header};
+use crate::key::{Algorithm, PublicKey};
+use crate::tree::{self, Hash};
+use crate::{Category, Error};
+
+/// The longest receipt read by default, in bytes.
+pub const MAX_LEN: usize = 65_536;
+
+/// The most proofs in a receipt.
+pub const MAX_PROOFS: usize = 16;
+
+/// The header that names the kind of tree, `vds`.
+const VDS: i64 = 395;
+/// The header with the proofs, `vdp`.
+const VDP: i64 = 396;
+/// The kind of tree of RFC 9162 with SHA-256.
+const RFC9162_SHA256: i64 = 1;
+/// The key of the inclusion proofs in `vdp`.
+const INCLUSION: i64 = -1;
+
+const ISS: i64 = 1;
+const SUB: i64 = 2;
+const IAT: i64 = 6;
+
+const fn proof_error(rule: &'static str) -> Error {
+    Error::new(Category::Proof, rule)
+}
+
+/// An inclusion proof with the position that it is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct InclusionProof {
+    /// The index of the entry, from 0.
+    pub leaf_index: u64,
+    /// The number of entries in the tree.
+    pub tree_size: u64,
+    /// The hashes from the leaf's neighbour up to the child of the root.
+    pub path: Vec<Hash>,
+}
+
+impl InclusionProof {
+    /// A proof made with [`tree::inclusion_proof`].
+    #[must_use]
+    pub const fn new(leaf_index: u64, tree_size: u64, path: Vec<Hash>) -> Self {
+        Self { leaf_index, tree_size, path }
+    }
+
+    fn root(&self, entry: &[u8]) -> Result<Hash, Error> {
+        let leaf = tree::leaf_hash(entry);
+        Ok(tree::root_from_inclusion(&leaf, self.leaf_index, self.tree_size, &self.path)?)
+    }
+
+    fn read(bytes: &[u8]) -> Result<Self, Error> {
+        let Value::Array(parts) = cbor::read(bytes)? else {
+            return Err(proof_error("a proof is not an array"));
+        };
+        let [Value::Int(tree_size), Value::Int(leaf_index), Value::Array(path)] = parts.as_slice()
+        else {
+            return Err(proof_error("a proof is not a size, an index and a path"));
+        };
+        let number = |number: i64| {
+            u64::try_from(number).map_err(|_| proof_error("a size or an index is negative"))
+        };
+        let path = path.iter().map(|hash| match hash {
+            Value::Bytes(hash) => Hash::try_from(hash.as_slice()).ok(),
+            _ => None,
+        });
+        Ok(Self {
+            leaf_index: number(*leaf_index)?,
+            tree_size: number(*tree_size)?,
+            path: path
+                .collect::<Option<_>>()
+                .ok_or(proof_error("a part of the path is not a hash of 32 bytes"))?,
+        })
+    }
+
+    fn encode(&self) -> Result<Vec<u8>, Error> {
+        let number = |number: u64| {
+            i64::try_from(number)
+                .map(Value::Int)
+                .map_err(|_| proof_error("a tree has at most 2^63 - 1 entries"))
+        };
+        let path = self.path.iter().map(|hash| Value::Bytes(hash.to_vec())).collect();
+        let parts = vec![number(self.tree_size)?, number(self.leaf_index)?, Value::Array(path)];
+        Ok(Value::Array(parts).encode())
+    }
+}
+
+/// What a log says about an entry in the signed part of its receipt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LogClaims<'a> {
+    /// The name of the log (`iss`).
+    pub log: &'a str,
+    /// The subject of the registered statement (`sub`).
+    pub subject: &'a str,
+    /// The time of registration (`iat`), in seconds since 1970.
+    pub registered_at: u64,
+}
+
+impl<'a> LogClaims<'a> {
+    /// The claims from their parts.
+    #[must_use]
+    pub const fn new(log: &'a str, subject: &'a str, registered_at: u64) -> Self {
+        Self { log, subject, registered_at }
+    }
+}
+
+/// A receipt that is complete but for its signature.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnsignedReceipt {
+    protected: Vec<u8>,
+    unprotected: Value,
+    root: Hash,
+    algorithm: Algorithm,
+}
+
+impl UnsignedReceipt {
+    /// A receipt for `entry` in a tree of at least two entries. It names
+    /// `key`, the log's, by its thumbprint.
+    ///
+    /// For a log with one entry RFC 9942 has no receipt, because it requires a
+    /// path with at least one hash
+    /// ([erratum 9386](https://www.rfc-editor.org/errata/eid9386) asks for a
+    /// change). A log starts with two entries, or waits for the second.
+    ///
+    /// # Errors
+    ///
+    /// [`Category::Proof`] if the proof cannot belong to its tree or the tree
+    /// has one entry, [`Category::Claims`] if the log or the subject has no
+    /// name, and [`Category::Key`] if the key is not one for the algorithm.
+    pub fn new(
+        entry: &[u8],
+        proof: &InclusionProof,
+        claims: &LogClaims<'_>,
+        key: &PublicKey,
+        algorithm: Algorithm,
+    ) -> Result<Self, Error> {
+        key.check_algorithm(algorithm)?;
+        if proof.tree_size == 1 {
+            return Err(proof_error("RFC 9942 has no receipt for a log with one entry"));
+        }
+        let root = proof.root(entry)?;
+        let registered_at = i64::try_from(claims.registered_at).ok();
+        let (false, false, Some(iat)) =
+            (claims.log.is_empty(), claims.subject.is_empty(), registered_at)
+        else {
+            return Err(Error::new(Category::Claims, "a receipt names its log, subject and time"));
+        };
+        let claims = Map::sorted(vec![
+            (ISS, Value::Text(claims.log.to_owned())),
+            (SUB, Value::Text(claims.subject.to_owned())),
+            (IAT, Value::Int(iat)),
+        ]);
+        let protected = Map::sorted(vec![
+            (cose::ALG, Value::Int(algorithm.number())),
+            (cose::KID, Value::Bytes(key.thumbprint().to_vec())),
+            (cose::CWT_CLAIMS, Value::Map(claims)),
+            (VDS, Value::Int(RFC9162_SHA256)),
+        ]);
+        let proofs = Value::Array(vec![Value::Bytes(proof.encode()?)]);
+        let proofs = Value::Map(Map::sorted(vec![(INCLUSION, proofs)]));
+        let unprotected = Value::Map(Map::sorted(vec![(VDP, proofs)]));
+        Ok(Self { protected: Value::Map(protected).encode(), unprotected, root, algorithm })
+    }
+
+    /// The bytes to sign.
+    #[must_use]
+    pub fn to_be_signed(&self) -> Vec<u8> {
+        cose::to_be_signed(&self.protected, &self.root)
+    }
+
+    /// The receipt with this signature. The signature is not checked.
+    ///
+    /// # Errors
+    ///
+    /// [`Category::Signature`] if the signature has not the length of the
+    /// algorithm's. An ECDSA signature must be r and s, not the DER form.
+    pub fn finish(&self, signature: &[u8]) -> Result<Vec<u8>, Error> {
+        self.algorithm.check_len(signature)?;
+        Ok(cose::encode(&self.protected, &self.unprotected, None, signature))
+    }
+}
+
+/// The log that a caller trusts, and how it knows a receipt of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrustedLog {
+    keys: Vec<PublicKey>,
+    /// Whether the receipt's `kid` chooses the key.
+    by_id: bool,
+    name: Option<String>,
+}
+
+impl TrustedLog {
+    /// A log with one key. It is used whatever `kid` a receipt has.
+    #[must_use]
+    pub fn with_key(key: PublicKey) -> Self {
+        Self { keys: vec![key], by_id: false, name: None }
+    }
+
+    /// A log with several keys, older ones for example. A receipt must have a
+    /// `kid`, and only keys with that [`id`](PublicKey::id) are tried.
+    #[must_use]
+    pub const fn with_keys(keys: Vec<PublicKey>) -> Self {
+        Self { keys, by_id: true, name: None }
+    }
+
+    /// Requires that receipts name this log as their issuer (`iss`).
+    #[must_use]
+    pub fn named(mut self, name: &str) -> Self {
+        self.name = Some(name.to_owned());
+        self
+    }
+}
+
+/// A receipt that is read and **not** checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Receipt {
+    cose: Sign1,
+    proofs: Vec<InclusionProof>,
+    issuer: Option<String>,
+    subject: Option<String>,
+    issued_at: Option<u64>,
+}
+
+impl Receipt {
+    /// Reads a receipt of at most [`MAX_LEN`] bytes. No proof and no signature
+    /// is checked.
+    ///
+    /// # Errors
+    ///
+    /// [`Category::Limit`], [`Category::Encoding`], [`Category::Header`],
+    /// [`Category::Critical`], [`Category::Claims`], [`Category::Proof`], or
+    /// [`Category::Unsupported`] if the log has another kind of tree.
+    pub fn read(bytes: &[u8]) -> Result<Self, Error> {
+        Self::read_within(bytes, MAX_LEN)
+    }
+
+    /// [`read`](Self::read) with another limit, in bytes.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`read`](Self::read).
+    pub fn read_within(bytes: &[u8], max_len: usize) -> Result<Self, Error> {
+        let cose = Sign1::read(bytes, max_len, &[cose::ALG, cose::CWT_CLAIMS, VDS])?;
+        if cose.payload.is_some() {
+            return Err(header("a receipt has its payload attached"));
+        }
+        if !matches!(cose.protected.get(cose::KID), None | Some(Value::Bytes(_))) {
+            return Err(header("kid is not a byte string"));
+        }
+        match cose.protected.get(VDS) {
+            Some(Value::Int(RFC9162_SHA256)) => {}
+            Some(Value::Int(_)) => {
+                return Err(Error::new(Category::Unsupported, "the kind of tree is not supported"));
+            }
+            _ => return Err(header("the protected header has no integer vds")),
+        }
+        let (issuer, subject, issued_at) = read_claims(&cose.protected)?;
+        let proofs = read_proofs(&cose.unprotected)?;
+        Ok(Self { cose, proofs, issuer, subject, issued_at })
+    }
+
+    /// Checks that `log` signed a tree with `entry` in it.
+    ///
+    /// `entry` is what the log hashes for a statement. For a log that follows
+    /// the rule of this crate it is
+    /// [`CoseStatement::entry`](crate::statement::CoseStatement::entry).
+    ///
+    /// The [module documentation](self) says what this shows and what it does
+    /// not.
+    ///
+    /// # Errors
+    ///
+    /// - [`Category::Issuer`]: the receipt does not name the log.
+    /// - [`Category::Proof`]: a proof cannot belong to the tree it names. That
+    ///   counts even if another one is good.
+    /// - [`Category::Unsupported`] or [`Category::Key`]: the algorithm is not
+    ///   supported, or the log has no key for it.
+    /// - [`Category::Signature`]: the signature does not verify for any of the
+    ///   roots to which the proofs lead from this entry.
+    pub fn verify(&self, entry: &[u8], log: &TrustedLog) -> Result<VerifiedReceipt<'_>, Error> {
+        if log.name.is_some() && log.name != self.issuer {
+            return Err(Error::new(Category::Issuer, "the receipt is not from this log"));
+        }
+        let roots: Vec<Hash> =
+            self.proofs.iter().map(|proof| proof.root(entry)).collect::<Result<_, _>>()?;
+        let algorithm = self.cose.algorithm()?;
+        let id = match self.cose.protected.get(cose::KID) {
+            Some(Value::Bytes(id)) => Some(id),
+            _ => None,
+        };
+        let chosen = |key: &&PublicKey| !log.by_id || id.is_some_and(|id| key.id() == *id);
+        let mut error = Error::new(Category::Key, "the log has no key with this kid");
+        for key in log.keys.iter().filter(chosen) {
+            if let Err(unfit) = key.check_algorithm(algorithm) {
+                error = unfit;
+                continue;
+            }
+            for (proof, root) in self.proofs.iter().zip(&roots) {
+                match self.cose.verify(key, root) {
+                    Ok(()) => {
+                        return Ok(VerifiedReceipt {
+                            receipt: self,
+                            proof,
+                            root: *root,
+                            key: key.clone(),
+                        });
+                    }
+                    Err(failed) => error = failed,
+                }
+            }
+        }
+        Err(error)
+    }
+}
+
+/// A receipt whose signature and inclusion proof hold for an entry.
+///
+/// Its functions say what the log signed. [`unproven_position`] is the only
+/// thing here that it did not sign.
+///
+/// [`unproven_position`]: Self::unproven_position
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedReceipt<'a> {
+    receipt: &'a Receipt,
+    proof: &'a InclusionProof,
+    root: Hash,
+    key: PublicKey,
+}
+
+impl<'a> VerifiedReceipt<'a> {
+    /// The root of the tree that contains the entry.
+    #[must_use]
+    pub const fn root(&self) -> &Hash {
+        &self.root
+    }
+
+    /// The key that verifies the signature.
+    #[must_use]
+    pub const fn key(&self) -> &PublicKey {
+        &self.key
+    }
+
+    /// The name of the log (`iss`), if the receipt has one.
+    #[must_use]
+    pub fn log_name(&self) -> Option<&'a str> {
+        self.receipt.issuer.as_deref()
+    }
+
+    /// What the registered statement is about (`sub`), if the receipt says it.
+    #[must_use]
+    pub fn subject(&self) -> Option<&'a str> {
+        self.receipt.subject.as_deref()
+    }
+
+    /// When the log says it registered the statement (`iat`), in seconds
+    /// since 1970, if the receipt says it.
+    #[must_use]
+    pub const fn registered_at(&self) -> Option<u64> {
+        self.receipt.issued_at
+    }
+
+    /// The index and the tree size that the receipt states. **They are not
+    /// signed**: anybody can have changed them.
+    #[must_use]
+    pub const fn unproven_position(&self) -> &'a InclusionProof {
+        self.proof
+    }
+}
+
+/// `iss`, `sub` and `iat`, each if it is there.
+type Claims = (Option<String>, Option<String>, Option<u64>);
+
+fn read_claims(protected: &Map) -> Result<Claims, Error> {
+    let error = |rule| Error::new(Category::Claims, rule);
+    let claims = match protected.get(cose::CWT_CLAIMS) {
+        None => return Ok((None, None, None)),
+        Some(Value::Map(claims)) => claims,
+        Some(_) => return Err(error("the CWT claims are not a map")),
+    };
+    let text = |label| match claims.get(label) {
+        None => Ok(None),
+        Some(Value::Text(text)) => Ok(Some(text.clone())),
+        Some(_) => Err(error("iss or sub is not a text")),
+    };
+    let issued_at = match claims.get(IAT) {
+        None => None,
+        Some(Value::Int(seconds)) => {
+            Some(u64::try_from(*seconds).map_err(|_| error("iat is before 1970"))?)
+        }
+        Some(_) => return Err(error("iat is not an integer")),
+    };
+    Ok((text(ISS)?, text(SUB)?, issued_at))
+}
+
+fn read_proofs(unprotected: &Map) -> Result<Vec<InclusionProof>, Error> {
+    let Some(Value::Map(proofs)) = unprotected.get(VDP) else {
+        return Err(header("the unprotected header has no map of proofs"));
+    };
+    let proofs = match proofs.get(INCLUSION) {
+        Some(Value::Array(found)) if proofs.len() == 1 && !found.is_empty() => found,
+        _ => return Err(proof_error("the receipt has not inclusion proofs, and only those")),
+    };
+    if proofs.len() > MAX_PROOFS {
+        return Err(Error::new(Category::Limit, "the receipt has too many proofs"));
+    }
+    let read = |proof: &Value| match proof {
+        Value::Bytes(proof) => InclusionProof::read(proof),
+        _ => Err(proof_error("a proof is not in a byte string")),
+    };
+    proofs.iter().map(read).collect()
+}

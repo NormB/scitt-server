@@ -7,6 +7,7 @@ and needs no asynchronous runtime.
 | Module | What it does |
 |---|---|
 | `statement` | Writes, reads and checks signed statements and hash envelopes ([RFC 9995](https://www.rfc-editor.org/rfc/rfc9995.html)), and computes their log entry |
+| `receipt` | Writes, reads and checks receipts ([RFC 9942](https://www.rfc-editor.org/rfc/rfc9942.html)) without a network |
 | `tree` | The SHA-256 Merkle tree of [RFC 9162](https://www.rfc-editor.org/rfc/rfc9162.html#section-2.1): roots, inclusion and consistency proofs |
 | `key` | Public keys and the signature algorithms |
 
@@ -39,6 +40,28 @@ statement.cose().verify(&key)?;
 assert_eq!(statement.issuer(), "https://issuer.example");
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
+
+## A receipt
+
+```rust
+use scitt::receipt::{Receipt, TrustedLog};
+use scitt::statement::Statement;
+
+/// Checks that the log registered the statement. Returns the time, by the
+/// log's clock.
+fn check(statement: &[u8], receipt: &[u8], log: &TrustedLog) -> Result<Option<u64>, scitt::Error> {
+    let statement = Statement::read(statement)?;
+    let receipt = Receipt::read(receipt)?;
+    let verified = receipt.verify(&statement.cose().entry(), log)?;
+    Ok(verified.registered_at())
+}
+```
+
+A valid receipt shows that the holder of the log's key signed a tree with this
+statement in it. It does not show that the statement is true, that its issuer
+signed it, that the log shows everybody the same tree, or at which position
+the statement is. The documentation of the module `receipt` has the whole
+list.
 
 ## A tree
 

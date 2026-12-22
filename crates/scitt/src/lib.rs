@@ -9,6 +9,7 @@ mod cose;
 mod crypto;
 mod error;
 pub mod key;
+pub mod receipt;
 pub mod statement;
 pub mod tree;
 

@@ -446,6 +446,50 @@ impl CoseStatement {
         cose::encode(&self.0.protected_bytes, &no_headers, self.payload(), &self.0.signature)
     }
 
+    /// The receipts in the unprotected header, as bytes for
+    /// [`Receipt::read`](crate::receipt::Receipt::read). None are checked.
+    ///
+    /// # Errors
+    ///
+    /// [`Category::Header`] if they are not an array of byte strings with at
+    /// least one.
+    pub fn receipts(&self) -> Result<Vec<&[u8]>, Error> {
+        let receipts = match self.unprotected().get(cose::RECEIPTS) {
+            None => return Ok(Vec::new()),
+            Some(Value::Array(receipts)) if !receipts.is_empty() => receipts,
+            Some(_) => return Err(header("the receipts are not an array with receipts")),
+        };
+        let bytes = receipts.iter().map(|receipt| match receipt {
+            Value::Bytes(bytes) => Ok(bytes.as_slice()),
+            _ => Err(header("a receipt is not in a byte string")),
+        });
+        bytes.collect()
+    }
+
+    /// The statement with `receipts` added to those it already has: a
+    /// transparent statement
+    /// ([RFC 9943 section 7](https://www.rfc-editor.org/rfc/rfc9943.html#section-7)).
+    /// Nothing else in it changes, and its entry stays the same. The receipts
+    /// are not checked.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`receipts`](Self::receipts), for the receipts it has.
+    pub fn with_receipts(&self, receipts: &[&[u8]]) -> Result<Vec<u8>, Error> {
+        let all: Vec<Value> = self
+            .receipts()?
+            .iter()
+            .chain(receipts)
+            .map(|receipt| Value::Bytes(receipt.to_vec()))
+            .collect();
+        let mut unprotected = self.unprotected().clone();
+        if !all.is_empty() {
+            unprotected = unprotected.with(cose::RECEIPTS, Value::Array(all));
+        }
+        let Sign1 { protected_bytes, signature, .. } = &self.0;
+        Ok(cose::encode(protected_bytes, &Value::Map(unprotected), self.payload(), signature))
+    }
+
     /// The log entry of this statement: the SHA-256 of its
     /// [registered form](Self::registered_form).
     ///
@@ -534,14 +578,19 @@ impl Statement {
         chain(self.cose.protected(), self.cose.unprotected()).unwrap_or_default()
     }
 
-    /// The hash algorithm and the digest, if the statement is a hash envelope
-    /// with its payload, and with an algorithm that this crate has.
+    /// The hash algorithm and the digest of a hash envelope.
+    ///
+    /// `None` if the statement is not one, if it does not have its payload, if
+    /// this crate does not have the algorithm, or if the payload has not the
+    /// length of a digest.
     #[must_use]
     pub fn hash_envelope(&self) -> Option<(HashAlgorithm, &[u8])> {
         let Some(Value::Int(number)) = self.cose.protected().get(cose::PAYLOAD_HASH_ALG) else {
             return None;
         };
-        Some((HashAlgorithm::from_number(*number)?, self.cose.payload()?))
+        let hash = HashAlgorithm::from_number(*number)?;
+        let digest = self.cose.payload().filter(|payload| payload.len() == hash.digest_len())?;
+        Some((hash, digest))
     }
 }
 
@@ -693,7 +742,7 @@ fn is_uri(text: &str) -> bool {
 #[non_exhaustive]
 pub struct HashOnlyProfile {
     /// The longest statement in bytes, without its unprotected header:
-    /// 32,768.
+    /// 49,152.
     pub max_statement_len: usize,
     /// The longest issuer in characters: 512.
     pub max_issuer_chars: usize,
@@ -710,7 +759,7 @@ pub struct HashOnlyProfile {
 impl Default for HashOnlyProfile {
     fn default() -> Self {
         Self {
-            max_statement_len: 32_768,
+            max_statement_len: 49_152,
             max_issuer_chars: 512,
             max_subject_chars: 256,
             max_type_chars: 127,

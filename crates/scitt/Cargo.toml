@@ -1,6 +1,6 @@
 [package]
 name = "scitt"
-description = "SCITT without a network or a runtime: signed statements, and the RFC 9162 Merkle tree with its proofs."
+description = "SCITT without a network or a runtime: signed statements, receipts, and the RFC 9162 Merkle tree with its proofs."
 version.workspace = true
 edition.workspace = true
 rust-version = "1.85"

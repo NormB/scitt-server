@@ -3,6 +3,8 @@
 
 use std::fmt;
 
+use crate::tree::TreeError;
+
 /// What kind of rule an input breaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -20,8 +22,12 @@ pub enum Category {
     Unsupported,
     /// No trusted key fits, or a key is not one for the algorithm.
     Key,
+    /// A proof is malformed, or it cannot belong to the tree it names.
+    Proof,
     /// A signature does not verify.
     Signature,
+    /// The log is another one than the caller trusts.
+    Issuer,
     /// A size limit is exceeded.
     Limit,
 }
@@ -37,7 +43,9 @@ impl Category {
             Self::Claims => "claims",
             Self::Unsupported => "unsupported",
             Self::Key => "key",
+            Self::Proof => "proof",
             Self::Signature => "signature",
+            Self::Issuer => "issuer",
             Self::Limit => "limit",
         }
     }
@@ -77,3 +85,9 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+impl From<TreeError> for Error {
+    fn from(error: TreeError) -> Self {
+        Self::new(Category::Proof, error.rule())
+    }
+}
