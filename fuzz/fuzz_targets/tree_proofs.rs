@@ -9,15 +9,16 @@ use scitt::tree::{self, Frontier, Hash};
 
 fuzz_target!(|input: (u64, u64, Hash, Vec<Hash>)| {
     let (first, second, hash, path) = input;
-    if let Ok(root) = tree::root_from_inclusion(&hash, first, second, &path) {
+    let leaf = tree::leaf_hash(&hash);
+    if let Ok(root) = tree::root_from_inclusion(&leaf, first, second, &path) {
         assert!(first < second, "only an entry of the tree is included");
         assert_eq!(
-            tree::verify_inclusion(&hash, first, second, &path, &root),
+            tree::verify_inclusion(&leaf, first, second, &path, &root),
             Ok(()),
             "the root a path leads to verifies it"
         );
         assert!(
-            tree::verify_inclusion(&hash, first, second, &path, &tree::EMPTY_ROOT).is_err(),
+            tree::verify_inclusion(&leaf, first, second, &path, &tree::EMPTY_ROOT).is_err(),
             "no path leads to the empty root"
         );
     }
