@@ -5,7 +5,8 @@
 # headers, the scripts' own tests, spelling, links inside the repository, the
 # shell scripts and the workflows. CI and the commit hook run it.
 #
-#   scripts/check-repo.sh              needs every tool (scripts/tools.sh)
+#   scripts/check-repo.sh              needs every tool (scripts/tools.sh) and
+#                                      the packages of scripts/requirements.txt
 #   scripts/check-repo.sh --if-installed
 #                                      leaves out a check whose tool is not on
 #                                      the PATH, and says so
@@ -33,6 +34,7 @@ python3 -I scripts/scan_forbidden.py tree
 python3 -I scripts/test_scripts.py --quiet
 python3 -I scripts/test_website.py --quiet
 python3 -I scripts/test_release.py --quiet
+with gitleaks gitleaks git --no-banner --redact --log-level error
 with typos typos
 # Files and headings inside the repository. Links to other sites are checked
 # by .github/workflows/links.yml, so that no other site can fail a change.
@@ -41,4 +43,14 @@ mapfile -t shell < <(git ls-files '*.sh' '.githooks/*')
 with shellcheck shellcheck "${shell[@]}"
 with actionlint actionlint
 with zizmor zizmor --offline --quiet .github
+# The test vectors are what their generator writes from the specification.
+if [ "$optional" = yes ] && ! python3 -I -c 'import cryptography' 2>/dev/null; then
+  echo "check-repo: Python's cryptography is not installed; only CI checks the vectors"
+else
+  written="$(mktemp -d)"
+  trap 'rm -rf "$written"' EXIT
+  cp -r docs/vectors/. "$written"
+  python3 -I "$written/generate.py"
+  diff -r docs/vectors "$written"
+fi
 echo "check-repo: ok"

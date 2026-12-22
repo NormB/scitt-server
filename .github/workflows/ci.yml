@@ -36,9 +36,11 @@ jobs:
           fetch-depth: 0
       - name: Install the pinned tools
         run: |
-          scripts/tools.sh "$RUNNER_TEMP/tools" actionlint lychee typos zizmor
-          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
-      - name: Text, spelling, links, scripts and workflows
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install --quiet --require-hashes --only-binary :all: -r scripts/requirements.txt
+          scripts/tools.sh "$RUNNER_TEMP/tools" actionlint gitleaks lychee typos zizmor
+          printf '%s\n' "$RUNNER_TEMP/tools" "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
+      - name: Text, secrets, spelling, links, scripts, workflows and test vectors
         run: scripts/check-repo.sh
       - name: Commit messages and sign-offs
         if: github.event_name == 'pull_request'
@@ -77,7 +79,7 @@ jobs:
             exit 0
           fi
           git diff --name-only "$BEFORE" HEAD > "$RUNNER_TEMP/changed"
-          other='^docs/[^/]+\.md$|^(website|\.githooks|\.github/ISSUE_TEMPLATE)/|^[A-Z_]+\.md$|^scripts/(test_)?website\.py$|^\.github/(workflows/(pages|links|release)\.yml|dependabot\.yml|zizmor\.yml|CODEOWNERS|pull_request_template\.md)$'
+          other='^docs/[^/]+\.md$|^(website|\.githooks|\.github/ISSUE_TEMPLATE)/|^[A-Z_]+\.md$|^scripts/(test_)?website\.py$|^\.github/(workflows/(pages|links|release|osv-scanner|scorecard|codeql)\.yml|dependabot\.yml|zizmor\.yml|CODEOWNERS|pull_request_template\.md)$'
           if grep -vE "$other" "$RUNNER_TEMP/changed"; then
             echo "rust=true" >> "$GITHUB_OUTPUT"
           else

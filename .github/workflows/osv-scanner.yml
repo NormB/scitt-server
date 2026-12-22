@@ -1,0 +1,52 @@
+name: OSV-Scanner
+
+# Looks up every lock file in osv.dev, which gathers the RustSec database, the
+# GitHub Advisory Database and others. A finding fails the job and shows in
+# code scanning. Also once a week, because an advisory published today makes
+# an unchanged tree vulnerable.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '23 5 * * 3'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: osv-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  scan:
+    name: OSV
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scan every lock file
+        uses: google/osv-scanner-action/osv-scanner-action@b063649de1d90608953d3544d68935524358a428 # v2.8.1
+        with:
+          scan-args: |-
+            --format=sarif
+            --output-file=osv.sarif
+            --recursive
+            ./
+      - name: Show the findings
+        if: always()
+        run: |
+          jq -r '.runs[].results[] | "\(.locations[0].physicalLocation.artifactLocation.uri)  \(.ruleId)  \(.message.text)"' osv.sarif
+          echo "$(jq '[.runs[].results[]] | length' osv.sarif) findings"
+      - name: Send them to code scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: osv.sarif
+          category: osv-scanner

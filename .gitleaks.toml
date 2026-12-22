@@ -1,0 +1,12 @@
+# The search for secrets (scripts/check-repo.sh): gitleaks' own rules, with
+# one exception.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "The keys of the test vectors, derived from public labels"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+regexes = ['''^cose_key"''']
+paths = ['''^docs/vectors/keys\.json$''']

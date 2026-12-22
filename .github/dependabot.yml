@@ -15,6 +15,16 @@ updates:
         update-types: [minor, patch]
     commit-message:
       prefix: deps
+  # What the generator of the test vectors needs.
+  - package-ecosystem: pip
+    directory: "/scripts"
+    schedule:
+      interval: weekly
+    groups:
+      pip:
+        patterns: ["*"]
+    commit-message:
+      prefix: deps
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
