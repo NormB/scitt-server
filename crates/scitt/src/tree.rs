@@ -19,7 +19,7 @@
 use std::error::Error;
 use std::fmt;
 
-use aws_lc_rs::digest;
+use crate::crypto::sha256;
 
 /// A SHA-256 value: a leaf hash, a node hash or a tree root.
 pub type Hash = [u8; 32];
@@ -61,9 +61,10 @@ pub enum TreeError {
     MissingHash,
 }
 
-impl fmt::Display for TreeError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
+impl TreeError {
+    /// What is wrong, in words.
+    pub(crate) const fn rule(self) -> &'static str {
+        match self {
             Self::IndexOutOfRange => "the leaf index is not below the tree size",
             Self::SizeTooLarge => "a tree has at most 2^63 - 1 entries",
             Self::SizesOutOfOrder => "the older tree is larger than the newer one",
@@ -73,22 +74,17 @@ impl fmt::Display for TreeError {
             Self::OlderRootMismatch => "the proof leads to another root of the older tree",
             Self::WrongHashCount => "the number of hashes does not fit the tree size",
             Self::MissingHash => "a hash that the proof needs is missing",
-        })
+        }
+    }
+}
+
+impl fmt::Display for TreeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.rule())
     }
 }
 
 impl Error for TreeError {}
-
-/// The SHA-256 of `parts`, one after the other.
-fn sha256(parts: &[&[u8]]) -> Hash {
-    let mut context = digest::Context::new(&digest::SHA256);
-    for part in parts {
-        context.update(part);
-    }
-    let mut hash = [0; 32];
-    hash.copy_from_slice(context.finish().as_ref());
-    hash
-}
 
 /// The hash of a leaf: `SHA-256(0x00 || entry)`.
 #[must_use]

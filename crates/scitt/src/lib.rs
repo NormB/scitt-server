@@ -4,4 +4,12 @@
 // a doc test.
 #![doc = include_str!("../README.md")]
 
+pub mod cbor;
+mod cose;
+mod crypto;
+mod error;
+pub mod key;
+pub mod statement;
 pub mod tree;
+
+pub use error::{Category, Error};

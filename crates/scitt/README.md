@@ -4,10 +4,43 @@ A library for [SCITT](https://www.rfc-editor.org/rfc/rfc9943.html): records of
 signed statements in a log that can only grow. It opens no socket and no file
 and needs no asynchronous runtime.
 
-It holds the SHA-256 Merkle tree of
-[RFC 9162](https://www.rfc-editor.org/rfc/rfc9162.html#section-2.1): leaf and
-node hashes, tree roots, and inclusion and consistency proofs, made and
-checked.
+| Module | What it does |
+|---|---|
+| `statement` | Writes, reads and checks signed statements and hash envelopes ([RFC 9995](https://www.rfc-editor.org/rfc/rfc9995.html)), and computes their log entry |
+| `tree` | The SHA-256 Merkle tree of [RFC 9162](https://www.rfc-editor.org/rfc/rfc9162.html#section-2.1): roots, inclusion and consistency proofs |
+| `key` | Public keys and the signature algorithms |
+
+Input from outside is read in one strict form of CBOR, within limits, and no
+input makes the library panic.
+
+## A statement
+
+Only the digest of the content is in the statement. The caller signs, with a
+key that the library never sees; this example uses `aws-lc-rs` for it.
+
+```rust
+use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
+use scitt::key::{Algorithm, KeyType, PublicKey};
+use scitt::statement::{Draft, HashAlgorithm, Statement};
+
+let pair = Ed25519KeyPair::generate()?;
+let key = PublicKey::from_raw(KeyType::Ed25519, pair.public_key().as_ref())?;
+
+let hash = HashAlgorithm::Sha256;
+let digest = hash.digest(b"the content, which stays here");
+let unsigned = Draft::hash_envelope("https://issuer.example", "urn:example:1", hash, &digest)?
+    .key(&key)
+    .prepare(Algorithm::Ed25519)?;
+let signature = pair.sign(&unsigned.to_be_signed());
+let bytes = unsigned.finish(signature.as_ref())?;
+
+let statement = Statement::read(&bytes)?;
+statement.cose().verify(&key)?;
+assert_eq!(statement.issuer(), "https://issuer.example");
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+## A tree
 
 ```rust
 use scitt::tree;
@@ -22,6 +55,25 @@ let path = tree::inclusion_proof(1, 3, tree::from_leaves(&leaves))?;
 tree::verify_inclusion(&tree::leaf_hash(b"second"), 1, 3, &path, &root)?;
 # Ok::<(), tree::TreeError>(())
 ```
+
+## Algorithms
+
+| COSE name | Number | Key |
+|---|---|---|
+| ES256, ESP256 | -7, -9 | P-256 |
+| ES384, ESP384 | -35, -51 | P-384 |
+| Ed25519, `EdDSA` | -19, -8 | Ed25519 |
+| ML-DSA-65 | -49 | ML-DSA-65, against quantum computers |
+| ML-DSA-87 | -50 | ML-DSA-87, against quantum computers |
+
+The cryptography comes from [AWS-LC](https://crates.io/crates/aws-lc-rs),
+behind the default feature `aws-lc`. None of its types is in the interface of
+this library.
+
+## Standing
+
+Version 0: the interface can still change. An independent review has not been
+made.
 
 Independent open-source software, not a product of the IETF.
 
