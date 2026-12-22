@@ -325,8 +325,9 @@ it advises refusing requests rather than deleting. What an operator does:
 - ML-DSA-65 makes a receipt about 4 KB instead of 0.9 (measured with a
   signature of its size). Few verifiers know it yet, so a service can have
   both kinds of key (D17).
-- Statement algorithms are a policy list. RS256, which sipnab uses with an RSA
-  key, is "not recommended" in the IANA registry and is not supported (D17).
+- Statement algorithms are a policy list. RSA is for statements only: PS256, and
+  RS256, which sipnab uses with an RSA key. RS256 is "not recommended" in the
+  IANA registry, so a policy has to allow it by name (D17).
 
 **A receipt does not prove its position.** Tree size and index are outside the
 signature ([erratum 9316][errata], reported). Our receipts always match a
@@ -580,32 +581,20 @@ witnesses before the word
 - A web search showed no registered mark "SCITT". The trademark registers
   themselves were **not searched**.
 
-## 14. The web site in the design stage
+## 14. The web site
 
-scitt-server.com was registered on 22 December 2026 and does not resolve yet.
-One page, no form, no tracking, no mailing list, no date promised:
+[scitt-server.com](https://scitt-server.com/) has a front page and pages made
+from this directory: design, decisions and specification. What the front page
+says while there is no release:
 
-> **scitt-server: a small transparency service that anyone can host**
->
-> **Design stage. There is no software yet.**
->
-> Someone signs a statement: "this file is version 2". A transparency service
-> records it in a log that can only grow and returns a receipt. Anyone can
-> check later that the statement was recorded and has not changed.
->
-> *What it will not do:* store your content, or tell you that a statement is
-> true.
->
-> *Read:* the design, the open decisions, the standards (RFC 9943, RFC 9942,
-> SCRAPI). *Need something today?* scitt-ccf-ledger, capsule-anchor and
-> scittles exist now.
->
-> An independent open-source project, MIT or Apache 2.0. Not a product of the
-> IETF. Report a design flaw: the security page.
+- What a transparency service is, in a few sentences.
+- That this is not ready for use, and what exists already.
+- What it will not do: store content, or tell whether a statement is true.
+- Where to read more, and which other services exist today.
+- That it is an independent project and not a product of the IETF.
 
-It must not say "secure", "compliant", "tamper-proof" or "GDPR-ready". While
-the repository is private its links would fail, so the page waits until the
-repository opens.
+It does not say "secure", "compliant", "tamper-proof" or "GDPR-ready", and it
+promises no date. `scripts/website.py` checks the front page for such words.
 
 ## 15. The five decisions taken first
 

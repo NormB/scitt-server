@@ -131,8 +131,7 @@ earlier issuers. It also needs D2 option b.
 *Working assumption, 22 December 2026.*
 
 Today: JSON payload with event, vCon identifier, hash, time and the store's
-URL; `sub` is the vCon's UUID; RS256 or ES256. The library has no RS256, so an RSA
-key has to be replaced.
+URL; `sub` is the vCon's UUID; RS256 or ES256. Both can stay (D17).
 
 | Option | For | Against |
 |---|---|---|
@@ -254,8 +253,19 @@ working group (D2).
 | Question | Decision | Consequence |
 |---|---|---|
 | Post-quantum signatures | From the start, for statements, receipts and checkpoints: ML-DSA-65 and ML-DSA-87 ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)) beside the classic ones; ML-DSA-44 where the C2SP formats use it | A classic statement can have a post-quantum receipt, and the reverse |
-| Which algorithms | Only those of the current NIST standards | No RS256 for statements, no -8 when writing |
+| Which algorithms | Only those approved in the current NIST standards: ECDSA, Ed25519, RSA ([FIPS 186-5](https://csrc.nist.gov/pubs/fips/186-5/final)) and ML-DSA | RSA for statements only, from 2048 bits: PS256 (-37) preferred, RS256 (-257) read and written, off in a service unless its policy allows it. Not in receipts: a log chooses a new key, so it needs no old algorithm |
 | Which library | `aws-lc-rs` first; OpenSSL and wolfSSL to be selectable when building | All calls go through one private module |
+
+**Until when.** [NIST IR 8547](https://csrc.nist.gov/pubs/ir/8547/final)
+(final, 27 October 2026), table 2: ECDSA, EdDSA and RSA signatures are
+deprecated after 2030 and disallowed after 2035, for all key sizes. A statement
+that has to be checked after that needs ML-DSA, or a receipt with ML-DSA made
+in time.
+
+**RSA in COSE.** RFC 8812 registers RS256 as "not recommended", RFC 8230
+registers PS256 without that mark. So PS256 is preferred for new keys. RFC 8017
+section 6 advises one scheme for one key: a key that already signs RS256
+elsewhere should stay with RS256, or be replaced.
 
 The tree uses SHA-256, as RFC 9942 defines it for this tree type.
 
