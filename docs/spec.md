@@ -211,12 +211,15 @@ ML-DSA-44 (-48) is for witnesses and checkpoints only, section 6.
 | LIB-252 | The thumbprint MUST be taken over the members 1, -1, -2, -3 for type 2; 1, -1, -2 for types 1 and 3; 1, 3, -1 for type 7. | 9679 4, 9964 6 | `keys.json`; the keys of 9964 A.2 |
 | LIB-253 | The library MUST NOT choose an algorithm for the caller. The documentation MUST say which ones resist a quantum computer. | Own (D17) | Review |
 | LIB-254 | -8 MUST be refused when writing: it is deprecated and does not name the curve. | 9864 4.2.2 | Own test |
-| LIB-255 | An Ed25519 key MUST be refused as `key` if it is one of the eight points of small order, if its y is not below 2^255 - 19, or if it stands for x = 0 with the sign bit. Under a key of small order one signature can fit every message. A key that is no point of the curve may be read: nothing verifies under it. | [RFC 8032](https://www.rfc-editor.org/rfc/rfc8032.html) 5.1.3; small order: Own | `ed25519-small-order-1` to `-8`, `ed25519-y-not-below-p`, `ed25519-y-18-over-p`, `ed25519-x-0-signed` |
-| LIB-256 | An RSA key MUST have an odd modulus of 2048 to 8192 bits and an odd exponent above 2^16 and below 2^256, both in their shortest form; else `key`. | 8230 4, 8812 2, [FIPS 186-5](https://csrc.nist.gov/pubs/fips/186-5/final) 5.4 (e); 8192: Own | `rsa-*` in `keys.json` |
+| LIB-255 | An Ed25519 key MUST be refused as `key` if it is one of the eight points of small order, if its y is not below 2^255 - 19, or if it stands for x = 0 with the sign bit. Under a key of small order one signature can fit every message. Others may be read: nothing verifies under a key that is no point of the curve, and a key with a part of small order (mixed order) is one that only its holder can sign for. | [RFC 8032](https://www.rfc-editor.org/rfc/rfc8032.html) 5.1.3; small order: Own | `ed25519-small-order-1` to `-8`, `ed25519-y-not-below-p`, `ed25519-y-18-over-p`, `ed25519-x-0-signed` |
+| LIB-256 | An RSA key MUST have an odd modulus of 2048 to 8192 bits and an odd exponent above 2^16 and below 2^33, both in their shortest form; else `key`. FIPS 186-5 allows exponents up to 2^256; AWS-LC takes none over 33 bits, so the library refuses them itself and every build gives the same answer. | 8230 4, 8812 2, [FIPS 186-5](https://csrc.nist.gov/pubs/fips/186-5/final) 5.4 (e); 8192 and 2^33: Own | `rsa-*` in `keys.json` |
 | LIB-257 | PS256 MUST use SHA-256, MGF1 with SHA-256, and a salt of exactly 32 bytes. | 8230 2 | `ps256-kid`, `ps256-salt-20`, `ps256-signed-as-rs256`, `ps256-short`, `ps256-long` |
-| LIB-258 | RS256 MUST be PKCS #1 v1.5 with SHA-256. The documentation MUST recommend PS256 instead, and one key for one of the two only. | 8812 2 and 5.2 ("not recommended"); [RFC 8017](https://www.rfc-editor.org/rfc/rfc8017.html) 6 (one scheme per key) | `rs256-kid`; review |
-| LIB-259 | An RSA key in the form of X.509 MUST be read if its algorithm is `rsaEncryption`, and refused as `key` if it is another. | Own | Own test |
+| LIB-258 | RS256 MUST be PKCS #1 v1.5 with SHA-256, the parameters of the hash algorithm written as `NULL`. A signature without them is `signature`. The documentation MUST recommend PS256 instead, and one key for one of the two only. | 8812 2 and 5.2 ("not recommended"); [RFC 8017](https://www.rfc-editor.org/rfc/rfc8017.html) 6 (one scheme per key); refusing the form without `NULL`: Own | `rs256-kid`, `rs256-no-null`; review |
+| LIB-259 | An RSA key in the form of X.509 MUST be read if its algorithm is `rsaEncryption` with the parameters `NULL`, and refused as `key` if it is anything else. | RFC 8017 A.1; refusal: Own | Own test |
 | LIB-260 | A backend MUST refuse, as `signature`: r or s that is 0 or not below the order; an Ed25519 S not below the order; an ML-DSA signature made with a context. | FIPS 186-5 6.4.2, RFC 8032 5.1.7, 9964 5 | `ecdsa-r-0`, `ecdsa-s-0`, `ecdsa-both-0`, `ecdsa-r-n`, `ecdsa-s-n`, `ed25519-s-plus-l`, `ml-dsa-context` |
+| LIB-261 | The cryptographic library MUST be chosen when building, by one of the features `aws-lc` (the default) and `openssl`. None or both MUST be a compile error. | Own (D17) | CI builds: each alone, both, none |
+| LIB-262 | Every verdict MUST be the same with each of them. Where they differ, the rule is this text's and the library applies it itself. | Own (D17) | All tests of the crate and the [Wycheproof](https://github.com/C2SP/wycheproof) cases, with each |
+| LIB-263 | With `openssl`, a library older than 3.5 has no ML-DSA. The crate MUST then answer `unsupported` for every operation with a key, of any type, and say why. It MUST NOT work in part. | Own (D17) | Own test with a version that is too old |
 
 ### 3.6 Private keys (feature `signer`)
 
@@ -665,6 +668,7 @@ They are signed with an **operator key**, which is not needed on the server.
 | SRV-206 | `policy` and `keys` statements MUST each carry `number`, from 1 upward without gaps, and `previous`, the entry of the one before, `null` for the first. | Own | Own test |
 | SRV-207 | A command that writes to the log (the `apply` step of `policy`, `keys`, `remove`, `override` and `successor`) MUST take the lock of SRV-305 itself, and MUST refuse while the service runs. SRV-304 and SRV-701 to SRV-704 hold for it as for the service; only `override` passes SRV-704 without a confirmation. | Own: no second way into the running service; the price is a restart | Refused beside a running service; killed at random moments as in SRV-309 |
 | SRV-208 | A service statement MUST be signed by a command that needs neither the log nor a network, so that the operator key can stay on another machine. It MUST show what it signs. | Own (D12) | Own test |
+| SRV-209 | Every service statement other than the policy MUST have the members `name` and `origin`. They, and `iss` and `sub` of the statement, MUST be those of the policy in force. `name` and `origin` MUST be the same in every policy of a log: they are its identity for witnesses and for everybody who holds a receipt. | tlog-cosignature (the origin identifies the log); Own | A policy with another name; a statement of another log signed with the same key |
 
 ### 11.2 The policy
 
@@ -713,12 +717,14 @@ An issuer row:
 
 ```json
 {"type": "keys", "version": 1, "number": 1, "previous": null,
+ "name": "https://log.example", "origin": "log.example/tlog/1",
  "receipt_keys": [{"alg": -7, "key": "<COSE key, base64url>", "state": "active"}],
  "checkpoint_keys": ["<key line>"]}
 ```
 
 | Member | Meaning |
 |---|---|
+| `name`, `origin` | Those of the policy, so that `sign` can write `iss` and `sub` without the log (SRV-209) |
 | `receipt_keys` | Every receipt key the log ever had, in order. The first active one signs |
 | `alg` | The algorithm the key signs with, section 3.5 |
 | `state` | `active`, `retired` (signs no more; its receipts stay good) or `withdrawn` (stolen or in doubt) |
@@ -739,7 +745,14 @@ An issuer row:
 | `policy sign --key FILE`, `keys sign --key FILE` | On the operator's machine | Checks the JSON, shows it, writes the signed statement |
 | `policy apply`, `keys apply` | On the server, with the service stopped | Checks the statement against the log and writes it (SRV-207) |
 
-`remove`, `override` and `successor` have the same three steps.
+`remove`, `override` and `successor` have the same three steps. The statement
+`override` is:
+
+```json
+{"type": "override", "version": 1,
+ "name": "https://log.example", "origin": "log.example/tlog/1",
+ "size": 1000, "root": "<64 hexadecimal digits>"}
+```
 
 ### 11.5 Repeating the decisions
 
@@ -754,13 +767,13 @@ An issuer row:
 | No. | Requirement | Source | Test |
 |---|---|---|---|
 | SRV-301 | All state of a log MUST be in one SQLite file, except private keys and the anchor file. Write-ahead log, `synchronous = FULL`, `secure_delete` on. | Own (D4) | Own test reads the settings |
-| SRV-302 | One batch MUST be one transaction: bodies, times, index of entries, tiles, tree state, checkpoint. At most 1,000 entries and 100 ms of waiting, both settings. | Own (D4) | Own test |
+| SRV-302 | One batch MUST be one transaction: bodies, times, index of entries, tiles, tree state, checkpoint. A batch is what arrived while the batch before was written, at most 1,000 entries; the service never waits on purpose. | Own (D4) | Own test |
 | SRV-303 | Indexes MUST be consecutive from 0. | 9162 2.1 | SRV-220 |
 | SRV-304 | A receipt, a checkpoint or a 2xx answer MUST NOT leave the process before the transaction is committed and the anchor file is synced. | 9943 6.3; anchor: Own | SRV-309 |
 | SRV-305 | Two processes MUST NOT write to one log. The second MUST refuse to start. | Own | Own test |
 | SRV-306 | If a commit or a sync fails, the process MUST stop writing and exit. It MUST NOT try the same sync again. | Own: after a failed sync the state of the file is not known | Own test with a failing file system |
-| SRV-307 | If free disk space is under a set limit, the log MUST become read-only: `GET` works, `POST` gets 503. | Own | Own test |
-| SRV-308 | At every start the tree state MUST be computed from the stored tiles and compared with the newest checkpoint; a difference stops the start. | Own | One changed byte in a tile |
+| SRV-307 | If free disk space is under a limit (`--min-free-disk`, default 256 MiB), the log MUST become read-only: `GET` works, `POST` gets 503 with the word `read-only`. | Own | Own test |
+| SRV-308 | At every start the tree state MUST be computed from the stored tiles and compared with the newest checkpoint; a difference stops the start. The service MAY check more, up to the whole tree from its entries. | Own | One changed byte in a tile |
 | SRV-309 | A process killed at any moment MUST lose no entry that was answered with 2xx, and MUST start again without help. | Own | 10,000 kills at random moments under load; every receipt kept by the client is checked afterwards |
 | SRV-310 | Two different checkpoints of the same size MUST never be signed. | tlog-checkpoint | SRV-309, and section 16 |
 
@@ -831,7 +844,7 @@ the interface and do not change.
 | SRV-420 | `/tlog/{n}/checkpoint`, `/tlog/{n}/tile/...` MUST be served as tlog-tiles says; `{n}` is the number of the log, 1 for the first. The origin is the public URL without scheme, then `/tlog/{n}`. | [tlog-tiles][tiles] | An outside tile reader |
 | SRV-421 | A partial tile MUST be served for every published size, and MAY be given up when the full tile exists. | tlog-tiles | Own test |
 | SRV-422 | Hash tiles MUST never be deleted. | Own (D7) | Review |
-| SRV-423 | Published checkpoints MUST be kept with their cosignatures and served at `/tlog/{n}/checkpoint/{size}`; 404 for a size never published. Those without cosignature MAY be deleted after 30 days if a cosigned one covers them. | Own | Own test |
+| SRV-423 | Published checkpoints MUST be kept with their cosignatures and served at `/tlog/{n}/checkpoint/{size}`; 404 for a size never published. Those without cosignature MAY be deleted after 30 days if a newer one covers them, which must be a cosigned one if the policy has witnesses. A fresh receipt is always to be had, and the root of every size can be computed. | Own | Own test |
 
 ### 13.4 Bodies and proofs
 
@@ -877,7 +890,8 @@ the interface and do not change.
 | SRV-701 | Every start MUST be read-only until SRV-702 to SRV-704 are passed. | Own (D4) | Own test |
 | SRV-702 | If the anchor file has a line with a larger size than the database, or another root for a size the database can compute, writing MUST be refused. | Own | Restored old file |
 | SRV-703 | Each witness of the policy MUST be asked for its newest checkpoint of this log. The rule of SRV-605 applies. | tlog-witness, "Monitor Retrieval Mechanism" | Restored old file, old anchor file, witness ahead |
-| SRV-704 | Writing MUST wait until the anchor file or one witness has confirmed the database. The anchor file confirms it if its last whole line is the database's newest checkpoint or the one directly before; the second is what a crash between commit and anchor leaves, and the missing line is then added. A witness confirms it if the newest checkpoint it holds is one of ours. Without either, the operator can give a signed `override` statement for exactly this size and root; it is the next entry. | Own | Own test for each case |
+| SRV-704 | Writing MUST wait until the anchor file or one witness has confirmed the database. The anchor file confirms it if its last whole line is the database's newest checkpoint or the one directly before; the second is what a crash between commit and anchor leaves, and the missing line is then added. A witness confirms it if the newest checkpoint it holds is one of ours. Without either, the operator can give a signed `override` statement for exactly this size and root; it is the next entry. It helps only when the anchor file is missing or behind. If the file or a witness knows a larger size or another root (SRV-702, SRV-703), nobody can let this log go on. | Own | Own test for each case |
+| SRV-709 | The path of the anchor file MUST be chosen at `init` (`--anchor`) and stored in the database, so that an older copy of the database still finds the newer file. The option `--anchor` of `serve` and of the `apply` commands names another place. The default is beside the directory of the log. If the file is on the same file system as the database, `init` and every start MUST say that one disk or one snapshot can take both. | Own (D4) | A restored older directory with the newer file in place; the warning |
 | SRV-705 | `backup` MUST make a consistent copy while the service runs, and `verify` MUST accept the copy. | Own | Own test under load |
 | SRV-706 | `restore` MUST take missing entries from a follower or an export, and MUST check them against the newest checkpoint known before the log is written to again. | Own | Restore to a smaller size, then repair |
 | SRV-707 | If entries are lost, the log MUST NOT be continued. `successor` makes a new log with a new number, origin, checkpoint key and receipt key. | 9943 9.4.2 (new credentials) | Own test |

@@ -289,6 +289,10 @@ overhead).
 | 100,000 a day | 365 million | 140 to 440 GB |
 | 1 million a day | 3.7 billion | 1.4 to 4.4 TB |
 
+With little traffic nearly every entry gets a checkpoint of its own. That adds
+about 0.2 KB for each, or 3.5 KB if the log also signs with ML-DSA-44
+(measured on the test vectors), until old checkpoints may be deleted.
+
 Storing each certificate chain once would remove most of the difference
 between the columns. An ES256 receipt is about 0.9 KB at a million entries and
 1.2 KB at a billion.
