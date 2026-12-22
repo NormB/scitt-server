@@ -112,6 +112,16 @@ fn accepted_vectors_list_their_witnesses_and_quorum() {
         let enough = policy.witnessed(&by_policy).is_some();
         assert_eq!(Some(enough), file["quorum"][name].as_bool(), "{name}: quorum");
     }
+    let pq: KeyLine = text(&file, "log_vkey_ml_dsa").parse().expect("the log's ML-DSA key");
+    let both = [log, pq.clone()];
+    let signed_by = |name| {
+        let signed = read(note(&file, name));
+        signed.verify(&both, &[]).expect(name).log_keys().to_vec()
+    };
+    assert_eq!(signed_by("log-signs-twice"), both, "the log signed with both keys");
+    assert_eq!(signed_by("log-only"), both[..1], "the log signed with one key");
+    let only_pq = read(note(&file, "log-only")).verify(&[pq], &[]);
+    assert_eq!(category(only_pq), Some(Category::Signature), "the ML-DSA signature is missing");
     let extension = read(note(&file, "extension-line"));
     assert_eq!(extension.checkpoint().extensions(), ["extension"], "the extension line is shown");
 }
