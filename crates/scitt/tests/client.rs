@@ -12,7 +12,7 @@ use proptest::prelude::*;
 use scitt::Category;
 use scitt::client::{
     Action, Event, FetchedKeys, Method, Now, Options, Outcome, Problem, ProtocolError,
-    Registration, Request, Response, ServiceUrl, StatementError,
+    Registration, Request, Response, ServiceUrl, StatementError, Unavailable,
 };
 use scitt::key::Algorithm;
 use scitt::statement::{Draft, ProfileError};
@@ -78,6 +78,18 @@ fn outcome_in_words(outcome: &Outcome) -> Value {
         }
         Outcome::NotRegistered { .. } => json!({ "end": "not-registered" }),
         Outcome::Unknown { .. } => json!({ "end": "unknown" }),
+        Outcome::NotAvailable { location, reason: Unavailable::Problem(problem) } => {
+            json!({ "end": "not-available", "status": problem.status, "location": location })
+        }
+        Outcome::NotAvailable {
+            location,
+            reason: Unavailable::OtherAlgorithm { receipt, algorithm },
+        } => {
+            let receipt = hex::encode(receipt.as_bytes());
+            json!({
+                "end": "not-available", "receipt": receipt, "alg": algorithm, "location": location
+            })
+        }
         Outcome::Protocol { reason, location } => {
             json!({ "end": "protocol", "reason": reason.as_str(), "location": location })
         }
@@ -87,7 +99,16 @@ fn outcome_in_words(outcome: &Outcome) -> Value {
 
 #[test]
 fn every_run_of_the_vectors_is_the_same() {
-    let file = vectors("client.json");
+    runs_are_the_same("client.json");
+}
+
+#[test]
+fn every_run_that_asks_for_an_algorithm_is_the_same() {
+    runs_are_the_same("client-algorithm.json");
+}
+
+fn runs_are_the_same(file: &str) {
+    let file = vectors(file);
     let unix_time = Duration::from_secs(file["start_unix_time"].as_u64().expect("a time"));
     let sent = statement();
     for case in cases(&file, "cases") {
@@ -97,15 +118,22 @@ fn every_run_of_the_vectors_is_the_same() {
             if given.is_null() { &file["defaults"][option] } else { given }.clone()
         };
         let mut options = Options::default();
-        options.repeatable = option("repeatable").as_bool().expect("a boolean");
-        options.draft_09 = option("draft_09").as_bool().expect("a boolean");
+        options.repeatable = option("repeatable").as_bool().unwrap_or_default();
+        options.draft_09 = option("draft_09").as_bool().unwrap_or_default();
         let deadline = option("deadline").as_u64().expect("a number");
         assert_eq!(options.deadline.as_millis(), u128::from(deadline), "the default deadline");
         let random = option("jitter").as_u64().and_then(|byte| u8::try_from(byte).ok());
         let service = ServiceUrl::new(option("base").as_str().expect("a text")).expect(name);
-        let mut registration = match option("resume").as_str() {
-            Some(location) => Registration::resume(&service, location, options).expect(name),
-            None => Registration::new(&service, sent.clone(), options).expect(name),
+        let algorithm = option("alg").as_i64().and_then(Algorithm::from_number);
+        let mut registration = match (option("resume").as_str(), algorithm) {
+            (Some(location), Some(algorithm)) => {
+                Registration::resume_with_algorithm(&service, location, algorithm, options)
+                    .expect(name)
+            }
+            (Some(location), None) => {
+                Registration::resume(&service, location, options).expect(name)
+            }
+            _ => Registration::new(&service, sent.clone(), options).expect(name),
         };
         for step in cases(case, "steps") {
             let elapsed = Duration::from_millis(step["at"].as_u64().expect("a time"));
@@ -211,6 +239,54 @@ fn a_location_is_kept_only_if_it_is_on_the_host() {
     ] {
         assert_eq!(resume(location), Err(Category::Url), "{location:?}");
     }
+}
+
+#[test]
+fn the_algorithm_asked_for_is_the_last_part_of_the_query() {
+    let url = |location: &str| {
+        let options = Options::default();
+        let run =
+            Registration::resume_with_algorithm(&service(), location, Algorithm::MlDsa65, options);
+        match run.expect(location).handle(Event::Start, at(0)) {
+            Action::Send(request) => request.url,
+            other => panic!("{other:?}"),
+        }
+    };
+    for (location, target) in [
+        ("/1?", "/1?alg=-49"),
+        ("/1?alg=-7", "/1?alg=-49"),
+        ("/1?alg", "/1?alg=-49"),
+        ("/1?alg=-7&alg=-8&a", "/1?a&alg=-49"),
+        ("/1?algo=1&b=alg&&c=%26alg#alg", "/1?algo=1&b=alg&&c=%26alg&alg=-49"),
+    ] {
+        assert_eq!(url(location), format!("https://log.example{target}"), "{location}");
+    }
+    let refused = |location: &str, algorithm| {
+        let options = Options::default();
+        Registration::resume_with_algorithm(&service(), location, algorithm, options)
+            .err()
+            .map(|error| error.category())
+    };
+    assert_eq!(refused("//other.example/1", Algorithm::Es256), Some(Category::Url), "the host");
+    for rsa in [Algorithm::Ps256, Algorithm::Rs256] {
+        assert_eq!(refused("/1", rsa), Some(Category::Unsupported), "{rsa:?} signs no receipt");
+    }
+}
+
+/// Without an answer a run ends as every other does, with the location that it
+/// started from.
+#[test]
+fn a_run_with_an_algorithm_that_gives_up_is_pending() {
+    let mut options = Options::default();
+    options.max_polls = 1;
+    let mut run =
+        Registration::resume_with_algorithm(&service(), "/entries/1", Algorithm::Es256, options)
+            .expect("a location");
+    let _ = run.handle(Event::Start, at(0));
+    let end = run.handle(Event::Response(Response::new(503, b"")), at(10));
+    let Action::End(Outcome::Pending { location, last_problem }) = end else { panic!("{end:?}") };
+    assert_eq!(location, "https://log.example/entries/1", "the location");
+    assert_eq!(last_problem.map(|problem| problem.status), Some(503), "the problem");
 }
 
 #[test]
@@ -516,12 +592,18 @@ proptest! {
     fn every_run_ends(
         events in prop::collection::vec(event(), 1..60),
         flags in any::<[bool; 2]>(),
+        algorithm in prop_oneof![Just(None), Just(Some(Algorithm::Es256))],
         random in any::<u8>(),
     ) {
         let mut options = Options::default();
         [options.repeatable, options.draft_09] = flags;
-        let mut registration =
-            Registration::new(&service(), statement(), options).expect("a start");
+        let mut registration = match algorithm {
+            None => Registration::new(&service(), statement(), options).expect("a start"),
+            Some(algorithm) => {
+                Registration::resume_with_algorithm(&service(), "/1", algorithm, options)
+                    .expect("a location")
+            }
+        };
         let mut elapsed = Duration::ZERO;
         let now = |elapsed| Now { elapsed, unix_time: UNIX_TIME + elapsed, random };
         let (mut posts, mut polls) = (0, 0);

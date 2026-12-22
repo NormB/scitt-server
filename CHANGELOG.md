@@ -30,6 +30,8 @@ follow [Semantic Versioning](https://semver.org/).
 - `scitt`: the feature `openssl` takes the cryptography from the OpenSSL of the
   system, 3.5 or later, instead of AWS-LC. It needs the default features off.
 - `scitt-client`: the same feature `openssl`, for the signatures and for TLS.
+- `scitt`: `Registration::resume_with_algorithm` asks a service for a receipt
+  under one algorithm, for example ML-DSA-65.
 
 ### Changed
 

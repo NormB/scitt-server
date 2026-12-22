@@ -100,6 +100,24 @@ impl Url {
         self.target.split_at(self.target.find('?').unwrap_or(self.target.len()))
     }
 
+    /// This URL with `name=value` as the last part of its query, in place of
+    /// every part with that name. The others stay as they are.
+    pub(crate) fn with_parameter(&self, name: &str, value: &str) -> Self {
+        let (path, query) = self.path_and_query();
+        let mut target = format!("{path}?");
+        if let Some(query) = query.strip_prefix('?').filter(|query| !query.is_empty()) {
+            let has_name = |part: &str| part.split_once('=').map_or(part, |(name, _)| name) == name;
+            for part in query.split('&').filter(|part| !has_name(part)) {
+                target.push_str(part);
+                target.push('&');
+            }
+        }
+        target.push_str(name);
+        target.push('=');
+        target.push_str(value);
+        Self { target, ..self.clone() }
+    }
+
     /// This URL with another path and no query.
     pub(crate) fn with_path(&self, path: &str) -> Self {
         Self { target: path.to_owned(), ..self.clone() }
