@@ -1,0 +1,28 @@
+[package]
+name = "scitt"
+description = "SCITT without a network or a runtime: the RFC 9162 Merkle tree, with inclusion and consistency proofs."
+version.workspace = true
+edition.workspace = true
+rust-version = "1.85"
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/scitt"
+readme = "README.md"
+keywords = ["scitt", "transparency", "merkle", "cose", "receipt"]
+categories = ["cryptography", "authentication"]
+# Only what a build and the crates.io page need. Each pattern starts with /
+# so it matches at the crate root only.
+include = ["/src/**/*.rs", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+
+[dependencies]
+aws-lc-rs = "1.20.0"
+
+[dev-dependencies]
+hex = "0.4.3"
+hex-literal = "1.1.0"
+proptest = "1.12.0"
+serde_json = "1.0.154"
+
+[lints]
+workspace = true
