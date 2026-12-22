@@ -1,6 +1,6 @@
 [package]
 name = "scitt"
-description = "SCITT without a network or a runtime: signed statements, receipts, checkpoints with witnesses, and the RFC 9162 Merkle tree."
+description = "SCITT without a network or a runtime: signed statements, receipts, checkpoints with witnesses, the RFC 9162 Merkle tree, and a client that leaves HTTP to its caller."
 version.workspace = true
 edition.workspace = true
 rust-version = "1.85"

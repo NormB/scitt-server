@@ -6,9 +6,11 @@
 
 pub mod cbor;
 pub mod checkpoint;
+pub mod client;
 mod cose;
 mod crypto;
 mod error;
+mod http_date;
 pub mod key;
 pub mod log_proof;
 pub mod policy;
@@ -16,5 +18,6 @@ pub mod receipt;
 pub mod statement;
 pub mod tile;
 pub mod tree;
+mod url;
 
 pub use error::{Category, Error};

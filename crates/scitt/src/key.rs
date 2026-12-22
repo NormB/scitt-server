@@ -367,15 +367,17 @@ impl PublicKey {
         }
     }
 
-    pub(crate) fn from_cose_map(map: &Map) -> Result<Self, Error> {
+    fn from_cose_map(map: &Map) -> Result<Self, Error> {
+        Self::from_known_cose_map(map)?.ok_or(key("the COSE key is of no type that is supported"))
+    }
+
+    /// The key in `map`; `None` if it is not a whole key of a type that this
+    /// crate has.
+    pub(crate) fn from_known_cose_map(map: &Map) -> Result<Option<Self>, Error> {
         let number = |label| match map.get(label) {
             None => Ok(None),
             Some(Value::Int(number)) => Ok(Some(*number)),
             Some(_) => Err(key("kty or alg of the COSE key is not an integer")),
-        };
-        let bytes = |label| match map.get(label) {
-            Some(Value::Bytes(bytes)) => Ok(bytes.as_slice()),
-            _ => Err(key("a part of the COSE key is missing or is not a byte string")),
         };
         let kty = number(member::KTY)?;
         let private = if kty == Some(kty::AKP) { member::PRIV } else { member::D };
@@ -388,37 +390,45 @@ impl PublicKey {
             Some(_) => return Err(key("the COSE key is not one for verifying")),
         }
         let stated_alg = number(member::ALG)?;
+        let bytes = |label| match map.get(label) {
+            Some(Value::Bytes(bytes)) => Some(bytes.as_slice()),
+            _ => None,
+        };
+        let point = |len: usize| {
+            let (x, y) = (bytes(member::X)?, bytes(member::Y)?);
+            // A point with one short coordinate gets a wrong length.
+            let whole = x.len() == len && y.len() == len;
+            Some(if whole { [&[0x04], x, y].concat() } else { Vec::new() })
+        };
         let curve = match map.get(member::CRV_OR_PUB) {
             Some(Value::Int(curve)) => Some(*curve),
             _ => None,
         };
-        let point = |key_type: KeyType| {
-            let (x, y) = (bytes(member::X)?, bytes(member::Y)?);
-            if x.len() != y.len() {
-                return Err(key("the coordinates of the COSE key differ in length"));
+        let found = match (kty, curve) {
+            (Some(kty::OKP), Some(6)) => {
+                bytes(member::X).map(|raw| (KeyType::Ed25519, raw.to_vec()))
             }
-            Self::from_raw(key_type, &[&[0x04], x, y].concat())
+            (Some(kty::EC2), Some(1)) => point(32).map(|raw| (KeyType::P256, raw)),
+            (Some(kty::EC2), Some(2)) => point(48).map(|raw| (KeyType::P384, raw)),
+            (Some(kty::AKP), _) => bytes(member::CRV_OR_PUB).and_then(|raw| {
+                let mut types = KeyType::ALL.into_iter();
+                let key_type = types
+                    .find(|known| stated_alg.is_some() && known.akp_algorithm() == stated_alg)?;
+                Some((key_type, raw.to_vec()))
+            }),
+            _ => None,
         };
-        let mut found = match (kty, curve, stated_alg) {
-            (Some(kty::OKP), Some(6), _) => Self::from_raw(KeyType::Ed25519, bytes(member::X)?),
-            (Some(kty::EC2), Some(1), _) => point(KeyType::P256),
-            (Some(kty::EC2), Some(2), _) => point(KeyType::P384),
-            (Some(kty::AKP), None, Some(alg)) => {
-                let key_type = [KeyType::MlDsa44, KeyType::MlDsa65, KeyType::MlDsa87]
-                    .into_iter()
-                    .find(|key_type| key_type.akp_algorithm() == Some(alg))
-                    .ok_or(key("the COSE key is of no type that is supported"))?;
-                Self::from_raw(key_type, bytes(member::CRV_OR_PUB)?)
-            }
-            _ => Err(key("the COSE key is of no type that is supported")),
-        }?;
+        let Some((key_type, raw)) = found else {
+            return Ok(None);
+        };
+        let mut found = Self::from_raw(key_type, &raw)?;
         found.stated_alg = stated_alg;
         found.stated_id = match map.get(member::KID) {
             None => None,
             Some(Value::Bytes(id)) => Some(id.clone()),
             Some(_) => return Err(key("the kid of the COSE key is not a byte string")),
         };
-        Ok(found)
+        Ok(Some(found))
     }
 
     /// The key as a COSE key in deterministic encoding, with the members that
