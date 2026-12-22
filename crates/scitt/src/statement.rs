@@ -11,7 +11,8 @@
 //!   way to find the key, and it follows the rules for hash envelopes
 //!   ([RFC 9995](https://www.rfc-editor.org/rfc/rfc9995.html)).
 //!
-//! Reading checks no signature. [`CoseStatement::verify`] does.
+//! Reading checks no signature. [`Statement::verify`] does, and its result, a
+//! [`VerifiedStatement`], is another type.
 //!
 //! # Writing one
 //!
@@ -36,8 +37,8 @@
 //! let bytes = unsigned.finish(signature.as_ref())?;
 //!
 //! let statement = Statement::read(&bytes)?;
-//! statement.cose().verify(&key)?;
-//! assert_eq!(statement.subject(), "urn:example:1");
+//! let verified = statement.verify(&key)?;
+//! assert_eq!(verified.subject(), "urn:example:1");
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
@@ -362,6 +363,11 @@ impl Unsigned {
 }
 
 /// A `COSE_Sign1` with an algorithm: the first level of reading.
+///
+/// Nothing is checked but the form. A receipt is one too, so a signature here
+/// does not say that its signer made a statement: [`Statement`] refuses
+/// receipts. A `crit` header with anything but `alg` is refused, because this
+/// level enforces no other header.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CoseStatement(Sign1);
 
@@ -383,7 +389,7 @@ impl CoseStatement {
     ///
     /// Those of [`read`](Self::read).
     pub fn read_within(bytes: &[u8], max_len: usize) -> Result<Self, Error> {
-        Sign1::read(bytes, max_len, &UNDERSTOOD).map(Self)
+        Sign1::read(bytes, max_len, &[cose::ALG]).map(Self)
     }
 
     /// The number of the signature algorithm. It can be one that this crate
@@ -414,16 +420,18 @@ impl CoseStatement {
     /// Checks the signature.
     ///
     /// This says that the holder of `key` signed the statement. Whether that
-    /// key belongs to the issuer is for the caller to know.
+    /// key belongs to the issuer is for the caller to know. It must not be a
+    /// key with which a log signs receipts.
     ///
     /// # Errors
     ///
     /// [`Category::Signature`]; [`Category::Unsupported`] or
     /// [`Category::Key`] for the algorithm; [`Category::Header`] if the
     /// payload is not in the statement.
-    pub fn verify(&self, key: &PublicKey) -> Result<(), Error> {
+    pub fn verify(&self, key: &PublicKey) -> Result<VerifiedCose<'_>, Error> {
         let payload = self.payload().ok_or(header("the payload is not in the statement"))?;
-        self.0.verify(key, payload)
+        self.0.verify(key, payload)?;
+        Ok(VerifiedCose { statement: self, payload, key: key.clone() })
     }
 
     /// Checks the signature of a statement whose payload is kept apart.
@@ -432,11 +440,16 @@ impl CoseStatement {
     ///
     /// Those of [`verify`](Self::verify), and [`Category::Header`] if the
     /// statement has a payload itself.
-    pub fn verify_detached(&self, key: &PublicKey, payload: &[u8]) -> Result<(), Error> {
+    pub fn verify_detached<'a>(
+        &'a self,
+        key: &PublicKey,
+        payload: &'a [u8],
+    ) -> Result<VerifiedCose<'a>, Error> {
         if self.0.payload.is_some() {
             return Err(header("the statement has a payload itself"));
         }
-        self.0.verify(key, payload)
+        self.0.verify(key, payload)?;
+        Ok(VerifiedCose { statement: self, payload, key: key.clone() })
     }
 
     /// The statement as a log registers it: with an empty unprotected header
@@ -477,7 +490,13 @@ impl CoseStatement {
     /// # Errors
     ///
     /// Those of [`receipts`](Self::receipts), for the receipts it has.
+    /// [`Category::Limit`] if the result is over [`MAX_LEN`], and
+    /// [`Category::Header`] if the issuer put receipts into the protected
+    /// header. Nobody could read the result.
     pub fn with_receipts(&self, receipts: &[&[u8]]) -> Result<Vec<u8>, Error> {
+        if self.protected().get(cose::RECEIPTS).is_some() {
+            return Err(header("the receipts are in the protected header"));
+        }
         let all: Vec<Value> = self
             .receipts()?
             .iter()
@@ -489,23 +508,65 @@ impl CoseStatement {
             unprotected = unprotected.with(cose::RECEIPTS, Value::Array(all));
         }
         let Sign1 { protected_bytes, signature, .. } = &self.0;
-        Ok(cose::encode(protected_bytes, &Value::Map(unprotected), self.payload(), signature))
+        let bytes =
+            cose::encode(protected_bytes, &Value::Map(unprotected), self.payload(), signature);
+        if bytes.len() > MAX_LEN {
+            return Err(Error::new(Category::Limit, "the receipts make the statement too long"));
+        }
+        Ok(bytes)
     }
 
     /// The log entry of this statement: the SHA-256 of its
     /// [registered form](Self::registered_form).
     ///
-    /// Two statements with the same content can have different entries. An
-    /// ECDSA signature (r, s) has a second valid form, (r, n - s), that
-    /// anybody can compute without the key, and a signer can sign twice. An
-    /// entry names one statement with one signature, never "what was said".
+    /// An entry names these bytes, never "what was said". Anybody can make
+    /// another entry of the same statement without the key:
+    ///
+    /// - An ECDSA signature (r, s) has a second valid form, (r, n - s).
+    /// - With `null` in place of the payload the signature still verifies for
+    ///   whoever has the payload. [`HashOnlyProfile`] refuses that form.
+    ///
+    /// And the issuer can sign the same content twice.
     #[must_use]
     pub fn entry(&self) -> Hash {
         crypto::sha256(&[&self.registered_form()])
     }
 }
 
+/// A [`CoseStatement`] whose signature is checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use]
+pub struct VerifiedCose<'a> {
+    statement: &'a CoseStatement,
+    payload: &'a [u8],
+    key: PublicKey,
+}
+
+impl<'a> VerifiedCose<'a> {
+    /// The statement.
+    #[must_use]
+    pub const fn statement(&self) -> &'a CoseStatement {
+        self.statement
+    }
+
+    /// The payload that was signed, whether it is in the statement or not.
+    #[must_use]
+    pub const fn payload(&self) -> &'a [u8] {
+        self.payload
+    }
+
+    /// The key that verifies the signature.
+    #[must_use]
+    pub const fn key(&self) -> &PublicKey {
+        &self.key
+    }
+}
+
 /// A signed statement as RFC 9943 defines it: the second level of reading.
+///
+/// **Its signature is not checked**, so everything here is the word of
+/// whoever sent it. The issuer it names tells which key to
+/// [`verify`](Self::verify) it with; the result has another type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Statement {
     cose: CoseStatement,
@@ -522,7 +583,42 @@ impl Statement {
     ///
     /// Those of [`CoseStatement::read`], and [`Category::Claims`].
     pub fn read(bytes: &[u8]) -> Result<Self, Error> {
-        CoseStatement::read(bytes)?.try_into()
+        Self::read_within(bytes, MAX_LEN)
+    }
+
+    /// [`read`](Self::read) with another limit, in bytes.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`read`](Self::read).
+    pub fn read_within(bytes: &[u8], max_len: usize) -> Result<Self, Error> {
+        CoseStatement(Sign1::read(bytes, max_len, &UNDERSTOOD)?).try_into()
+    }
+
+    /// Checks the signature.
+    ///
+    /// This says that the holder of `key` signed the statement. Whether that
+    /// key belongs to the [issuer](Self::issuer) is for the caller to know. It
+    /// must not be a key with which a log signs receipts.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`CoseStatement::verify`].
+    pub fn verify(&self, key: &PublicKey) -> Result<VerifiedStatement<'_>, Error> {
+        Ok(VerifiedStatement { statement: self, cose: self.cose.verify(key)? })
+    }
+
+    /// Checks the signature of a statement whose payload is kept apart.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`CoseStatement::verify_detached`].
+    pub fn verify_detached<'a>(
+        &'a self,
+        key: &PublicKey,
+        payload: &'a [u8],
+    ) -> Result<VerifiedStatement<'a>, Error> {
+        Ok(VerifiedStatement { statement: self, cose: self.cose.verify_detached(key, payload)? })
     }
 
     /// The statement at the first level, with its headers, payload, signature
@@ -573,26 +669,136 @@ impl Statement {
     ///
     /// **Nothing about them is checked**: not that one issued the next, not
     /// their dates, not their names, and not that the statement is signed with
-    /// the key of the first. If `x5chain` is in the unprotected header, the
-    /// issuer did not even sign that they belong to the statement.
+    /// the key of the first. [`certificate_binding`](Self::certificate_binding)
+    /// says whether the issuer signed that they belong to the statement.
     #[must_use]
     pub fn certificates(&self) -> Vec<&[u8]> {
         chain(self.cose.protected(), self.cose.unprotected()).unwrap_or_default()
     }
 
-    /// The hash algorithm and the digest of a hash envelope.
-    ///
-    /// `None` if the statement is not one, if it does not have its payload, if
-    /// this crate does not have the algorithm, or if the payload has not the
-    /// length of a digest.
+    /// How the issuer's signature covers the
+    /// [certificates](Self::certificates); `None` if there are none.
     #[must_use]
-    pub fn hash_envelope(&self) -> Option<(HashAlgorithm, &[u8])> {
-        let Some(Value::Int(number)) = self.cose.protected().get(cose::PAYLOAD_HASH_ALG) else {
-            return None;
-        };
-        let hash = HashAlgorithm::from_number(*number)?;
-        let digest = self.cose.payload().filter(|payload| payload.len() == hash.digest_len())?;
-        Some((hash, digest))
+    pub fn certificate_binding(&self) -> Option<CertificateBinding> {
+        let (protected, unprotected) = (self.cose.protected(), self.cose.unprotected());
+        if protected.get(cose::X5CHAIN).is_some() {
+            Some(CertificateBinding::Signed)
+        } else if unprotected.get(cose::X5CHAIN).is_none() {
+            None
+        } else if protected.get(cose::X5T).is_some() {
+            Some(CertificateBinding::Hash)
+        } else {
+            Some(CertificateBinding::None)
+        }
+    }
+
+    /// The hash algorithm and the digest, if the statement is a hash envelope;
+    /// `None` if its payload is content.
+    ///
+    /// # Errors
+    ///
+    /// It is a hash envelope without a digest: [`Category::Header`] if the
+    /// payload is not in the statement or has not the length of the hash, and
+    /// [`Category::Unsupported`] if this crate does not have the algorithm.
+    pub fn hash_envelope(&self) -> Result<Option<(HashAlgorithm, &[u8])>, Error> {
+        hash_envelope(self.cose.protected(), self.cose.payload())
+    }
+}
+
+fn hash_envelope<'a>(
+    protected: &Map,
+    payload: Option<&'a [u8]>,
+) -> Result<Option<(HashAlgorithm, &'a [u8])>, Error> {
+    let Some(Value::Int(number)) = protected.get(cose::PAYLOAD_HASH_ALG) else {
+        return Ok(None);
+    };
+    let rule = "the hash algorithm of the envelope is not supported";
+    let hash =
+        HashAlgorithm::from_number(*number).ok_or(Error::new(Category::Unsupported, rule))?;
+    let digest = payload.ok_or(header("the payload is not in the statement"))?;
+    if digest.len() != hash.digest_len() {
+        return Err(header("the payload has not the length of its hash algorithm"));
+    }
+    Ok(Some((hash, digest)))
+}
+
+/// How a signature covers the certificates beside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum CertificateBinding {
+    /// They are in the protected header, all signed.
+    Signed,
+    /// They are in the unprotected header, and the protected one has the hash
+    /// of the first (`x5t`), which was compared. The others are not signed.
+    Hash,
+    /// Nothing that is signed says that they belong to the statement.
+    None,
+}
+
+/// A [`Statement`] whose signature is checked: the holder of
+/// [`key`](Self::key) signed it.
+///
+/// It exists only after that check, so a function that takes one cannot get
+/// an unchecked statement by mistake.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use]
+pub struct VerifiedStatement<'a> {
+    statement: &'a Statement,
+    cose: VerifiedCose<'a>,
+}
+
+impl<'a> VerifiedStatement<'a> {
+    /// Who makes the statement (`iss`). That the key is the issuer's is the
+    /// caller's knowledge, not that of this crate.
+    #[must_use]
+    pub fn issuer(&self) -> &'a str {
+        self.statement.issuer()
+    }
+
+    /// What the statement is about (`sub`).
+    #[must_use]
+    pub fn subject(&self) -> &'a str {
+        self.statement.subject()
+    }
+
+    /// When the issuer says it made the statement (`iat`), in seconds since
+    /// 1970.
+    #[must_use]
+    pub const fn issued_at(&self) -> Option<i64> {
+        self.statement.issued_at()
+    }
+
+    /// The payload that was signed, whether it is in the statement or not.
+    #[must_use]
+    pub const fn payload(&self) -> &'a [u8] {
+        self.cose.payload()
+    }
+
+    /// As [`Statement::hash_envelope`], also for a payload that is kept apart.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Statement::hash_envelope`].
+    pub fn hash_envelope(&self) -> Result<Option<(HashAlgorithm, &'a [u8])>, Error> {
+        hash_envelope(self.statement.cose.protected(), Some(self.cose.payload()))
+    }
+
+    /// The key that verifies the signature.
+    #[must_use]
+    pub const fn key(&self) -> &PublicKey {
+        self.cose.key()
+    }
+
+    /// The log entry: see [`CoseStatement::entry`].
+    #[must_use]
+    pub fn entry(&self) -> Hash {
+        self.statement.cose.entry()
+    }
+
+    /// The statement, with all its headers and claims.
+    #[must_use]
+    pub const fn statement(&self) -> &'a Statement {
+        self.statement
     }
 }
 
@@ -608,6 +814,11 @@ impl TryFrom<CoseStatement> for Statement {
 /// Checks what RFC 9943 and RFC 9995 require of the headers. Returns `iss`,
 /// `sub` and `iat`.
 fn check_scitt(protected: &Map, unprotected: &Map) -> Result<(String, String, Option<i64>), Error> {
+    for label in [cose::VDS, cose::VDP] {
+        if protected.get(label).is_some() || unprotected.get(label).is_some() {
+            return Err(header("a receipt is not a statement"));
+        }
+    }
     check_types(protected)?;
     check_types(unprotected)?;
     check_hash_envelope(protected, unprotected)?;
@@ -705,13 +916,28 @@ fn check_certificate_hash(protected: &Map, unprotected: &Map) -> Result<(), Erro
         },
         Some(_) => return Err(header("x5t is not an array")),
     };
-    let sha256 = HashAlgorithm::Sha256;
-    if let Some(first) = chain.first() {
-        if *algorithm == Value::Int(sha256.number()) && *hash != sha256.digest(first) {
-            return Err(header("x5t is not the hash of the first certificate"));
+    let Some(algorithm) = known_hash(algorithm) else {
+        if chain.is_empty() {
+            return Ok(());
         }
+        let rule = "x5t has a hash that cannot be compared with the certificate";
+        return Err(Error::new(Category::Unsupported, rule));
+    };
+    if hash.len() != algorithm.digest_len() {
+        return Err(header("x5t has not the length of its hash algorithm"));
+    }
+    if chain.first().is_some_and(|first| *hash != algorithm.digest(first)) {
+        return Err(header("x5t is not the hash of the first certificate"));
     }
     Ok(())
+}
+
+/// The hash algorithm that `value` names, if this crate has it.
+fn known_hash(value: &Value) -> Option<HashAlgorithm> {
+    match value {
+        Value::Int(number) => HashAlgorithm::from_number(*number),
+        _ => None,
+    }
 }
 
 /// True for a scheme, a colon, and at least one more character, all of them
@@ -777,7 +1003,8 @@ impl Default for HashOnlyProfile {
 pub enum ProfileError {
     /// The statement is not a hash envelope: its payload is content.
     ContentPayload,
-    /// The hash is not SHA-256, SHA-384 or SHA-512.
+    /// The hash of the payload, or that of a certificate (`x5t`), is not
+    /// SHA-256, SHA-384 or SHA-512.
     HashAlgorithm,
     /// The payload is not in the statement.
     PayloadMissing,
@@ -862,6 +1089,11 @@ impl HashOnlyProfile {
         ];
         if !only(protected, &headers) {
             return Err(ProfileError::HeaderNotAllowed);
+        }
+        if let Some(Value::Array(hash)) = protected.get(cose::X5T) {
+            if hash.first().and_then(known_hash).is_none() {
+                return Err(ProfileError::HashAlgorithm);
+            }
         }
         if !only(statement.claims(), &[ISS, SUB, IAT]) {
             return Err(ProfileError::ClaimNotAllowed);

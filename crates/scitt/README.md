@@ -40,31 +40,37 @@ let signature = pair.sign(&unsigned.to_be_signed());
 let bytes = unsigned.finish(signature.as_ref())?;
 
 let statement = Statement::read(&bytes)?;
-statement.cose().verify(&key)?;
-assert_eq!(statement.issuer(), "https://issuer.example");
+let verified = statement.verify(&key)?;
+assert_eq!(verified.issuer(), "https://issuer.example");
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 ## A receipt
 
 ```rust
+use scitt::key::PublicKey;
 use scitt::receipt::{Receipt, TrustedLog};
 use scitt::statement::Statement;
 
-/// Checks that the log registered the statement. Returns the time, by the
-/// log's clock.
-fn check(statement: &[u8], receipt: &[u8], log: &TrustedLog) -> Result<Option<u64>, scitt::Error> {
+/// Checks that the issuer signed the statement and that the log registered
+/// it. Returns the time of registration, by the log's clock.
+fn check(
+    statement: &[u8],
+    receipt: &[u8],
+    issuer: &PublicKey,
+    log: &TrustedLog,
+) -> Result<Option<u64>, scitt::Error> {
     let statement = Statement::read(statement)?;
+    let statement = statement.verify(issuer)?;
     let receipt = Receipt::read(receipt)?;
-    let verified = receipt.verify(&statement.cose().entry(), log)?;
-    Ok(verified.registered_at())
+    let registered = receipt.verify_statement(&statement, log)?;
+    Ok(registered.receipt().registered_at())
 }
 ```
 
 A valid receipt shows that the holder of the log's key signed a tree with this
-statement in it. It does not show that the statement is true, that its issuer
-signed it, that the log shows everybody the same tree, or at which position
-the statement is. A checkpoint signed by independent witnesses shows the last
+statement in it. It does not show that the statement is true, that the log
+shows everybody the same tree, or at which position the statement is. A checkpoint signed by independent witnesses shows the last
 two. The documentation of the module `receipt` has the whole list.
 
 ## A tree
