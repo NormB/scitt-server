@@ -8,15 +8,22 @@ use std::time::Duration;
 
 use libfuzzer_sys::fuzz_target;
 use scitt::client::{Action, Event, FetchedKeys, Now, Options, Registration, Response, ServiceUrl};
+use scitt::key::Algorithm;
 
 type Answer<'a> = (u16, Option<&'a str>, Option<&'a str>, Option<&'a str>, &'a [u8]);
 
-fuzz_target!(|input: (&str, Vec<Answer<'_>>)| {
-    let (first, answers) = input;
+fuzz_target!(|input: (&str, bool, Vec<Answer<'_>>)| {
+    let (first, with_algorithm, answers) = input;
     let service = ServiceUrl::new("https://log.example/a").expect("a URL");
     let _ = ServiceUrl::new(first);
     let location = if first.is_empty() { "/a/entries/1" } else { first };
-    let Ok(mut run) = Registration::resume(&service, location, Options::default()) else {
+    let options = Options::default();
+    let run = if with_algorithm {
+        Registration::resume_with_algorithm(&service, location, Algorithm::Es256, options)
+    } else {
+        Registration::resume(&service, location, options)
+    };
+    let Ok(mut run) = run else {
         return;
     };
     let mut elapsed = Duration::ZERO;

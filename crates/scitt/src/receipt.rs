@@ -307,19 +307,12 @@ impl Receipt {
     ///
     /// Those of [`read`](Self::read).
     pub fn read_within(bytes: &[u8], max_len: usize) -> Result<Self, Error> {
-        let cose = Sign1::read(bytes, max_len, &[cose::ALG, cose::CWT_CLAIMS, VDS])?;
-        if cose.payload.is_some() {
-            return Err(header("a receipt has its payload attached"));
-        }
+        let (cose, kind_of_tree) = read_envelope(bytes, max_len)?;
         if !matches!(cose.protected.get(cose::KID), None | Some(Value::Bytes(_))) {
             return Err(header("kid is not a byte string"));
         }
-        match cose.protected.get(VDS) {
-            Some(Value::Int(RFC9162_SHA256)) => {}
-            Some(Value::Int(_)) => {
-                return Err(Error::new(Category::Unsupported, "the kind of tree is not supported"));
-            }
-            _ => return Err(header("the protected header has no integer vds")),
+        if kind_of_tree != RFC9162_SHA256 {
+            return Err(Error::new(Category::Unsupported, "the kind of tree is not supported"));
         }
         let (issuer, subject, issued_at) = read_claims(&cose.protected)?;
         let proofs = read_proofs(&cose.unprotected)?;
@@ -551,6 +544,27 @@ pub struct Position {
     /// The index of the entry, from 0. `None` if the path would also hold for
     /// another index, which happens only when the log has equal subtrees.
     pub leaf_index: Option<u64>,
+}
+
+/// Reads what the receipts of all kinds of trees have in common, and the kind.
+fn read_envelope(bytes: &[u8], max_len: usize) -> Result<(Sign1, i64), Error> {
+    let cose = Sign1::read(bytes, max_len, &[cose::ALG, cose::CWT_CLAIMS, VDS])?;
+    if cose.payload.is_some() {
+        return Err(header("a receipt has its payload attached"));
+    }
+    match cose.protected.get(VDS) {
+        Some(Value::Int(kind)) => {
+            let kind = *kind;
+            Ok((cose, kind))
+        }
+        _ => Err(header("the protected header has no integer vds")),
+    }
+}
+
+/// The number of the algorithm that a receipt states, whatever its tree and
+/// its proofs are. Nothing is checked.
+pub(crate) fn stated_algorithm(bytes: &[u8]) -> Result<i64, Error> {
+    read_envelope(bytes, MAX_LEN).map(|(cose, _)| cose.alg)
 }
 
 /// `iss`, `sub` and `iat`, each if it is there.
