@@ -1,0 +1,49 @@
+name: Fuzz
+
+# Feeds changed and random input to everything the library reads from
+# outside, every night, by hand, and when a change touches the fuzz targets or
+# this workflow. No required check: a failure is a bug to fix, found by chance
+# and not caused by the change it shows on.
+on:
+  schedule:
+    - cron: '41 2 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths: ['fuzz/**', 'scripts/fuzz.sh', '.github/workflows/fuzz.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  fuzz:
+    name: fuzz
+    if: github.event_name != 'schedule' || github.repository == 'NormB/scitt-server'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the nightly toolchain and cargo-fuzz
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$(scripts/fuzz.sh toolchain)" --profile minimal --no-self-update
+          scripts/tools.sh "$RUNNER_TEMP/tools" cargo-fuzz
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+      - name: Run every target
+        run: scripts/fuzz.sh 60
+      - name: Keep the input that failed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts/
+          if-no-files-found: ignore
+          retention-days: 30

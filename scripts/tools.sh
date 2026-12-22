@@ -16,6 +16,7 @@ pin() { # tool -> version, x86_64 digest, aarch64 digest, URL with {V} and {A}
   case "$1" in
     actionlint) echo "1.7.12 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6 rhysd/actionlint/releases/download/v{V}/actionlint_{V}_linux_{G}.tar.gz" ;;
     cargo-deny) echo "0.22.3 f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c 7058ed596d0c395c793f8b9da2a5f9c1701bcf80988bead0e3774b30fc15b68d EmbarkStudios/cargo-deny/releases/download/{V}/cargo-deny-{V}-{A}-unknown-linux-musl.tar.gz" ;;
+    cargo-fuzz) echo "0.13.2 b5b704018b63e0f151c17a057ac53b5111e1db545d1b9f72fee79f08a545931c none rust-fuzz/cargo-fuzz/releases/download/{V}/cargo-fuzz-{V}-{A}-unknown-linux-musl.tar.gz" ;;
     cargo-nextest) echo "0.9.154 4168dffaa1d41dd9490c7027e4f59fe654d0a139cebcc96bf418d42c7c4b0e31 991bd6d0abb41769429936b95e3ae3f925e61a6098cc205d73aca3b1bffabe80 nextest-rs/nextest/releases/download/cargo-nextest-{V}/cargo-nextest-{V}-{A}-unknown-linux-gnu.tar.gz" ;;
     gitleaks) echo "8.30.1 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080 gitleaks/gitleaks/releases/download/v{V}/gitleaks_{V}_linux_{N}.tar.gz" ;;
     lychee) echo "0.24.2 1f4e0ef7f6554a6ed33dd7ac144fb2e1bbed98598e7af973042fc5cd43951c9a 91a7bd65685da41b90ccb9bc867a3d649a7818042dae04ff405e55a25bddee4c lycheeverse/lychee/releases/download/lychee-v{V}/lychee-{A}-unknown-linux-gnu.tar.gz" ;;
@@ -42,6 +43,7 @@ for tool in "$@"; do
     aarch64) sum="$sum_arm" goarch=arm64 nodearch=arm64 ;;
     *) echo "tools.sh: no pinned tools for $arch" >&2; exit 1 ;;
   esac
+  [ "$sum" != none ] || { echo "tools.sh: $tool has no release binary for $arch; use cargo install $tool@$version" >&2; exit 1; }
   path="${path//"{V}"/$version}"
   path="${path//"{A}"/$arch}"
   path="${path//"{G}"/$goarch}"
