@@ -11,13 +11,13 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use scitt::key::{Algorithm, PublicKey};
-use scitt_server::{ErrorKind, Service, Setup};
+use scitt_server::{ErrorKind, Service, Setup, Tls};
 
 const WARNING: &str = "EXPERIMENTAL: do not rely on it. Nobody independent has reviewed this \
     program, its log format will change, and users have to trust the operator.";
 
 const MISSING: &str = "\
-This version has no TLS, no witnesses for its checkpoints, no certificates \
+This version has no witnesses for its checkpoints, no certificates \
 of issuers, no rate limits, no backup command, and no way to change the keys \
 of a log. Never start a log from an older copy of its directory: it would \
 contradict receipts that it gave.";
@@ -62,10 +62,18 @@ enum Command {
         /// The address and port to listen on.
         #[arg(long, default_value = "127.0.0.1:8080")]
         listen: SocketAddr,
+        /// A PEM file with the certificate of the service, and those between it
+        /// and the root. With it the service speaks TLS. It is read again at a
+        /// SIGHUP.
+        #[arg(long, value_name = "FILE", requires = "tls_key")]
+        tls_cert: Option<PathBuf>,
+        /// A PEM file with the private key of the certificate.
+        #[arg(long, value_name = "FILE", requires = "tls_cert")]
+        tls_key: Option<PathBuf>,
         /// Listen on an address that is not loopback although nothing is
         /// encrypted: anybody on the way can read and change every request and
         /// every answer.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "tls_cert")]
         insecure_plain_http_on_network: bool,
     },
     /// Check every entry of a log and its tree, without a network. The exit
@@ -154,8 +162,9 @@ fn main() -> ExitCode {
         Command::Init { data, url, name, algorithm, issuer } => {
             init(&data, &url, name.as_deref(), algorithm.into(), &issuer)
         }
-        Command::Serve { data, listen, insecure_plain_http_on_network } => {
-            serve(&data, listen, insecure_plain_http_on_network)
+        Command::Serve { data, listen, tls_cert, tls_key, insecure_plain_http_on_network } => {
+            let tls = tls_cert.zip(tls_key).map(|(cert, key)| Tls::new(&cert, &key));
+            serve(&data, listen, tls.as_ref(), insecure_plain_http_on_network)
         }
         Command::Verify { data, checkpoint } => verify(&data, &checkpoint),
         Command::Policy(command) => policy(command),
@@ -242,11 +251,11 @@ fn policy(command: PolicyCommand) -> Outcome {
     Ok(())
 }
 
-fn serve(data: &Path, listen: SocketAddr, insecure: bool) -> Outcome {
+fn serve(data: &Path, listen: SocketAddr, tls: Option<&Tls>, insecure: bool) -> Outcome {
     eprintln!("{WARNING}");
-    if !listen.ip().is_loopback() {
+    if tls.is_none() && !listen.ip().is_loopback() {
         if !insecure {
-            let text = "is not a loopback address, and this version has no TLS. Listen on \
+            let text = "is not a loopback address. Use TLS (--tls-cert, --tls-key), or listen on \
                 127.0.0.1 behind a proxy with TLS, or accept that anybody on the way can read \
                 and change everything, with --insecure-plain-http-on-network";
             return Err(format!("{listen} {text}").into());
@@ -257,8 +266,9 @@ fn serve(data: &Path, listen: SocketAddr, insecure: bool) -> Outcome {
     let listener = TcpListener::bind(listen).map_err(|error| format!("{listen}: {error}"))?;
     println!("log:         {}, {} entries", service.name(), service.size()?);
     println!("receipt key: {}", hex(&service.receipt_key().thumbprint()));
-    println!("listening on {}", listener.local_addr()?);
-    scitt_server::serve(service, listener)?;
+    let scheme = if tls.is_some() { "https" } else { "http" };
+    println!("listening on {}, {scheme}", listener.local_addr()?);
+    scitt_server::serve(service, listener, tls)?;
     Ok(())
 }
 

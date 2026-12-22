@@ -18,13 +18,16 @@ use hyper::header::{ALLOW, CACHE_CONTROL, CONTENT_TYPE, HeaderValue, LOCATION, R
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
+use rustls::ServerConfig;
 use scitt::key::PublicKey;
 use scitt::statement;
 use scitt::tree::{Hash, MAX_SIZE};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{Notify, Semaphore, watch};
+use tokio_rustls::TlsAcceptor;
 
-use crate::{Error, Refusal, RegisterError, Service, tiles};
+use crate::{Error, Refusal, RegisterError, Service, Tls, tiles};
 
 /// The most requests at a time that use the log. Others get 503.
 const MAX_QUEUE: usize = 128;
@@ -75,31 +78,48 @@ GET  /tlog/1/tile/...               the tree, see c2sp.org/tlog-tiles
 GET  /tlog/1/statements/{n}         256 statements with their times
 ";
 
-/// Serves the SCITT Reference APIs over plain HTTP on `listener`, until the
-/// process gets SIGINT or SIGTERM.
+/// Serves the SCITT Reference APIs on `listener`, until the process gets SIGINT
+/// or SIGTERM.
 ///
-/// Nothing is encrypted, and a receipt can be exchanged on the way by whoever
-/// sits between. So `listener` belongs on a loopback address, with a proxy
-/// that speaks TLS in front of it.
+/// With `tls` it speaks TLS 1.3 or 1.2, and reads the files again at a SIGHUP.
+/// If they are wrong then, it goes on with the ones it has and says so on
+/// standard error.
+///
+/// Without `tls` nothing is encrypted, and a receipt can be exchanged on the
+/// way by whoever sits between. `listener` then belongs on a loopback address,
+/// with a proxy that speaks TLS in front of it.
 ///
 /// # Errors
 ///
-/// [`Error`] if the log could not be written or read. The service has then
-/// stopped, because it does not know what is on the disk.
-pub fn serve(service: Service, listener: TcpListener) -> Result<(), Error> {
+/// [`Error`] if the files of `tls` are wrong. Or if the log could not be
+/// written or read: the service has then stopped, because it does not know
+/// what is on the disk.
+pub fn serve(service: Service, listener: TcpListener, tls: Option<&Tls>) -> Result<(), Error> {
+    let config = tls.map(Tls::load).transpose()?;
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build();
     let runtime = runtime.map_err(|error| Error::new(format!("threads: {error}")))?;
     runtime.block_on(async {
         let signal = |kind| signal(kind).map_err(|error| Error::new(format!("signals: {error}")));
         let mut interrupt = signal(SignalKind::interrupt())?;
         let mut terminate = signal(SignalKind::terminate())?;
+        let mut hangup = signal(SignalKind::hangup())?;
+        let (new_config, config) = watch::channel(config);
         let stop = async {
-            tokio::select! {
-                _ = interrupt.recv() => {}
-                _ = terminate.recv() => {}
+            loop {
+                tokio::select! {
+                    _ = interrupt.recv() => return,
+                    _ = terminate.recv() => return,
+                    _ = hangup.recv() => {}
+                }
+                match tls.map(Tls::load).transpose() {
+                    Ok(config) => {
+                        new_config.send_replace(config);
+                    }
+                    Err(error) => eprintln!("scitt-server: the old certificate stays: {error}"),
+                }
             }
         };
-        run(service, listener, LIMITS, stop).await
+        run(service, listener, config, LIMITS, stop).await
     })
 }
 
@@ -115,6 +135,7 @@ struct Shared {
 async fn run(
     service: Service,
     listener: TcpListener,
+    tls: watch::Receiver<Option<Arc<ServerConfig>>>,
     limits: Limits,
     stop: impl Future<Output = ()>,
 ) -> Result<(), Error> {
@@ -140,26 +161,18 @@ async fn run(
                 continue;
             };
             let shared = Arc::clone(&shared);
-            let answer = service_fn(move |request| {
-                let shared = Arc::clone(&shared);
-                async move { Ok::<_, Infallible>(shared.answer(request).await) }
-            });
-            let connection = hyper::server::conn::http1::Builder::new()
-                .timer(TokioTimer::new())
-                .header_read_timeout(limits.read_time)
-                .serve_connection(TokioIo::new(stream), answer);
-            let mut end = end.clone();
+            let tls = tls.borrow().clone();
+            let end = end.clone();
             tokio::spawn(async move {
-                let mut connection = pin!(connection);
-                // An error of the connection is a client that broke HTTP or
-                // went away.
-                tokio::select! {
-                    _ = connection.as_mut() => return,
-                    () = tokio::time::sleep(limits.connection_time) => {}
-                    _ = end.changed() => {}
+                if let Some(tls) = tls {
+                    let hello = TlsAcceptor::from(tls).accept(stream);
+                    // An error is a client that speaks something else.
+                    if let Ok(Ok(stream)) = tokio::time::timeout(limits.read_time, hello).await {
+                        connection(shared, stream, limits, end).await;
+                    }
+                } else {
+                    connection(shared, stream, limits, end).await;
                 }
-                connection.as_mut().graceful_shutdown();
-                let _ = tokio::time::timeout(limits.end_time, connection).await;
                 drop(permit);
             });
         }
@@ -174,6 +187,32 @@ async fn run(
     // All places are free when the last connection has ended.
     let _ = connections.acquire_many(limits.connections).await;
     shared.failure.get().map_or(Ok(()), |error| Err(error.clone()))
+}
+
+/// Answers the requests of one connection.
+async fn connection(
+    shared: Arc<Shared>,
+    stream: impl AsyncRead + AsyncWrite + Unpin,
+    limits: Limits,
+    mut end: watch::Receiver<()>,
+) {
+    let answer = service_fn(move |request| {
+        let shared = Arc::clone(&shared);
+        async move { Ok::<_, Infallible>(shared.answer(request).await) }
+    });
+    let connection = hyper::server::conn::http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(limits.read_time)
+        .serve_connection(TokioIo::new(stream), answer);
+    let mut connection = pin!(connection);
+    // An error of the connection is a client that broke HTTP or went away.
+    tokio::select! {
+        _ = connection.as_mut() => return,
+        () = tokio::time::sleep(limits.connection_time) => {}
+        _ = end.changed() => {}
+    }
+    connection.as_mut().graceful_shutdown();
+    let _ = tokio::time::timeout(limits.end_time, connection).await;
 }
 
 type Answer = Response<Full<Bytes>>;
@@ -564,7 +603,13 @@ mod tests {
         let stopped = Arc::clone(&stop);
         let server = std::thread::spawn(move || {
             let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build();
-            runtime.expect("threads").block_on(run(service, listener, limits, stopped.notified()))
+            runtime.expect("threads").block_on(run(
+                service,
+                listener,
+                watch::channel(None).1,
+                limits,
+                stopped.notified(),
+            ))
         });
 
         let mut greedy = TcpStream::connect(address).expect("a connection");
