@@ -90,9 +90,10 @@ there, and `verify` judges each entry by the policy before it.
 - `GET /entries/{id}?alg=N` gives a receipt only if it has the COSE algorithm
   `N`. A service has one receipt key so far.
 - An answer with a receipt is sent only after the entry is committed and synced
-  to the disk. If a write fails, the service stops.
+  to the disk. Statements that come at the same time share one commit. If a write
+  fails, the service stops.
 - The same statement twice gives the same entry.
-- Each registration gives a signed checkpoint of the log, in the format of
+- Each commit gives a signed checkpoint of the log, in the format of
   [C2SP](https://c2sp.org/tlog-checkpoint). `GET /tlog/1/checkpoint` has the
   newest, and `GET /tlog/1/checkpoint/{size}` the one of a size. A receipt is
   always for the size of a checkpoint, which proves the place that the receipt
@@ -124,7 +125,6 @@ there, and `verify` judges each entry by the policy before it.
 - No rate limits, only limits on size, time, connections and waiting requests.
 - No certificates of issuers (`x5chain`, `x5t`): such statements are refused.
 - No way to change the keys of a log.
-- No batches: each statement waits for its own sync to the disk.
 
 The [specification](https://github.com/NormB/scitt-server/blob/main/docs/spec.md)
 says what the finished service will do.

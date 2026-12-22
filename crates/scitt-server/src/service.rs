@@ -8,11 +8,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use scitt::checkpoint::KeyLine;
 use scitt::client::ServiceUrl;
 use scitt::key::{Algorithm, PublicKey};
-use scitt::receipt::{InclusionProof, LogClaims, UnsignedReceipt};
+use scitt::receipt::{LogClaims, UnsignedReceipt};
 use scitt::signer::SigningKey;
 use scitt::statement::Statement;
 use scitt::tree::Hash;
 
+use crate::batch::{self, Place, Queue};
 use crate::checkpoint::Signer;
 use crate::files::{self, WriteLock};
 use crate::policy::{self, Keys, Policy, Rules};
@@ -174,6 +175,7 @@ impl SignedPolicy {
 #[derive(Debug)]
 pub struct Service {
     store: Mutex<Store>,
+    queue: Queue,
     rules: Rules,
     key: SigningKey,
     signer: Signer,
@@ -239,11 +241,12 @@ impl Service {
         }
         let url = store.url()?;
         let store = Mutex::new(store);
-        Ok(Self { store, rules, key, signer, url, _lock: lock })
+        Ok(Self { store, queue: Queue::default(), rules, key, signer, url, _lock: lock })
     }
 
     /// Registers a statement, and returns when it is on the disk. The same
-    /// statement again gives a new receipt for the same entry.
+    /// statement again gives a new receipt for the same entry. Statements that
+    /// several threads register at once share one write.
     ///
     /// # Errors
     ///
@@ -261,14 +264,8 @@ impl Service {
             }
             return Err(refusal.into());
         }
-        let mut store = self.store()?;
-        let entry = match store.find(&id)? {
-            Some(entry) => entry,
-            None => store.append(&id, now()?, form, Maker::Issuer, &self.signer)?,
-        };
-        let proof = store.proof(entry.index)?;
-        drop(store);
-        Ok(Registered { id, receipt: self.sign(&entry, statement.subject(), &proof)? })
+        let place = self.queue.register(&self.store, &self.signer, now, (id, form))?;
+        Ok(Registered { id, receipt: self.sign(&id, statement.subject(), &place)? })
     }
 
     /// A new receipt for the entry `id`; `None` if there is no such entry.
@@ -281,10 +278,10 @@ impl Service {
         let Some(entry) = store.find(id)? else {
             return Ok(None);
         };
-        let proof = store.proof(entry.index)?;
+        let place = Place { time: entry.time, proof: store.proof(entry.index)? };
         drop(store);
         let statement = Statement::read(&entry.statement)?;
-        self.sign(&entry, statement.subject(), &proof).map(Some)
+        self.sign(id, statement.subject(), &place).map(Some)
     }
 
     /// Logs a policy that [`sign_policy`] made. It is in force from the next
@@ -304,8 +301,11 @@ impl Service {
             return Ok(entry.index);
         }
         self.rules.next(&statement)?;
-        let entry = self.store()?.append(&id, now()?, form, Maker::Own, &self.signer)?;
-        Ok(entry.index)
+        let mut store = self.store()?;
+        let index = store.size();
+        let entry = Entry { index, id, time: now()?, statement: form };
+        store.append(&[entry], Maker::Own, &self.signer)?;
+        Ok(index)
     }
 
     /// The statement of the entry `id`, as it is registered.
@@ -342,16 +342,15 @@ impl Service {
         self.store()?.range(first, count)
     }
 
-    fn sign(&self, entry: &Entry, subject: &str, proof: &InclusionProof) -> Result<Vec<u8>, Error> {
-        let claims = LogClaims::new(self.rules.policy.name(), subject, entry.time);
-        let key = self.key.public_key();
-        let unsigned =
-            UnsignedReceipt::new(&entry.id, proof, &claims, key, self.rules.keys.algorithm)?;
+    fn sign(&self, id: &Hash, subject: &str, place: &Place) -> Result<Vec<u8>, Error> {
+        let claims = LogClaims::new(self.rules.policy.name(), subject, place.time);
+        let (key, algorithm) = (self.key.public_key(), self.rules.keys.algorithm);
+        let unsigned = UnsignedReceipt::new(id, &place.proof, &claims, key, algorithm)?;
         Ok(unsigned.sign(&self.key)?)
     }
 
     fn store(&self) -> Result<MutexGuard<'_, Store>, Error> {
-        self.store.lock().map_err(|_| Error::new("an earlier use of the log panicked"))
+        batch::lock(&self.store)
     }
 
     /// The name of the log in its receipts.

@@ -3,6 +3,7 @@
 //! The log in its SQLite file: the entries in order, the tiles of the tree, and
 //! a signed checkpoint for each commit.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension as _, TransactionBehavior, params};
@@ -12,6 +13,7 @@ use scitt::statement::{CoseStatement, Statement};
 use scitt::tree::{Hash, leaf_hash};
 
 use crate::Error;
+use crate::batch::Place;
 use crate::checkpoint::{self, Signer};
 use crate::policy::Rules;
 use crate::tiles::{self, Check, Request, Tree};
@@ -72,6 +74,8 @@ fn entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
 pub(crate) struct Store {
     db: Connection,
     size: u64,
+    /// The entries that may be in the write-ahead log only.
+    in_journal: u64,
     /// A write failed, and nobody knows what is on the disk.
     failed: bool,
 }
@@ -112,7 +116,7 @@ impl Store {
         move_to_database(&db, "TRUNCATE")?;
 
         let size = db.query_row("SELECT count(*) FROM entry", [], |row| row.get(0))?;
-        Ok(Self { db, size, failed: false })
+        Ok(Self { db, size, in_journal: 0, failed: false })
     }
 
     /// Computes the tree again from the entries, and compares it with the tiles
@@ -164,33 +168,60 @@ impl Store {
         Ok(Some(entry))
     }
 
-    /// Adds an entry, and returns when it is on the disk.
+    /// Adds the statements that are not in the log yet, in one commit, and
+    /// returns the place of each when they are on the disk.
     ///
-    /// After an error nothing more is read or written: whether the entry is on
-    /// the disk is known only when the log is opened again.
-    pub(crate) fn append(
+    /// After an error nothing more is read or written: what is on the disk is
+    /// known only when the log is opened again.
+    pub(crate) fn register(
         &mut self,
-        id: &Hash,
+        statements: Vec<(Hash, Vec<u8>)>,
         time: u64,
-        statement: Vec<u8>,
-        maker: Maker,
         signer: &Signer,
-    ) -> Result<Entry, Error> {
-        self.usable()?;
-        let new = Entry { index: self.size(), id: *id, time, statement };
-        self.failed = true;
-        self.commit(&new, maker, signer)?;
-        self.failed = false;
-        Ok(new)
+    ) -> Result<Vec<Place>, Error> {
+        let mut new: Vec<Entry> = Vec::new();
+        let mut places: Vec<(u64, u64)> = Vec::with_capacity(statements.len());
+        let mut in_batch: HashMap<Hash, u64> = HashMap::new();
+        for (id, statement) in statements {
+            if let Some(index) = in_batch.get(&id) {
+                places.push((*index, time));
+            } else if let Some(found) = self.find(&id)? {
+                places.push((found.index, found.time));
+            } else {
+                let index = self.size + new.len() as u64;
+                in_batch.insert(id, index);
+                places.push((index, time));
+                new.push(Entry { index, id, time, statement });
+            }
+        }
+        if !new.is_empty() {
+            self.append(&new, Maker::Issuer, signer)?;
+        }
+        let mut tree = Tree::new(&self.db, self.size);
+        let place = |(index, time)| Ok(Place { time, proof: tree.proof(index)? });
+        places.into_iter().map(place).collect()
     }
 
-    fn commit(&mut self, new: &Entry, maker: Maker, signer: &Signer) -> Result<(), Error> {
+    /// Adds entries, whose numbers go on from those of the log. Returns when
+    /// they are on the disk.
+    pub(crate) fn append(
+        &mut self,
+        new: &[Entry],
+        maker: Maker,
+        signer: &Signer,
+    ) -> Result<(), Error> {
+        self.usable()?;
+        self.failed = true;
         let transaction = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        self.size = add(&transaction, self.size, std::slice::from_ref(new), maker, signer)?;
+        let size = add(&transaction, self.size, new, maker, signer)?;
         transaction.commit()?;
-        if self.size.is_multiple_of(ENTRIES_PER_CHECKPOINT) {
+        self.in_journal += new.len() as u64;
+        if self.in_journal >= ENTRIES_PER_CHECKPOINT {
             move_to_database(&self.db, "PASSIVE")?;
+            self.in_journal = 0;
         }
+        self.size = size;
+        self.failed = false;
         Ok(())
     }
 
@@ -400,21 +431,15 @@ mod tests {
         for (name, expected) in [("synchronous", 2_i64), ("secure_delete", 1)] {
             assert_eq!(setting(name), Ok(expected), "{name}");
         }
-        store.append(&[2; 32], 1, vec![2], Maker::Issuer, &signer).expect("an entry");
-        assert!(
-            store.append(&[2; 32], 1, vec![2], Maker::Issuer, &signer).is_err(),
-            "the same entry again"
-        );
-        assert!(
-            store.append(&[3; 32], 1, vec![3], Maker::Issuer, &signer).is_err(),
-            "after a failed write"
-        );
+        store.append(&[entry(2), entry(3)], Maker::Issuer, &signer).expect("two entries");
+        assert!(store.append(&[entry(4), entry(2)], Maker::Issuer, &signer).is_err(), "one twice");
+        assert!(store.append(&[entry(4)], Maker::Issuer, &signer).is_err(), "after a failed write");
         assert!(store.find(&[2; 32]).is_err(), "nothing is read either");
         drop(store);
         let store = Store::open(&path).expect("the log");
         store.check(&signer.lines()).expect("a good log");
-        assert_eq!(store.size(), 3, "what was committed");
-        assert_eq!(store.find(&[3; 32]), Ok(None), "what was not");
+        assert_eq!(store.size(), 4, "what was committed");
+        assert_eq!(store.find(&[4; 32]), Ok(None), "what was not");
         drop(store);
         std::fs::remove_file(&path).expect("the file");
     }

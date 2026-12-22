@@ -27,7 +27,7 @@ use tokio::sync::{Notify, Semaphore, watch};
 use crate::{Error, Refusal, RegisterError, Service, tiles};
 
 /// The most requests at a time that use the log. Others get 503.
-const MAX_QUEUE: usize = 64;
+const MAX_QUEUE: usize = 128;
 
 /// What one client can take from the others.
 #[derive(Debug, Clone, Copy)]
