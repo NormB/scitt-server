@@ -1,0 +1,40 @@
+{
+ "warning": "Test keys. Derived from public labels: never use them.",
+ "keys": [
+  {
+   "name": "issuer-ed25519",
+   "kind": "ed25519",
+   "private": "223d496034a4f1ea63956d0ba1fd95082e45204bc687abf7d9a8ea10beab77c5",
+   "cose_key": "a3010120062158201293518b2a752f17df93c94387fa71ab3b553e4a5a79beb3dc8f16f8c032afe3",
+   "kid": "95ed11cbb0f72ace277c944420220a551df0e705b2febf7a7b4a5569465138c7"
+  },
+  {
+   "name": "issuer-p256",
+   "kind": "p256",
+   "private": "f03e215006836d5aa2e72ba780c37688f307f22abfb90e482fceffaef662d0af",
+   "cose_key": "a4010220012158200256180874f6cad1e79889bb5696f1ba0fcc1f252be82dbf8bebc729a30f9a0a2258206ba2d363c5ec756eb7e1b94482c7b5e76967eec28d689c15350edf95949a5968",
+   "kid": "f3d71db5697280356cef4ecd5a720f27182261a94988e9bf6b84c187731ccc2c"
+  },
+  {
+   "name": "receipt-p256",
+   "kind": "p256",
+   "private": "f2dbd05e2abba99cb2fd9a0b57bd6e8b6fb489465e3842e27a008323efc17268",
+   "cose_key": "a401022001215820c21405fec0a3865435fd88a0ced14cd9fe056cbf090c4464a8e30b1b2dec91372258202d6633d716f274a2402a9274f690ba0254222f769bc8eef9d1c1cbec93e87523",
+   "kid": "3871d92fecedd789ad849602326439b59b899eaf5633f03f8adcdc7bb8455428"
+  },
+  {
+   "name": "receipt-ed25519",
+   "kind": "ed25519",
+   "private": "0d19779561745c7bb427695cece1d4c4304749f830e72c743fdb81b24d2a9308",
+   "cose_key": "a3010120062158200bfe95b3304fff07c95b80f2fcb2dc86138076c74d38ea4430031e5294448a0d",
+   "kid": "f07be1d79fcbc30918709596becd8b25849f4426d9212d11966d14080eb8a3d4"
+  },
+  {
+   "name": "ca-ed25519",
+   "kind": "ed25519",
+   "private": "2738bca162550d308f21a477d28d6db0e3d9b5c7b359f04492da8e6bf35c64f2",
+   "cose_key": "a3010120062158203c2822d79bae50c2dd3c0880536da6f7cdd0bb0fb10f74dc098353c7e63f7b52",
+   "kid": "fec77021ef62419d848355f83d6cd71ad234d4067142f1737afa63e7cf4580fa"
+  }
+ ]
+}
