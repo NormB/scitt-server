@@ -97,7 +97,15 @@ pub(crate) fn read_private(path: &Path) -> Result<Zeroizing<String>, Error> {
 /// takes it back when the process ends, however that happens.
 #[derive(Debug)]
 pub(crate) struct WriteLock {
-    _file: File,
+    file: File,
+}
+
+/// Closing the file is not enough: a child that another thread is starting has
+/// a copy of it for a moment, which would keep the lock.
+impl Drop for WriteLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
 }
 
 impl WriteLock {
@@ -107,7 +115,7 @@ impl WriteLock {
         let options = options.write(true).create(true).truncate(false).mode(0o600);
         let file = options.open(&path).map_err(Error::file(&path))?;
         match file.try_lock() {
-            Ok(()) => Ok(Self { _file: file }),
+            Ok(()) => Ok(Self { file }),
             Err(TryLockError::WouldBlock) => Err(Error::new(format!(
                 "{}: another process writes to this log",
                 directory.display()

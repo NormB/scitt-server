@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 use rustls::ServerConfig;
 use rustls::crypto::CryptoProvider;
-use rustls::crypto::aws_lc_rs::{self, kx_group};
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
@@ -54,14 +53,44 @@ impl Tls {
 
 /// The algorithms for TLS: those of NIST, and X25519 only together with
 /// ML-KEM-768. The post-quantum key exchange comes first.
+#[cfg(feature = "aws-lc")]
 fn provider() -> CryptoProvider {
-    let mut provider = aws_lc_rs::default_provider();
-    provider.kx_groups = vec![
-        kx_group::X25519MLKEM768,
-        kx_group::SECP256R1MLKEM768,
-        kx_group::SECP256R1,
-        kx_group::SECP384R1,
-    ];
-    provider.cipher_suites.retain(|suite| !format!("{:?}", suite.suite()).contains("CHACHA20"));
-    provider
+    use rustls::crypto::aws_lc_rs::{cipher_suite, default_provider, kx_group};
+
+    CryptoProvider {
+        cipher_suites: vec![
+            cipher_suite::TLS13_AES_256_GCM_SHA384,
+            cipher_suite::TLS13_AES_128_GCM_SHA256,
+            cipher_suite::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+            cipher_suite::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+            cipher_suite::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+            cipher_suite::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+        ],
+        kx_groups: vec![
+            kx_group::X25519MLKEM768,
+            kx_group::SECP256R1MLKEM768,
+            kx_group::SECP256R1,
+            kx_group::SECP384R1,
+        ],
+        ..default_provider()
+    }
+}
+
+/// The same with OpenSSL, but for the key exchange `SecP256r1MLKEM768`, which
+/// `rustls-openssl` does not have.
+#[cfg(all(feature = "openssl", not(feature = "aws-lc")))]
+fn provider() -> CryptoProvider {
+    use rustls_openssl::{cipher_suite, custom_provider, kx_group};
+
+    custom_provider(
+        vec![
+            cipher_suite::TLS13_AES_256_GCM_SHA384,
+            cipher_suite::TLS13_AES_128_GCM_SHA256,
+            cipher_suite::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+            cipher_suite::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+            cipher_suite::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+            cipher_suite::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+        ],
+        vec![kx_group::X25519MLKEM768, kx_group::SECP256R1, kx_group::SECP384R1],
+    )
 }
