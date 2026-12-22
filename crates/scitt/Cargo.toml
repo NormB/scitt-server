@@ -1,6 +1,6 @@
 [package]
 name = "scitt"
-description = "SCITT without a network or a runtime: the RFC 9162 Merkle tree, with inclusion and consistency proofs."
+description = "SCITT without a network or a runtime: signed statements, and the RFC 9162 Merkle tree with its proofs."
 version.workspace = true
 edition.workspace = true
 rust-version = "1.85"
@@ -15,10 +15,21 @@ categories = ["cryptography", "authentication"]
 # so it matches at the crate root only.
 include = ["/src/**/*.rs", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
 
+[features]
+default = ["aws-lc"]
+# The cryptographic library. A build has exactly one.
+aws-lc = ["dep:aws-lc-rs"]
+
+[package.metadata.docs.rs]
+features = ["aws-lc"]
+
 [dependencies]
-aws-lc-rs = "1.20.0"
+aws-lc-rs = { version = "1.20.0", optional = true }
+base64 = "0.23.1"
+ciborium = { version = "0.2.2", default-features = false, features = ["std"] }
 
 [dev-dependencies]
+aws-lc-rs = "1.20.0"
 hex = "0.4.3"
 hex-literal = "1.1.0"
 proptest = "1.12.0"

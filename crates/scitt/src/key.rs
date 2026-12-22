@@ -1,0 +1,459 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The scitt-server contributors
+//! Signature algorithms and public keys.
+//!
+//! Every algorithm is one of the
+//! [Digital Signature Standard](https://csrc.nist.gov/pubs/fips/186-5/final)
+//! or of [ML-DSA](https://csrc.nist.gov/pubs/fips/204/final), which is meant
+//! to resist quantum computers. A new user takes [`Algorithm::Es256`] today,
+//! [`Algorithm::MlDsa65`] for signatures that have to hold for decades, or
+//! both, on two statements or two receipts.
+//!
+//! This crate never holds a private key: what it writes is signed by the
+//! caller, over bytes that it hands out.
+
+use std::fmt;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+
+use crate::cbor::{self, Map, Value};
+use crate::crypto::{self, KeyError, VerifyingKey};
+use crate::{Category, Error};
+
+/// The type of a public key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum KeyType {
+    /// An ECDSA key on the curve P-256.
+    P256,
+    /// An ECDSA key on the curve P-384.
+    P384,
+    /// An Ed25519 key.
+    Ed25519,
+    /// An ML-DSA-44 key. Only witnesses of checkpoints use it, no
+    /// [`Algorithm`].
+    MlDsa44,
+    /// An ML-DSA-65 key.
+    MlDsa65,
+    /// An ML-DSA-87 key.
+    MlDsa87,
+}
+
+impl KeyType {
+    /// The length of the raw key in bytes: see [`PublicKey::from_raw`].
+    #[must_use]
+    pub const fn key_len(self) -> usize {
+        match self {
+            Self::P256 => 65,
+            Self::P384 => 97,
+            Self::Ed25519 => 32,
+            Self::MlDsa44 => 1312,
+            Self::MlDsa65 => 1952,
+            Self::MlDsa87 => 2592,
+        }
+    }
+
+    /// The length of a signature in bytes. For ECDSA that is the length of r
+    /// and s together, not of the DER form.
+    #[must_use]
+    pub const fn signature_len(self) -> usize {
+        match self {
+            Self::P256 | Self::Ed25519 => 64,
+            Self::P384 => 96,
+            Self::MlDsa44 => 2420,
+            Self::MlDsa65 => 3309,
+            Self::MlDsa87 => 4627,
+        }
+    }
+
+    /// The DER encoding of a `SubjectPublicKeyInfo` up to the raw key. It has
+    /// one form only, since every length in it is fixed.
+    const fn spki_prefix(self) -> &'static [u8] {
+        match self {
+            Self::P256 => {
+                b"\x30\x59\x30\x13\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\
+                  \x06\x08\x2a\x86\x48\xce\x3d\x03\x01\x07\x03\x42\x00"
+            }
+            Self::P384 => {
+                b"\x30\x76\x30\x10\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\
+                  \x06\x05\x2b\x81\x04\x00\x22\x03\x62\x00"
+            }
+            Self::Ed25519 => b"\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00",
+            Self::MlDsa44 => {
+                b"\x30\x82\x05\x32\x30\x0b\x06\x09\x60\x86\x48\x01\x65\x03\x04\x03\x11\
+                  \x03\x82\x05\x21\x00"
+            }
+            Self::MlDsa65 => {
+                b"\x30\x82\x07\xb2\x30\x0b\x06\x09\x60\x86\x48\x01\x65\x03\x04\x03\x12\
+                  \x03\x82\x07\xa1\x00"
+            }
+            Self::MlDsa87 => {
+                b"\x30\x82\x0a\x32\x30\x0b\x06\x09\x60\x86\x48\x01\x65\x03\x04\x03\x13\
+                  \x03\x82\x0a\x21\x00"
+            }
+        }
+    }
+
+    const ALL: [Self; 6] =
+        [Self::P256, Self::P384, Self::Ed25519, Self::MlDsa44, Self::MlDsa65, Self::MlDsa87];
+}
+
+/// A signature algorithm of COSE.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Algorithm {
+    /// `ES256`, -7: ECDSA with SHA-256, here with a P-256 key only.
+    Es256,
+    /// `ESP256`, -9: the same signature as [`Es256`](Self::Es256), under the
+    /// number that also names the curve
+    /// ([RFC 9864](https://www.rfc-editor.org/rfc/rfc9864.html)).
+    Esp256,
+    /// `ES384`, -35: ECDSA with SHA-384, here with a P-384 key only.
+    Es384,
+    /// `ESP384`, -51: the same signature as [`Es384`](Self::Es384), under the
+    /// number that also names the curve.
+    Esp384,
+    /// `Ed25519`, -19.
+    Ed25519,
+    /// `EdDSA`, -8: the older number, here with an Ed25519 key only.
+    EdDsa,
+    /// `ML-DSA-65`, -49 ([RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html)).
+    MlDsa65,
+    /// `ML-DSA-87`, -50.
+    MlDsa87,
+}
+
+impl Algorithm {
+    const ALL: [Self; 8] = [
+        Self::Es256,
+        Self::Esp256,
+        Self::Es384,
+        Self::Esp384,
+        Self::Ed25519,
+        Self::EdDsa,
+        Self::MlDsa65,
+        Self::MlDsa87,
+    ];
+
+    /// The number in the header `alg`.
+    #[must_use]
+    pub const fn number(self) -> i64 {
+        match self {
+            Self::Es256 => -7,
+            Self::Esp256 => -9,
+            Self::Es384 => -35,
+            Self::Esp384 => -51,
+            Self::Ed25519 => -19,
+            Self::EdDsa => -8,
+            Self::MlDsa65 => -49,
+            Self::MlDsa87 => -50,
+        }
+    }
+
+    /// The algorithm with this number, if this crate has it.
+    #[must_use]
+    pub fn from_number(number: i64) -> Option<Self> {
+        Self::ALL.into_iter().find(|algorithm| algorithm.number() == number)
+    }
+
+    /// The type of the keys that this algorithm uses.
+    #[must_use]
+    pub const fn key_type(self) -> KeyType {
+        match self {
+            Self::Es256 | Self::Esp256 => KeyType::P256,
+            Self::Es384 | Self::Esp384 => KeyType::P384,
+            Self::Ed25519 | Self::EdDsa => KeyType::Ed25519,
+            Self::MlDsa65 => KeyType::MlDsa65,
+            Self::MlDsa87 => KeyType::MlDsa87,
+        }
+    }
+
+    /// Refuses a signature that has not the length of this algorithm's.
+    pub(crate) fn check_len(self, signature: &[u8]) -> Result<(), Error> {
+        if signature.len() == self.key_type().signature_len() {
+            Ok(())
+        } else {
+            Err(Error::new(Category::Signature, "the signature has the wrong length"))
+        }
+    }
+}
+
+/// A public key.
+#[derive(Clone)]
+pub struct PublicKey {
+    key_type: KeyType,
+    raw: Vec<u8>,
+    verifying: VerifyingKey,
+    /// `kid` and `alg` as a COSE key stated them.
+    stated_id: Option<Vec<u8>>,
+    stated_alg: Option<i64>,
+}
+
+/// The members of a COSE key.
+mod member {
+    pub(super) const KTY: i64 = 1;
+    pub(super) const KID: i64 = 2;
+    pub(super) const ALG: i64 = 3;
+    /// `crv` of OKP and EC2, `pub` of AKP.
+    pub(super) const CRV_OR_PUB: i64 = -1;
+    pub(super) const X: i64 = -2;
+    pub(super) const Y: i64 = -3;
+}
+
+/// The key types of COSE.
+mod kty {
+    pub(super) const OKP: i64 = 1;
+    pub(super) const EC2: i64 = 2;
+    pub(super) const AKP: i64 = 7;
+}
+
+const ML_DSA_44: i64 = -48;
+
+const fn key(rule: &'static str) -> Error {
+    Error::new(Category::Key, rule)
+}
+
+impl PublicKey {
+    /// A key from its raw bytes.
+    ///
+    /// | Type | Bytes |
+    /// |---|---|
+    /// | P-256, P-384 | The uncompressed point: `0x04`, x, y |
+    /// | Ed25519 | As in [RFC 8032](https://www.rfc-editor.org/rfc/rfc8032.html) |
+    /// | ML-DSA | As in [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final), algorithm 22 |
+    ///
+    /// # Errors
+    ///
+    /// [`Category::Key`] if they are not a key of this type, for example not a
+    /// point on the curve. [`Category::Unsupported`] if the cryptographic
+    /// library of this build does not have the type.
+    pub fn from_raw(key_type: KeyType, raw: &[u8]) -> Result<Self, Error> {
+        if raw.len() != key_type.key_len() {
+            return Err(key("the key has the wrong length for its type"));
+        }
+        if matches!(key_type, KeyType::P256 | KeyType::P384) && raw[0] != 0x04 {
+            return Err(key("the key is not an uncompressed point"));
+        }
+        let verifying = VerifyingKey::new(key_type, raw).map_err(|error| match error {
+            KeyError::Invalid => key("the bytes are not a key of this type"),
+            KeyError::Unsupported => {
+                Error::new(Category::Unsupported, "this build does not have the key type")
+            }
+        })?;
+        Ok(Self { key_type, raw: raw.to_vec(), verifying, stated_id: None, stated_alg: None })
+    }
+
+    /// A key as X.509 encodes it: a `SubjectPublicKeyInfo` in DER.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`from_raw`](Self::from_raw), and [`Category::Key`] if it is
+    /// of no [`KeyType`].
+    pub fn from_spki(der: &[u8]) -> Result<Self, Error> {
+        let (key_type, raw) = KeyType::ALL
+            .into_iter()
+            .find_map(|found| Some((found, der.strip_prefix(found.spki_prefix())?)))
+            .ok_or(key("the key is of no type that is supported"))?;
+        Self::from_raw(key_type, raw)
+    }
+
+    /// A key in a PEM text, `-----BEGIN PUBLIC KEY-----`, as `openssl pkey
+    /// -pubout` writes it.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`from_spki`](Self::from_spki), and [`Category::Key`] if the
+    /// text is not exactly one such block.
+    pub fn from_pem(pem: &str) -> Result<Self, Error> {
+        let body = pem
+            .trim()
+            .strip_prefix("-----BEGIN PUBLIC KEY-----")
+            .and_then(|rest| rest.strip_suffix("-----END PUBLIC KEY-----"))
+            .ok_or(key("the text is not one PEM block of a public key"))?;
+        let base64: String = body.split_ascii_whitespace().collect();
+        let der = STANDARD.decode(base64).map_err(|_| key("the PEM block is not base64"))?;
+        Self::from_spki(&der)
+    }
+
+    /// A COSE key ([RFC 9052 section 7](https://www.rfc-editor.org/rfc/rfc9052.html#section-7)).
+    /// Its `kid` and `alg` are kept, and members that do not matter for a
+    /// public key are ignored.
+    ///
+    /// # Errors
+    ///
+    /// [`Category::Encoding`] if the bytes are not strict CBOR.
+    /// [`Category::Key`] or [`Category::Unsupported`] if it is not a whole
+    /// public key of a [`KeyType`], or if a member has the wrong type.
+    pub fn from_cose_key(bytes: &[u8]) -> Result<Self, Error> {
+        match cbor::read(bytes)? {
+            Value::Map(map) => Self::from_cose_map(&map),
+            _ => Err(key("a COSE key is a map")),
+        }
+    }
+
+    pub(crate) fn from_cose_map(map: &Map) -> Result<Self, Error> {
+        let number = |label| match map.get(label) {
+            None => Ok(None),
+            Some(Value::Int(number)) => Ok(Some(*number)),
+            Some(_) => Err(key("kty or alg of the COSE key is not an integer")),
+        };
+        let bytes = |label| match map.get(label) {
+            Some(Value::Bytes(bytes)) => Ok(bytes.as_slice()),
+            _ => Err(key("a part of the COSE key is missing or is not a byte string")),
+        };
+        let stated_alg = number(member::ALG)?;
+        let curve = match map.get(member::CRV_OR_PUB) {
+            Some(Value::Int(curve)) => Some(*curve),
+            _ => None,
+        };
+        let point = |key_type: KeyType| {
+            let (x, y) = (bytes(member::X)?, bytes(member::Y)?);
+            if x.len() != y.len() {
+                return Err(key("the coordinates of the COSE key differ in length"));
+            }
+            Self::from_raw(key_type, &[&[0x04], x, y].concat())
+        };
+        let mut found = match (number(member::KTY)?, curve, stated_alg) {
+            (Some(kty::OKP), Some(6), _) => Self::from_raw(KeyType::Ed25519, bytes(member::X)?),
+            (Some(kty::EC2), Some(1), _) => point(KeyType::P256),
+            (Some(kty::EC2), Some(2), _) => point(KeyType::P384),
+            (Some(kty::AKP), None, Some(alg)) => {
+                let key_type = [KeyType::MlDsa44, KeyType::MlDsa65, KeyType::MlDsa87]
+                    .into_iter()
+                    .find(|key_type| key_type.akp_algorithm() == Some(alg))
+                    .ok_or(key("the COSE key is of no type that is supported"))?;
+                Self::from_raw(key_type, bytes(member::CRV_OR_PUB)?)
+            }
+            _ => Err(key("the COSE key is of no type that is supported")),
+        }?;
+        found.stated_alg = stated_alg;
+        found.stated_id = match map.get(member::KID) {
+            None => None,
+            Some(Value::Bytes(id)) => Some(id.clone()),
+            Some(_) => return Err(key("the kid of the COSE key is not a byte string")),
+        };
+        Ok(found)
+    }
+
+    /// The key as a COSE key in deterministic encoding, with the members that
+    /// its type requires and no others.
+    #[must_use]
+    pub fn to_cose_key(&self) -> Vec<u8> {
+        let point = |curve| {
+            let (x, y) = self.raw[1..].split_at((self.raw.len() - 1) / 2);
+            vec![
+                (member::KTY, Value::Int(kty::EC2)),
+                (member::CRV_OR_PUB, Value::Int(curve)),
+                (member::X, Value::Bytes(x.to_vec())),
+                (member::Y, Value::Bytes(y.to_vec())),
+            ]
+        };
+        let members = match (self.key_type, self.key_type.akp_algorithm()) {
+            (_, Some(algorithm)) => vec![
+                (member::KTY, Value::Int(kty::AKP)),
+                (member::ALG, Value::Int(algorithm)),
+                (member::CRV_OR_PUB, Value::Bytes(self.raw.clone())),
+            ],
+            (KeyType::P256, None) => point(1),
+            (KeyType::P384, None) => point(2),
+            (_, None) => vec![
+                (member::KTY, Value::Int(kty::OKP)),
+                (member::CRV_OR_PUB, Value::Int(6)),
+                (member::X, Value::Bytes(self.raw.clone())),
+            ],
+        };
+        Value::Map(Map::sorted(members)).encode()
+    }
+
+    /// The type of the key.
+    #[must_use]
+    pub const fn key_type(&self) -> KeyType {
+        self.key_type
+    }
+
+    /// The raw bytes, as [`from_raw`](Self::from_raw) takes them.
+    #[must_use]
+    pub fn as_raw(&self) -> &[u8] {
+        &self.raw
+    }
+
+    /// The SHA-256 thumbprint of
+    /// [RFC 9679](https://www.rfc-editor.org/rfc/rfc9679.html).
+    #[must_use]
+    pub fn thumbprint(&self) -> [u8; 32] {
+        crypto::sha256(&[&self.to_cose_key()])
+    }
+
+    /// The `kid` that the COSE key stated; the thumbprint for any other key.
+    #[must_use]
+    pub fn id(&self) -> Vec<u8> {
+        self.stated_id.clone().unwrap_or_else(|| self.thumbprint().to_vec())
+    }
+
+    /// Checks a signature over `message`.
+    ///
+    /// # Errors
+    ///
+    /// [`Category::Key`] if the key is not one for `algorithm`, and
+    /// [`Category::Signature`] if the signature does not verify.
+    pub fn verify(
+        &self,
+        algorithm: Algorithm,
+        message: &[u8],
+        signature: &[u8],
+    ) -> Result<(), Error> {
+        self.check_algorithm(algorithm)?;
+        algorithm.check_len(signature)?;
+        if self.verifying.verify(message, signature) {
+            Ok(())
+        } else {
+            Err(Error::new(Category::Signature, "the signature does not verify"))
+        }
+    }
+
+    pub(crate) fn check_algorithm(&self, algorithm: Algorithm) -> Result<(), Error> {
+        if self.key_type != algorithm.key_type() {
+            return Err(key("the key is not one for the algorithm"));
+        }
+        if self.stated_alg.is_some_and(|stated| stated != algorithm.number()) {
+            return Err(key("the key is for another algorithm"));
+        }
+        Ok(())
+    }
+}
+
+impl KeyType {
+    /// The number that a COSE key of the type AKP
+    /// ([RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html)) has as its
+    /// `alg`. `None` for the types that COSE writes in another way.
+    const fn akp_algorithm(self) -> Option<i64> {
+        match self {
+            Self::MlDsa44 => Some(ML_DSA_44),
+            Self::MlDsa65 => Some(Algorithm::MlDsa65.number()),
+            Self::MlDsa87 => Some(Algorithm::MlDsa87.number()),
+            Self::P256 | Self::P384 | Self::Ed25519 => None,
+        }
+    }
+}
+
+/// Two keys are equal if they are the same key, whatever `kid` and `alg` was
+/// stated with them.
+impl PartialEq for PublicKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.key_type == other.key_type && self.raw == other.raw
+    }
+}
+
+impl Eq for PublicKey {}
+
+/// Shows the type and the thumbprint.
+impl fmt::Debug for PublicKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "PublicKey({:?} ", self.key_type)?;
+        for byte in self.thumbprint() {
+            write!(f, "{byte:02x}")?;
+        }
+        f.write_str(")")
+    }
+}

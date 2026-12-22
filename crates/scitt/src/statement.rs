@@ -1,0 +1,851 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The scitt-server contributors
+//! Signed statements ([RFC 9943 section 6](https://www.rfc-editor.org/rfc/rfc9943.html#section-6)):
+//! written, read and checked.
+//!
+//! There are two levels of reading:
+//!
+//! - [`CoseStatement`] is any `COSE_Sign1` in strict CBOR. That is enough to
+//!   check its signature and to compute its log entry.
+//! - [`Statement`] also has what RFC 9943 requires: an issuer, a subject and a
+//!   way to find the key, and it follows the rules for hash envelopes
+//!   ([RFC 9995](https://www.rfc-editor.org/rfc/rfc9995.html)).
+//!
+//! Reading checks no signature. [`CoseStatement::verify`] does.
+//!
+//! # Writing one
+//!
+//! A [`Draft`] is turned into the bytes to be signed. The caller signs them,
+//! with a key that this crate never sees, and gets the statement.
+//!
+//! ```
+//! use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
+//! use scitt::key::{Algorithm, KeyType, PublicKey};
+//! use scitt::statement::{Draft, HashAlgorithm, Statement};
+//!
+//! let pair = Ed25519KeyPair::generate()?;
+//! let key = PublicKey::from_raw(KeyType::Ed25519, pair.public_key().as_ref())?;
+//!
+//! let hash = HashAlgorithm::Sha256;
+//! let digest = hash.digest(b"the content, which stays here");
+//! let unsigned = Draft::hash_envelope("https://issuer.example", "urn:example:1", hash, &digest)?
+//!     .key(&key)
+//!     .issued_at(1_798_000_000)
+//!     .prepare(Algorithm::Ed25519)?;
+//! let signature = pair.sign(&unsigned.to_be_signed());
+//! let bytes = unsigned.finish(signature.as_ref())?;
+//!
+//! let statement = Statement::read(&bytes)?;
+//! statement.cose().verify(&key)?;
+//! assert_eq!(statement.subject(), "urn:example:1");
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+
+use std::fmt;
+
+use crate::cbor::{Map, Value};
+use crate::cose::{self, Sign1, header};
+use crate::key::{Algorithm, PublicKey};
+use crate::tree::Hash;
+use crate::{Category, Error, crypto};
+
+/// The longest statement read by default, in bytes.
+pub const MAX_LEN: usize = 65_536;
+
+/// The longest `iss` beside a certificate, in characters: RFC 9943 section 6.
+const MAX_URI_CHARS: usize = 8192;
+
+const ISS: i64 = 1;
+const SUB: i64 = 2;
+const IAT: i64 = 6;
+
+/// The headers that `crit` may name.
+const UNDERSTOOD: [i64; 10] = [
+    cose::ALG,
+    cose::CONTENT_TYPE,
+    cose::KID,
+    cose::CWT_CLAIMS,
+    cose::TYP,
+    cose::X5CHAIN,
+    cose::X5T,
+    cose::PAYLOAD_HASH_ALG,
+    cose::PREIMAGE_CONTENT_TYPE,
+    cose::PAYLOAD_LOCATION,
+];
+
+const fn claims(rule: &'static str) -> Error {
+    Error::new(Category::Claims, rule)
+}
+
+/// The hash algorithm of a hash envelope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum HashAlgorithm {
+    /// SHA-256, -16.
+    Sha256,
+    /// SHA-384, -43.
+    Sha384,
+    /// SHA-512, -44.
+    Sha512,
+}
+
+impl HashAlgorithm {
+    /// The number in the header `payload-hash-alg`.
+    #[must_use]
+    pub const fn number(self) -> i64 {
+        match self {
+            Self::Sha256 => -16,
+            Self::Sha384 => -43,
+            Self::Sha512 => -44,
+        }
+    }
+
+    /// The algorithm with this number, if this crate has it.
+    #[must_use]
+    pub const fn from_number(number: i64) -> Option<Self> {
+        match number {
+            -16 => Some(Self::Sha256),
+            -43 => Some(Self::Sha384),
+            -44 => Some(Self::Sha512),
+            _ => None,
+        }
+    }
+
+    /// The length of a digest in bytes: 32, 48 or 64.
+    #[must_use]
+    pub const fn digest_len(self) -> usize {
+        match self {
+            Self::Sha256 => 32,
+            Self::Sha384 => 48,
+            Self::Sha512 => 64,
+        }
+    }
+
+    /// The digest of `content`.
+    #[must_use]
+    pub fn digest(self, content: &[u8]) -> Vec<u8> {
+        crypto::hash(self, content)
+    }
+}
+
+/// A content type: a media type, or the number of a
+/// [CoAP content format](https://www.iana.org/assignments/core-parameters/core-parameters.xhtml#content-formats).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ContentType {
+    /// A media type, for example `application/json`.
+    MediaType(String),
+    /// The number of a content format.
+    Format(u32),
+}
+
+impl From<&str> for ContentType {
+    fn from(media_type: &str) -> Self {
+        Self::MediaType(media_type.to_owned())
+    }
+}
+
+impl ContentType {
+    fn into_value(self) -> Value {
+        match self {
+            Self::MediaType(text) => Value::Text(text),
+            Self::Format(number) => Value::Int(number.into()),
+        }
+    }
+}
+
+/// A statement that is being written.
+///
+/// It needs a way to find the issuer's key: [`key`](Self::key),
+/// [`key_id`](Self::key_id) or [`certificates`](Self::certificates).
+#[derive(Debug, Clone)]
+pub struct Draft {
+    issuer: String,
+    subject: String,
+    issued_at: Option<i64>,
+    /// The headers that are not `alg`, the claims or about certificates.
+    headers: Vec<(i64, Value)>,
+    certificates: Vec<Vec<u8>>,
+    certificate_hash: bool,
+    payload: Vec<u8>,
+}
+
+impl Draft {
+    fn new(issuer: &str, subject: &str, payload: Vec<u8>) -> Result<Self, Error> {
+        if issuer.is_empty() || subject.is_empty() {
+            return Err(claims("the issuer or the subject is empty"));
+        }
+        Ok(Self {
+            issuer: issuer.to_owned(),
+            subject: subject.to_owned(),
+            issued_at: None,
+            headers: Vec::new(),
+            certificates: Vec::new(),
+            certificate_hash: false,
+            payload,
+        })
+    }
+
+    /// A statement about content of which only the digest is in it, a hash
+    /// envelope ([RFC 9995](https://www.rfc-editor.org/rfc/rfc9995.html)).
+    ///
+    /// The digest is logged for ever. If the content can be guessed, or is
+    /// about a person, put a random salt of at least 128 bits into it.
+    ///
+    /// # Errors
+    ///
+    /// [`Category::Header`] if the digest has another length than `hash`
+    /// gives, and [`Category::Claims`] if the issuer or the subject is empty.
+    pub fn hash_envelope(
+        issuer: &str,
+        subject: &str,
+        hash: HashAlgorithm,
+        digest: &[u8],
+    ) -> Result<Self, Error> {
+        if digest.len() != hash.digest_len() {
+            return Err(header("the digest has not the length of its hash algorithm"));
+        }
+        let mut draft = Self::new(issuer, subject, digest.to_vec())?;
+        draft.set(cose::PAYLOAD_HASH_ALG, Value::Int(hash.number()));
+        Ok(draft)
+    }
+
+    /// A statement that holds its content itself. **Whoever can read the log
+    /// can read the content, for ever.**
+    ///
+    /// # Errors
+    ///
+    /// [`Category::Claims`] if the issuer or the subject is empty.
+    pub fn with_content(
+        issuer: &str,
+        subject: &str,
+        content_type: impl Into<ContentType>,
+        content: Vec<u8>,
+    ) -> Result<Self, Error> {
+        let mut draft = Self::new(issuer, subject, content)?;
+        draft.set(cose::CONTENT_TYPE, content_type.into().into_value());
+        Ok(draft)
+    }
+
+    fn set(&mut self, label: i64, value: Value) {
+        self.headers.retain(|(found, _)| *found != label);
+        self.headers.push((label, value));
+    }
+
+    /// Names the issuer's key by its thumbprint
+    /// ([RFC 9679](https://www.rfc-editor.org/rfc/rfc9679.html)).
+    #[must_use]
+    pub fn key(self, key: &PublicKey) -> Self {
+        self.key_id(&key.thumbprint())
+    }
+
+    /// Names the issuer's key by a `kid` of the caller's choice.
+    #[must_use]
+    pub fn key_id(mut self, id: &[u8]) -> Self {
+        self.set(cose::KID, Value::Bytes(id.to_vec()));
+        self
+    }
+
+    /// Puts the issuer's certificates into the statement (`x5chain`): DER,
+    /// the certificate of the signing key first, each one issued by the next.
+    /// The issuer must then be a URI.
+    ///
+    /// The certificates are not looked at.
+    #[must_use]
+    pub fn certificates(mut self, chain: Vec<Vec<u8>>) -> Self {
+        self.certificates = chain;
+        self
+    }
+
+    /// Adds the SHA-256 of the first certificate (`x5t`).
+    #[must_use]
+    pub const fn certificate_hash(mut self) -> Self {
+        self.certificate_hash = true;
+        self
+    }
+
+    /// The time at which the statement is made (`iat`), in seconds since
+    /// 1970.
+    #[must_use]
+    pub const fn issued_at(mut self, seconds: i64) -> Self {
+        self.issued_at = Some(seconds);
+        self
+    }
+
+    /// The type of the whole statement (`typ`).
+    #[must_use]
+    pub fn statement_type(mut self, typ: impl Into<ContentType>) -> Self {
+        self.set(cose::TYP, typ.into().into_value());
+        self
+    }
+
+    /// The content type of the bytes that were hashed. Only a hash envelope
+    /// has one.
+    #[must_use]
+    pub fn preimage_content_type(mut self, content_type: impl Into<ContentType>) -> Self {
+        self.set(cose::PREIMAGE_CONTENT_TYPE, content_type.into().into_value());
+        self
+    }
+
+    /// Where the bytes that were hashed can be found. Only a hash envelope
+    /// has one. A service that logs hashes only can refuse this header.
+    #[must_use]
+    pub fn payload_location(mut self, location: &str) -> Self {
+        self.set(cose::PAYLOAD_LOCATION, Value::Text(location.to_owned()));
+        self
+    }
+
+    /// Fixes the statement and the algorithm it will be signed with.
+    ///
+    /// # Errors
+    ///
+    /// The statement would break a rule that [`Statement`] checks:
+    /// [`Category::Header`] or [`Category::Claims`].
+    pub fn prepare(mut self, algorithm: Algorithm) -> Result<Unsigned, Error> {
+        if self.certificate_hash {
+            let first = self
+                .certificates
+                .first()
+                .ok_or(header("there is no certificate to take the hash of"))?;
+            let hash = Value::Bytes(HashAlgorithm::Sha256.digest(first));
+            let name = Value::Int(HashAlgorithm::Sha256.number());
+            self.set(cose::X5T, Value::Array(vec![name, hash]));
+        }
+        let mut chain: Vec<Value> = self.certificates.drain(..).map(Value::Bytes).collect();
+        match chain.len() {
+            0 => {}
+            1 => self.set(cose::X5CHAIN, chain.remove(0)),
+            _ => self.set(cose::X5CHAIN, Value::Array(chain)),
+        }
+        let mut claims = vec![(ISS, Value::Text(self.issuer)), (SUB, Value::Text(self.subject))];
+        if let Some(seconds) = self.issued_at {
+            claims.push((IAT, Value::Int(seconds)));
+        }
+        let mut headers = self.headers;
+        headers.push((cose::ALG, Value::Int(algorithm.number())));
+        headers.push((cose::CWT_CLAIMS, Value::Map(Map::sorted(claims))));
+        let protected = Map::sorted(headers);
+        check_scitt(&protected, &Map::default())?;
+        Ok(Unsigned { protected: Value::Map(protected).encode(), payload: self.payload, algorithm })
+    }
+}
+
+/// A statement that is complete but for its signature.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unsigned {
+    protected: Vec<u8>,
+    payload: Vec<u8>,
+    algorithm: Algorithm,
+}
+
+impl Unsigned {
+    /// The bytes to sign with the algorithm given to [`Draft::prepare`].
+    #[must_use]
+    pub fn to_be_signed(&self) -> Vec<u8> {
+        cose::to_be_signed(&self.protected, &self.payload)
+    }
+
+    /// The statement with this signature. The signature is not checked.
+    ///
+    /// # Errors
+    ///
+    /// [`Category::Signature`] if the signature has not the length of the
+    /// algorithm's. An ECDSA signature must be r and s, each as long as the
+    /// curve's numbers. The DER form has another length.
+    pub fn finish(&self, signature: &[u8]) -> Result<Vec<u8>, Error> {
+        self.algorithm.check_len(signature)?;
+        let no_headers = Value::Map(Map::default());
+        Ok(cose::encode(&self.protected, &no_headers, Some(&self.payload), signature))
+    }
+}
+
+/// A `COSE_Sign1` with an algorithm: the first level of reading.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CoseStatement(Sign1);
+
+impl CoseStatement {
+    /// Reads a statement of at most [`MAX_LEN`] bytes. No signature is
+    /// checked.
+    ///
+    /// # Errors
+    ///
+    /// [`Category::Limit`], [`Category::Encoding`], [`Category::Header`] or
+    /// [`Category::Critical`].
+    pub fn read(bytes: &[u8]) -> Result<Self, Error> {
+        Self::read_within(bytes, MAX_LEN)
+    }
+
+    /// [`read`](Self::read) with another limit, in bytes.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`read`](Self::read).
+    pub fn read_within(bytes: &[u8], max_len: usize) -> Result<Self, Error> {
+        Sign1::read(bytes, max_len, &UNDERSTOOD).map(Self)
+    }
+
+    /// The number of the signature algorithm. It can be one that this crate
+    /// does not have.
+    #[must_use]
+    pub const fn algorithm_number(&self) -> i64 {
+        self.0.alg
+    }
+
+    /// The protected header, which the signature covers.
+    #[must_use]
+    pub const fn protected(&self) -> &Map {
+        &self.0.protected
+    }
+
+    /// The unprotected header. **Nobody has signed it.**
+    #[must_use]
+    pub const fn unprotected(&self) -> &Map {
+        &self.0.unprotected
+    }
+
+    /// The payload, or `None` if it is kept apart from the statement.
+    #[must_use]
+    pub fn payload(&self) -> Option<&[u8]> {
+        self.0.payload.as_deref()
+    }
+
+    /// Checks the signature.
+    ///
+    /// This says that the holder of `key` signed the statement. Whether that
+    /// key belongs to the issuer is for the caller to know.
+    ///
+    /// # Errors
+    ///
+    /// [`Category::Signature`]; [`Category::Unsupported`] or
+    /// [`Category::Key`] for the algorithm; [`Category::Header`] if the
+    /// payload is not in the statement.
+    pub fn verify(&self, key: &PublicKey) -> Result<(), Error> {
+        let payload = self.payload().ok_or(header("the payload is not in the statement"))?;
+        self.0.verify(key, payload)
+    }
+
+    /// Checks the signature of a statement whose payload is kept apart.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`verify`](Self::verify), and [`Category::Header`] if the
+    /// statement has a payload itself.
+    pub fn verify_detached(&self, key: &PublicKey, payload: &[u8]) -> Result<(), Error> {
+        if self.0.payload.is_some() {
+            return Err(header("the statement has a payload itself"));
+        }
+        self.0.verify(key, payload)
+    }
+
+    /// The statement as a log registers it: with an empty unprotected header
+    /// ([RFC 9943 section 6.3](https://www.rfc-editor.org/rfc/rfc9943.html#section-6.3)).
+    /// Everything else is unchanged, to the byte.
+    #[must_use]
+    pub fn registered_form(&self) -> Vec<u8> {
+        let no_headers = Value::Map(Map::default());
+        cose::encode(&self.0.protected_bytes, &no_headers, self.payload(), &self.0.signature)
+    }
+
+    /// The log entry of this statement: the SHA-256 of its
+    /// [registered form](Self::registered_form).
+    ///
+    /// Two statements with the same content can have different entries. An
+    /// ECDSA signature (r, s) has a second valid form, (r, n - s), that
+    /// anybody can compute without the key, and a signer can sign twice. An
+    /// entry names one statement with one signature, never "what was said".
+    #[must_use]
+    pub fn entry(&self) -> Hash {
+        crypto::sha256(&[&self.registered_form()])
+    }
+}
+
+/// A signed statement as RFC 9943 defines it: the second level of reading.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Statement {
+    cose: CoseStatement,
+    issuer: String,
+    subject: String,
+    issued_at: Option<i64>,
+}
+
+impl Statement {
+    /// Reads a statement of at most [`MAX_LEN`] bytes. No signature is
+    /// checked.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`CoseStatement::read`], and [`Category::Claims`].
+    pub fn read(bytes: &[u8]) -> Result<Self, Error> {
+        CoseStatement::read(bytes)?.try_into()
+    }
+
+    /// The statement at the first level, with its headers, payload, signature
+    /// and entry.
+    #[must_use]
+    pub const fn cose(&self) -> &CoseStatement {
+        &self.cose
+    }
+
+    /// Who makes the statement (`iss`).
+    #[must_use]
+    pub fn issuer(&self) -> &str {
+        &self.issuer
+    }
+
+    /// What the statement is about (`sub`).
+    #[must_use]
+    pub fn subject(&self) -> &str {
+        &self.subject
+    }
+
+    /// When the issuer says it made the statement (`iat`), in seconds since
+    /// 1970.
+    #[must_use]
+    pub const fn issued_at(&self) -> Option<i64> {
+        self.issued_at
+    }
+
+    /// The CWT claims, with those that this crate does not know.
+    #[must_use]
+    pub fn claims(&self) -> &Map {
+        match self.cose.protected().get(cose::CWT_CLAIMS) {
+            Some(Value::Map(claims)) => claims,
+            _ => const { &Map::empty() },
+        }
+    }
+
+    /// The `kid` in the protected header.
+    #[must_use]
+    pub fn key_id(&self) -> Option<&[u8]> {
+        match self.cose.protected().get(cose::KID) {
+            Some(Value::Bytes(id)) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// The certificates of `x5chain`, in DER, the issuer's first.
+    ///
+    /// **Nothing about them is checked**: not that one issued the next, not
+    /// their dates, not their names, and not that the statement is signed with
+    /// the key of the first. If `x5chain` is in the unprotected header, the
+    /// issuer did not even sign that they belong to the statement.
+    #[must_use]
+    pub fn certificates(&self) -> Vec<&[u8]> {
+        chain(self.cose.protected(), self.cose.unprotected()).unwrap_or_default()
+    }
+
+    /// The hash algorithm and the digest, if the statement is a hash envelope
+    /// with its payload, and with an algorithm that this crate has.
+    #[must_use]
+    pub fn hash_envelope(&self) -> Option<(HashAlgorithm, &[u8])> {
+        let Some(Value::Int(number)) = self.cose.protected().get(cose::PAYLOAD_HASH_ALG) else {
+            return None;
+        };
+        Some((HashAlgorithm::from_number(*number)?, self.cose.payload()?))
+    }
+}
+
+impl TryFrom<CoseStatement> for Statement {
+    type Error = Error;
+
+    fn try_from(cose: CoseStatement) -> Result<Self, Error> {
+        let (issuer, subject, issued_at) = check_scitt(cose.protected(), cose.unprotected())?;
+        Ok(Self { cose, issuer, subject, issued_at })
+    }
+}
+
+/// Checks what RFC 9943 and RFC 9995 require of the headers. Returns `iss`,
+/// `sub` and `iat`.
+fn check_scitt(protected: &Map, unprotected: &Map) -> Result<(String, String, Option<i64>), Error> {
+    check_types(protected)?;
+    check_types(unprotected)?;
+    check_hash_envelope(protected, unprotected)?;
+
+    let Some(Value::Map(found)) = protected.get(cose::CWT_CLAIMS) else {
+        return Err(claims("the protected header has no map of CWT claims"));
+    };
+    let text = |label, rule| match found.get(label) {
+        Some(Value::Text(text)) if !text.is_empty() => Ok(text.clone()),
+        _ => Err(claims(rule)),
+    };
+    let issuer = text(ISS, "the claims have no issuer")?;
+    let subject = text(SUB, "the claims have no subject")?;
+    let issued_at = match found.get(IAT) {
+        None => None,
+        Some(Value::Int(seconds)) => Some(*seconds),
+        Some(_) => return Err(claims("iat is not an integer")),
+    };
+
+    let certified = protected.get(cose::X5T).is_some() || protected.get(cose::X5CHAIN).is_some();
+    if certified && !(is_uri(&issuer) && issuer.chars().count() <= MAX_URI_CHARS) {
+        return Err(claims("with a certificate the issuer is a URI of at most 8192 characters"));
+    }
+    if !certified && protected.get(cose::KID).is_none() {
+        return Err(header("the protected header has no kid, x5t or x5chain"));
+    }
+    check_certificate_hash(protected, unprotected)?;
+    Ok((issuer, subject, issued_at))
+}
+
+/// Checks the types of the headers that this crate knows.
+fn check_types(map: &Map) -> Result<(), Error> {
+    for label in [cose::CONTENT_TYPE, cose::TYP, cose::PREIMAGE_CONTENT_TYPE] {
+        match map.get(label) {
+            None | Some(Value::Text(_) | Value::Int(0..)) => {}
+            Some(_) => return Err(header("a content type is not a text or an unsigned integer")),
+        }
+    }
+    if !matches!(map.get(cose::KID), None | Some(Value::Bytes(_))) {
+        return Err(header("kid is not a byte string"));
+    }
+    if !matches!(map.get(cose::PAYLOAD_LOCATION), None | Some(Value::Text(_))) {
+        return Err(header("payload-location is not a text"));
+    }
+    if !matches!(map.get(cose::PAYLOAD_HASH_ALG), None | Some(Value::Int(_))) {
+        return Err(header("payload-hash-alg is not an integer"));
+    }
+    Ok(())
+}
+
+/// The rules of RFC 9995 section 4.
+fn check_hash_envelope(protected: &Map, unprotected: &Map) -> Result<(), Error> {
+    let hints = [cose::PREIMAGE_CONTENT_TYPE, cose::PAYLOAD_LOCATION];
+    if unprotected.get(cose::PAYLOAD_HASH_ALG).is_some()
+        || hints.iter().any(|label| unprotected.get(*label).is_some())
+    {
+        return Err(header("a hash envelope header is not in the protected header"));
+    }
+    if protected.get(cose::PAYLOAD_HASH_ALG).is_none() {
+        if hints.iter().any(|label| protected.get(*label).is_some()) {
+            return Err(header("a hash envelope header is there without payload-hash-alg"));
+        }
+    } else if [protected, unprotected].iter().any(|map| map.get(cose::CONTENT_TYPE).is_some()) {
+        return Err(header("a hash envelope has no content type"));
+    }
+    Ok(())
+}
+
+/// The certificates of `x5chain`, whichever header it is in.
+fn chain<'a>(protected: &'a Map, unprotected: &'a Map) -> Result<Vec<&'a [u8]>, Error> {
+    let found = protected.get(cose::X5CHAIN).or_else(|| unprotected.get(cose::X5CHAIN));
+    let bytes = |value: &'a Value| match value {
+        Value::Bytes(certificate) => Ok(certificate.as_slice()),
+        _ => Err(header("a certificate is not a byte string")),
+    };
+    match found {
+        None => Ok(Vec::new()),
+        Some(Value::Array(certificates)) if certificates.len() >= 2 => {
+            certificates.iter().map(bytes).collect()
+        }
+        Some(Value::Array(_)) => Err(header("x5chain is an array of fewer than two certificates")),
+        Some(one) => Ok(vec![bytes(one)?]),
+    }
+}
+
+/// Checks the form of `x5chain` and `x5t`, and that they name the same
+/// certificate.
+fn check_certificate_hash(protected: &Map, unprotected: &Map) -> Result<(), Error> {
+    let chain = chain(protected, unprotected)?;
+    let (algorithm, hash) = match protected.get(cose::X5T) {
+        None => return Ok(()),
+        Some(Value::Array(pair)) => match pair.as_slice() {
+            [algorithm @ (Value::Int(_) | Value::Text(_)), Value::Bytes(hash)] => (algorithm, hash),
+            _ => return Err(header("x5t is not a hash algorithm and a hash")),
+        },
+        Some(_) => return Err(header("x5t is not an array")),
+    };
+    let sha256 = HashAlgorithm::Sha256;
+    if let Some(first) = chain.first() {
+        if *algorithm == Value::Int(sha256.number()) && *hash != sha256.digest(first) {
+            return Err(header("x5t is not the hash of the first certificate"));
+        }
+    }
+    Ok(())
+}
+
+/// True for a scheme, a colon, and at least one more character, all of them
+/// characters that [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986.html)
+/// allows.
+fn is_uri(text: &str) -> bool {
+    let Some((scheme, rest)) = text.split_once(':') else {
+        return false;
+    };
+    let scheme_ok = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme.bytes().all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b));
+    let mut rest_ok = !rest.is_empty();
+    let mut bytes = rest.bytes();
+    while let Some(byte) = bytes.next() {
+        rest_ok &= match byte {
+            b'%' => (0..2).all(|_| bytes.next().is_some_and(|b| b.is_ascii_hexdigit())),
+            _ => byte.is_ascii_alphanumeric() || b"-._~:/?#[]@!$&'()*+,;=".contains(&byte),
+        };
+    }
+    scheme_ok && rest_ok
+}
+
+/// The rules of a service that logs hashes only: no content, and little room
+/// to hide any.
+///
+/// A client can check a statement before it sends it. The service has the
+/// same rules, perhaps with other limits. They look at the form: a digest can
+/// still be a text of 32 bytes, and a subject can still name a person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct HashOnlyProfile {
+    /// The longest statement in bytes, without its unprotected header:
+    /// 32,768.
+    pub max_statement_len: usize,
+    /// The longest issuer in characters: 512.
+    pub max_issuer_chars: usize,
+    /// The longest subject in characters: 256.
+    pub max_subject_chars: usize,
+    /// The longest `typ` and content type in characters: 127.
+    pub max_type_chars: usize,
+    /// The longest `kid` in bytes: 64.
+    pub max_key_id_len: usize,
+    /// The most certificates: 4.
+    pub max_certificates: usize,
+}
+
+impl Default for HashOnlyProfile {
+    fn default() -> Self {
+        Self {
+            max_statement_len: 32_768,
+            max_issuer_chars: 512,
+            max_subject_chars: 256,
+            max_type_chars: 127,
+            max_key_id_len: 64,
+            max_certificates: 4,
+        }
+    }
+}
+
+/// Which rule of a [`HashOnlyProfile`] a statement breaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ProfileError {
+    /// The statement is not a hash envelope: its payload is content.
+    ContentPayload,
+    /// The hash is not SHA-256, SHA-384 or SHA-512.
+    HashAlgorithm,
+    /// The payload is not in the statement.
+    PayloadMissing,
+    /// The payload has not the length of a digest.
+    DigestLength,
+    /// The protected header has a label that is not allowed.
+    HeaderNotAllowed,
+    /// There is a claim other than `iss`, `sub` and `iat`.
+    ClaimNotAllowed,
+    /// The unprotected header has something other than receipts.
+    UnprotectedNotAllowed,
+    /// The issuer or the subject is too long.
+    ClaimLength,
+    /// The issuer or the subject has a control character.
+    ClaimCharacter,
+    /// A content type, `typ` or `kid` is too long.
+    HeaderLength,
+    /// There are too many certificates.
+    Certificates,
+    /// The statement is too long.
+    StatementLength,
+}
+
+impl ProfileError {
+    /// The word for this rule, for example `content-payload`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ContentPayload => "content-payload",
+            Self::HashAlgorithm => "hash-algorithm",
+            Self::PayloadMissing => "payload-missing",
+            Self::DigestLength => "digest-length",
+            Self::HeaderNotAllowed => "header-not-allowed",
+            Self::ClaimNotAllowed => "claim-not-allowed",
+            Self::UnprotectedNotAllowed => "unprotected-not-allowed",
+            Self::ClaimLength => "claim-length",
+            Self::ClaimCharacter => "claim-character",
+            Self::HeaderLength => "header-length",
+            Self::Certificates => "certificates",
+            Self::StatementLength => "statement-length",
+        }
+    }
+}
+
+impl fmt::Display for ProfileError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::error::Error for ProfileError {}
+
+impl HashOnlyProfile {
+    /// Checks a statement.
+    ///
+    /// # Errors
+    ///
+    /// The first rule that it breaks.
+    pub fn check(&self, statement: &Statement) -> Result<(), ProfileError> {
+        let cose = statement.cose();
+        let protected = cose.protected();
+        let Some(Value::Int(hash)) = protected.get(cose::PAYLOAD_HASH_ALG) else {
+            return Err(ProfileError::ContentPayload);
+        };
+        let hash = HashAlgorithm::from_number(*hash).ok_or(ProfileError::HashAlgorithm)?;
+        let payload = cose.payload().ok_or(ProfileError::PayloadMissing)?;
+        if payload.len() != hash.digest_len() {
+            return Err(ProfileError::DigestLength);
+        }
+        let only = |map: &Map, allowed: &[i64]| {
+            cose::numbers(map).all(|label| label.is_some_and(|label| allowed.contains(&label)))
+        };
+        let headers = [
+            cose::ALG,
+            cose::KID,
+            cose::CWT_CLAIMS,
+            cose::TYP,
+            cose::X5CHAIN,
+            cose::X5T,
+            cose::PAYLOAD_HASH_ALG,
+            cose::PREIMAGE_CONTENT_TYPE,
+        ];
+        if !only(protected, &headers) {
+            return Err(ProfileError::HeaderNotAllowed);
+        }
+        if !only(statement.claims(), &[ISS, SUB, IAT]) {
+            return Err(ProfileError::ClaimNotAllowed);
+        }
+        if !only(cose.unprotected(), &[cose::RECEIPTS]) {
+            return Err(ProfileError::UnprotectedNotAllowed);
+        }
+        self.check_lengths(statement)
+    }
+
+    fn check_lengths(&self, statement: &Statement) -> Result<(), ProfileError> {
+        let protected = statement.cose().protected();
+        let (issuer, subject) = (statement.issuer(), statement.subject());
+        if issuer.chars().count() > self.max_issuer_chars
+            || subject.chars().count() > self.max_subject_chars
+        {
+            return Err(ProfileError::ClaimLength);
+        }
+        if issuer.chars().chain(subject.chars()).any(char::is_control) {
+            return Err(ProfileError::ClaimCharacter);
+        }
+        let too_long = |label| match protected.get(label) {
+            Some(Value::Text(text)) => text.chars().count() > self.max_type_chars,
+            Some(Value::Bytes(bytes)) => bytes.len() > self.max_key_id_len,
+            _ => false,
+        };
+        if [cose::TYP, cose::PREIMAGE_CONTENT_TYPE, cose::KID].into_iter().any(too_long) {
+            return Err(ProfileError::HeaderLength);
+        }
+        if statement.certificates().len() > self.max_certificates {
+            return Err(ProfileError::Certificates);
+        }
+        if statement.cose().registered_form().len() > self.max_statement_len {
+            return Err(ProfileError::StatementLength);
+        }
+        Ok(())
+    }
+}

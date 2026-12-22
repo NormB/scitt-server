@@ -33,3 +33,17 @@ path = "fuzz_targets/tree_proofs.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "statement"
+path = "fuzz_targets/statement.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "public_key"
+path = "fuzz_targets/public_key.rs"
+test = false
+doc = false
+bench = false
