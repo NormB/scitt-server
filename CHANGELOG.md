@@ -11,6 +11,8 @@ follow [Semantic Versioning](https://semver.org/).
 - `scitt-server`: a signed checkpoint for each registration, with Ed25519 and,
   in a log with ML-DSA receipts, with ML-DSA-44 too. The tree is served as
   tiles in the format of C2SP, and the statements for everybody.
+- `scitt-server policy`: `next`, `sign` and `apply` change who may register. The
+  change is an entry of the log, signed by the operator.
 - `scitt-server verify --checkpoint` checks that the log continues a checkpoint
   that somebody kept.
 

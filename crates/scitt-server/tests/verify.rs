@@ -9,7 +9,7 @@ use rusqlite::Connection;
 use rusqlite::functions::FunctionFlags;
 use scitt::key::{Algorithm, KeyType};
 use scitt::signer::SigningKey;
-use scitt_server::{Service, Setup, init, verify};
+use scitt_server::{ErrorKind, Service, Setup, init, verify};
 
 /// A log with four statements, so six entries.
 fn filled() -> Log {
@@ -119,15 +119,23 @@ fn a_kept_checkpoint_shows_a_fork_and_a_loss() {
     };
     let seen = register(log.path(), "urn:example:5");
     let result = |known: &[Vec<u8>]| verify(copy.path(), known).map(|good| good.checkpoints());
-    let error = result(std::slice::from_ref(&seen)).expect_err("a loss").to_string();
-    assert!(error.contains("entries are lost"), "{error}");
+    let kind = |known: &[Vec<u8>]| result(known).expect_err("an error").kind();
+    assert_eq!(kind(std::slice::from_ref(&seen)), ErrorKind::EntriesLost, "a smaller log");
+    let mut false_one = seen.clone();
+    // One digit of the size, which the signature covers.
+    let at = false_one.iter().position(|byte| *byte == b'7').expect("the size");
+    false_one[at] = b'5';
+    assert_eq!(kind(&[false_one]), ErrorKind::Other, "nobody signed it: no word of a fork");
     let other = register(copy.path(), "urn:example:6");
     assert_eq!(result(&[]), Ok(6), "each on its own is good");
     assert_eq!(result(std::slice::from_ref(&other)), Ok(6), "and continues its own");
-    let error = result(std::slice::from_ref(&seen)).expect_err("a fork").to_string();
-    assert!(error.contains("FORK"), "{error}");
-    let error = result(&[other, seen]).expect_err("two checkpoints of one size").to_string();
-    assert!(error.contains("FORK"), "{error}");
+    assert_eq!(kind(std::slice::from_ref(&seen)), ErrorKind::Fork, "a fork");
+    let file = copy.path().join("seen");
+    std::fs::write(&file, &seen).expect("a file");
+    let mut command = common::program();
+    command.args(["verify", "--data"]).arg(copy.path()).arg("--checkpoint").arg(&file);
+    assert_eq!(command.output().expect("it ends").status.code(), Some(4), "the exit code");
+    assert_eq!(kind(&[other, seen]), ErrorKind::Fork, "two checkpoints of one size");
     let foreign = filled();
     let foreign = Service::open(foreign.path()).expect("another log").checkpoint(None);
     let foreign = foreign.expect("the log").expect("a checkpoint");

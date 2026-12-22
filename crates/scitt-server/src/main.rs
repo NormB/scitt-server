@@ -3,20 +3,22 @@
 //! The program `scitt-server`: see the README of the crate.
 
 use std::fmt::Write as _;
+use std::fs::File;
+use std::io::Write as _;
 use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use scitt::key::{Algorithm, PublicKey};
-use scitt_server::{Service, Setup};
+use scitt_server::{ErrorKind, Service, Setup};
 
 const WARNING: &str = "EXPERIMENTAL: do not rely on it. Nobody independent has reviewed this \
     program, its log format will change, and users have to trust the operator.";
 
 const MISSING: &str = "\
 This version has no TLS, no witnesses for its checkpoints, no certificates \
-of issuers, no rate limits, no backup command, and no way to change the policy \
+of issuers, no rate limits, no backup command, and no way to change the keys \
 of a log. Never start a log from an older copy of its directory: it would \
 contradict receipts that it gave.";
 
@@ -66,7 +68,9 @@ enum Command {
         #[arg(long)]
         insecure_plain_http_on_network: bool,
     },
-    /// Check every entry of a log and its tree, without a network.
+    /// Check every entry of a log and its tree, without a network. The exit
+    /// code is 0 for a good log, 3 if a checkpoint shows that entries are
+    /// lost, 4 if it shows a fork, and 1 for any other fault.
     #[command(before_help = WARNING)]
     Verify {
         /// The directory of the log.
@@ -76,6 +80,49 @@ enum Command {
         /// The log must continue it. Can be repeated.
         #[arg(long, value_name = "FILE")]
         checkpoint: Vec<PathBuf>,
+    },
+    /// Change who may register, in three steps: next, sign, apply.
+    #[command(before_help = WARNING, subcommand)]
+    Policy(PolicyCommand),
+}
+
+#[derive(Debug, Subcommand)]
+enum PolicyCommand {
+    /// Print the policy in force as JSON, with the number of the next one, to
+    /// be edited.
+    Next {
+        /// The directory of the log.
+        #[arg(long)]
+        data: PathBuf,
+        /// Add an issuer: its name (`iss`) and a file with its public key in
+        /// PEM. One that is there gets a further key. Can be repeated.
+        #[arg(long, num_args = 2, value_names = ["NAME", "KEY_FILE"])]
+        issuer: Vec<String>,
+        /// Take an issuer out, with all its keys. Can be repeated.
+        #[arg(long, value_name = "NAME")]
+        remove_issuer: Vec<String>,
+    },
+    /// Sign the JSON of a policy, and show what it says. This needs neither
+    /// the log nor a network: do it where the operator key is.
+    Sign {
+        /// The file with the operator's private key.
+        #[arg(long)]
+        key: PathBuf,
+        /// Where to write the signed statement. An existing file is not
+        /// written over.
+        #[arg(long)]
+        out: PathBuf,
+        /// The file with the JSON.
+        policy: PathBuf,
+    },
+    /// Log a signed policy. It is in force from the next statement on. The
+    /// service must be stopped.
+    Apply {
+        /// The directory of the log.
+        #[arg(long)]
+        data: PathBuf,
+        /// The file with the signed statement.
+        statement: PathBuf,
     },
 }
 
@@ -97,6 +144,10 @@ impl From<ReceiptAlgorithm> for Algorithm {
     }
 }
 
+/// Exit codes besides 0, 1 for an error, and 2 for wrong options.
+const ENTRIES_LOST: u8 = 3;
+const FORK: u8 = 4;
+
 fn main() -> ExitCode {
     let arguments = Arguments::parse();
     let done = match arguments.command {
@@ -107,12 +158,17 @@ fn main() -> ExitCode {
             serve(&data, listen, insecure_plain_http_on_network)
         }
         Command::Verify { data, checkpoint } => verify(&data, &checkpoint),
+        Command::Policy(command) => policy(command),
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("scitt-server: {error}");
-            ExitCode::FAILURE
+            match error.downcast_ref().map(scitt_server::Error::kind) {
+                Some(ErrorKind::EntriesLost) => ENTRIES_LOST.into(),
+                Some(ErrorKind::Fork) => FORK.into(),
+                _ => ExitCode::FAILURE,
+            }
         }
     }
 }
@@ -130,10 +186,8 @@ fn init(
     if let Some(name) = name {
         setup = setup.name(name);
     }
-    for [issuer, file] in issuers.as_chunks::<2>().0 {
-        let pem = std::fs::read_to_string(file).map_err(|error| format!("{file}: {error}"))?;
-        let key = PublicKey::from_pem(&pem).map_err(|error| format!("{file}: {error}"))?;
-        setup = setup.issuer(issuer, key);
+    for (issuer, key) in read_issuers(issuers)? {
+        setup = setup.issuer(&issuer, key);
     }
     scitt_server::init(data, &setup)?;
     let service = Service::open(data)?;
@@ -148,6 +202,43 @@ fn init(
          whoever has it can speak for the log."
     );
     println!("Start the service with: scitt-server serve --data {data}");
+    Ok(())
+}
+
+/// Reads pairs of a name and a file with a public key.
+fn read_issuers(pairs: &[String]) -> Result<Vec<(String, PublicKey)>, String> {
+    let read = |[name, file]: &[String; 2]| {
+        let pem = std::fs::read_to_string(file).map_err(|error| format!("{file}: {error}"))?;
+        let key = PublicKey::from_pem(&pem).map_err(|error| format!("{file}: {error}"))?;
+        Ok((name.clone(), key))
+    };
+    pairs.as_chunks::<2>().0.iter().map(read).collect()
+}
+
+fn read(path: &Path) -> Result<Vec<u8>, String> {
+    std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+fn policy(command: PolicyCommand) -> Outcome {
+    match command {
+        PolicyCommand::Next { data, issuer, remove_issuer } => {
+            let add = read_issuers(&issuer)?;
+            println!("{}", scitt_server::next_policy(&data, &add, &remove_issuer)?);
+        }
+        PolicyCommand::Sign { key, out, policy } => {
+            let key = scitt_server::read_private_key(&key)?;
+            let signed = scitt_server::sign_policy(&read(&policy)?, &key)?;
+            let place = |error| format!("{}: {error}", out.display());
+            let mut file = File::create_new(&out).map_err(place)?;
+            file.write_all(signed.statement()).and_then(|()| file.sync_all()).map_err(place)?;
+            println!("{}", signed.summary());
+            println!("signed: {}", out.display());
+        }
+        PolicyCommand::Apply { data, statement } => {
+            let number = Service::open(&data)?.apply_policy(&read(&statement)?)?;
+            println!("in the log as entry {number}, and in force from the next one on");
+        }
+    }
     Ok(())
 }
 
@@ -172,10 +263,8 @@ fn serve(data: &Path, listen: SocketAddr, insecure: bool) -> Outcome {
 }
 
 fn verify(data: &Path, checkpoints: &[PathBuf]) -> Outcome {
-    let read = |path: &PathBuf| {
-        std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))
-    };
-    let known: Vec<Vec<u8>> = checkpoints.iter().map(read).collect::<Result<_, _>>()?;
+    let known = checkpoints.iter().map(|path| read(path));
+    let known: Vec<Vec<u8>> = known.collect::<Result<_, _>>()?;
     let verified = scitt_server::verify(data, &known)?;
     println!("ok: {}, {} entries", verified.name(), verified.size());
     println!("checkpoints: {}, all signed by the log", verified.checkpoints());
