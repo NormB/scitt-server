@@ -1,0 +1,28 @@
+name: Bug
+description: The code does something other than what its documentation says.
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        A security problem goes through a private report instead:
+        see SECURITY.md. Leave out private keys and personal data.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The commit you used. Nothing is released yet.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you did
+      description: The smallest program or command that shows it.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What you expected, and what happened
+    validations:
+      required: true

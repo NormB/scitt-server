@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The scitt-server contributors
+# Refuses a commit message that holds refused text, or that has no sign-off
+# the DCO check of CI would accept. CI also accepts a commit of the
+# repository owner whose signature GitHub verified; a hook cannot see that,
+# so the owner sets `git config dco.exempt true` in the owner's own clone.
+set -euo pipefail
+root="$(git rev-parse --show-toplevel)"
+refused=0
+python3 -I "$root/scripts/scan_forbidden.py" message "$1" || refused=1
+if [ "$(git config --type=bool --default=false dco.exempt)" != true ]; then
+  python3 -I "$root/scripts/check_dco.py" local "$1" "$(git var GIT_AUTHOR_IDENT)" || refused=1
+fi
+[ "$refused" = 0 ] || echo "commit-msg: refused (see the lines above)" >&2
+exit "$refused"

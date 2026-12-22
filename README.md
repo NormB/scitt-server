@@ -44,6 +44,16 @@ designed with.
 | [RFC 9942](https://www.rfc-editor.org/rfc/rfc9942.html) | COSE receipts | Published |
 | [draft-ietf-scitt-scrapi](https://datatracker.ietf.org/doc/draft-ietf-scitt-scrapi/) | The HTTP interface | Approved, waiting to be published as an RFC |
 
+This is an independent open-source project. It is not a product or a reference
+implementation of the IETF.
+
+## Taking part
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to propose a change. A flaw in the
+design is the most useful thing to report now: in an issue, or, if it is a
+security problem, as [SECURITY.md](SECURITY.md) describes.
+[GOVERNANCE.md](GOVERNANCE.md) says who decides.
+
 ## License
 
 [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), at your option.

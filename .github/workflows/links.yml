@@ -1,0 +1,33 @@
+name: Links
+
+# Checks the links to other sites once a month and by hand. It is no part of
+# CI, so another site that is down cannot stop a change.
+on:
+  schedule:
+    - cron: '17 5 3 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: links
+  cancel-in-progress: false
+
+jobs:
+  links:
+    name: links to other sites
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install lychee
+        run: |
+          scripts/tools.sh "$RUNNER_TEMP/tools" lychee
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+      - name: Check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: lychee --no-progress --max-retries 3 --timeout 30 '*.md' 'docs/**/*.md'

@@ -1,0 +1,26 @@
+# Dependabot proposes new versions once a week, each group in one pull
+# request. The tools pinned in scripts/tools.sh are not covered: it does not
+# read that file.
+version: 2
+updates:
+  # The workspace and the fuzz package, which has a Cargo.lock of its own. One
+  # entry for both, because the fuzz package uses the crates by path and both
+  # lock files must change together.
+  - package-ecosystem: cargo
+    directories: ["/", "/fuzz"]
+    schedule:
+      interval: weekly
+    groups:
+      cargo:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: deps
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
