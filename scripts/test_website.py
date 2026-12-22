@@ -111,6 +111,12 @@ class Check(unittest.TestCase):
                 problems = self.problems()
                 self.assertTrue(any(expected in p for p in problems), problems)
 
+    def test_what_the_network_would_take_for_an_address_is_marked(self):
+        self.write("index.html", "<code>cargo install scitt-client" + "@0.1.0-alpha.1</code>")
+        self.assertTrue(any("email_off" in p for p in self.problems()))
+        self.write("index.html", "<!--email_off--><code>scitt-client" + "@0.1.0-alpha.1</code><!--/email_off-->")
+        self.assertEqual(self.problems(), [])
+
     def test_style_sheet_from_another_site(self):
         self.write("index.html", "", '<link rel="stylesheet" href="https://example.com/a.css">')
         self.assertTrue(any("another site" in p for p in self.problems()))

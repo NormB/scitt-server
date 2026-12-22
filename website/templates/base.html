@@ -42,7 +42,11 @@
     </div>
   </header>
   <main id="main" tabindex="-1">
+    {# Cloudflare would show `crate@version` as "[email protected]" without
+       these two marks. #}
+    <!--email_off-->
     {% block content %}{% endblock content %}
+    <!--/email_off-->
   </main>
   <footer class="foot">
     <div class="foot-inner">

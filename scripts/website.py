@@ -49,6 +49,10 @@ REQUIRED = [
     "index.html", "404.html", "robots.txt", "sitemap.xml", "CNAME", "style.css", "favicon.svg",
     "favicon.ico", "apple-touch-icon.png", "og-image.png", ".well-known/security.txt",
 ]
+# Cloudflare, in front of the site, replaces what looks like an e-mail address,
+# `crate@version` too, by "[email protected]", except between these marks.
+UNTOUCHED = re.compile(r"<!--email_off-->.*?<!--/email_off-->", re.S)
+ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 LINK = re.compile(r"(\]\(|^\[[^\]]+\]:\s*)([^)\s]+)", re.M)
 EXPIRES = re.compile(r"^Expires: (\S+)$", re.M)
 
@@ -171,7 +175,11 @@ def check(out, today):
     for path in out.rglob(".*"):
         if path.name != ".well-known":
             yield f"{path.relative_to(out)} is a hidden file"
-    pages = {p.relative_to(out).as_posix(): Page(p.read_text(encoding="utf-8")) for p in out.rglob("*.html")}
+    texts = {p.relative_to(out).as_posix(): p.read_text(encoding="utf-8") for p in out.rglob("*.html")}
+    pages = {name: Page(text) for name, text in texts.items()}
+    for name, text in sorted(texts.items()):
+        if m := ADDRESS.search(UNTOUCHED.sub("", text)):
+            yield f"{name} has {m[0]!r} outside the email_off marks"
     for name, built in sorted(pages.items()):
         for wrong in built.wrong:
             yield f"{name} has {wrong}"
