@@ -12,8 +12,9 @@
 //!
 //! # What it does not show
 //!
-//! - That the statement is true, or that its issuer signed it: check that
-//!   with [`CoseStatement::verify`](crate::statement::CoseStatement::verify).
+//! - That the statement is true, or that its issuer signed it: that is
+//!   [`Statement::verify`](crate::statement::Statement::verify), and
+//!   [`Receipt::verify_statement`] asks for it.
 //! - That the log shows everybody the same tree. A dishonest log can keep two.
 //! - That no newer statement about the same subject exists.
 //! - When the entry was made, but for the log's own word.
@@ -48,8 +49,9 @@
 
 use crate::cbor::{self, Map, Value};
 use crate::checkpoint::VerifiedCheckpoint;
-use crate::cose::{self, Sign1, header};
+use crate::cose::{self, Sign1, VDP, VDS, header};
 use crate::key::{Algorithm, PublicKey};
+use crate::statement::VerifiedStatement;
 use crate::tree::{self, Hash};
 use crate::{Category, Error};
 
@@ -59,10 +61,6 @@ pub const MAX_LEN: usize = 65_536;
 /// The most proofs in a receipt.
 pub const MAX_PROOFS: usize = 16;
 
-/// The header that names the kind of tree, `vds`.
-const VDS: i64 = 395;
-/// The header with the proofs, `vdp`.
-const VDP: i64 = 396;
 /// The kind of tree of RFC 9162 with SHA-256.
 const RFC9162_SHA256: i64 = 1;
 /// The key of the inclusion proofs in `vdp`.
@@ -319,7 +317,10 @@ impl Receipt {
     ///
     /// `entry` is what the log hashes for a statement. For a log that follows
     /// the rule of this crate it is
-    /// [`CoseStatement::entry`](crate::statement::CoseStatement::entry).
+    /// [`CoseStatement::entry`](crate::statement::CoseStatement::entry), and
+    /// [`verify_statement`](Self::verify_statement) takes it from there. This
+    /// function is for a log with another rule, or for an entry alone. It says
+    /// nothing about the issuer.
     ///
     /// The [module documentation](self) says what this shows and what it does
     /// not.
@@ -348,7 +349,10 @@ impl Receipt {
         let mut error = Error::new(Category::Key, "the log has no key with this kid");
         for key in log.keys.iter().filter(chosen) {
             if let Err(unfit) = key.check_algorithm(algorithm) {
-                error = unfit;
+                // A signature that failed says more than a key that does not fit.
+                if error.category() == Category::Key {
+                    error = unfit;
+                }
                 continue;
             }
             for (proof, (root, one_index)) in self.proofs.iter().zip(&roots) {
@@ -356,6 +360,7 @@ impl Receipt {
                     Ok(()) => {
                         return Ok(VerifiedReceipt {
                             receipt: self,
+                            entry: entry.to_vec(),
                             proof,
                             root: *root,
                             one_index: *one_index,
@@ -370,6 +375,71 @@ impl Receipt {
     }
 }
 
+impl Receipt {
+    /// Checks that `log` registered `statement`, whose issuer's signature is
+    /// checked already: [`verify`](Self::verify) for its
+    /// [entry](VerifiedStatement::entry).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`verify`](Self::verify).
+    pub fn verify_statement<'a>(
+        &'a self,
+        statement: &VerifiedStatement<'a>,
+        log: &TrustedLog,
+    ) -> Result<RegisteredStatement<'a>, Error> {
+        let receipt = self.verify(&statement.entry(), log)?;
+        Ok(RegisteredStatement { statement: statement.clone(), receipt })
+    }
+}
+
+/// A statement that its issuer signed and that a log registered.
+///
+/// What a log does not show is in the [module documentation](self).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use]
+pub struct RegisteredStatement<'a> {
+    statement: VerifiedStatement<'a>,
+    receipt: VerifiedReceipt<'a>,
+}
+
+impl<'a> RegisteredStatement<'a> {
+    /// The statement.
+    #[must_use]
+    pub const fn statement(&self) -> &VerifiedStatement<'a> {
+        &self.statement
+    }
+
+    /// The receipt, checked for this statement.
+    #[must_use]
+    pub const fn receipt(&self) -> &VerifiedReceipt<'a> {
+        &self.receipt
+    }
+
+    /// Compares the subject that the log names with that of the statement.
+    #[must_use]
+    pub fn subject_match(&self) -> SubjectMatch {
+        match self.receipt.subject() {
+            None => SubjectMatch::Absent,
+            Some(subject) if subject == self.statement.subject() => SubjectMatch::Same,
+            Some(_) => SubjectMatch::Different,
+        }
+    }
+}
+
+/// How the subject (`sub`) of a receipt compares with that of its statement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SubjectMatch {
+    /// Both name the same.
+    Same,
+    /// The log names another subject. RFC 9942 allows it, so the receipt is
+    /// valid; the log's reason is for the caller to know.
+    Different,
+    /// The receipt names no subject.
+    Absent,
+}
+
 /// A receipt whose signature and inclusion proof hold for an entry.
 ///
 /// Its functions say what the log signed. [`unproven_position`] is the only
@@ -377,8 +447,10 @@ impl Receipt {
 ///
 /// [`unproven_position`]: Self::unproven_position
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use]
 pub struct VerifiedReceipt<'a> {
     receipt: &'a Receipt,
+    entry: Vec<u8>,
     proof: &'a InclusionProof,
     root: Hash,
     /// Whether the path holds for this index only.
@@ -387,6 +459,12 @@ pub struct VerifiedReceipt<'a> {
 }
 
 impl<'a> VerifiedReceipt<'a> {
+    /// The entry for which the receipt was checked.
+    #[must_use]
+    pub fn entry(&self) -> &[u8] {
+        &self.entry
+    }
+
     /// The root of the tree that contains the entry.
     #[must_use]
     pub const fn root(&self) -> &Hash {

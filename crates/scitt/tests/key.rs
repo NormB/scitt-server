@@ -140,6 +140,12 @@ fn bytes_that_are_no_key_are_refused() {
     assert_eq!(refused(&format!("a30101{ed25519}")), None, "an Ed25519 key");
     let with_private = format!("a40101{ed25519}235820{point}");
     assert_eq!(refused(&with_private), Some(Category::Key), "a private Ed25519 key");
+    for key_type in [KeyType::P256, KeyType::P384] {
+        let public = hex::encode(&key(key_type).to_cose_key()[1..]);
+        assert_eq!(refused(&format!("a4{public}")), None, "a {key_type:?} key");
+        let with_private = format!("a5{public}235820{point}");
+        assert_eq!(refused(&with_private), Some(Category::Key), "a private {key_type:?} key");
+    }
     let ml_dsa = key(KeyType::MlDsa65).to_cose_key();
     let with_private = format!("a4{}215820{point}", hex::encode(&ml_dsa[1..]));
     assert_eq!(refused(&with_private), Some(Category::Key), "a private ML-DSA key");
@@ -152,6 +158,109 @@ fn bytes_that_are_no_key_are_refused() {
         raw[1] ^= 1;
         assert!(PublicKey::from_raw(key_type, &raw).is_err(), "{key_type:?}: not on the curve");
     }
+}
+
+/// Under a key of small order one fixed signature verifies every message.
+#[test]
+fn ed25519_keys_that_verify_everything_are_refused() {
+    let y = |hex: &str| hex::decode(hex).expect("hexadecimal");
+    let ones = |first: &str| format!("{first}{}7f", "ff".repeat(30));
+    let order_8 = "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a";
+    let other_8 = "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05";
+    for (what, raw) in [
+        ("y = 1, the neutral element", y(&format!("01{}", "00".repeat(31)))),
+        ("y = -1, order 2", y(&ones("ec"))),
+        ("y = 0, order 4", vec![0; 32]),
+        ("order 8", y(order_8)),
+        ("the other y of order 8", y(other_8)),
+        ("y = p", y(&ones("ed"))),
+        ("y = p + 1", y(&ones("ee"))),
+        ("y = p + 3", y(&ones("f0"))),
+        ("the largest y", y(&ones("ff"))),
+    ] {
+        for sign in [0, 0x80] {
+            let mut raw = raw.clone();
+            raw[31] |= sign;
+            let got = PublicKey::from_raw(KeyType::Ed25519, &raw).err();
+            let got = got.map(|error| error.category());
+            assert_eq!(got, Some(Category::Key), "{what}, sign {sign:#x}");
+        }
+    }
+    // The largest y below p that is not one of them is no reason to refuse.
+    assert!(PublicKey::from_raw(KeyType::Ed25519, &y(&ones("eb"))).is_ok(), "y = p - 2");
+}
+
+/// RFC 9053 section 2: a key with `key_ops` verifies only if it says so.
+#[test]
+fn a_key_that_is_not_for_verifying_is_refused() {
+    let bare = key(KeyType::Ed25519).to_cose_key();
+    let with = |ops: &[u8]| {
+        let bytes = [&[0xa4, 0x01, 0x01, 0x04][..], ops, &bare[3..]].concat();
+        PublicKey::from_cose_key(&bytes).err().map(|error| error.category())
+    };
+    assert_eq!(with(&[0x81, 0x02]), None, "verify");
+    assert_eq!(with(&[0x82, 0x01, 0x02]), None, "sign and verify");
+    for (what, ops) in [
+        ("sign", &b"\x81\x01"[..]),
+        ("nothing", b"\x80"),
+        ("a number", b"\x02"),
+        ("a text", b"\x81\x66verify"),
+    ] {
+        assert_eq!(with(ops), Some(Category::Key), "{what}");
+    }
+}
+
+#[test]
+fn coordinates_have_the_length_of_the_curve() {
+    let raw = key(KeyType::P256).as_raw().to_vec();
+    let with = |x: &[u8], y: &[u8]| {
+        let part = |label: u8, bytes: &[u8]| {
+            let len = u8::try_from(bytes.len()).expect("short");
+            [&[label, 0x58, len][..], bytes].concat()
+        };
+        let bytes = [&[0xa4, 0x01, 0x02, 0x20, 0x01][..], &part(0x21, x), &part(0x22, y)].concat();
+        PublicKey::from_cose_key(&bytes).err().map(|error| error.category())
+    };
+    assert_eq!(with(&raw[1..33], &raw[33..]), None, "32 and 32 bytes");
+    // Together they are still the 64 bytes of the point.
+    assert_eq!(with(&raw[1..32], &raw[32..]), Some(Category::Key), "31 and 33 bytes");
+    assert_eq!(with(&raw[1..34], &raw[34..]), Some(Category::Key), "33 and 31 bytes");
+}
+
+/// What a backend must refuse: numbers out of range, and a signature for
+/// another purpose.
+#[test]
+fn signatures_out_of_range_are_refused() {
+    let refused = |key: &PublicKey, algorithm, signature: &[u8]| {
+        let result = key.verify(algorithm, b"message", signature);
+        assert_eq!(result.map_err(|error| error.category()), Err(Category::Signature), "{key:?}");
+    };
+    let n256 = "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551";
+    let n384 = "ffffffffffffffffffffffffffffffffffffffffffffffff\
+                c7634d81f4372ddf581a0db248b0a77aecec196accc52973";
+    for (algorithm, order) in [(Algorithm::Es256, n256), (Algorithm::Es384, n384)] {
+        let (signer, key) = key_pair(algorithm);
+        let good = signer.sign(b"message");
+        assert_eq!(key.verify(algorithm, b"message", &good), Ok(()), "the signature");
+        let order = hex::decode(order).expect("hexadecimal");
+        let half = order.len();
+        for number in [vec![0; half], order, vec![0xff; half]] {
+            refused(&key, algorithm, &[&number, &good[half..]].concat());
+            refused(&key, algorithm, &[&good[..half], &number].concat());
+        }
+        refused(&key, algorithm, &vec![0; 2 * half]);
+    }
+
+    let (signer, key) = key_pair(Algorithm::Ed25519);
+    let mut signature = signer.sign(b"message");
+    let order = "edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010";
+    let mut carry = 0;
+    for (byte, l) in signature[32..].iter_mut().zip(hex::decode(order).expect("hexadecimal")) {
+        let sum = u16::from(*byte) + u16::from(l) + carry;
+        *byte = u8::try_from(sum % 256).expect("one byte");
+        carry = sum / 256;
+    }
+    refused(&key, Algorithm::Ed25519, &signature);
 }
 
 #[test]

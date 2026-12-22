@@ -207,6 +207,7 @@ mod member {
     pub(super) const KTY: i64 = 1;
     pub(super) const KID: i64 = 2;
     pub(super) const ALG: i64 = 3;
+    pub(super) const KEY_OPS: i64 = 4;
     /// `crv` of OKP and EC2, `pub` of AKP.
     pub(super) const CRV_OR_PUB: i64 = -1;
     pub(super) const X: i64 = -2;
@@ -226,6 +227,57 @@ mod kty {
 
 const ML_DSA_44: i64 = -48;
 
+/// The operation "verify" in `key_ops`.
+const VERIFY: i64 = 2;
+
+/// The y coordinates, without the sign bit, of the Ed25519 points of small
+/// order. Under such a key anybody can make a signature for every message.
+const SMALL_ORDER: [[u8; 32]; 5] = [
+    // 0 and 1.
+    [0; 32],
+    {
+        let mut one = [0; 32];
+        one[0] = 1;
+        one
+    },
+    // p - 1.
+    {
+        let mut y = P_25519;
+        y[0] -= 1;
+        y
+    },
+    // The two of order 8.
+    [
+        0xc7, 0x17, 0x6a, 0x70, 0x3d, 0x4d, 0xd8, 0x4f, 0xba, 0x3c, 0x0b, 0x76, 0x0d, 0x10, 0x67,
+        0x0f, 0x2a, 0x20, 0x53, 0xfa, 0x2c, 0x39, 0xcc, 0xc6, 0x4e, 0xc7, 0xfd, 0x77, 0x92, 0xac,
+        0x03, 0x7a,
+    ],
+    [
+        0x26, 0xe8, 0x95, 0x8f, 0xc2, 0xb2, 0x27, 0xb0, 0x45, 0xc3, 0xf4, 0x89, 0xf2, 0xef, 0x98,
+        0xf0, 0xd5, 0xdf, 0xac, 0x05, 0xd3, 0xc6, 0x33, 0x39, 0xb1, 0x38, 0x02, 0x88, 0x6d, 0x53,
+        0xfc, 0x05,
+    ],
+];
+
+/// The prime 2^255 - 19, the lowest byte first.
+const P_25519: [u8; 32] = {
+    let mut p = [0xff; 32];
+    p[0] = 0xed;
+    p[31] = 0x7f;
+    p
+};
+
+/// False for an Ed25519 key of small order, and for one whose y coordinate is
+/// not below the prime. Cryptographic libraries differ on these, so it is
+/// decided here.
+fn is_strong_ed25519(raw: &[u8]) -> bool {
+    let mut y = [0; 32];
+    y.copy_from_slice(raw);
+    y[31] &= 0x7f;
+    let below_p = y.iter().rev().lt(P_25519.iter().rev());
+    below_p && !SMALL_ORDER.contains(&y)
+}
+
 const fn key(rule: &'static str) -> Error {
     Error::new(Category::Key, rule)
 }
@@ -241,8 +293,11 @@ impl PublicKey {
     ///
     /// # Errors
     ///
-    /// [`Category::Key`] if they are not a key of this type, for example not a
-    /// point on the curve. [`Category::Unsupported`] if the cryptographic
+    /// [`Category::Key`] if they are not a key of this type: of another
+    /// length, or for ECDSA not a point on the curve. For Ed25519 a key is
+    /// refused under which one signature verifies every message, and one that
+    /// is not in its shortest form. One that is not on the curve can be taken;
+    /// it verifies nothing. [`Category::Unsupported`] if the cryptographic
     /// library of this build does not have the type.
     pub fn from_raw(key_type: KeyType, raw: &[u8]) -> Result<Self, Error> {
         if raw.len() != key_type.key_len() {
@@ -250,6 +305,9 @@ impl PublicKey {
         }
         if matches!(key_type, KeyType::P256 | KeyType::P384) && raw[0] != 0x04 {
             return Err(key("the key is not an uncompressed point"));
+        }
+        if key_type == KeyType::Ed25519 && !is_strong_ed25519(raw) {
+            return Err(key("the Ed25519 key is of small order or not in its one form"));
         }
         let verifying = VerifyingKey::new(key_type, raw).map_err(|error| match error {
             KeyError::Invalid => key("the bytes are not a key of this type"),
@@ -300,7 +358,8 @@ impl PublicKey {
     /// [`Category::Encoding`] if the bytes are not strict CBOR.
     /// [`Category::Key`] or [`Category::Unsupported`] if it is not a whole
     /// public key of a [`KeyType`], if a member has the wrong type, or if the
-    /// key has its private part with it.
+    /// key has its private part with it or is not one for verifying
+    /// (`key_ops`).
     pub fn from_cose_key(bytes: &[u8]) -> Result<Self, Error> {
         match cbor::read(bytes)? {
             Value::Map(map) => Self::from_cose_map(&map),
@@ -322,6 +381,11 @@ impl PublicKey {
         let private = if kty == Some(kty::AKP) { member::PRIV } else { member::D };
         if map.get(private).is_some() {
             return Err(key("the COSE key has its private part with it"));
+        }
+        match map.get(member::KEY_OPS) {
+            None => {}
+            Some(Value::Array(ops)) if ops.contains(&Value::Int(VERIFY)) => {}
+            Some(_) => return Err(key("the COSE key is not one for verifying")),
         }
         let stated_alg = number(member::ALG)?;
         let curve = match map.get(member::CRV_OR_PUB) {

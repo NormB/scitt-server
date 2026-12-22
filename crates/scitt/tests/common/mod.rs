@@ -95,6 +95,11 @@ pub fn key_pair(algorithm: Algorithm) -> (Signer, PublicKey) {
     (signer, key)
 }
 
+/// The result of a check without what it returns.
+pub fn passes<T>(result: Result<T, scitt::Error>) -> Result<(), scitt::Error> {
+    result.map(|_| ())
+}
+
 /// Every algorithm that is written.
 pub const ALGORITHMS: [Algorithm; 7] = [
     Algorithm::Es256,
