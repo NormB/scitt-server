@@ -1,0 +1,7 @@
+/target
+*.local.md
+.env
+*.key
+*.pem
+__pycache__/
+/website/public/
