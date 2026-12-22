@@ -214,7 +214,7 @@ pub struct Options {
     pub max_polls: u32,
     /// Whether the statement is sent again after a request with an unknown
     /// end. Off, because the draft does not promise that a service registers
-    /// the same bytes only once. scitt-server does.
+    /// the same bytes only once.
     pub repeatable: bool,
     /// Whether the answers of draft 09 are understood, in which a running
     /// registration is a 303 or a 302. Off.

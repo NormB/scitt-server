@@ -20,8 +20,8 @@ and needs no asynchronous runtime.
 | `tile` | The files in which a log serves its tree |
 | `key` | Public keys and the signature algorithms |
 
-Input from outside is read in one strict form of CBOR, within limits, and no
-input makes the library panic.
+Statements, receipts and keys are read in one strict form of CBOR, and
+everything from outside within limits. The functions that read are fuzzed.
 
 ## A statement
 

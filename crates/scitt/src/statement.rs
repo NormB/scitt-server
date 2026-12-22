@@ -1009,7 +1009,7 @@ fn is_uri(text: &str) -> bool {
 /// The rules of a service that logs hashes only: no content, and little room
 /// to hide any.
 ///
-/// A client can check a statement before it sends it. The service has the
+/// A client can check a statement before it sends it. Such a service has the
 /// same rules, perhaps with other limits. They look at the form: a digest can
 /// still be a text of 32 bytes, and a subject can still name a person.
 #[derive(Debug, Clone, PartialEq, Eq)]

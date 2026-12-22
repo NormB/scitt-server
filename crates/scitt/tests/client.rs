@@ -272,6 +272,26 @@ fn a_run_tells_the_time_left_and_the_last_problem() {
     assert_eq!((problem.status, problem.detail.as_deref()), (503, Some("later")), "why");
 }
 
+/// Draft 09 answers a poll with 302. Without the option it has no meaning.
+#[test]
+fn a_redirect_of_a_poll_needs_the_option() {
+    let poll = |draft_09: bool| {
+        let mut options = Options::default();
+        options.draft_09 = draft_09;
+        let registration = Registration::resume(&service(), "/entries/1", options);
+        let mut registration = registration.expect("a location");
+        let _ = registration.handle(Event::Start, at(0));
+        let answer = Response::new(302, b"").location(Some("/entries/1"));
+        match registration.handle(Event::Response(answer), at(10)) {
+            Action::Wait(_) => None,
+            Action::End(Outcome::Protocol { reason, .. }) => Some(reason),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(poll(true), None, "still running");
+    assert_eq!(poll(false), Some(ProtocolError::Status), "no meaning");
+}
+
 /// A caller that slept too long does not send any more: the time left would be
 /// zero, which some HTTP libraries read as no limit.
 #[test]
@@ -452,7 +472,13 @@ fn a_key_set_is_read_and_unknown_keys_are_counted() {
     };
     assert_eq!(many(256), None, "256 keys");
     assert_eq!(many(257), Some(Category::Limit), "257 keys");
-    assert_eq!(refused(&vec![0; 65_537]), Some(Category::Limit), "a long body");
+    // [{1: 4, -1: h'00..'}]
+    let long = |len: usize| {
+        let rest = u16::try_from(len - 8).expect("a length").to_be_bytes();
+        refused(&[&b"\x81\xa2\x01\x04\x20\x59"[..], &rest, &vec![0; len - 8]].concat())
+    };
+    assert_eq!(long(65_536), None, "65,536 bytes");
+    assert_eq!(long(65_537), Some(Category::Limit), "65,537 bytes");
     let one = FetchedKeys::read_one(&keys[0]).expect("one key");
     assert_eq!(one.untrusted().len(), 1, "one key");
     assert!(FetchedKeys::read_one(b"\xa1\x01\x04").is_err(), "one of an unknown type");
