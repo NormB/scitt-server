@@ -349,15 +349,15 @@ a collision, `a = p`. A path in which this never happens has one index only.
 
 ### 5.4 Receipts of scitt-ccf-ledger
 
-Optional, behind a build feature: tree type 2 of
+Optional, behind the build feature `experimental-ccf`: tree type 2 of
 [draft-ietf-scitt-receipts-ccf-profile-08][ccf]. The number is requested from
 IANA and not assigned, so the feature stays marked experimental.
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
-| LIB-440 | Before a hash is computed, each proof MUST be checked: a map with exactly the keys 1 and 2; the leaf an array of 32 bytes, text of 1 to 1024 bytes, 32 bytes; the path an array of pairs of a boolean and 32 bytes. Without the length checks a proof can be forged. | CCF profile 3.2 | Own test: a path hash of 64 bytes |
-| LIB-441 | The third part of the leaf MUST equal `entry` of LIB-302, computed from the caller's statement. | CCF profile 2.2 | scitt-cose `valid-ccf-vds2` |
-| LIB-442 | All proofs MUST give the same root. A consistency proof (-2) in the receipt is `unsupported`. | CCF profile 5; -2: Own | Own test |
+| LIB-440 | Before a hash is computed, each proof MUST be checked: a map with exactly the keys 1 and 2; the leaf an array of 32 bytes, text of 1 to 1024 bytes, 32 bytes; the path an array of pairs of a boolean and 32 bytes. Without the length checks a proof can be forged. | CCF profile 3.2 | `ccf.json`: `path-hash-*`, `internal-hash-*`, `evidence-*`, `leaf-of-4`, `step-of-3`, `side-integer`, `proof-*`, `rfc9162-proof` |
+| LIB-441 | The third part of the leaf MUST equal `entry` of LIB-302, computed from the caller's statement; else `proof`. The result states no index and no size: the proof holds neither. | CCF profile 2.2 and 3 | `other-entry`; scitt-cose `valid-ccf-vds2` |
+| LIB-442 | All proofs MUST give the same root; else `proof`. A consistency proof (-2) in the receipt is `unsupported`. LIB-410 to LIB-412, LIB-414 and LIB-419 to LIB-424 hold here too. | CCF profile 5; -2: Own | `proof-twice`, `roots-differ`, `consistency`, `attached-root` |
 | LIB-443 | Algorithms as in section 3.5; the receipts seen use -35. | 9053 2.1 | scitt-cose `valid-ccf-vds2` |
 
 ### 5.5 The vectors of scitt-cose, case by case
@@ -537,9 +537,9 @@ To a `GET`:
 | LIB-611 | The location MUST be resolved against the request's URL and MUST have the scheme, host (without regard to case) and port of the base URL, and no user information. If not, the result is `protocol` after a 202, and after a 201 or 200 the receipt is returned without a location. So a credential of the caller never goes to another host. | RFC 9110 10.2.2; Own | `location-*`, `created-elsewhere` |
 | LIB-612 | *Repeatable* MUST be off by default. It says that the service gives the same entry for the same bytes. scitt-server does; SCRAPI does not promise it. | RFC 9110 9.2.2 | `post-lost`, `post-lost-repeatable`, `post-500` |
 | LIB-613 | If one attempt was in doubt, a run that ends without an answer MUST end as `unknown`, not `not-registered`. | Own | `lost-then-busy` |
-| LIB-614 | An option for SCRAPI revision 09 MUST be off by default. With it, 303 to a `POST` counts as 202, and 302 to a `GET` as 204. scitt-ccf-ledger needs it. | Own (D14) | `draft-09`, `redirect-not-followed` |
+| LIB-614 | An option for SCRAPI revision 09 MUST be off by default. With it, 303 to a `POST` counts as 202, and 302 to a `GET` as 204. scitt-ccf-ledger needs it, and at the version read (`5eb9008`) also the parameter `api-version=2026-03-26` in the query of every request. The library does not add that parameter; the documentation MUST say that the program which sends the requests has to. | Own (D14) | `draft-09`, `redirect-not-followed` |
 | LIB-615 | A run MUST be able to start from a location kept earlier. | SCRAPI 2.4 | `resumed` |
-| LIB-616 | A run that starts from a location MUST be able to ask for a receipt of a given algorithm. Each `GET` then has `alg=N` at the end of the query: other parts of the query stay as they are, and an `alg` already there is replaced. Registration itself does not change: the receipt of a 201 is under the service's first key, and another one is always a separate `GET`. | Own (D18) | `given`, `query-kept`, `alg-replaced` |
+| LIB-616 | A run that starts from a location MUST be able to ask for a receipt of a given algorithm. Each `GET` then has `alg=N` at the end of the query: other parts of the query stay as they are, and an `alg` already there is replaced. Registration itself does not change: the receipt of a 201 is under the service's first key, and another one is always a separate `GET`. Asking for -37 or -257 is `unsupported`, and nothing is sent: no receipt is signed with RSA. | Own (D18) | `given`, `query-kept`, `alg-replaced` |
 | LIB-617 | In such a run the client MUST read the receipt that comes, without checking its signature, and compare its `alg` with the one asked for. Reading means section 2, the size limit, LIB-410 to LIB-412 and LIB-414; the tree type (LIB-413) is judged only when the receipt is checked. If it differs, the outcome is `not-available` and holds the receipt and its `alg`: a service that does not know `alg` may ignore it. What cannot be read is `protocol`, `not-a-receipt`. The type of the receipt says in every outcome that it is unchecked. | Own (D18) | `ignored`, `unreadable`, `not-strict`, `other-tree` |
 | LIB-618 | In such a run a 4xx other than 408 and 429 MUST end as `not-available` with the problem, not as `failed`: it says nothing about whether the entry is registered. The documentation MUST say so, and that a caller who needs to know asks again without an algorithm. | Own (D18) | `no-such-key`, `refused` |
 | LIB-619 | The location in an outcome MUST be the one the run started from, without the `alg` that the client added, so that it can be kept and used for any receipt. | Own (D18) | Every case |
@@ -606,6 +606,7 @@ n starts again at 0 when polling begins.
 | `checkpoint.json` | Read and write as given; the witnesses and times listed; the quorum as listed; the same categories |
 | `keys.json` | Read `keys` and `rsa_keys`, with these thumbprints; refuse each of `reject` with its category |
 | `rsa.json` | As `statement.json` |
+| `ccf.json` | With the feature of 5.4: verify each `accept` and return its root; refuse each `reject` with its category. `signed_root` marks receipts whose signature is good: only the check itself refuses them |
 | `refusals.json` | Refuse each with its category. `statements_accept` is read at the SCITT level; `cose_level` is the result at the COSE level where it differs |
 | `client.json` | Give exactly these actions for these events |
 | `client-algorithm.json` | The same, for runs that ask for an algorithm (LIB-616 to LIB-619) |
