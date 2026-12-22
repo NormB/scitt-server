@@ -86,11 +86,18 @@ the crate publishes the first version by hand:
 
 4. Watch the workflow to the end. Nothing asks before the upload.
 
-If the workflow fails before the upload, fix the cause, delete the tag and tag
-again. If it fails after the upload, run the failed jobs again: a version that
-is on crates.io with the same checksum is not uploaded twice. If a released
-version is broken, yank it (`cargo yank -p scitt --version 0.1.0`) and release
-the next one.
+A release tag cannot be moved or deleted: the rules of the repository refuse
+it. If the workflow fails, there are two cases:
+
+- The cause was outside the repository, such as a site that did not answer: run
+  the failed jobs again. A version that is on crates.io with the same checksum
+  is not uploaded twice.
+- The cause is in the tagged commit: fix it on `main` and release the next
+  version. The failed one is never published; say so in its section of
+  CHANGELOG.md.
+
+If a published version is broken, yank it
+(`cargo yank -p scitt --version 0.1.0`) and release the next one.
 
 ## Checking a release
 
