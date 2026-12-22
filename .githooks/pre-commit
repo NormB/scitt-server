@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The scitt-server contributors
+# Runs the fast checks of CI before a commit: refused text in what is staged,
+# scripts/check-repo.sh with the tools that are installed, and, when a Rust
+# file, a manifest or the lock file is staged, format and clippy. Everything
+# but the first reads the working tree. The tests run in CI.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+if ! python3 -I scripts/scan_forbidden.py staged; then
+  echo "pre-commit: refused (see the lines above)" >&2
+  exit 1
+fi
+# The hook's own repository is named in these variables; the tests that make
+# another repository must not meet them.
+unset "${!GIT_@}"
+scripts/check-repo.sh --if-installed
+if git diff --cached --name-only | grep -qE '\.rs$|(^|/)Cargo\.(toml|lock)$'; then
+  scripts/check-rust.sh lint
+fi
