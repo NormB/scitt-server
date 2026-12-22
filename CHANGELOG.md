@@ -6,7 +6,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Nothing is released yet.
+Nothing yet.
+
+## [scitt 0.1.0-alpha.1] - 2026-12-22
+
+Experimental: for trying out. The interface will change.
 
 ### Added
 
@@ -15,6 +19,8 @@ Nothing is released yet.
   checked; receipts (RFC 9942), written, and checked offline; checkpoints and
   their cosignatures, trust policies, proof files and tiles in the formats of
   C2SP; a client of the SCITT Reference APIs that leaves HTTP to its caller;
-  signatures with ECDSA (P-256, P-384), Ed25519 and ML-DSA.
+  signatures with ECDSA (P-256, P-384), Ed25519 and ML-DSA, and with RSA for
+  statements.
+- Test vectors in `docs/vectors`, and fuzz targets that start from them.
 
 [Unreleased]: https://github.com/NormB/scitt-server/commits/main

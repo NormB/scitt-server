@@ -13,7 +13,7 @@ fuzz_target!(|bytes: &[u8]| {
     if let Ok(signed) = SignedCheckpoint::read(bytes) {
         assert_eq!(signed.to_string().as_bytes(), bytes, "a checkpoint has one form");
         let mut more = signed.clone();
-        let _ = more.add_witness_answer(bytes);
+        let _ = more.add_witness_answer(bytes, &[]);
         if let Ok(policy) = Policy::read(b"quorum none") {
             assert!(policy.verify(&signed).is_err(), "no log is trusted");
         }

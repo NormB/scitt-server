@@ -7,7 +7,8 @@
 //! or of [ML-DSA](https://csrc.nist.gov/pubs/fips/204/final), which is meant
 //! to resist quantum computers. A new user takes [`Algorithm::Es256`] today,
 //! [`Algorithm::MlDsa65`] for signatures that have to hold for decades, or
-//! both, on two statements or two receipts.
+//! both, on two statements or two receipts. RSA is for issuers who have such a
+//! key already.
 //!
 //! This crate never holds a private key: what it writes is signed by the
 //! caller, over bytes that it hands out.
@@ -18,7 +19,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
 use crate::cbor::{self, Map, Value};
-use crate::crypto::{self, KeyError, VerifyingKey};
+use crate::crypto::{self, KeyError, Scheme, VerifyingKey};
+use crate::rsa::{self, Numbers};
 use crate::{Category, Error};
 
 /// The type of a public key.
@@ -38,39 +40,44 @@ pub enum KeyType {
     MlDsa65,
     /// An ML-DSA-87 key.
     MlDsa87,
+    /// An RSA key of 2048 to 8192 bits. It signs statements only.
+    Rsa,
 }
 
 impl KeyType {
-    /// The length of the raw key in bytes: see [`PublicKey::from_raw`].
-    #[must_use]
-    pub const fn key_len(self) -> usize {
-        match self {
+    /// The length of the raw key in bytes. `None` for RSA, where keys differ.
+    const fn key_len(self) -> Option<usize> {
+        Some(match self {
             Self::P256 => 65,
             Self::P384 => 97,
             Self::Ed25519 => 32,
             Self::MlDsa44 => 1312,
             Self::MlDsa65 => 1952,
             Self::MlDsa87 => 2592,
-        }
+            Self::Rsa => return None,
+        })
     }
 
-    /// The length of a signature in bytes. For ECDSA that is the length of r
-    /// and s together, not of the DER form.
-    #[must_use]
-    pub const fn signature_len(self) -> usize {
-        match self {
+    /// The lengths that a signature can have, in bytes. For ECDSA that is the
+    /// length of r and s together, not of the DER form.
+    const fn signature_lens(self) -> std::ops::RangeInclusive<usize> {
+        let len = match self {
             Self::P256 | Self::Ed25519 => 64,
             Self::P384 => 96,
             Self::MlDsa44 => 2420,
             Self::MlDsa65 => 3309,
             Self::MlDsa87 => 4627,
-        }
+            Self::Rsa => return rsa::MODULUS_LEN,
+        };
+        len..=len
     }
 
     /// The DER encoding of a `SubjectPublicKeyInfo` up to the raw key. It has
-    /// one form only, since every length in it is fixed.
-    const fn spki_prefix(self) -> &'static [u8] {
-        match self {
+    /// one form only, since every length in it is fixed. `None` for RSA, where
+    /// it is not.
+    const fn spki_prefix(self) -> Option<&'static [u8]> {
+        Some(match self {
+            Self::Rsa => return None,
             Self::P256 => {
                 b"\x30\x59\x30\x13\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\
                   \x06\x08\x2a\x86\x48\xce\x3d\x03\x01\x07\x03\x42\x00"
@@ -92,19 +99,20 @@ impl KeyType {
                 b"\x30\x82\x0a\x32\x30\x0b\x06\x09\x60\x86\x48\x01\x65\x03\x04\x03\x13\
                   \x03\x82\x0a\x21\x00"
             }
-        }
+        })
     }
 
     /// Refuses a signature of another length.
     pub(crate) fn check_signature_len(self, signature: &[u8]) -> Result<(), Error> {
-        if signature.len() == self.signature_len() {
+        if self.signature_lens().contains(&signature.len()) {
             Ok(())
         } else {
             Err(Error::new(Category::Signature, "the signature has the wrong length"))
         }
     }
 
-    const ALL: [Self; 6] =
+    /// The types with raw keys of one length.
+    const FIXED: [Self; 6] =
         [Self::P256, Self::P384, Self::Ed25519, Self::MlDsa44, Self::MlDsa65, Self::MlDsa87];
 }
 
@@ -132,10 +140,21 @@ pub enum Algorithm {
     MlDsa65,
     /// `ML-DSA-87`, -50.
     MlDsa87,
+    /// `PS256`, -37: RSA with PSS, SHA-256 and a salt of 32 bytes
+    /// ([RFC 8230](https://www.rfc-editor.org/rfc/rfc8230.html)). For
+    /// statements only.
+    Ps256,
+    /// `RS256`, -257: RSA with PKCS #1 v1.5 and SHA-256
+    /// ([RFC 8812](https://www.rfc-editor.org/rfc/rfc8812.html)). For
+    /// statements only.
+    ///
+    /// Prefer [`Ps256`](Self::Ps256): the registry lists this one as not
+    /// recommended. Use one key with one of the two only.
+    Rs256,
 }
 
 impl Algorithm {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 10] = [
         Self::Es256,
         Self::Esp256,
         Self::Es384,
@@ -144,6 +163,8 @@ impl Algorithm {
         Self::EdDsa,
         Self::MlDsa65,
         Self::MlDsa87,
+        Self::Ps256,
+        Self::Rs256,
     ];
 
     /// The number in the header `alg`.
@@ -158,6 +179,8 @@ impl Algorithm {
             Self::EdDsa => -8,
             Self::MlDsa65 => -49,
             Self::MlDsa87 => -50,
+            Self::Ps256 => -37,
+            Self::Rs256 => -257,
         }
     }
 
@@ -187,6 +210,25 @@ impl Algorithm {
             Self::Ed25519 | Self::EdDsa => KeyType::Ed25519,
             Self::MlDsa65 => KeyType::MlDsa65,
             Self::MlDsa87 => KeyType::MlDsa87,
+            Self::Ps256 | Self::Rs256 => KeyType::Rsa,
+        }
+    }
+
+    const fn scheme(self) -> Scheme {
+        match self {
+            Self::Ps256 => Scheme::RsaPss,
+            Self::Rs256 => Scheme::RsaPkcs1,
+            _ => Scheme::Usual,
+        }
+    }
+
+    /// Refuses an algorithm that is for statements only.
+    pub(crate) const fn check_for_receipt(self) -> Result<(), Error> {
+        match self {
+            Self::Ps256 | Self::Rs256 => {
+                Err(Error::new(Category::Unsupported, "a receipt is not signed with RSA"))
+            }
+            _ => Ok(()),
         }
     }
 }
@@ -196,6 +238,8 @@ impl Algorithm {
 pub struct PublicKey {
     key_type: KeyType,
     raw: Vec<u8>,
+    /// For an RSA key, the numbers in `raw`.
+    rsa: Option<Numbers>,
     verifying: VerifyingKey,
     /// `kid` and `alg` as a COSE key stated them.
     stated_id: Option<Vec<u8>>,
@@ -216,12 +260,18 @@ mod member {
     pub(super) const D: i64 = -4;
     /// The private part of AKP.
     pub(super) const PRIV: i64 = -2;
+    /// The modulus and the exponent of RSA.
+    pub(super) const N: i64 = -1;
+    pub(super) const E: i64 = -2;
+    /// The private parts of RSA.
+    pub(super) const RSA_PRIVATE: std::ops::RangeInclusive<i64> = -12..=-3;
 }
 
 /// The key types of COSE.
 mod kty {
     pub(super) const OKP: i64 = 1;
     pub(super) const EC2: i64 = 2;
+    pub(super) const RSA: i64 = 3;
     pub(super) const AKP: i64 = 7;
 }
 
@@ -278,6 +328,9 @@ fn is_strong_ed25519(raw: &[u8]) -> bool {
     below_p && !SMALL_ORDER.contains(&y)
 }
 
+const RSA_RULE: &str = "the RSA key has not an odd modulus of 2048 to 8192 bits and an odd \
+                        exponent above 2^16, both in their shortest form";
+
 const fn key(rule: &'static str) -> Error {
     Error::new(Category::Key, rule)
 }
@@ -290,6 +343,7 @@ impl PublicKey {
     /// | P-256, P-384 | The uncompressed point: `0x04`, x, y |
     /// | Ed25519 | As in [RFC 8032](https://www.rfc-editor.org/rfc/rfc8032.html) |
     /// | ML-DSA | As in [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final), algorithm 22 |
+    /// | RSA | `RSAPublicKey` in DER, [RFC 8017](https://www.rfc-editor.org/rfc/rfc8017.html) |
     ///
     /// # Errors
     ///
@@ -300,7 +354,11 @@ impl PublicKey {
     /// it verifies nothing. [`Category::Unsupported`] if the cryptographic
     /// library of this build does not have the type.
     pub fn from_raw(key_type: KeyType, raw: &[u8]) -> Result<Self, Error> {
-        if raw.len() != key_type.key_len() {
+        if key_type == KeyType::Rsa {
+            let numbers = Numbers::from_der(raw).ok_or(key(RSA_RULE))?;
+            return Self::from_rsa(numbers);
+        }
+        if key_type.key_len() != Some(raw.len()) {
             return Err(key("the key has the wrong length for its type"));
         }
         if matches!(key_type, KeyType::P256 | KeyType::P384) && raw[0] != 0x04 {
@@ -309,13 +367,21 @@ impl PublicKey {
         if key_type == KeyType::Ed25519 && !is_strong_ed25519(raw) {
             return Err(key("the Ed25519 key is of small order or not in its one form"));
         }
-        let verifying = VerifyingKey::new(key_type, raw).map_err(|error| match error {
+        Self::new(key_type, raw.to_vec(), None)
+    }
+
+    fn from_rsa(numbers: Numbers) -> Result<Self, Error> {
+        Self::new(KeyType::Rsa, numbers.to_der(), Some(numbers))
+    }
+
+    fn new(key_type: KeyType, raw: Vec<u8>, rsa: Option<Numbers>) -> Result<Self, Error> {
+        let verifying = VerifyingKey::new(key_type, &raw).map_err(|error| match error {
             KeyError::Invalid => key("the bytes are not a key of this type"),
             KeyError::Unsupported => {
                 Error::new(Category::Unsupported, "this build does not have the key type")
             }
         })?;
-        Ok(Self { key_type, raw: raw.to_vec(), verifying, stated_id: None, stated_alg: None })
+        Ok(Self { key_type, raw, rsa, verifying, stated_id: None, stated_alg: None })
     }
 
     /// A key as X.509 encodes it: a `SubjectPublicKeyInfo` in DER.
@@ -325,11 +391,15 @@ impl PublicKey {
     /// Those of [`from_raw`](Self::from_raw), and [`Category::Key`] if it is
     /// of no [`KeyType`].
     pub fn from_spki(der: &[u8]) -> Result<Self, Error> {
-        let (key_type, raw) = KeyType::ALL
+        let (key_type, raw) = KeyType::FIXED
             .into_iter()
-            .find_map(|found| Some((found, der.strip_prefix(found.spki_prefix())?)))
-            .ok_or(key("the key is of no type that is supported"))?;
-        Self::from_raw(key_type, raw)
+            .find_map(|found| Some((found, der.strip_prefix(found.spki_prefix()?)?)))
+            .unzip();
+        if let (Some(key_type), Some(raw)) = (key_type, raw) {
+            return Self::from_raw(key_type, raw);
+        }
+        let rule = "the key is of no type that is supported, or in another form";
+        Self::from_rsa(Numbers::from_spki(der).ok_or(key(rule))?)
     }
 
     /// A key in a PEM text, `-----BEGIN PUBLIC KEY-----`, as `openssl pkey
@@ -348,6 +418,30 @@ impl PublicKey {
         let base64: String = body.split_ascii_whitespace().collect();
         let der = STANDARD.decode(base64).map_err(|_| key("the PEM block is not base64"))?;
         Self::from_spki(&der)
+    }
+
+    /// The key as [`from_spki`](Self::from_spki) reads it.
+    #[must_use]
+    pub fn to_spki(&self) -> Vec<u8> {
+        match (&self.rsa, self.key_type.spki_prefix()) {
+            (Some(numbers), _) => numbers.to_spki(),
+            (None, prefix) => [prefix.unwrap_or_default(), &self.raw].concat(),
+        }
+    }
+
+    /// The key as [`from_pem`](Self::from_pem) reads it, with lines of 64
+    /// characters.
+    #[must_use]
+    pub fn to_pem(&self) -> String {
+        let base64 = STANDARD.encode(self.to_spki());
+        let mut pem = "-----BEGIN PUBLIC KEY-----\n".to_owned();
+        for (at, character) in base64.chars().enumerate() {
+            if at != 0 && at % 64 == 0 {
+                pem.push('\n');
+            }
+            pem.push(character);
+        }
+        pem + "\n-----END PUBLIC KEY-----\n"
     }
 
     /// A COSE key ([RFC 9052 section 7](https://www.rfc-editor.org/rfc/rfc9052.html#section-7)).
@@ -380,8 +474,12 @@ impl PublicKey {
             Some(_) => Err(key("kty or alg of the COSE key is not an integer")),
         };
         let kty = number(member::KTY)?;
-        let private = if kty == Some(kty::AKP) { member::PRIV } else { member::D };
-        if map.get(private).is_some() {
+        let is_private = match kty {
+            Some(kty::AKP) => map.get(member::PRIV).is_some(),
+            Some(kty::RSA) => member::RSA_PRIVATE.clone().any(|label| map.get(label).is_some()),
+            _ => map.get(member::D).is_some(),
+        };
+        if is_private {
             return Err(key("the COSE key has its private part with it"));
         }
         match map.get(member::KEY_OPS) {
@@ -411,17 +509,20 @@ impl PublicKey {
             (Some(kty::EC2), Some(1)) => point(32).map(|raw| (KeyType::P256, raw)),
             (Some(kty::EC2), Some(2)) => point(48).map(|raw| (KeyType::P384, raw)),
             (Some(kty::AKP), _) => bytes(member::CRV_OR_PUB).and_then(|raw| {
-                let mut types = KeyType::ALL.into_iter();
+                let mut types = KeyType::FIXED.into_iter();
                 let key_type = types
                     .find(|known| stated_alg.is_some() && known.akp_algorithm() == stated_alg)?;
                 Some((key_type, raw.to_vec()))
             }),
             _ => None,
         };
-        let Some((key_type, raw)) = found else {
-            return Ok(None);
+        let mut found = match (found, bytes(member::N), bytes(member::E)) {
+            (Some((key_type, raw)), ..) => Self::from_raw(key_type, &raw)?,
+            (None, Some(modulus), Some(exponent)) if kty == Some(kty::RSA) => {
+                Self::from_rsa(Numbers::new(modulus, exponent).ok_or(key(RSA_RULE))?)?
+            }
+            _ => return Ok(None),
         };
-        let mut found = Self::from_raw(key_type, &raw)?;
         found.stated_alg = stated_alg;
         found.stated_id = match map.get(member::KID) {
             None => None,
@@ -436,7 +537,8 @@ impl PublicKey {
     #[must_use]
     pub fn to_cose_key(&self) -> Vec<u8> {
         let point = |curve| {
-            let (x, y) = self.raw[1..].split_at((self.raw.len() - 1) / 2);
+            // The first byte is 0x04, and x and y are equally long.
+            let (x, y) = self.raw[1..].split_at(self.raw.len() / 2);
             vec![
                 (member::KTY, Value::Int(kty::EC2)),
                 (member::CRV_OR_PUB, Value::Int(curve)),
@@ -444,6 +546,14 @@ impl PublicKey {
                 (member::Y, Value::Bytes(y.to_vec())),
             ]
         };
+        if let Some(numbers) = &self.rsa {
+            let members = vec![
+                (member::KTY, Value::Int(kty::RSA)),
+                (member::N, Value::Bytes(numbers.modulus.clone())),
+                (member::E, Value::Bytes(numbers.exponent.clone())),
+            ];
+            return Value::Map(Map::sorted(members)).encode();
+        }
         let members = match (self.key_type, self.key_type.akp_algorithm()) {
             (_, Some(algorithm)) => vec![
                 (member::KTY, Value::Int(kty::AKP)),
@@ -499,13 +609,19 @@ impl PublicKey {
         signature: &[u8],
     ) -> Result<(), Error> {
         self.check_algorithm(algorithm)?;
-        self.verify_raw(message, signature)
+        self.verify_with(algorithm.scheme(), message, signature)
     }
 
     /// Checks a signature of the one kind that a key of this type makes.
     pub(crate) fn verify_raw(&self, message: &[u8], signature: &[u8]) -> Result<(), Error> {
+        self.verify_with(Scheme::Usual, message, signature)
+    }
+
+    fn verify_with(&self, scheme: Scheme, message: &[u8], signature: &[u8]) -> Result<(), Error> {
         self.key_type.check_signature_len(signature)?;
-        if self.verifying.verify(message, signature) {
+        // An RSA signature is as long as the modulus.
+        let len_ok = self.rsa.as_ref().is_none_or(|key| key.modulus.len() == signature.len());
+        if len_ok && self.verifying.verify(scheme, message, signature) {
             Ok(())
         } else {
             Err(Error::new(Category::Signature, "the signature does not verify"))
@@ -532,7 +648,7 @@ impl KeyType {
             Self::MlDsa44 => Some(ML_DSA_44),
             Self::MlDsa65 => Some(Algorithm::MlDsa65.number()),
             Self::MlDsa87 => Some(Algorithm::MlDsa87.number()),
-            Self::P256 | Self::P384 | Self::Ed25519 => None,
+            Self::P256 | Self::P384 | Self::Ed25519 | Self::Rsa => None,
         }
     }
 }

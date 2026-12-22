@@ -125,7 +125,53 @@ impl HashAlgorithm {
     /// The digest of `content`.
     #[must_use]
     pub fn digest(self, content: &[u8]) -> Vec<u8> {
-        crypto::hash(self, content)
+        let mut hasher = self.hasher();
+        hasher.update(content);
+        hasher.finish()
+    }
+
+    /// Makes the digest of content that comes in parts, such as a large file.
+    ///
+    /// ```
+    /// use scitt::statement::HashAlgorithm;
+    ///
+    /// let mut hasher = HashAlgorithm::Sha256.hasher();
+    /// hasher.update(b"two ");
+    /// hasher.update(b"parts");
+    /// assert_eq!(hasher.finish(), HashAlgorithm::Sha256.digest(b"two parts"));
+    /// ```
+    #[must_use]
+    pub fn hasher(self) -> Hasher {
+        Hasher { algorithm: self, state: crypto::Hasher::new(self) }
+    }
+}
+
+/// A digest that is being made: see [`HashAlgorithm::hasher`].
+#[derive(Clone)]
+pub struct Hasher {
+    algorithm: HashAlgorithm,
+    state: crypto::Hasher,
+}
+
+impl Hasher {
+    /// Adds the next part of the content.
+    pub fn update(&mut self, part: &[u8]) {
+        self.state.update(part);
+    }
+
+    /// The digest of all parts.
+    #[must_use]
+    pub fn finish(self) -> Vec<u8> {
+        let mut digest = vec![0; self.algorithm.digest_len()];
+        self.state.finish(&mut digest);
+        digest
+    }
+}
+
+/// Shows the algorithm, not the content.
+impl fmt::Debug for Hasher {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Hasher({:?})", self.algorithm)
     }
 }
 
@@ -963,7 +1009,7 @@ fn is_uri(text: &str) -> bool {
 /// The rules of a service that logs hashes only: no content, and little room
 /// to hide any.
 ///
-/// A client can check a statement before it sends it. The service has the
+/// A client can check a statement before it sends it. Such a service has the
 /// same rules, perhaps with other limits. They look at the form: a digest can
 /// still be a text of 32 bytes, and a subject can still name a person.
 #[derive(Debug, Clone, PartialEq, Eq)]

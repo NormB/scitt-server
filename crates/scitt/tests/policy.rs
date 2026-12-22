@@ -134,6 +134,8 @@ fn files_of_another_form_are_refused() {
     let first = &world.witnesses[0].line;
     let new = party("new.example", SignatureType::Ed25519Cosignature).line;
     let log = &world.log.line;
+    let cosigning = SignatureType::Ed25519Cosignature;
+    let same = KeyLine::new("l.example", cosigning, log.key().clone()).expect("a name");
     for (what, rest) in [
         ("no quorum", String::new()),
         ("two quorums", "quorum w0\nquorum w1\n".into()),
@@ -153,6 +155,7 @@ fn files_of_another_form_are_refused() {
         ("a witness twice", format!("witness again {first}\nquorum w0\n")),
         ("a name twice", format!("witness w0 {new}\nquorum w0\n")),
         ("a log twice", format!("log {log}\nquorum w0\n")),
+        ("a witness with the public key of the log", format!("witness l {same}\nquorum w0\n")),
         ("a log's key for a witness", format!("witness l {log}\nquorum w0\n")),
         ("a fourth word", format!("log {new} https://a https://b\nquorum w0\n")),
         ("another word", "logs\nquorum w0\n".into()),
@@ -160,8 +163,22 @@ fn files_of_another_form_are_refused() {
     ] {
         assert_eq!(read(&rest), note, "{what}");
     }
+    let after = format!("witness l {same}\nlog {log}\nquorum none\n");
+    let after = Policy::read(after.as_bytes()).map_err(|error| error.category());
+    assert_eq!(after.err(), Some(Category::Note), "the log after the witness");
     let wrong = format!("log {}\nquorum w0\n", log.to_string().replacen("log", "lag", 1));
     assert_eq!(read(&wrong), Err(Category::Key), "a key line with a wrong id");
+}
+
+#[test]
+fn a_policy_has_at_most_262_144_bytes() {
+    let long = |len: usize| {
+        let text = format!("quorum none\n#{}", "x".repeat(len - 13));
+        assert_eq!(text.len(), len, "the length");
+        Policy::read(text.as_bytes()).map(|_| ()).map_err(|error| error.category())
+    };
+    assert_eq!(long(262_144), Ok(()), "262,144 bytes");
+    assert_eq!(long(262_145), Err(Category::Limit), "262,145 bytes");
 }
 
 #[test]

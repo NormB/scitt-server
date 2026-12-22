@@ -1,5 +1,9 @@
 # scitt
 
+> **Experimental.** This is an early version for trying out. Nobody outside the
+> project has reviewed it, and its interface will change without notice until
+> 0.1.0. Do not trust anything of value to it yet.
+
 A library for [SCITT](https://www.rfc-editor.org/rfc/rfc9943.html): records of
 signed statements in a log that can only grow. It opens no socket and no file
 and needs no asynchronous runtime.
@@ -16,8 +20,8 @@ and needs no asynchronous runtime.
 | `tile` | The files in which a log serves its tree |
 | `key` | Public keys and the signature algorithms |
 
-Input from outside is read in one strict form of CBOR, within limits, and no
-input makes the library panic.
+Statements, receipts and keys are read in one strict form of CBOR, and
+everything from outside within limits. The functions that read are fuzzed.
 
 ## A statement
 
@@ -71,8 +75,9 @@ fn check(
 
 A valid receipt shows that the holder of the log's key signed a tree with this
 statement in it. It does not show that the statement is true, that the log
-shows everybody the same tree, or at which position the statement is. A checkpoint signed by independent witnesses shows the last
-two. The documentation of the module `receipt` has the whole list.
+shows everybody the same tree, or at which position the statement is. A
+checkpoint signed by independent witnesses shows the last two. The
+documentation of the module `receipt` has the whole list.
 
 ## Registering
 
@@ -107,6 +112,7 @@ tree::verify_inclusion(&tree::leaf_hash(b"second"), 1, 3, &path, &root)?;
 | Ed25519, `EdDSA` | -19, -8 | Ed25519 |
 | ML-DSA-65 | -49 | ML-DSA-65, against quantum computers |
 | ML-DSA-87 | -50 | ML-DSA-87, against quantum computers |
+| PS256, RS256 | -37, -257 | RSA from 2048 bits, for statements only. PS256 is the better one |
 
 Checkpoints are signed with Ed25519 or ML-DSA-44, as C2SP specifies.
 
@@ -116,8 +122,16 @@ this library.
 
 ## Standing
 
-Version 0: the interface can still change. An independent review has not been
-made.
+Before 0.1.0 every version can change the interface, so depend on one exactly:
+
+```toml
+[dependencies]
+scitt = "=0.1.0-alpha.1"
+```
+
+No outside audit has been made. The library is tested against its own vectors
+and against those of other projects: see the folder `interop` of the
+[repository](https://github.com/NormB/scitt-server).
 
 Independent open-source software, not a product of the IETF.
 
