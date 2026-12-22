@@ -160,7 +160,7 @@ fn the_first_broken_rule_gives_the_answer() {
         let reply = server.send("POST", "/entries", &[("Content-Type", kind)], &body);
         assert_eq!((reply.word().as_str(), reply.status), (word, status), "{word}");
     }
-    assert_eq!(scitt_server::verify(log.path()).expect("a good log").size(), 2, "unchanged");
+    assert_eq!(scitt_server::verify(log.path(), &[]).expect("a good log").size(), 2, "unchanged");
 }
 
 #[test]
@@ -177,6 +177,16 @@ fn other_requests_get_a_problem() {
         ("POST", "/.well-known/scitt-keys".to_owned(), 405, "method"),
         ("DELETE", format!("/entries/{id}"), 405, "method"),
         ("GET", "/nothing".to_owned(), 404, "path"),
+        ("GET", "/tlog/2/checkpoint".to_owned(), 404, "path"),
+        ("GET", format!("/entries/{id}/statement"), 404, "entry"),
+        ("GET", "/entries/1/statement".to_owned(), 400, "locator"),
+        ("GET", "/tlog/1/checkpoint/1".to_owned(), 404, "checkpoint"),
+        ("GET", "/tlog/1/checkpoint/02".to_owned(), 404, "checkpoint"),
+        ("GET", "/tlog/1/tile/0/000".to_owned(), 404, "tile"),
+        ("GET", "/tlog/1/tile/0/000.p/3".to_owned(), 404, "tile"),
+        ("GET", "/tlog/1/tile/entries/000.p/3".to_owned(), 404, "tile"),
+        ("GET", "/tlog/1/statements/1".to_owned(), 404, "statements"),
+        ("GET", format!("/tlog/1/statements/{}", u64::MAX), 404, "statements"),
         ("GET", "/.well-known/scitt-keysx".to_owned(), 404, "path"),
     ] {
         let reply = server.send(method, &path, &[], b"");
@@ -257,7 +267,7 @@ fn a_statement_is_registered_once() {
         threads.into_iter().map(|thread| thread.join().expect("a reply")).collect()
     });
     assert_eq!(seen.len(), 1, "one entry: {seen:?}");
-    assert_eq!(scitt_server::verify(log.path()).expect("a good log").size(), 3, "one entry");
+    assert_eq!(scitt_server::verify(log.path(), &[]).expect("a good log").size(), 3, "one entry");
 }
 
 fn trusted(log: &Log) -> TrustedLog {
@@ -391,7 +401,7 @@ fn a_failed_write_ends_the_service() {
     };
     assert_eq!((failed.status, failed.word().as_str()), (500, "storage"), "not known");
     assert!(!server.child.wait().expect("an end").success(), "it ends with an error");
-    let size = scitt_server::verify(log.path()).expect("a good log").size();
+    let size = scitt_server::verify(log.path(), &[]).expect("a good log").size();
     // The last one can be there or not.
     assert!((2..=3).contains(&(size - acknowledged)), "{acknowledged} of {size}");
     log.start();

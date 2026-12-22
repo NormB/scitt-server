@@ -46,12 +46,14 @@
 #[cfg(not(unix))]
 compile_error!("scitt-server needs Unix: it checks who can read a private key");
 
+mod checkpoint;
 mod error;
 mod files;
 mod http;
 mod policy;
 mod service;
 mod store;
+mod tiles;
 mod verify;
 
 pub use error::{Error, Refusal, RegisterError};

@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The scitt-server contributors
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
+use scitt::checkpoint::KeyLine;
 use scitt::statement::Statement;
-use scitt::tree::{Frontier, Hash, leaf_hash};
+use scitt::tree::{Hash, leaf_hash};
 
-use crate::policy::{self, Policy};
-use crate::{Error, files, store};
+use crate::policy::{self, Keys, Policy};
+use crate::store::Entry;
+use crate::tiles::Check;
+use crate::{Error, checkpoint, files, store};
 
 /// A log in which every check passed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +19,7 @@ pub struct Verified {
     size: u64,
     root: Hash,
     name: String,
+    checkpoints: u64,
 }
 
 impl Verified {
@@ -35,55 +40,145 @@ impl Verified {
     pub fn name(&self) -> &str {
         &self.name
     }
+
+    /// The number of checkpoints that the log has, each signed and of the
+    /// right root.
+    #[must_use]
+    pub const fn checkpoints(&self) -> u64 {
+        self.checkpoints
+    }
 }
 
 /// Checks the whole log in `directory` without a network and without a key
 /// file: that the entries are complete and in order, that each identifier is
 /// that of its statement, that the policy lets each statement in with a valid
-/// signature, and that the tree has the stored size and root.
+/// signature, and that the tree has the stored tiles and every checkpoint.
+///
+/// `known` has checkpoints that somebody kept: a user, or a copy of the log.
+/// The log must continue each of them. Without one, this does not show that
+/// the log is the one that others saw: whoever has the file and the keys can
+/// write another whole log. The time of an entry is not in the tree, so a
+/// changed one is not found.
 ///
 /// The service can run meanwhile. The check covers what was in the log at its
 /// start.
 ///
-/// The time of an entry is not in the tree, so a changed one is not found. Nor
-/// does this show that the log is the one that others saw: whoever can write
-/// the file can write another whole log.
-///
 /// # Errors
 ///
 /// [`Error`] with the first entry that is wrong, or if the log cannot be read.
-pub fn verify(directory: &Path) -> Result<Verified, Error> {
-    let mut tree = Frontier::new();
+pub fn verify(directory: &Path, known: &[Vec<u8>]) -> Result<Verified, Error> {
+    let mut db = store::open_to_read(&directory.join(files::DATABASE))?;
+    // One transaction, so that a service that runs changes nothing meanwhile.
+    let db = db.transaction()?;
+    let damage: String = db.query_row("PRAGMA integrity_check(1)", [], |row| row.get(0))?;
+    if damage != "ok" {
+        return Err(Error::new(format!("the database is damaged: {damage}")));
+    }
+
+    let mut roots = Roots { check: Check::new(&db), checkpoints: 0, known: BTreeMap::new() };
     let mut first: Option<Vec<u8>> = None;
-    let mut policy: Option<Policy> = None;
-    let (size, root) = store::read_all(&directory.join(files::DATABASE), |entry| {
-        let index = tree.size();
-        let wrong = |text: &str| Error::new(text).within(&format!("entry {index}"));
-        if entry.index != index {
-            return Err(wrong("it is missing"));
+    let mut rules: Option<(Policy, Keys)> = None;
+    store::read_all(&db, |entry| {
+        let index = roots.check.size();
+        let place = format!("entry {index}");
+        let id = check_entry(index, &entry, rules.as_ref()).map_err(|e| e.within(&place))?;
+        roots.check.push(&leaf_hash(&id))?;
+        match (&rules, &first) {
+            (Some((_, keys)), _) => roots.compare(&db, &keys.checkpoint),
+            (None, None) => {
+                first = Some(entry.statement);
+                Ok(())
+            }
+            (None, Some(first)) => {
+                let found = policy::read_first(first, &entry.statement)?;
+                for note in known {
+                    let (size, root) = checkpoint::verify(note, &found.1.checkpoint)
+                        .map_err(|error| error.within("a checkpoint that was given"))?;
+                    if roots.known.insert(size, root).is_some_and(|other| other != root) {
+                        return Err(fork(size));
+                    }
+                }
+                roots.compare(&db, &found.1.checkpoint)?;
+                rules = Some(found);
+                Ok(())
+            }
         }
-        let statement = Statement::read(&entry.statement).map_err(|e| wrong(&e.to_string()))?;
-        let (id, form) = policy::registered(&statement);
-        if form != entry.statement {
-            return Err(wrong("the statement is not in its registered form"));
-        }
-        if id != entry.id {
-            return Err(wrong("the identifier is not that of the statement"));
-        }
-        match (&policy, &first) {
-            (Some(policy), _) => policy.check(&statement).map_err(|e| wrong(&e.to_string()))?,
-            (None, None) => first = Some(entry.statement),
-            (None, Some(first)) => policy = Some(policy::read_first(first, &entry.statement)?.0),
-        }
-        tree.push(&leaf_hash(&id))?;
-        Ok(())
     })?;
-    let policy = policy.ok_or_else(|| Error::new("the log has no policy and keys"))?;
-    if tree.size() != size {
-        return Err(Error::new(format!("the log has {} entries and states {size}", tree.size())));
+    let (policy, _) = rules.ok_or_else(|| Error::new("the log has no policy and keys"))?;
+    roots.finish(&db)?;
+    Ok(Verified {
+        size: roots.check.size(),
+        root: roots.check.root(),
+        name: policy.name().to_owned(),
+        checkpoints: roots.checkpoints,
+    })
+}
+
+/// Checks one entry on its own, and returns its identifier. The first two have
+/// no rules yet.
+fn check_entry(index: u64, entry: &Entry, rules: Option<&(Policy, Keys)>) -> Result<Hash, Error> {
+    if entry.index != index {
+        return Err(Error::new("it is missing"));
     }
-    if tree.root() != root {
-        return Err(Error::new("the entries do not give the root that the log states"));
+    let statement = Statement::read(&entry.statement)?;
+    let (id, form) = policy::registered(&statement);
+    if form != entry.statement {
+        return Err(Error::new("the statement is not in its registered form"));
     }
-    Ok(Verified { size, root, name: policy.name().to_owned() })
+    if id != entry.id {
+        return Err(Error::new("the identifier is not that of the statement"));
+    }
+    if let Some((policy, _)) = rules {
+        policy.check(&statement).map_err(|refusal| Error::new(refusal.to_string()))?;
+    }
+    Ok(id)
+}
+
+/// The tree as it grows, compared with the checkpoints.
+struct Roots<'a> {
+    check: Check<'a>,
+    checkpoints: u64,
+    /// The checkpoints that somebody kept, and that are not reached yet.
+    known: BTreeMap<u64, Hash>,
+}
+
+fn fork(size: u64) -> Error {
+    Error::new(format!("FORK: the log signed another tree of {size} entries than this one"))
+}
+
+impl Roots<'_> {
+    fn compare(&mut self, db: &rusqlite::Connection, keys: &[KeyLine]) -> Result<(), Error> {
+        let now = (self.check.size(), self.check.root());
+        if let Some(note) = store::checkpoint_of(db, Some(now.0))? {
+            let place = format!("checkpoint {}", now.0);
+            let stated = checkpoint::verify(&note, keys).map_err(|error| error.within(&place))?;
+            if stated != now {
+                return Err(Error::new("the entries give another root").within(&place));
+            }
+            self.checkpoints += 1;
+        }
+        match self.known.remove(&now.0) {
+            Some(root) if root != now.1 => Err(fork(now.0)),
+            _ => Ok(()),
+        }
+    }
+
+    fn finish(&self, db: &rusqlite::Connection) -> Result<(), Error> {
+        self.check.finish()?;
+        let size = self.check.size();
+        if store::checkpoint_of(db, Some(size))?.is_none() {
+            return Err(Error::new(format!("the log has {size} entries and no checkpoint of it")));
+        }
+        let all: u64 = db.query_row("SELECT count(*) FROM checkpoint", [], |row| row.get(0))?;
+        if all != self.checkpoints {
+            return Err(Error::new("the log has checkpoints of sizes that it does not have"));
+        }
+        if let Some((known, _)) = self.known.last_key_value() {
+            return Err(Error::new(format!(
+                "the log has {size} entries, and a checkpoint that was given has {known}: \
+                 entries are lost"
+            )));
+        }
+        Ok(())
+    }
 }

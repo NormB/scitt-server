@@ -7,6 +7,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use scitt::Category;
 use scitt::cbor::Value;
+use scitt::checkpoint::{KeyLine, SignatureType};
 use scitt::key::{Algorithm, PublicKey};
 use scitt::statement::{self, ContentType, Draft, HashAlgorithm, HashOnlyProfile, Statement};
 use scitt::tree::Hash;
@@ -240,8 +241,9 @@ impl Policy {
         &self.text.name
     }
 
-    pub(crate) fn operator_keys(&self) -> &[PublicKey] {
-        &self.operator_keys
+    /// The name of the log in its checkpoints.
+    pub(crate) fn origin(&self) -> &str {
+        &self.text.origin
     }
 
     /// Checks a statement of the service itself.
@@ -345,14 +347,16 @@ enum KeyState {
     Active,
 }
 
-/// The key with which the log signs its receipts, as entry 1 says it.
+/// The keys with which the log signs, as entry 1 says it.
 #[derive(Debug, Clone)]
-pub(crate) struct ReceiptKey {
+pub(crate) struct Keys {
+    /// The key for receipts, and its algorithm.
+    pub(crate) receipt: PublicKey,
     pub(crate) algorithm: Algorithm,
-    pub(crate) key: PublicKey,
+    pub(crate) checkpoint: Vec<KeyLine>,
 }
 
-impl ReceiptKey {
+impl Keys {
     /// The first `keys` statement of a log, as JSON.
     pub(crate) fn first(&self) -> Result<Vec<u8>, Error> {
         to_json(&KeysText {
@@ -362,14 +366,14 @@ impl ReceiptKey {
             previous: None,
             receipt_keys: vec![ReceiptKeyText {
                 alg: self.algorithm.number(),
-                key: write_key(&self.key),
+                key: write_key(&self.receipt),
                 state: KeyState::Active,
             }],
-            checkpoint_keys: Vec::new(),
+            checkpoint_keys: self.checkpoint.iter().map(ToString::to_string).collect(),
         })
     }
 
-    /// The key in entry 1, a statement that `policy` lets in.
+    /// The keys in entry 1, a statement that `policy` lets in.
     pub(crate) fn from_statement(statement: &Statement, policy: &Policy) -> Result<Self, Error> {
         policy.check_own(statement)?;
         let text: KeysText = from_json(statement.cose().payload().unwrap_or_default())?;
@@ -377,27 +381,39 @@ impl ReceiptKey {
             return Err(Error::new("keys: this version supports exactly one receipt key"));
         };
         let first = text.version == VERSION && text.number == 1 && text.previous.is_none();
-        if !first || !text.checkpoint_keys.is_empty() {
+        if !first {
             return Err(Error::new("keys: this version does not support the statement"));
         }
         let algorithm = Algorithm::from_number(key.alg)
             .ok_or_else(|| Error::new("keys: the algorithm is not supported"))?;
-        let key = read_key(&key.key)?;
-        if policy.operator_keys().contains(&key) {
-            return Err(Error::new("keys: the receipt key is an operator key"));
+        let receipt = read_key(&key.key)?;
+        let lines = text.checkpoint_keys.iter().map(|line| line.parse());
+        let checkpoint: Vec<KeyLine> = lines.collect::<Result<_, _>>()?;
+        let kinds: Vec<_> = checkpoint.iter().map(KeyLine::signature_type).collect();
+        let kinds_ok = matches!(
+            kinds.as_slice(),
+            [SignatureType::Ed25519] | [SignatureType::Ed25519, SignatureType::MlDsa44Cosignature]
+        );
+        if !kinds_ok || checkpoint.iter().any(|line| line.name() != policy.origin()) {
+            return Err(Error::new("keys: the checkpoint keys are not those of this log"));
         }
-        Ok(Self { algorithm, key })
+        let mut all: Vec<&PublicKey> = checkpoint.iter().map(KeyLine::key).collect();
+        all.push(&receipt);
+        if all.iter().any(|key| policy.operator_keys.contains(key)) {
+            return Err(Error::new("keys: a key of the service is an operator key"));
+        }
+        Ok(Self { receipt, algorithm, checkpoint })
     }
 }
 
-/// The policy and the receipt key from entries 0 and 1.
-pub(crate) fn read_first(first: &[u8], second: &[u8]) -> Result<(Policy, ReceiptKey), Error> {
+/// The policy and the keys from entries 0 and 1.
+pub(crate) fn read_first(first: &[u8], second: &[u8]) -> Result<(Policy, Keys), Error> {
     let read = |bytes| Statement::read(bytes).map_err(Error::from);
     let policy = read(first).and_then(|statement| Policy::from_statement(&statement));
     let policy = policy.map_err(|error| error.within("entry 0"))?;
-    let key = read(second).and_then(|statement| ReceiptKey::from_statement(&statement, &policy));
-    let key = key.map_err(|error| error.within("entry 1"))?;
-    Ok((policy, key))
+    let keys = read(second).and_then(|statement| Keys::from_statement(&statement, &policy));
+    let keys = keys.map_err(|error| error.within("entry 1"))?;
+    Ok((policy, keys))
 }
 
 /// The registered form of a statement and its entry identifier.
