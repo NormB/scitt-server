@@ -23,31 +23,35 @@ fn filled() -> Log {
 }
 
 /// SRV-220, SRV-308. The last column says whether a start finds it too: it
-/// does not read the statements, only the first two.
+/// reads the first two statements and the newest checkpoint only.
 #[test]
 fn a_change_is_found() {
     // `flip` changes one byte of a value.
-    let flip = |column: &str, number: u32| {
-        format!("UPDATE entry SET {column} = flip({column}) WHERE number = {number}")
+    let flip = |table: &str, column: &str, row: &str| {
+        format!("UPDATE {table} SET {column} = flip({column}) WHERE {row}")
     };
     let swap = "UPDATE entry SET number = 9 WHERE number = 3; \
                 UPDATE entry SET number = 3 WHERE number = 4; \
                 UPDATE entry SET number = 4 WHERE number = 9;";
     for (what, sql, place, at_start) in [
-        ("an identifier", flip("id", 3), "entry 3", true),
-        ("a statement", flip("statement", 4), "entry 4", false),
-        ("the policy", flip("statement", 0), "entry 0", true),
-        ("the keys", flip("statement", 1), "entry 1", true),
+        ("an identifier", flip("entry", "id", "number = 3"), "entry 3", true),
+        ("a statement", flip("entry", "statement", "number = 4"), "entry 4", false),
+        ("the policy", flip("entry", "statement", "number = 0"), "entry 0", true),
+        ("the keys", flip("entry", "statement", "number = 1"), "entry 1", true),
         ("an entry is gone", "DELETE FROM entry WHERE number = 2".into(), "entry 2", true),
-        ("the last is gone", "DELETE FROM entry WHERE number = 5".into(), "5 entries", true),
-        ("two are swapped", swap.into(), "root", true),
-        ("the size", "UPDATE log SET size = 5".into(), "6 entries", true),
-        ("the root", "UPDATE log SET root = zeroblob(32)".into(), "root", true),
-        ("a newer format", "PRAGMA user_version = 2".into(), "format 2", true),
+        ("the last is gone", "DELETE FROM entry WHERE number = 5".into(), "tile 0", true),
+        ("two are swapped", swap.into(), "checkpoint 4", true),
+        ("a tile", flip("tile", "hashes", "level = 0"), "tile 0 of level 0", true),
+        ("a tile too many", "INSERT INTO tile VALUES (1, 0, x'00')".into(), "tiles", true),
+        ("the newest checkpoint", flip("checkpoint", "note", "size = 6"), "checkpoint 6", true),
+        ("an older checkpoint", flip("checkpoint", "note", "size = 4"), "checkpoint 4", false),
+        ("no checkpoint", "DELETE FROM checkpoint WHERE size = 6".into(), "no checkpoint", true),
+        ("a size too much", "UPDATE checkpoint SET size = 7 WHERE size = 3".into(), "sizes", true),
+        ("another format", "PRAGMA user_version = 1".into(), "format 1", true),
         ("another program", "PRAGMA application_id = 1".into(), "not a log", true),
     ] {
         let log = filled();
-        assert_eq!(verify(log.path()).expect(what).size(), 6, "before");
+        assert_eq!(verify(log.path(), &[]).expect(what).size(), 6, "before");
         let db = Connection::open(log.database()).expect("the database");
         let kind = FunctionFlags::SQLITE_UTF8;
         db.create_scalar_function("flip", 1, kind, |arguments| {
@@ -58,7 +62,7 @@ fn a_change_is_found() {
         .expect("a function");
         db.execute_batch(&sql).expect(what);
         drop(db);
-        let error = verify(log.path()).expect_err(what).to_string();
+        let error = verify(log.path(), &[]).expect_err(what).to_string();
         assert!(error.contains(place), "{what}: {error}");
         assert_eq!(Service::open(log.path()).is_err(), at_start, "{what}: at the start");
     }
@@ -85,35 +89,58 @@ fn no_receipt_is_signed_for_a_changed_statement() {
     assert!(error.contains("entry 6"), "{error}");
 }
 
-/// A statement that the policy would not let in, with a tree that fits.
+/// An entry whose identifier fits, and that the policy would not let in.
 #[test]
 fn an_entry_against_the_policy_is_found() {
     let log = filled();
-    let other = filled();
-    let foreign = other.statement("urn:example:9");
+    let foreign = filled().statement("urn:example:9");
     let read = scitt::statement::Statement::read(&foreign).expect("a statement");
     let db = Connection::open(log.database()).expect("the database");
     let sql = "INSERT INTO entry (number, id, time, statement) VALUES (6, ?1, 1, ?2)";
     db.execute(sql, (read.cose().entry(), &foreign)).expect("a new entry");
-    let mut tree = scitt::tree::Frontier::new();
-    let mut query = db.prepare("SELECT id FROM entry ORDER BY number").expect("a query");
-    for id in query.query_map([], |row| row.get::<_, [u8; 32]>(0)).expect("the entries") {
-        tree.push(&scitt::tree::leaf_hash(&id.expect("an identifier"))).expect("a tree");
-    }
-    db.execute("UPDATE log SET size = 7, root = ?1", [tree.root()]).expect("a new root");
-    drop(query);
     drop(db);
-    let error = verify(log.path()).expect_err("a foreign key").to_string();
+    let error = verify(log.path(), &[]).expect_err("a foreign key").to_string();
     assert!(error.contains("entry 6") && error.contains("key:"), "{error}");
+}
+
+/// The whole log is good, and is not the one that somebody saw.
+#[test]
+fn a_kept_checkpoint_shows_a_fork_and_a_loss() {
+    let log = filled();
+    let copy = Directory::new();
+    for file in log.path().read_dir().expect("the directory") {
+        let file = file.expect("a file");
+        std::fs::copy(file.path(), copy.path().join(file.file_name())).expect("a copy");
+    }
+    let register = |directory: &std::path::Path, subject: &str| {
+        let service = Service::open(directory).expect("the log");
+        service.register(&log.statement(subject)).expect("a registration");
+        service.checkpoint(None).expect("the log").expect("a checkpoint")
+    };
+    let seen = register(log.path(), "urn:example:5");
+    let result = |known: &[Vec<u8>]| verify(copy.path(), known).map(|good| good.checkpoints());
+    let error = result(std::slice::from_ref(&seen)).expect_err("a loss").to_string();
+    assert!(error.contains("entries are lost"), "{error}");
+    let other = register(copy.path(), "urn:example:6");
+    assert_eq!(result(&[]), Ok(6), "each on its own is good");
+    assert_eq!(result(std::slice::from_ref(&other)), Ok(6), "and continues its own");
+    let error = result(std::slice::from_ref(&seen)).expect_err("a fork").to_string();
+    assert!(error.contains("FORK"), "{error}");
+    let error = result(&[other, seen]).expect_err("two checkpoints of one size").to_string();
+    assert!(error.contains("FORK"), "{error}");
+    let foreign = filled();
+    let foreign = Service::open(foreign.path()).expect("another log").checkpoint(None);
+    let foreign = foreign.expect("the log").expect("a checkpoint");
+    assert!(result(&[foreign]).is_err(), "of another log");
 }
 
 #[test]
 fn a_log_can_be_checked_while_it_is_written() {
     let log = filled();
     let service = Service::open(log.path()).expect("the log");
-    assert_eq!(verify(log.path()).expect("a good log").size(), 6, "with the service");
+    assert_eq!(verify(log.path(), &[]).expect("a good log").size(), 6, "with the service");
     service.register(&log.statement("urn:example:5")).expect("a registration");
-    assert_eq!(verify(log.path()).expect("a good log").size(), 7, "with the new entry");
+    assert_eq!(verify(log.path(), &[]).expect("a good log").size(), 7, "with the new entry");
 }
 
 #[test]

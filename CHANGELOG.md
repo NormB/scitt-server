@@ -6,7 +6,18 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- `scitt-server`: a signed checkpoint for each registration, with Ed25519 and,
+  in a log with ML-DSA receipts, with ML-DSA-44 too. The tree is served as
+  tiles in the format of C2SP, and the statements for everybody.
+- `scitt-server verify --checkpoint` checks that the log continues a checkpoint
+  that somebody kept.
+
+### Changed
+
+- `scitt-server`: the log has a new format, and one of 0.1.0-alpha.1 is
+  refused. Make a new log.
 
 ## [scitt-client 0.1.0-alpha.1] - 2026-12-22
 

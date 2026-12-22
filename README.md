@@ -9,7 +9,7 @@ Transparency and Trust.
 > anything real: its API will change, and nobody outside the project has
 > reviewed it. The same holds for the first, small version of the server,
 > [`scitt-server`](crates/scitt-server/README.md): it registers statements and
-> gives receipts, and has no signed checkpoints, no witnesses and no TLS yet.
+> gives receipts, and has no witnesses and no TLS yet.
 > [`scitt-client`](crates/scitt-client/README.md) is a command for its users.
 > The [specification](docs/spec.md) is written and can still change.
 

@@ -15,7 +15,7 @@ const WARNING: &str = "EXPERIMENTAL: do not rely on it. Nobody independent has r
     program, its log format will change, and users have to trust the operator.";
 
 const MISSING: &str = "\
-This version has no TLS, no signed checkpoints, no witnesses, no certificates \
+This version has no TLS, no witnesses for its checkpoints, no certificates \
 of issuers, no rate limits, no backup command, and no way to change the policy \
 of a log. Never start a log from an older copy of its directory: it would \
 contradict receipts that it gave.";
@@ -72,6 +72,10 @@ enum Command {
         /// The directory of the log.
         #[arg(long)]
         data: PathBuf,
+        /// A file with a checkpoint that you kept or got from somebody else.
+        /// The log must continue it. Can be repeated.
+        #[arg(long, value_name = "FILE")]
+        checkpoint: Vec<PathBuf>,
     },
 }
 
@@ -102,7 +106,7 @@ fn main() -> ExitCode {
         Command::Serve { data, listen, insecure_plain_http_on_network } => {
             serve(&data, listen, insecure_plain_http_on_network)
         }
-        Command::Verify { data } => verify(&data),
+        Command::Verify { data, checkpoint } => verify(&data, &checkpoint),
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,
@@ -137,7 +141,8 @@ fn init(
     eprintln!("{WARNING}");
     println!("log:         {}", service.name());
     println!("receipt key: {}", hex(&service.receipt_key().thumbprint()));
-    println!("Give {data}/receipt-public-key.pem to those who check receipts.");
+    println!("Give {data}/receipt-public-key.pem to those who check receipts, and");
+    println!("{data}/checkpoint-public-keys.txt to those who follow the log.");
     println!(
         "Move {data}/operator-key.pem off this machine and keep it. The service does not need it;\n\
          whoever has it can speak for the log."
@@ -166,14 +171,23 @@ fn serve(data: &Path, listen: SocketAddr, insecure: bool) -> Outcome {
     Ok(())
 }
 
-fn verify(data: &Path) -> Outcome {
-    let verified = scitt_server::verify(data)?;
+fn verify(data: &Path, checkpoints: &[PathBuf]) -> Outcome {
+    let read = |path: &PathBuf| {
+        std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))
+    };
+    let known: Vec<Vec<u8>> = checkpoints.iter().map(read).collect::<Result<_, _>>()?;
+    let verified = scitt_server::verify(data, &known)?;
     println!("ok: {}, {} entries", verified.name(), verified.size());
+    println!("checkpoints: {}, all signed by the log", verified.checkpoints());
     println!("root: {}", hex(verified.root()));
-    println!(
-        "Every entry follows the policy and is in the tree. This does not show that others saw\n\
-         the same log: whoever can write the file can write another one."
-    );
+    if known.is_empty() {
+        println!(
+            "Every entry follows the policy and is in the tree. This does not show that others\n\
+             saw the same log: compare it with a checkpoint that somebody kept (--checkpoint)."
+        );
+    } else {
+        println!("The log continues each of the {} checkpoints given.", known.len());
+    }
     Ok(())
 }
 

@@ -39,6 +39,8 @@ scitt-client register --url http://127.0.0.1:8080 \
 | `log.sqlite` | The whole log |
 | `receipt-key.pem` | The private key that signs receipts. `serve` refuses to start if others can read it |
 | `receipt-public-key.pem` | Its public key, for everybody who checks receipts |
+| `checkpoint-key.pem` | The private key that signs checkpoints, Ed25519. With `--algorithm ml-dsa-65` there is a second one, `checkpoint-key-ml-dsa-44.pem` |
+| `checkpoint-public-keys.txt` | Their public keys, for everybody who follows the log |
 | `operator-key.pem` | The private key that signed the policy. The service does not need it: move it to another machine |
 
 and prints the thumbprint of the receipt key. Give the public key or the
@@ -49,8 +51,10 @@ service that signs with it proves nothing by itself.
 quantum computers. Few verifiers know them yet.
 
 `scitt-server verify --data ./log` checks the whole log without a network: every
-statement, every signature, the policy's decision for each, and the tree. The
-service can run meanwhile.
+statement, every signature, the policy's decision for each, the tree, and every
+checkpoint. The service can run meanwhile. With `--checkpoint FILE` it also
+checks that the log continues a checkpoint that you kept or that somebody else
+gave you. That finds a second version of the log, and lost entries.
 
 ## What it does
 
@@ -62,21 +66,32 @@ service can run meanwhile.
 - Hashes only: a statement with content, or with a header that could hold some,
   is refused.
 - Only issuers that the policy names, each with its public keys. The policy is
-  entry 0 of the log, signed by the operator. Entry 1 names the receipt key.
+  entry 0 of the log, signed by the operator. Entry 1 names the keys of the
+  service.
 - `GET /entries/{id}?alg=N` gives a receipt only if it has the COSE algorithm
   `N`. A service has one receipt key so far.
 - An answer with a receipt is sent only after the entry is committed and synced
   to the disk. If a write fails, the service stops.
 - The same statement twice gives the same entry.
+- Each registration gives a signed checkpoint of the log, in the format of
+  [C2SP](https://c2sp.org/tlog-checkpoint). `GET /tlog/1/checkpoint` has the
+  newest, and `GET /tlog/1/checkpoint/{size}` the one of a size. A receipt is
+  always for the size of a checkpoint, which proves the place that the receipt
+  states.
+- Everybody can read the whole log: the tree as
+  [tiles](https://c2sp.org/tlog-tiles) under `/tlog/1/tile/`, the statements
+  with their times 256 at a time under `/tlog/1/statements/`, and one statement
+  at `/entries/{id}/statement`.
 - At every start the tree is computed again from the identifiers of all entries
-  and compared with the stored root. A stored statement is compared with its
+  and compared with the tiles and the newest checkpoint. A stored statement is compared with its
   identifier before a receipt is signed for it.
 - One process at a time can write to a log.
 
 ## What it does not do yet
 
-- **No signed checkpoints and no witnesses.** An operator can show different
-  logs to different people, and nobody can prove it.
+- **No witnesses.** An operator can show different logs to different people.
+  Two checkpoints that contradict each other prove it, but nobody compares them
+  unless the users do.
 - **No protection against an old backup.** If you start the service from an
   older copy of its directory, it gives places in the log to other statements,
   and so contradicts receipts that are already out. Do not do it.
@@ -91,7 +106,6 @@ service can run meanwhile.
 - No certificates of issuers (`x5chain`, `x5t`): such statements are refused.
 - No way to change the policy or the keys of a log.
 - No batches: each statement waits for its own sync to the disk.
-- The hashes of the tree are in memory, 64 bytes for each entry.
 
 The [specification](https://github.com/NormB/scitt-server/blob/main/docs/spec.md)
 says what the finished service will do.
