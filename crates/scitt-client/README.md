@@ -130,7 +130,7 @@ receipt only after it was checked. It blocks the calling thread.
 
 ```toml
 [dependencies]
-scitt-client = { version = "=0.1.0-alpha.1", default-features = false }
+scitt-client = { version = "=0.1.0-alpha.1", default-features = false, features = ["aws-lc"] }
 ```
 
 Without the default feature `cli` the command and its dependencies are left
@@ -141,8 +141,25 @@ blocking, has regular releases and the licenses MIT and Apache-2.0, and takes
 the TLS algorithms and authorities that it is given. Of the others,
 `reqwest` and `hyper` need an asynchronous runtime, `minreq` is smaller and
 does not let its caller choose those two, and `attohttpc` is under the
-MPL-2.0. TLS comes from [rustls](https://crates.io/crates/rustls), with
-[AWS-LC](https://crates.io/crates/aws-lc-rs).
+MPL-2.0. TLS comes from [rustls](https://crates.io/crates/rustls).
+
+## Cryptography
+
+A build has one cryptographic library, for the signatures and for TLS:
+
+- [AWS-LC](https://crates.io/crates/aws-lc-rs), with the default feature
+  `aws-lc`, or
+- the [OpenSSL](https://openssl-library.org/) of the system, 3.5 or later, with
+  the feature `openssl`:
+
+  ```sh
+  cargo install --locked scitt-client --no-default-features --features cli,openssl
+  ```
+
+With both features or none the build stops. The connection to OpenSSL's TLS
+algorithms is [rustls-openssl](https://crates.io/crates/rustls-openssl). Using
+a library that also exists in a validated form does not make this program
+validated: it is not, under FIPS 140-3 or anything else.
 
 ## Standing
 
