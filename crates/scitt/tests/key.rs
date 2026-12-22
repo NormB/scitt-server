@@ -326,6 +326,23 @@ fn a_key_that_is_not_for_verifying_is_refused() {
     }
 }
 
+/// The length is checked before the cryptographic library sees the key: some
+/// take an ML-DSA key with one byte too many.
+#[test]
+fn a_raw_key_has_the_length_of_its_type() {
+    for key_type in TYPES {
+        let raw = key(key_type).as_raw().to_vec();
+        let refused =
+            |raw: &[u8]| PublicKey::from_raw(key_type, raw).err().map(|error| error.category());
+        assert_eq!(refused(&raw), None, "{key_type:?}: the key");
+        assert_eq!(refused(&raw[..raw.len() - 1]), Some(Category::Key), "{key_type:?}: one less");
+        for more in [0, 1, 0xff] {
+            let longer = [&raw[..], &[more]].concat();
+            assert_eq!(refused(&longer), Some(Category::Key), "{key_type:?}: {more} after it");
+        }
+    }
+}
+
 #[test]
 fn coordinates_have_the_length_of_the_curve() {
     let raw = key(KeyType::P256).as_raw().to_vec();
