@@ -24,3 +24,5 @@ extend-ignore-re = [
 # CBOR Object Signing and Encryption, RFC 9052.
 COSE = "COSE"
 cose = "cose"
+# The file name of an in-toto attestation.
+intoto = "intoto"
