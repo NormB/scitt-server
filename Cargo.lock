@@ -774,6 +774,7 @@ dependencies = [
  "rustls",
  "rustls-native-certs",
  "scitt",
+ "scitt-server",
  "serde_json",
  "tempfile",
  "ureq",
