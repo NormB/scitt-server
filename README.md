@@ -36,6 +36,13 @@ designed with.
 - **Not a proof that a statement is true.** A receipt proves who signed it,
   that it was recorded, and that it has not changed since.
 
+## Documents
+
+- [Design](docs/design.md): what is planned and why
+- [Decisions](docs/decisions.md): options, choices, what a change would cost
+- [Specification](docs/spec.md): the exact rules, with
+  [test vectors](docs/vectors/README.md)
+
 ## Standards
 
 | Document | What it covers | State |
