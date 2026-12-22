@@ -12,18 +12,19 @@ the sources are in [design.md](design.md); the exact rules in
 | D2 | What one log entry is | SHA-256 of the statement | Decided, 2026-12-22 | **Impossible** in a running log |
 | D3 | What may be logged | Hash envelopes only, by default | Decided, 2026-12-22 | Loosening: low. Tightening: old entries stay |
 | D4 | Storage, tiles, witnesses | One SQLite file; C2SP formats | Decided, 2026-12-22 | Storage: medium. Formats: high |
-| D5 | Receipt algorithm | ES256 (-7) by default, Ed25519 (-19) as a choice | Working assumption, 2026-12-22 | Low |
+| D5 | Receipt algorithm | ES256 (-7) or ML-DSA-65 (-49), both if wanted; others as a choice | Working assumption, 2026-12-22 | Low |
 | D6 | Who runs the first service, and priority | The owner, privately; no public instance before stage 3 | Decided, 2026-12-22 | A public promise is hard to take back |
 | D7 | Removal of a statement body | Possible, off unless the policy says so | Working assumption, 2026-12-22 | High: must be announced from entry 0 |
 | D8 | sipnab's statement | Hash envelope over a salted record | Working assumption, 2026-12-22 | Low now, higher once statements are logged |
 | D9 | What vcon-server registers | Its server checkpoint | Working assumption, 2026-12-22 | Low |
-| D10 | CBOR and COSE library | `coset`, hidden behind our own types | Working assumption, 2026-12-22 | Low while hidden |
+| D10 | CBOR and COSE library | `ciborium`, hidden behind our own types | Working assumption, 2026-12-22 | Low while hidden |
 | D11 | Who may write | Issuers listed in the policy | Working assumption, 2026-12-22 | Low: a new policy |
 | D12 | Policy format and signer | JSON, signed by an offline operator key | Working assumption, 2026-12-22 | Medium: old formats must stay readable |
 | D13 | Receipt before or after witnesses | Before; "after" as a setting | Working assumption, 2026-12-22 | Low |
 | D14 | Library limits | No input or output, Rust 1.85 | Working assumption, 2026-12-22 | High after 1.0 |
 | D15 | Name | Keep `scitt-server` | Working assumption, 2026-12-22 | Rises with every user |
 | D16 | Outside review | One, before "experimental" is dropped | Working assumption, 2026-12-22 | - |
+| D17 | Post-quantum signatures, standards, cryptographic library | ML-DSA from the start; NIST algorithms; a library chosen at build | Decided, 2026-12-22; details open | Low for the library, high for formats |
 
 ## D1. Build, or join an existing project
 
@@ -91,10 +92,10 @@ them means a successor log.
 | **a. ES256, number -7** | In the RFC examples; the scitt-cose verifiers accept it; wide hardware support | RFC 9864 marks the number as deprecated |
 | b. ESP256, number -9 (same mathematics) | The preferred number | Verifier support not checked |
 | c. Ed25519, number -19 | Simple; preferred number; capsule-anchor uses it | Less common in hardware keys |
-| d. ML-DSA-65 | Safe against quantum computers | Receipts of 4 KB; few verifiers |
+| **d. ML-DSA-65** | Meant to resist quantum computers | Receipts of 4 KB; few verifiers |
 
-**Recommendation:** a by default, c as a choice at setup. Move to b when the
-common verifiers accept it, and offer d as an additional receipt.
+**Recommendation:** a and d, together where a receipt has to hold for decades
+(D17). ES384 and ML-DSA-87 for those who must use them, c as a choice.
 **Cost later:** low. A new key and a fresh receipt; old receipts stay valid.
 
 ## D6. Who runs the first service, and what waits for it
@@ -130,7 +131,8 @@ earlier issuers. It also needs D2 option b.
 *Working assumption, 22 December 2026.*
 
 Today: JSON payload with event, vCon identifier, hash, time and the store's
-URL; `sub` is the vCon's UUID; RS256 or ES256.
+URL; `sub` is the vCon's UUID; RS256 or ES256. The library has no RS256, so an RSA
+key has to be replaced.
 
 | Option | For | Against |
 |---|---|---|
@@ -160,11 +162,12 @@ have to change.
 
 | Option | For | Against |
 |---|---|---|
-| **a. `coset` on `ciborium`** | Maintained types for COSE; permissive licence | `ciborium` had its last release in January 2024 |
-| b. `minicbor` and our own COSE types | Active; small | More code of ours; licence BlueOak-1.0.0 must be allowed in the licence check |
-| c. Our own, extended from sipnab's writer | No dependency | A parser for hostile input is the wrong thing to write oneself |
+| a. `coset` on `ciborium` | Maintained types for COSE | Its errors do not fit our categories, and the headers are kept as they were read anyway |
+| **b. `ciborium` with our own COSE types** | One dependency less; exact errors | `ciborium` had its last release in January 2024 |
+| c. `minicbor` and our own COSE types | Active; small | More code of ours; licence BlueOak-1.0.0 must be allowed in the licence check |
+| d. Our own, extended from sipnab's writer | No dependency | A parser for hostile input is the wrong thing to write oneself |
 
-**Recommendation:** a, never visible in our public types. Whatever the parser,
+**Recommendation:** b, never visible in our public types. Whatever the parser,
 the statement is encoded again and compared byte by byte.
 **Cost later:** low while it stays hidden.
 
@@ -214,7 +217,7 @@ ask again.
 |---|---|---|
 | Input and output | **None**; blocking client; asynchronous client | None: sipnab blocks, vcon-server is asynchronous |
 | Minimum Rust | **1.85**; 1.99 as in both projects | 1.85, checked in CI; raising it later is easy |
-| Cryptography | **`aws-lc-rs` only**; several backends | One. Both projects use it |
+| Cryptography | **One library, chosen when building**; several at once | See D17 |
 
 **Cost later:** high after 1.0 for the first row, low for the others.
 
@@ -243,3 +246,21 @@ page. The trademark registers have not been searched.
 
 **Recommendation:** a, plus an early check of the entry rule by asking the
 working group (D2).
+
+## D17. Post-quantum signatures, standards, cryptographic library
+
+*Decided, 22 December 2026. The details are being worked out.*
+
+| Question | Decision | Consequence |
+|---|---|---|
+| Post-quantum signatures | From the start, for statements, receipts and checkpoints: ML-DSA-65 and ML-DSA-87 ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)) beside the classic ones; ML-DSA-44 where the C2SP formats use it | A classic statement can have a post-quantum receipt, and the reverse |
+| Which algorithms | Only those of the current NIST standards | No RS256 for statements, no -8 when writing |
+| Which library | `aws-lc-rs` first; OpenSSL and wolfSSL to be selectable when building | All calls go through one private module |
+
+The tree uses SHA-256, as RFC 9942 defines it for this tree type.
+
+**Using a standard algorithm is not the same as using a validated module.**
+Nothing here is validated under FIPS 140-3, and the project does not say it is.
+
+**Cost later:** the library can be changed at any time. An algorithm that has
+been used stays readable for as long as the log.
