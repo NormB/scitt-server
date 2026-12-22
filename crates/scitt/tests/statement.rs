@@ -233,6 +233,8 @@ fn a_draft_that_breaks_a_rule_is_refused() {
     assert_eq!(named(&uri(8192), SUBJECT), Ok(()), "a URI of 8192 characters");
     assert_eq!(named(&uri(8193), SUBJECT), Err(Category::Claims), "a URI of 8193 characters");
 
+    let deprecated = envelope().key_id(b"1").prepare(Algorithm::EdDsa);
+    assert_eq!(category(deprecated), Some(Category::Unsupported), "EdDSA, -8");
     assert_eq!(unsigned(envelope()), Err(Category::Header), "no way to find the key");
     let no_chain = envelope().key_id(b"1").certificate_hash();
     assert_eq!(unsigned(no_chain), Err(Category::Header), "the hash of no certificate");

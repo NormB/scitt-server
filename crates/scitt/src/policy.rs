@@ -1,0 +1,289 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The scitt-server contributors
+//! Which logs and which witnesses a caller trusts: a file in the format of
+//! [tlog-policy](https://c2sp.org/tlog-policy).
+//!
+//! ```text
+//! log log.example/1+7e061b72+AXNL...
+//! witness w1 witness1.example+e5286426+BDxe...
+//! witness w2 witness2.example+09a180d4+BJPJ...
+//! witness w3 witness3.example+1464ff11+BE67...
+//! group most 2 w1 w2 w3
+//! quorum most
+//! ```
+//!
+//! # How large a quorum
+//!
+//! With k of n witnesses required, a log that shows two versions of itself
+//! needs witnesses that sign both. 2k - n dishonest ones are enough, and if 2k
+//! is not more than n, none is needed: two halves can each see another log.
+//! With 2 of 3, one is enough. With 3 of 4, two are needed.
+
+use crate::checkpoint::{KeyLine, SignatureType, SignedCheckpoint, VerifiedCheckpoint, note};
+use crate::key::PublicKey;
+use crate::{Category, Error};
+
+/// The most logs, witnesses and groups, each.
+const MAX_ENTRIES: usize = 32;
+
+/// The longest file read, in bytes.
+const MAX_LEN: usize = 262_144;
+
+/// A log that a [`Policy`] trusts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Log {
+    /// The key and the origin.
+    pub key: KeyLine,
+    /// The URL, if the file has one.
+    pub url: Option<String>,
+}
+
+/// A witness that a [`Policy`] trusts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Witness {
+    /// The key.
+    pub key: KeyLine,
+    /// The URL, if the file has one.
+    pub url: Option<String>,
+}
+
+/// What a name in the file stands for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Member {
+    Witness(PublicKey),
+    /// At least `needed` of the members, which come earlier in the list.
+    Group {
+        needed: usize,
+        members: Vec<usize>,
+    },
+}
+
+/// Trusted logs and witnesses, and which witnesses are enough.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Policy {
+    logs: Vec<Log>,
+    witnesses: Vec<Witness>,
+    /// The witnesses and groups in the order of the file.
+    members: Vec<Member>,
+    quorum: Quorum,
+}
+
+/// Which witnesses are enough.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Quorum {
+    /// None are needed.
+    Nobody,
+    /// Those of this member.
+    Of(usize),
+}
+
+/// A checkpoint that the log and enough witnesses signed.
+///
+/// What enough is, its [`Policy`] says. With `quorum none` it is nobody.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WitnessedCheckpoint(VerifiedCheckpoint);
+
+impl WitnessedCheckpoint {
+    /// The checkpoint with its log and its witnesses.
+    #[must_use]
+    pub const fn verified(&self) -> &VerifiedCheckpoint {
+        &self.0
+    }
+}
+
+impl Policy {
+    /// Reads a policy file.
+    ///
+    /// # Errors
+    ///
+    /// [`Category::Note`] if a line has another form or uses a name that no
+    /// line before it defines, [`Category::Key`] or [`Category::Unsupported`]
+    /// for a key, and [`Category::Limit`] if there are more than 32 logs,
+    /// witnesses or groups.
+    pub fn read(text: &[u8]) -> Result<Self, Error> {
+        if text.len() > MAX_LEN {
+            return Err(Error::new(Category::Limit, "the policy is too long"));
+        }
+        if text.iter().any(|byte| matches!(byte, 0..=8 | 11..=31 | 127)) {
+            return Err(note("the policy has a control character"));
+        }
+        let mut reader = Reader::default();
+        for line in text.split(|byte| *byte == b'\n') {
+            let words: Vec<&[u8]> = line
+                .split(|byte| matches!(byte, b' ' | b'\t'))
+                .filter(|word| !word.is_empty())
+                .collect();
+            if words.first().is_some_and(|word| !word.starts_with(b"#")) {
+                reader.line(&words)?;
+            }
+        }
+        let quorum = reader.quorum.ok_or(note("the policy has no quorum"))?;
+        let Reader { logs, witnesses, members, .. } = reader;
+        Ok(Self { logs, witnesses, members, quorum })
+    }
+
+    /// The trusted logs.
+    #[must_use]
+    pub fn logs(&self) -> &[Log] {
+        &self.logs
+    }
+
+    /// The trusted witnesses.
+    #[must_use]
+    pub fn witnesses(&self) -> &[Witness] {
+        &self.witnesses
+    }
+
+    /// Checks that a log of this policy signed the checkpoint, and which of
+    /// its witnesses did. [`witnessed`](Self::witnessed) says whether they are
+    /// enough.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`SignedCheckpoint::verify`].
+    pub fn verify(&self, signed: &SignedCheckpoint) -> Result<VerifiedCheckpoint, Error> {
+        let logs: Vec<KeyLine> = self.logs.iter().map(|log| log.key.clone()).collect();
+        let witnesses: Vec<KeyLine> =
+            self.witnesses.iter().map(|witness| witness.key.clone()).collect();
+        signed.verify(&logs, &witnesses)
+    }
+
+    /// The checkpoint as one that enough witnesses signed, or `None` if they
+    /// are not enough, or if the log is not one of this policy.
+    ///
+    /// A policy without logs leaves it to the caller which log it is.
+    #[must_use]
+    pub fn witnessed(&self, checkpoint: &VerifiedCheckpoint) -> Option<WitnessedCheckpoint> {
+        let known = self.logs.is_empty()
+            || self.logs.iter().any(|log| checkpoint.log_keys().contains(&log.key));
+        let signed = |key: &PublicKey| {
+            checkpoint.cosignatures().iter().any(|cosignature| cosignature.witness.key() == key)
+        };
+        let mut satisfied: Vec<bool> = Vec::with_capacity(self.members.len());
+        for member in &self.members {
+            let enough = match member {
+                Member::Witness(key) => signed(key),
+                Member::Group { needed, members } => {
+                    members.iter().filter(|member| satisfied[**member]).count() >= *needed
+                }
+            };
+            satisfied.push(enough);
+        }
+        let enough = match self.quorum {
+            Quorum::Nobody => true,
+            Quorum::Of(member) => satisfied[member],
+        };
+        (known && enough).then(|| WitnessedCheckpoint(checkpoint.clone()))
+    }
+}
+
+/// The part of a policy file that is read.
+#[derive(Default)]
+struct Reader<'a> {
+    logs: Vec<Log>,
+    witnesses: Vec<Witness>,
+    members: Vec<Member>,
+    /// The names of `members`, in the same order.
+    names: Vec<&'a [u8]>,
+    quorum: Option<Quorum>,
+}
+
+impl<'a> Reader<'a> {
+    fn line(&mut self, words: &[&'a [u8]]) -> Result<(), Error> {
+        match words {
+            [b"log", key, url @ ..] => {
+                let key = key_line(key)?;
+                if self.logs.iter().any(|log| log.key.key() == key.key()) {
+                    return Err(note("the policy has a log twice"));
+                }
+                self.logs.push(Log { key, url: read_url(url)? });
+                check_count(self.logs.len())
+            }
+            [b"witness", name, key, url @ ..] => {
+                let key = key_line(key)?;
+                if key.signature_type() == SignatureType::Ed25519 {
+                    return Err(note("the key of a witness is one for logs"));
+                }
+                if self.witnesses.iter().any(|witness| witness.key.key() == key.key()) {
+                    return Err(note("the policy has a witness twice"));
+                }
+                self.define(name, Member::Witness(key.key().clone()))?;
+                self.witnesses.push(Witness { key, url: read_url(url)? });
+                check_count(self.witnesses.len())
+            }
+            [b"group", name, needed, members @ ..] if !members.is_empty() => {
+                let mut indexes = Vec::with_capacity(members.len());
+                for member in members {
+                    let index = self.find(member)?;
+                    if indexes.contains(&index) {
+                        return Err(note("a group has a member twice"));
+                    }
+                    indexes.push(index);
+                }
+                let needed = match *needed {
+                    b"any" => 1,
+                    b"all" => indexes.len(),
+                    number => read_count(number)
+                        .filter(|number| (1..=indexes.len()).contains(number))
+                        .ok_or(note("a group needs a number of members that it does not have"))?,
+                };
+                self.define(name, Member::Group { needed, members: indexes })?;
+                check_count(self.members.len() - self.witnesses.len())
+            }
+            [b"quorum", name] => {
+                if self.quorum.is_some() {
+                    return Err(note("the policy has two quorums"));
+                }
+                self.quorum = Some(match *name {
+                    b"none" => Quorum::Nobody,
+                    name => Quorum::Of(self.find(name)?),
+                });
+                Ok(())
+            }
+            _ => Err(note("a line of the policy has a wrong form")),
+        }
+    }
+
+    fn define(&mut self, name: &'a [u8], member: Member) -> Result<(), Error> {
+        if name == b"none" || self.names.contains(&name) {
+            return Err(note("a name of the policy is defined twice"));
+        }
+        self.names.push(name);
+        self.members.push(member);
+        Ok(())
+    }
+
+    fn find(&self, name: &[u8]) -> Result<usize, Error> {
+        let found = self.names.iter().position(|known| *known == name);
+        found.ok_or(note("a name of the policy is not defined before it is used"))
+    }
+}
+
+fn check_count(count: usize) -> Result<(), Error> {
+    if count > MAX_ENTRIES {
+        return Err(Error::new(Category::Limit, "the policy has more than 32 of a kind"));
+    }
+    Ok(())
+}
+
+fn key_line(word: &[u8]) -> Result<KeyLine, Error> {
+    std::str::from_utf8(word).map_err(|_| note("a key of the policy is not a text"))?.parse()
+}
+
+fn read_url(words: &[&[u8]]) -> Result<Option<String>, Error> {
+    match words {
+        [] => Ok(None),
+        [url] => match std::str::from_utf8(url) {
+            Ok(url) => Ok(Some(url.to_owned())),
+            Err(_) => Err(note("a URL of the policy is not UTF-8")),
+        },
+        _ => Err(note("a line of the policy has too many words")),
+    }
+}
+
+fn read_count(word: &[u8]) -> Option<usize> {
+    let number = crate::checkpoint::read_number(std::str::from_utf8(word).ok()?)?;
+    usize::try_from(number).ok()
+}

@@ -5,12 +5,16 @@
 #![doc = include_str!("../README.md")]
 
 pub mod cbor;
+pub mod checkpoint;
 mod cose;
 mod crypto;
 mod error;
 pub mod key;
+pub mod log_proof;
+pub mod policy;
 pub mod receipt;
 pub mod statement;
+pub mod tile;
 pub mod tree;
 
 pub use error::{Category, Error};
