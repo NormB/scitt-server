@@ -71,7 +71,7 @@ impl Signer {
     /// Reads the keys that belong to `lines`, which are those of the log.
     pub(crate) fn read(directory: &Path, origin: &str, lines: &[KeyLine]) -> Result<Self, Error> {
         let names = files::CHECKPOINT_KEYS.iter().take(lines.len());
-        let keys = names.map(|name| files::read_key(&directory.join(name)));
+        let keys = names.map(|name| files::read_private_key(&directory.join(name)));
         let signer = Self::new(origin, keys.collect::<Result<_, _>>()?)?;
         if signer.lines() != lines {
             return Err(Error::new("the log names other checkpoint keys than those in the files"));

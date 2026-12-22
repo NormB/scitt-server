@@ -8,10 +8,10 @@ use scitt::checkpoint::KeyLine;
 use scitt::statement::Statement;
 use scitt::tree::{Hash, leaf_hash};
 
-use crate::policy::{self, Keys, Policy};
+use crate::policy::{self, Rules};
 use crate::store::Entry;
 use crate::tiles::Check;
-use crate::{Error, checkpoint, files, store};
+use crate::{Error, ErrorKind, checkpoint, files, store};
 
 /// A log in which every check passed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,8 +51,8 @@ impl Verified {
 
 /// Checks the whole log in `directory` without a network and without a key
 /// file: that the entries are complete and in order, that each identifier is
-/// that of its statement, that the policy lets each statement in with a valid
-/// signature, and that the tree has the stored tiles and every checkpoint.
+/// that of its statement, that the policy in force lets each statement in with a
+/// valid signature, and that the tree has the stored tiles and every checkpoint.
 ///
 /// `known` has checkpoints that somebody kept: a user, or a copy of the log.
 /// The log must continue each of them. Without one, this does not show that
@@ -66,6 +66,8 @@ impl Verified {
 /// # Errors
 ///
 /// [`Error`] with the first entry that is wrong, or if the log cannot be read.
+/// [`ErrorKind::Fork`] and [`ErrorKind::EntriesLost`] if the log does not
+/// continue a known checkpoint that it signed.
 pub fn verify(directory: &Path, known: &[Vec<u8>]) -> Result<Verified, Error> {
     let mut db = store::open_to_read(&directory.join(files::DATABASE))?;
     // One transaction, so that a service that runs changes nothing meanwhile.
@@ -77,46 +79,58 @@ pub fn verify(directory: &Path, known: &[Vec<u8>]) -> Result<Verified, Error> {
 
     let mut roots = Roots { check: Check::new(&db), checkpoints: 0, known: BTreeMap::new() };
     let mut first: Option<Vec<u8>> = None;
-    let mut rules: Option<(Policy, Keys)> = None;
+    let mut rules: Option<Rules> = None;
+    let mut own = vec![0, 1];
     store::read_all(&db, |entry| {
         let index = roots.check.size();
         let place = format!("entry {index}");
-        let id = check_entry(index, &entry, rules.as_ref()).map_err(|e| e.within(&place))?;
+        let (id, statement) = check_entry(index, &entry).map_err(|e| e.within(&place))?;
+        if let Some(rules) = &mut rules {
+            if rules.policy.is_own(&statement) {
+                rules.next(&statement).map_err(|error| error.within(&place))?;
+                own.push(index);
+            } else {
+                let refused = rules.policy.check(&statement);
+                refused.map_err(|e| Error::new(e.to_string()).within(&place))?;
+            }
+        }
         roots.check.push(&leaf_hash(&id))?;
         match (&rules, &first) {
-            (Some((_, keys)), _) => roots.compare(&db, &keys.checkpoint),
+            (Some(rules), _) => roots.compare(&db, &rules.keys.checkpoint),
             (None, None) => {
                 first = Some(entry.statement);
                 Ok(())
             }
             (None, Some(first)) => {
-                let found = policy::read_first(first, &entry.statement)?;
+                let found = Rules::first(first, &entry.statement)?;
                 for note in known {
-                    let (size, root) = checkpoint::verify(note, &found.1.checkpoint)
+                    let (size, root) = checkpoint::verify(note, &found.keys.checkpoint)
                         .map_err(|error| error.within("a checkpoint that was given"))?;
                     if roots.known.insert(size, root).is_some_and(|other| other != root) {
                         return Err(fork(size));
                     }
                 }
-                roots.compare(&db, &found.1.checkpoint)?;
+                roots.compare(&db, &found.keys.checkpoint)?;
                 rules = Some(found);
                 Ok(())
             }
         }
     })?;
-    let (policy, _) = rules.ok_or_else(|| Error::new("the log has no policy and keys"))?;
+    let rules = rules.ok_or_else(|| Error::new("the log has no policy and keys"))?;
     roots.finish(&db)?;
+    if store::own_numbers(&db)? != own {
+        return Err(Error::new("the list of the statements of the service is wrong"));
+    }
     Ok(Verified {
         size: roots.check.size(),
         root: roots.check.root(),
-        name: policy.name().to_owned(),
+        name: rules.policy.name().to_owned(),
         checkpoints: roots.checkpoints,
     })
 }
 
-/// Checks one entry on its own, and returns its identifier. The first two have
-/// no rules yet.
-fn check_entry(index: u64, entry: &Entry, rules: Option<&(Policy, Keys)>) -> Result<Hash, Error> {
+/// Checks the form of one entry. Returns its identifier and its statement.
+fn check_entry(index: u64, entry: &Entry) -> Result<(Hash, Statement), Error> {
     if entry.index != index {
         return Err(Error::new("it is missing"));
     }
@@ -128,10 +142,7 @@ fn check_entry(index: u64, entry: &Entry, rules: Option<&(Policy, Keys)>) -> Res
     if id != entry.id {
         return Err(Error::new("the identifier is not that of the statement"));
     }
-    if let Some((policy, _)) = rules {
-        policy.check(&statement).map_err(|refusal| Error::new(refusal.to_string()))?;
-    }
-    Ok(id)
+    Ok((id, statement))
 }
 
 /// The tree as it grows, compared with the checkpoints.
@@ -143,7 +154,8 @@ struct Roots<'a> {
 }
 
 fn fork(size: u64) -> Error {
-    Error::new(format!("FORK: the log signed another tree of {size} entries than this one"))
+    let text = format!("FORK: the log signed another tree of {size} entries than this one");
+    Error::of(ErrorKind::Fork, text)
 }
 
 impl Roots<'_> {
@@ -174,10 +186,11 @@ impl Roots<'_> {
             return Err(Error::new("the log has checkpoints of sizes that it does not have"));
         }
         if let Some((known, _)) = self.known.last_key_value() {
-            return Err(Error::new(format!(
+            let text = format!(
                 "the log has {size} entries, and a checkpoint that was given has {known}: \
                  entries are lost"
-            )));
+            );
+            return Err(Error::of(ErrorKind::EntriesLost, text));
         }
         Ok(())
     }

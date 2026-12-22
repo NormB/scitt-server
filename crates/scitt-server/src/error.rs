@@ -11,27 +11,52 @@ use scitt::statement::ProfileError;
 
 /// Why the service cannot do its work. The text is for its operator.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Error(String);
+pub struct Error {
+    text: String,
+    kind: ErrorKind,
+}
+
+/// What an [`Error`] says about the log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ErrorKind {
+    /// Something is wrong, and the text says what.
+    Other,
+    /// The log signed another tree of the same size: it has two versions.
+    Fork,
+    /// The log signed a checkpoint with more entries than it has.
+    EntriesLost,
+}
 
 impl Error {
     pub(crate) fn new(text: impl Into<String>) -> Self {
-        Self(text.into())
+        Self::of(ErrorKind::Other, text)
+    }
+
+    pub(crate) fn of(kind: ErrorKind, text: impl Into<String>) -> Self {
+        Self { text: text.into(), kind }
+    }
+
+    /// What the error says about the log.
+    #[must_use]
+    pub const fn kind(&self) -> ErrorKind {
+        self.kind
     }
 
     /// An error of the file system at `path`.
     pub(crate) fn file(path: &Path) -> impl FnOnce(io::Error) -> Self {
-        move |error| Self(format!("{}: {error}", path.display()))
+        move |error| Self::new(format!("{}: {error}", path.display()))
     }
 
     /// Says where the error was.
     pub(crate) fn within(self, place: &str) -> Self {
-        Self(format!("{place}: {}", self.0))
+        Self { text: format!("{place}: {}", self.text), kind: self.kind }
     }
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.text)
     }
 }
 
@@ -39,19 +64,19 @@ impl std::error::Error for Error {}
 
 impl From<rusqlite::Error> for Error {
     fn from(error: rusqlite::Error) -> Self {
-        Self(format!("database: {error}"))
+        Self::new(format!("database: {error}"))
     }
 }
 
 impl From<scitt::Error> for Error {
     fn from(error: scitt::Error) -> Self {
-        Self(error.to_string())
+        Self::new(error.to_string())
     }
 }
 
 impl From<scitt::tree::TreeError> for Error {
     fn from(error: scitt::tree::TreeError) -> Self {
-        Self(error.to_string())
+        Self::new(error.to_string())
     }
 }
 

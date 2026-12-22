@@ -8,17 +8,18 @@ use std::path::Path;
 use rusqlite::{Connection, OpenFlags, OptionalExtension as _, TransactionBehavior, params};
 use scitt::checkpoint::KeyLine;
 use scitt::receipt::InclusionProof;
-use scitt::statement::CoseStatement;
+use scitt::statement::{CoseStatement, Statement};
 use scitt::tree::{Hash, leaf_hash};
 
 use crate::Error;
 use crate::checkpoint::{self, Signer};
+use crate::policy::Rules;
 use crate::tiles::{self, Check, Request, Tree};
 
 /// Marks a file as one of this program: "scit".
 const APPLICATION_ID: i32 = 0x7363_6974;
 /// The format of the tables. A program refuses every other one.
-const FORMAT: i32 = 2;
+const FORMAT: i32 = 3;
 
 /// After how many entries the write-ahead log is moved into the database.
 const ENTRIES_PER_CHECKPOINT: u64 = 256;
@@ -33,6 +34,9 @@ const TABLES: &str = "
     CREATE TABLE log (
         only INTEGER PRIMARY KEY CHECK (only = 1),
         url TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE own (
+        number INTEGER PRIMARY KEY REFERENCES entry (number)
     ) STRICT;
     CREATE TABLE checkpoint (
         size INTEGER PRIMARY KEY,
@@ -49,6 +53,14 @@ pub(crate) struct Entry {
     pub(crate) time: u64,
     /// The registered form.
     pub(crate) statement: Vec<u8>,
+}
+
+/// Who makes an entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Maker {
+    Issuer,
+    /// The service itself: a statement that changes the rules.
+    Own,
 }
 
 fn entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
@@ -81,7 +93,7 @@ impl Store {
         transaction.execute_batch(TABLES)?;
         transaction.execute_batch(tiles::TABLE)?;
         transaction.execute("INSERT INTO log (only, url) VALUES (1, ?1)", [url])?;
-        add(&transaction, 0, entries, signer)?;
+        add(&transaction, 0, entries, Maker::Own, signer)?;
         transaction.pragma_update(None, "application_id", APPLICATION_ID)?;
         transaction.pragma_update(None, "user_version", FORMAT)?;
         transaction.commit()?;
@@ -161,19 +173,20 @@ impl Store {
         id: &Hash,
         time: u64,
         statement: Vec<u8>,
+        maker: Maker,
         signer: &Signer,
     ) -> Result<Entry, Error> {
         self.usable()?;
         let new = Entry { index: self.size(), id: *id, time, statement };
         self.failed = true;
-        self.commit(&new, signer)?;
+        self.commit(&new, maker, signer)?;
         self.failed = false;
         Ok(new)
     }
 
-    fn commit(&mut self, new: &Entry, signer: &Signer) -> Result<(), Error> {
+    fn commit(&mut self, new: &Entry, maker: Maker, signer: &Signer) -> Result<(), Error> {
         let transaction = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        self.size = add(&transaction, self.size, std::slice::from_ref(new), signer)?;
+        self.size = add(&transaction, self.size, std::slice::from_ref(new), maker, signer)?;
         transaction.commit()?;
         if self.size.is_multiple_of(ENTRIES_PER_CHECKPOINT) {
             move_to_database(&self.db, "PASSIVE")?;
@@ -192,6 +205,10 @@ impl Store {
     pub(crate) fn checkpoint(&self, size: Option<u64>) -> Result<Option<Vec<u8>>, Error> {
         self.usable()?;
         checkpoint_of(&self.db, size)
+    }
+
+    pub(crate) fn rules(&self) -> Result<Rules, Error> {
+        rules(&self.db)
     }
 
     pub(crate) fn tile(&self, request: &Request) -> Result<Option<Vec<u8>>, Error> {
@@ -235,6 +252,32 @@ pub(crate) fn open_to_read(path: &Path) -> Result<Connection, Error> {
     Ok(db)
 }
 
+/// The rules in force: what the statements of the service itself say, one after
+/// the other.
+pub(crate) fn rules(db: &Connection) -> Result<Rules, Error> {
+    let sql = "SELECT number, id, time, statement FROM entry
+        WHERE number IN (SELECT number FROM own) ORDER BY number";
+    let mut query = db.prepare(sql)?;
+    let own: Vec<Entry> = query.query_map([], entry)?.collect::<Result<_, _>>()?;
+    let [first, second, later @ ..] = own.as_slice() else {
+        return Err(Error::new("the log has no policy and keys"));
+    };
+    let mut rules = Rules::first(&first.statement, &second.statement)?;
+    for entry in later {
+        let place = format!("entry {}", entry.index);
+        let next = Statement::read(&entry.statement).map_err(Error::from);
+        next.and_then(|statement| rules.next(&statement)).map_err(|e| e.within(&place))?;
+    }
+    Ok(rules)
+}
+
+/// The numbers of the entries that the service made itself, in order.
+pub(crate) fn own_numbers(db: &Connection) -> Result<Vec<u64>, Error> {
+    let mut query = db.prepare("SELECT number FROM own ORDER BY number")?;
+    let numbers = query.query_map([], |row| row.get(0))?;
+    Ok(numbers.collect::<Result<_, _>>()?)
+}
+
 /// Reads every entry in order.
 pub(crate) fn read_all(
     db: &Connection,
@@ -250,11 +293,20 @@ pub(crate) fn read_all(
 
 /// Adds entries to a log of `size` entries, with the tiles and the checkpoint
 /// of the new size, which it returns.
-fn add(db: &Connection, size: u64, entries: &[Entry], signer: &Signer) -> Result<u64, Error> {
+fn add(
+    db: &Connection,
+    size: u64,
+    entries: &[Entry],
+    maker: Maker,
+    signer: &Signer,
+) -> Result<u64, Error> {
     let mut tree = Tree::new(db, size);
     let mut time = 0;
     for entry in entries {
         insert(db, entry)?;
+        if maker == Maker::Own {
+            db.execute("INSERT INTO own (number) VALUES (?1)", [entry.index])?;
+        }
         tree.push(leaf_hash(&entry.id))?;
         time = entry.time;
     }
@@ -348,9 +400,15 @@ mod tests {
         for (name, expected) in [("synchronous", 2_i64), ("secure_delete", 1)] {
             assert_eq!(setting(name), Ok(expected), "{name}");
         }
-        store.append(&[2; 32], 1, vec![2], &signer).expect("an entry");
-        assert!(store.append(&[2; 32], 1, vec![2], &signer).is_err(), "the same entry again");
-        assert!(store.append(&[3; 32], 1, vec![3], &signer).is_err(), "after a failed write");
+        store.append(&[2; 32], 1, vec![2], Maker::Issuer, &signer).expect("an entry");
+        assert!(
+            store.append(&[2; 32], 1, vec![2], Maker::Issuer, &signer).is_err(),
+            "the same entry again"
+        );
+        assert!(
+            store.append(&[3; 32], 1, vec![3], Maker::Issuer, &signer).is_err(),
+            "after a failed write"
+        );
         assert!(store.find(&[2; 32]).is_err(), "nothing is read either");
         drop(store);
         let store = Store::open(&path).expect("the log");

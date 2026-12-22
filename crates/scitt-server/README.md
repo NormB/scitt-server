@@ -54,7 +54,26 @@ quantum computers. Few verifiers know them yet.
 statement, every signature, the policy's decision for each, the tree, and every
 checkpoint. The service can run meanwhile. With `--checkpoint FILE` it also
 checks that the log continues a checkpoint that you kept or that somebody else
-gave you. That finds a second version of the log, and lost entries.
+gave you. That finds a second version of the log (exit code 4) and lost entries
+(exit code 3).
+
+## Changing the policy
+
+The policy is in the log, and so is each change of it. The operator signs a
+change with a key that the service does not have:
+
+```sh
+# On the server. Without options it prints the policy in force, to be edited.
+scitt-server policy next --data ./log \
+  --issuer https://new.example new.pem.pub > policy.json
+# Where the operator key is. It shows what it signs.
+scitt-server policy sign --key operator-key.pem --out policy.cose policy.json
+# On the server, with the service stopped.
+scitt-server policy apply --data ./log policy.cose
+```
+
+The new policy decides from the next statement on. What is in the log stays
+there, and `verify` judges each entry by the policy before it.
 
 ## What it does
 
@@ -104,7 +123,7 @@ gave you. That finds a second version of the log, and lost entries.
   on the way can then read and change everything.
 - No rate limits, only limits on size, time, connections and waiting requests.
 - No certificates of issuers (`x5chain`, `x5t`): such statements are refused.
-- No way to change the policy or the keys of a log.
+- No way to change the keys of a log.
 - No batches: each statement waits for its own sync to the disk.
 
 The [specification](https://github.com/NormB/scitt-server/blob/main/docs/spec.md)

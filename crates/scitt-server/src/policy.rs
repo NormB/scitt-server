@@ -3,12 +3,15 @@
 //! The service's own statements, `policy` and `keys`, and the decision whether
 //! a statement is registered.
 
+use std::fmt::Write as _;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use scitt::Category;
 use scitt::cbor::Value;
 use scitt::checkpoint::{KeyLine, SignatureType};
-use scitt::key::{Algorithm, PublicKey};
+use scitt::key::{Algorithm, KeyType, PublicKey};
+use scitt::signer::SigningKey;
 use scitt::statement::{self, ContentType, Draft, HashAlgorithm, HashOnlyProfile, Statement};
 use scitt::tree::Hash;
 use serde::{Deserialize, Serialize};
@@ -55,7 +58,7 @@ constant!(Order, None, "none");
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct PolicyText {
+pub(crate) struct PolicyText {
     r#type: PolicyType,
     version: u32,
     number: u64,
@@ -75,7 +78,7 @@ struct PolicyText {
     runs_until: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Limits {
     statement: usize,
@@ -94,7 +97,7 @@ struct IssuerText {
     sub_prefixes: Vec<String>,
 }
 
-/// Who may register what, as entry 0 of the log says it.
+/// Who may register what, as a `policy` statement says it.
 #[derive(Debug)]
 pub(crate) struct Policy {
     text: PolicyText,
@@ -180,7 +183,6 @@ impl Policy {
     fn read(json: &[u8]) -> Result<Self, Error> {
         let text: PolicyText = from_json(json)?;
         supported(text.version == VERSION, "version")?;
-        supported(text.number == 1 && text.previous.is_none(), "number")?;
         supported(text.extra_headers.is_empty(), "extra_headers")?;
         supported(text.issuers.iter().all(|row| row.roots.is_empty()), "roots")?;
         supported(text.witnesses == NO_WITNESSES, "witnesses")?;
@@ -199,6 +201,9 @@ impl Policy {
         }
         if text.operator_keys.is_empty() {
             return Err(Error::new("policy: there is no operator key"));
+        }
+        if (text.number == 1) != text.previous.is_none() || text.number == 0 {
+            return Err(Error::new("policy: only number 1 has no policy before it"));
         }
         for (index, row) in text.issuers.iter().enumerate() {
             if row.iss.is_empty() || row.keys.is_empty() {
@@ -232,8 +237,57 @@ impl Policy {
     pub(crate) fn from_statement(statement: &Statement) -> Result<Self, Error> {
         let payload = statement.cose().payload().unwrap_or_default();
         let policy = Self::read(payload)?;
+        if policy.text.number != 1 {
+            return Err(Error::new("policy: the first one has the number 1"));
+        }
         policy.check_own(statement)?;
         Ok(policy)
+    }
+
+    /// The policy that follows this one, which is entry `id`: signed by an
+    /// operator key of this one.
+    fn next(&self, id: &Hash, statement: &Statement) -> Result<Self, Error> {
+        self.check_own(statement)?;
+        let next = Self::read(statement.cose().payload().unwrap_or_default())?;
+        let (old, new) = (&self.text, &next.text);
+        if new.number != old.number + 1 || new.previous != Some(hex(id)) {
+            return Err(Error::new(format!(
+                "policy: the next one has number {} and previous {}",
+                old.number + 1,
+                hex(id)
+            )));
+        }
+        if (&new.name, &new.origin) != (&old.name, &old.origin) {
+            return Err(Error::new("policy: the name and the origin of a log never change"));
+        }
+        Ok(next)
+    }
+
+    fn summary(&self) -> String {
+        let text = &self.text;
+        let mut lines = vec![format!("policy {} of {}", text.number, text.name)];
+        let keys = |what: &str, keys: &[PublicKey]| {
+            let ids: Vec<String> = keys.iter().map(|key| hex(&key.thumbprint())).collect();
+            format!("{what}: {}", ids.join(", "))
+        };
+        lines.push(keys("  operator keys", &self.operator_keys));
+        for (row, issuer_keys) in text.issuers.iter().zip(&self.issuer_keys) {
+            // In quotes, with anything that is not plain text written out.
+            lines.push(keys(&format!("  issuer {:?}", row.iss), issuer_keys));
+            if !row.sub_prefixes.is_empty() {
+                lines.push(format!("    subjects that start with {:?}", row.sub_prefixes));
+            }
+        }
+        lines.push(format!("  statement algorithms: {:?}", text.algorithms));
+        lines.push(format!("  hash algorithms: {:?}", text.hash_algorithms));
+        let Limits { statement, iss, sub, certificates } = text.limits;
+        lines.push(format!(
+            "  limits: statement {statement}, iss {iss}, sub {sub}, certificates {certificates}"
+        ));
+        if let Some(date) = &text.runs_until {
+            lines.push(format!("  runs until {date:?}"));
+        }
+        lines.join("\n")
     }
 
     /// The name of the log: `iss` in its receipts.
@@ -244,6 +298,12 @@ impl Policy {
     /// The name of the log in its checkpoints.
     pub(crate) fn origin(&self) -> &str {
         &self.text.origin
+    }
+
+    /// Whether `statement` is, or says it is, one of the service itself. No
+    /// issuer has the name of the log.
+    pub(crate) fn is_own(&self, statement: &Statement) -> bool {
+        statement.issuer() == self.text.name
     }
 
     /// Checks a statement of the service itself.
@@ -311,7 +371,7 @@ pub(crate) fn write_own(
     origin: &str,
     time: u64,
     json: Vec<u8>,
-    operator: &scitt::signer::SigningKey,
+    operator: &SigningKey,
     algorithm: Algorithm,
 ) -> Result<Vec<u8>, Error> {
     let time = i64::try_from(time).map_err(|_| Error::new("the clock is wrong"))?;
@@ -397,23 +457,122 @@ impl Keys {
         if !kinds_ok || checkpoint.iter().any(|line| line.name() != policy.origin()) {
             return Err(Error::new("keys: the checkpoint keys are not those of this log"));
         }
-        let mut all: Vec<&PublicKey> = checkpoint.iter().map(KeyLine::key).collect();
-        all.push(&receipt);
-        if all.iter().any(|key| policy.operator_keys.contains(key)) {
-            return Err(Error::new("keys: a key of the service is an operator key"));
+        let keys = Self { receipt, algorithm, checkpoint };
+        keys.check_operator_keys(policy)?;
+        Ok(keys)
+    }
+
+    /// Refuses a policy that gives a key of the service to the operator.
+    fn check_operator_keys(&self, policy: &Policy) -> Result<(), Error> {
+        let mut all = self.checkpoint.iter().map(KeyLine::key).chain([&self.receipt]);
+        if all.any(|key| policy.operator_keys.contains(key)) {
+            return Err(Error::new("a key of the service is an operator key"));
         }
-        Ok(Self { receipt, algorithm, checkpoint })
+        Ok(())
     }
 }
 
-/// The policy and the keys from entries 0 and 1.
-pub(crate) fn read_first(first: &[u8], second: &[u8]) -> Result<(Policy, Keys), Error> {
-    let read = |bytes| Statement::read(bytes).map_err(Error::from);
-    let policy = read(first).and_then(|statement| Policy::from_statement(&statement));
-    let policy = policy.map_err(|error| error.within("entry 0"))?;
-    let keys = read(second).and_then(|statement| Keys::from_statement(&statement, &policy));
-    let keys = keys.map_err(|error| error.within("entry 1"))?;
-    Ok((policy, keys))
+/// What is in force after an entry: the newest policy and the newest keys.
+#[derive(Debug)]
+pub(crate) struct Rules {
+    pub(crate) policy: Policy,
+    pub(crate) keys: Keys,
+    /// The entry of the policy.
+    policy_id: Hash,
+}
+
+impl Rules {
+    /// The rules that entries 0 and 1 make.
+    pub(crate) fn first(first: &[u8], second: &[u8]) -> Result<Self, Error> {
+        let first = Statement::read(first)?;
+        let policy = Policy::from_statement(&first).map_err(|error| error.within("entry 0"))?;
+        let keys = Statement::read(second).map_err(Error::from);
+        let keys = keys.and_then(|statement| Keys::from_statement(&statement, &policy));
+        let keys = keys.map_err(|error| error.within("entry 1"))?;
+        Ok(Self { policy, keys, policy_id: first.cose().entry() })
+    }
+
+    /// The rules after `statement`, one of the service itself.
+    pub(crate) fn next(&mut self, statement: &Statement) -> Result<(), Error> {
+        let policy = self.policy.next(&self.policy_id, statement)?;
+        self.keys.check_operator_keys(&policy)?;
+        self.policy = policy;
+        self.policy_id = statement.cose().entry();
+        Ok(())
+    }
+
+    /// The policy in force as JSON with the number and the previous entry of
+    /// the next one.
+    pub(crate) fn draft(&self) -> PolicyText {
+        let mut text = self.policy.text.clone();
+        text.number += 1;
+        text.previous = Some(hex(&self.policy_id));
+        text
+    }
+}
+
+/// The changes that `scitt-server policy next` can make by itself.
+impl PolicyText {
+    /// Lets the holder of `key` register as `name`, beside the keys that this
+    /// issuer has.
+    pub(crate) fn add_issuer(&mut self, name: &str, key: &PublicKey) {
+        let key = write_key(key);
+        match self.issuers.iter_mut().find(|row| row.iss == name) {
+            Some(row) if row.keys.contains(&key) => {}
+            Some(row) => row.keys.push(key),
+            None => self.issuers.push(IssuerText {
+                iss: name.to_owned(),
+                keys: vec![key],
+                roots: Vec::new(),
+                name_in_certificate: true,
+                sub_prefixes: Vec::new(),
+            }),
+        }
+    }
+
+    /// Takes an issuer out with all its keys.
+    pub(crate) fn remove_issuer(&mut self, name: &str) -> Result<(), Error> {
+        let row = self.issuers.iter().position(|row| row.iss == name);
+        let row =
+            row.ok_or_else(|| Error::new(format!("{name}: the policy has no such issuer")))?;
+        self.issuers.remove(row);
+        Ok(())
+    }
+
+    /// The JSON, in lines that a person can edit.
+    pub(crate) fn to_pretty_json(&self) -> Result<String, Error> {
+        serde_json::to_string_pretty(self).map_err(|error| Error::new(format!("JSON: {error}")))
+    }
+}
+
+/// Signs the JSON of a policy with an operator key. Returns the statement and
+/// what it says.
+pub(crate) fn sign(
+    json: &[u8],
+    operator: &SigningKey,
+    time: u64,
+) -> Result<(Vec<u8>, String), Error> {
+    let policy = Policy::read(json)?;
+    let algorithm = match operator.public_key().key_type() {
+        KeyType::P256 => Algorithm::Es256,
+        KeyType::P384 => Algorithm::Es384,
+        KeyType::Ed25519 => Algorithm::Ed25519,
+        KeyType::MlDsa65 => Algorithm::MlDsa65,
+        KeyType::MlDsa87 => Algorithm::MlDsa87,
+        _ => return Err(Error::new("a key of this type cannot sign a policy")),
+    };
+    let (name, origin) = (policy.name(), policy.origin());
+    let statement = write_own(name, origin, time, json.to_vec(), operator, algorithm)?;
+    Ok((statement, policy.summary()))
+}
+
+/// Bytes in hexadecimal.
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::new(), |mut text, byte| {
+        // Writing to a string does not fail.
+        let _ = write!(text, "{byte:02x}");
+        text
+    })
 }
 
 /// The registered form of a statement and its entry identifier.
@@ -423,9 +582,6 @@ pub(crate) fn registered(statement: &Statement) -> (Hash, Vec<u8>) {
 
 #[cfg(test)]
 mod tests {
-    use scitt::key::KeyType;
-    use scitt::signer::SigningKey;
-
     use super::*;
 
     fn policy() -> String {
@@ -450,6 +606,8 @@ mod tests {
             ("removal", "\"removal\":false", "\"removal\":true"),
             ("witnesses", "quorum none", "quorum w"),
             ("a quorum", "\"receipt_after_quorum\":false", "\"receipt_after_quorum\":true"),
+            ("number 2 without a previous one", "\"number\":1", "\"number\":2"),
+            ("number 0", "\"number\":1", "\"number\":0"),
             ("roots", "\"roots\":[]", "\"roots\":[\"AA==\"]"),
             ("other headers", "\"extra_headers\":[]", "\"extra_headers\":[260]"),
             ("an unknown algorithm", "\"algorithms\":[-7", "\"algorithms\":[-48"),
