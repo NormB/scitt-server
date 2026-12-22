@@ -15,8 +15,8 @@ use scitt::tree::Hash;
 
 use crate::checkpoint::Signer;
 use crate::files::{self, WriteLock};
-use crate::policy::{self, Keys, Policy};
-use crate::store::{Entry, Store};
+use crate::policy::{self, Keys, Policy, Rules};
+use crate::store::{self, Entry, Maker, Store};
 use crate::tiles::Request;
 use crate::{Error, RegisterError};
 
@@ -95,7 +95,7 @@ pub fn init(directory: &Path, setup: &Setup) -> Result<(), Error> {
     let keys =
         Keys { receipt: receipt.public_key().clone(), algorithm, checkpoint: signer.lines() };
     let second = Entry { index: 1, ..own(keys.first()?)? };
-    policy::read_first(&first.statement, &second.statement)?;
+    Rules::first(&first.statement, &second.statement)?;
 
     files::create_directory(directory)?;
     let write = |name, text: &str| files::write_new(&directory.join(name), text);
@@ -112,14 +112,70 @@ fn now() -> Result<u64, Error> {
     Ok(time.map_err(|_| Error::new("the clock is before 1970"))?.as_secs())
 }
 
+/// The policy in force in the log in `directory` as JSON, with the number and
+/// the previous entry that the next one must have. `add` and `remove` name
+/// issuers. The service can run meanwhile.
+///
+/// # Errors
+///
+/// [`Error`] if an issuer that is to be removed is not there, or if the log
+/// cannot be read.
+pub fn next_policy(
+    directory: &Path,
+    add: &[(String, PublicKey)],
+    remove: &[String],
+) -> Result<String, Error> {
+    let db = store::open_to_read(&directory.join(files::DATABASE))?;
+    let mut draft = store::rules(&db)?.draft();
+    for name in remove {
+        draft.remove_issuer(name)?;
+    }
+    for (name, key) in add {
+        draft.add_issuer(name, key);
+    }
+    draft.to_pretty_json()
+}
+
+/// Signs a policy, the JSON of [`next_policy`] with the operator's
+/// changes. This needs no log, so the operator's key can be on another machine.
+///
+/// # Errors
+///
+/// [`Error`] if it is not a policy that this version supports.
+pub fn sign_policy(json: &[u8], operator: &SigningKey) -> Result<SignedPolicy, Error> {
+    let (statement, summary) = policy::sign(json, operator, now()?)?;
+    Ok(SignedPolicy { statement, summary })
+}
+
+/// A policy that an operator signed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedPolicy {
+    statement: Vec<u8>,
+    summary: String,
+}
+
+impl SignedPolicy {
+    /// The statement, for [`Service::apply_policy`].
+    #[must_use]
+    pub fn statement(&self) -> &[u8] {
+        &self.statement
+    }
+
+    /// What was signed, in lines for the operator: the log, the operator keys,
+    /// and each issuer with its keys.
+    #[must_use]
+    pub fn summary(&self) -> &str {
+        &self.summary
+    }
+}
+
 /// A log that takes statements and gives receipts. One process has it open at
 /// a time.
 #[derive(Debug)]
 pub struct Service {
     store: Mutex<Store>,
-    policy: Policy,
+    rules: Rules,
     key: SigningKey,
-    keys: Keys,
     signer: Signer,
     url: String,
     /// The last field, so that it is given back after the database is closed.
@@ -171,22 +227,19 @@ impl Service {
         }
         let lock = WriteLock::take(directory)?;
         let path = directory.join(files::RECEIPT_KEY);
-        let key = files::read_key(&path)?;
+        let key = files::read_private_key(&path)?;
         let store = Store::open(&database)?;
-        let first = store.range(0, 2)?;
-        let [first, second] = first.as_slice() else {
-            return Err(Error::new("the log has no policy and keys"));
-        };
-        let (policy, keys) = policy::read_first(&first.statement, &second.statement)?;
+        let rules = store.rules()?;
+        let keys = &rules.keys;
         store.check(&keys.checkpoint)?;
-        let signer = Signer::read(directory, policy.origin(), &keys.checkpoint)?;
+        let signer = Signer::read(directory, rules.policy.origin(), &keys.checkpoint)?;
         if keys.receipt != *key.public_key() {
             let text = format!("{}: the log names another receipt key", path.display());
             return Err(Error::new(text));
         }
         let url = store.url()?;
         let store = Mutex::new(store);
-        Ok(Self { store, policy, key, keys, signer, url, _lock: lock })
+        Ok(Self { store, rules, key, signer, url, _lock: lock })
     }
 
     /// Registers a statement, and returns when it is on the disk. The same
@@ -199,9 +252,9 @@ impl Service {
     pub fn register(&self, statement: &[u8]) -> Result<Registered, RegisterError> {
         let statement = Statement::read(statement).map_err(crate::Refusal::from)?;
         let (id, form) = policy::registered(&statement);
-        if let Err(refusal) = self.policy.check(&statement) {
+        if let Err(refusal) = self.rules.policy.check(&statement) {
             // The service's own statements do not pass, but are in the log.
-            if statement.issuer() == self.policy.name()
+            if self.rules.policy.is_own(&statement)
                 && let Some(receipt) = self.receipt(&id)?
             {
                 return Ok(Registered { id, receipt });
@@ -211,7 +264,7 @@ impl Service {
         let mut store = self.store()?;
         let entry = match store.find(&id)? {
             Some(entry) => entry,
-            None => store.append(&id, now()?, form, &self.signer)?,
+            None => store.append(&id, now()?, form, Maker::Issuer, &self.signer)?,
         };
         let proof = store.proof(entry.index)?;
         drop(store);
@@ -232,6 +285,27 @@ impl Service {
         drop(store);
         let statement = Statement::read(&entry.statement)?;
         self.sign(&entry, statement.subject(), &proof).map(Some)
+    }
+
+    /// Logs a policy that [`sign_policy`] made. It is in force from the next
+    /// statement on. Returns the number of its entry. One that is in the log
+    /// already is not logged again.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] if it is not the one that follows the policy in force, if no
+    /// operator key of that one signed it, or if the log cannot be written.
+    pub fn apply_policy(&mut self, statement: &[u8]) -> Result<u64, Error> {
+        let statement = Statement::read(statement)?;
+        let (id, form) = policy::registered(&statement);
+        if self.rules.policy.is_own(&statement)
+            && let Some(entry) = self.store()?.find(&id)?
+        {
+            return Ok(entry.index);
+        }
+        self.rules.next(&statement)?;
+        let entry = self.store()?.append(&id, now()?, form, Maker::Own, &self.signer)?;
+        Ok(entry.index)
     }
 
     /// The statement of the entry `id`, as it is registered.
@@ -256,7 +330,7 @@ impl Service {
     /// The keys that verify the checkpoints.
     #[must_use]
     pub fn checkpoint_keys(&self) -> &[KeyLine] {
-        &self.keys.checkpoint
+        &self.rules.keys.checkpoint
     }
 
     pub(crate) fn tile(&self, request: &Request) -> Result<Option<Vec<u8>>, Error> {
@@ -269,9 +343,10 @@ impl Service {
     }
 
     fn sign(&self, entry: &Entry, subject: &str, proof: &InclusionProof) -> Result<Vec<u8>, Error> {
-        let claims = LogClaims::new(self.policy.name(), subject, entry.time);
+        let claims = LogClaims::new(self.rules.policy.name(), subject, entry.time);
         let key = self.key.public_key();
-        let unsigned = UnsignedReceipt::new(&entry.id, proof, &claims, key, self.keys.algorithm)?;
+        let unsigned =
+            UnsignedReceipt::new(&entry.id, proof, &claims, key, self.rules.keys.algorithm)?;
         Ok(unsigned.sign(&self.key)?)
     }
 
@@ -282,7 +357,7 @@ impl Service {
     /// The name of the log in its receipts.
     #[must_use]
     pub fn name(&self) -> &str {
-        self.policy.name()
+        self.rules.policy.name()
     }
 
     /// The address at which clients reach the service.
@@ -294,7 +369,7 @@ impl Service {
     /// The algorithm that signs the receipts.
     #[must_use]
     pub const fn algorithm(&self) -> Algorithm {
-        self.keys.algorithm
+        self.rules.keys.algorithm
     }
 
     /// The key that verifies the receipts.

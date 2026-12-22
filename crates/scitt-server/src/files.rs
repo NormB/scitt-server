@@ -62,8 +62,13 @@ pub(crate) fn write_new(path: &Path, text: &str) -> Result<(), Error> {
         .map_err(Error::file(path))
 }
 
-/// Reads a key from a file that nobody but its owner can read or write.
-pub(crate) fn read_key(path: &Path) -> Result<SigningKey, Error> {
+/// Reads a private key, PKCS #8 in PEM, from a file that nobody but its owner
+/// can read or write.
+///
+/// # Errors
+///
+/// [`Error`] if others can use the file, or if it has no such key.
+pub fn read_private_key(path: &Path) -> Result<SigningKey, Error> {
     let file = File::open(path).map_err(Error::file(path))?;
     let mode = file.metadata().map_err(Error::file(path))?.permissions().mode();
     let place = path.display().to_string();
