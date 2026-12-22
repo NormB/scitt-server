@@ -37,6 +37,10 @@ all of them. The check of the test vectors needs the Python package
    scripts/check-rust.sh   # format, clippy, documentation, tests, oldest Rust, cargo-deny
    ```
 
+   Code that reads input from outside also has a target in `fuzz/`.
+   `scripts/fuzz.sh` runs them all, with a nightly Rust and cargo-fuzz; CI does
+   so every night.
+
 4. If somebody who uses the project would notice the change, add a line under
    `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md).
 5. Commit with a signature and a sign-off (below), and open a pull request
