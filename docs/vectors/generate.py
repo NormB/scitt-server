@@ -1105,8 +1105,9 @@ class Rsa:
         masked[0] &= 0xFF >> (8 * self.size - self.n.bit_length() + 1)
         return self.raw(bytes(masked) + h + b"\xbc")
 
-    def pkcs1(self, message):
-        info = bytes.fromhex("3031300d060960864801650304020105000420") + sha256(message)
+    def pkcs1(self, message, null=True):
+        info = "3031300d060960864801650304020105000420" if null else "302f300b06096086480165030402010420"
+        info = bytes.fromhex(info) + sha256(message)
         return self.raw(b"\x00\x01" + b"\xff" * (self.size - len(info) - 3) + b"\x00" + info)
 
     def sign(self, message):
@@ -1157,6 +1158,9 @@ def rsa_vectors():
     reject("ps256-salt-20", "signature", "PS256 with a salt of 20 bytes", signed(pss.pss(ps["tbs"], bytes(20))))
     reject("ps256-short", "signature", "one byte of the signature is missing", signed(pss.sign(ps["tbs"])[:-1]))
     reject("ps256-long", "signature", "a zero byte before the signature", signed(b"\x00" + pss.sign(ps["tbs"])))
+    old_form = statement(old)
+    reject("rs256-no-null", "signature", "RS256 whose hash algorithm has no parameters, not even NULL",
+           sign1(old_form["protected"], {}, old_form["payload"], pss.pkcs1(old_form["tbs"], null=False)))
     reject("es256-under-rsa", "key", "ES256 under an RSA key", statement(pss, header={1: -7})["bytes"])
     for alg in (-38, -39, -258, -259, -65535):
         reject("alg%d" % alg, "unsupported", "another RSA algorithm of COSE", statement(pss, header={1: alg})["bytes"])
@@ -1171,6 +1175,7 @@ def rsa_vectors():
     key("rsa-leading-zero", "the modulus not in its shortest form", {**pss.cose, -1: b"\x00" + modulus})
     key("rsa-exponent-3", "a public exponent under 65537", {**pss.cose, -2: b"\x03"})
     key("rsa-exponent-even", "an even public exponent", {**pss.cose, -2: b"\x01\x00\x02"})
+    key("rsa-exponent-34-bits", "a public exponent of 2^33 + 1", {**pss.cose, -2: shortest(2**33 + 1)})
     key("rsa-exponent-long", "a public exponent of 257 bits", {**pss.cose, -2: b"\x01" + bytes(31) + b"\x01"})
     key("rsa-no-exponent", "no public exponent", {k: v for k, v in pss.cose.items() if k != -2})
     key("rsa-private", "a private exponent", {**pss.cose, -3: b"\x01"})
