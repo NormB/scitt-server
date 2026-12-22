@@ -111,6 +111,11 @@
    "note": "other.example/tlog/1\n7\nMgPTSCF07nnJO+CyDTN8vKAl0ip7NuufVIUBSnSeywI=\n\n— other.example/tlog/1 fgYbcofexYQL4wqUgXDkDI0fO3aLjCkhYvvJMdhUNQj5kXfsM3CrFiv+rngG6uLrmypj/HBTNDKpL8TywrAn9s4nOw4=\n"
   },
   {
+   "name": "empty-log-other-root",
+   "error": "note",
+   "note": "log.example/tlog/1\n0\nMgPTSCF07nnJO+CyDTN8vKAl0ip7NuufVIUBSnSeywI=\n\n— log.example/tlog/1 fgYbchQQlUAzZ66xpFvPJdfW0L0VNo7Hr/9oTqYLDPYyaOzbI82mVoWvVLYfWpIgFXup+Of09J+T+MiUr1ZTNajMHgA=\n"
+  },
+  {
    "name": "leading-zero",
    "error": "note",
    "note": "log.example/tlog/1\n07\nMgPTSCF07nnJO+CyDTN8vKAl0ip7NuufVIUBSnSeywI=\n\n— log.example/tlog/1 fgYbcofexYQL4wqUgXDkDI0fO3aLjCkhYvvJMdhUNQj5kXfsM3CrFiv+rngG6uLrmypj/HBTNDKpL8TywrAn9s4nOw4=\n"

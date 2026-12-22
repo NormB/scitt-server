@@ -1025,6 +1025,7 @@ def checkpoint_vectors(entry):
         ("bad-cosignature", "signature", plain + witness_line(0, body_of(8, root), when)),
         ("bad-ml-dsa-cosignature", "signature", plain + ml_dsa_line(fourth, WITNESS_44, 8, root, when)),
         ("other-origin", "issuer", plain.replace(ORIGIN, "other.example/tlog/1")),
+        ("empty-log-other-root", "note", body_of(0, root) + "\n" + log_line(body_of(0, root))),
         ("leading-zero", "note", plain.replace("\n7\n", "\n07\n")),
         ("no-blank-line", "note", body + log_line(body)),
         ("no-final-newline", "note", plain[:-1]),

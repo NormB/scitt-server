@@ -53,6 +53,7 @@ one fault, so the order of checks does not matter for them.
 | `issuer` | The receipt names another log than the caller expects |
 | `limit` | A size limit is exceeded |
 | `note` | A checkpoint, proof file, key line or witness policy is malformed |
+| `quorum` | A valid checkpoint has too few witnesses for the policy |
 | `fork` | Two valid checkpoints of one log contradict each other |
 
 ---
@@ -385,11 +386,11 @@ line here.
 |---|---|---|---|
 | LIB-501 | The library MUST write checkpoints with exactly three lines of text, a signature line of type `h'01'`, and, if the caller has such a key, a second one of type `h'06'`. The name in both is the origin. | tlog-checkpoint; no extension lines: its advice, as a rule: Own | `log-only`, `log-signs-twice`, byte for byte |
 | LIB-502 | An origin or key name MUST be 1 to 255 bytes of UTF-8 without `+`, Unicode spaces or control characters. | tlog-cosignature | Own test |
-| LIB-503 | When reading: valid UTF-8; no byte below `h'20'` but LF; the last byte LF; text and signatures split at the last empty line; at least one signature line, and every one of the form above; size without leading zeros and at most 2^63-1; the root 32 bytes; base64 canonical. Else `note`. | signed-note, tlog-checkpoint | `leading-zero`, `no-blank-line`, `no-final-newline`, `carriage-return`, `root-31-bytes`, `root-not-canonical` |
+| LIB-503 | When reading: valid UTF-8; no byte below `h'20'` but LF; the last byte LF; text and signatures split at the last empty line; at least one signature line, and every one of the form above; size without leading zeros and at most 2^63-1; the root 32 bytes, and `H()` if the size is 0; base64 canonical. Else `note`. | signed-note, tlog-checkpoint, tlog-witness | `empty-log-other-root`, `leading-zero`, `no-blank-line`, `no-final-newline`, `carriage-return`, `root-31-bytes`, `root-not-canonical` |
 | LIB-504 | Extension lines MUST be accepted when reading, returned as unverified text, and included in the signed bytes. | tlog-checkpoint | `extension-line` |
 | LIB-505 | Two signature lines with the same name and key id MUST be refused: `note`. | tlog-checkpoint | `same-signature-twice` |
 | LIB-506 | Signatures of unknown keys MUST be ignored. A signature line whose name and key id are those of a known key and that does not verify MUST make the whole note invalid: `signature`. | signed-note | `unknown-signer`, `bad-cosignature`, `bad-ml-dsa-cosignature` |
-| LIB-507 | The caller gives one or more key lines of the log, and those of the witnesses. The origin MUST be compared first; another one is `issuer`. Without a valid signature by one of the log's keys the result is `signature`. The result MUST say which of them signed, so that a caller who trusts only the ML-DSA key gives only that one. | tlog-checkpoint | `other-origin`, `no-log-signature`, `wrong-signature` |
+| LIB-507 | The caller gives one or more key lines of the log, and those of the witnesses. The origin MUST be compared first; another one is `issuer`. At least one line by a given key of the log MUST be there, and every line by a given key MUST verify; else the result is `signature`. The result MUST say which of them signed, so that a caller who trusts only the ML-DSA key gives only that one. | tlog-checkpoint | `other-origin`, `no-log-signature`, `wrong-signature`, `log-signs-twice` |
 | LIB-508 | The result MUST list each witness whose cosignature verified, with its time. Two key lines with the same public key MUST NOT count as two witnesses. | tlog-cosignature, tlog-policy | `two-witnesses`, `ml-dsa-witness`; own test |
 | LIB-509 | A key line MUST be refused if its key id is not the one computed from its name, type and key. | signed-note (recommended id); as a condition: Own | Own test |
 | LIB-510 | At least 16 signature lines MUST be accepted; more than 64, or a note over 262,144 bytes, is `limit`. | signed-note (16); upper bounds: Own | Own test |
@@ -410,7 +411,7 @@ line here.
 |---|---|---|---|
 | LIB-530 | Given two valid checkpoints of one origin and a consistency path, the library MUST answer: the same, the second extends the first, or `proof` if the path does not show it. | LIB-314 | `add_checkpoint_request` |
 | LIB-531 | Two valid checkpoints of one origin with the same size and different roots are `fork`. The result MUST hold both notes, so that they can be shown to others. A failed path alone MUST NOT be called a fork: the path may be wrong. | tlog-checkpoint; Own | Own test |
-| LIB-532 | The library MUST write and read a tlog-proof file and check it from an entry, the log's key and a policy. Its index and size are then proven as in LIB-431 and LIB-432. `extra` MUST be returned as unverified. | tlog-proof | `tlog_proof`, byte for byte |
+| LIB-532 | The library MUST write and read a tlog-proof file and check it from an entry, the log's key and a policy. An unsatisfied policy is `quorum`. Its index and size are then proven as in LIB-431 and LIB-432. `extra` MUST be returned as unverified. | tlog-proof | `tlog_proof`, byte for byte |
 | LIB-533 | It MUST write the body of a witness's `add-checkpoint` request, read its answer (signature lines), and read the size in a 409 answer. | tlog-witness | `add_checkpoint_request`, byte for byte |
 
 ## 7. The client
