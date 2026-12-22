@@ -1473,28 +1473,89 @@ class Client:
         return self.unclear(now, {})
 
 
+def run_client(name, client, options, events):
+    now, steps = 0, [{"at": 0, "event": "start", "action": client.start(0)}]
+    for e in events:
+        if "wait" in steps[-1]["action"]:
+            now += steps[-1]["action"]["wait"]
+            steps.append({"at": now, "event": "timer", "action": client.timer(now)})
+        now += 10
+        if e == "io-error":
+            action = client.io_error(now)
+            step = {"at": now, "event": e}
+        else:
+            status, headers, *body = e
+            body = body[0] if body else ""
+            action = client.response(now, status, headers, body)
+            step = {"at": now, "event": "response", "status": status, "headers": headers, "body": body}
+        steps.append({**step, "action": action})
+    return {"name": name, "options": options, "steps": steps}
+
+
+class AlgorithmClient(Client):
+    """The client of LIB-616 to LIB-619: a location, and an algorithm wanted.
+
+    `known` gives the `alg` of each receipt that the runs use.
+    """
+
+    def __init__(self, resume, alg, known):
+        super().__init__(resume=resume)
+        self.alg, self.known = alg, known
+
+    def send(self):
+        action = super().send()
+        base, _, query = self.location.partition("?")
+        parts = [p for p in query.split("&") if p and p.split("=")[0] != "alg"]
+        return {**action, "url": base + "?" + "&".join([*parts, "alg=%d" % self.alg])}
+
+    def receipt(self, headers, body):
+        end = super().receipt(headers, body)
+        if end["end"] != "registered":
+            return end
+        if body not in self.known:
+            return self.end("protocol", reason="not-a-receipt")
+        if self.known[body] != self.alg:
+            return self.end("not-available", receipt=body, alg=self.known[body])
+        return end
+
+    def response(self, now, status, headers, body):
+        action = super().response(now, status, headers, body)
+        if action.get("end") == "failed":
+            action["end"] = "not-available"
+        return action
+
+
+def client_algorithm_vectors(receipts):
+    known = {r["receipt"].hex(): alg for r, alg in receipts}
+    first, second, other_tree = known
+    assert first.startswith("d28458")
+    loose = "d2845900" + first[6:]  # the length of the protected header in a longer form
+    there = BASE + "/entries/ab"
+    out = []
+
+    def run(name, *events, alg=known[second], location=there):
+        out.append(run_client(name, AlgorithmClient(location, alg, known), {"resume": location, "alg": alg}, events))
+
+    run("given", (200, {}, second))
+    run("ignored", (200, {}, first))
+    run("no-such-key", (404, {}))
+    run("refused", (400, {}))
+    run("query-kept", (200, {}, second), location=there + "?log=1")
+    run("alg-replaced", (200, {}, second), location=there + "?alg=-7&log=1")
+    run("still-running", (204, {}), (200, {}, second))
+    run("busy", (429, {"retry-after": "1"}), (200, {}, second))
+    run("unreadable", (200, {}, "d284"))
+    run("not-strict", (200, {}, loose))
+    run("other-tree", (200, {}, other_tree), alg=-7)
+    return {"start_unix_time": START_UNIX, "defaults": {"base": BASE, "deadline": 60000, "jitter": 255}, "cases": out}
+
+
 def client_vectors():
     out = []
     receipt, there = "d284", {"location": "/entries/ab"}
 
     def run(name, *events, **options):
-        client, now = Client(**options), 0
-        steps = [{"at": 0, "event": "start", "action": client.start(0)}]
-        for e in events:
-            if "wait" in steps[-1]["action"]:
-                now += steps[-1]["action"]["wait"]
-                steps.append({"at": now, "event": "timer", "action": client.timer(now)})
-            now += 10
-            if e == "io-error":
-                action = client.io_error(now)
-                step = {"at": now, "event": e}
-            else:
-                status, headers, *body = e
-                body = body[0] if body else ""
-                action = client.response(now, status, headers, body)
-                step = {"at": now, "event": "response", "status": status, "headers": headers, "body": body}
-            steps.append({**step, "action": action})
-        out.append({"name": name, "options": options, "steps": steps})
+        out.append(run_client(name, Client(**options), options, events))
 
     run("created", (201, {**there, "content-type": "application/cose"}, receipt))
     run("created-no-location", (201, {}, receipt))
@@ -1548,8 +1609,12 @@ def main():
     write("rsa.json", rsa_cases)
     write("refusals.json", refusals)
     write("tree.json", tree_vectors())
-    write("receipt.json", receipt_vectors(sha256(STATEMENT)))
+    receipts = receipt_vectors(sha256(STATEMENT))
+    write("receipt.json", receipts)
     write("client.json", client_vectors())
+    two = [next(r for r in receipts["accept"] if r["name"] == name) for name in ("es256", "ed25519")]
+    other = next(r for r in receipts["reject"] if r["name"] == "unknown-vds")
+    write("client-algorithm.json", client_algorithm_vectors([(two[0], -7), (two[1], -19), (other, -7)]))
     write("checkpoint.json", checkpoint_vectors(sha256(STATEMENT)))
 
 

@@ -1,0 +1,368 @@
+{
+ "start_unix_time": 1798000000,
+ "defaults": {
+  "base": "https://log.example",
+  "deadline": 60000,
+  "jitter": 255
+ },
+ "cases": [
+  {
+   "name": "given",
+   "options": {
+    "resume": "https://log.example/entries/ab",
+    "alg": -19
+   },
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab?alg=-19"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 200,
+     "headers": {},
+     "body": "d284585fa40132045820f07be1d79fcbc30918709596becd8b25849f4426d9212d11966d14080eb8a3d40fa3017368747470733a2f2f6c6f672e6578616d706c65027675726e3a6578616d706c653a61727469666163743a31061a6b2b4dbc19018b01a119018ca12081586a830704835820e13797acadd15c34ce15e8733ec11087a325ccf194d448e29c8c49cb316ed3cb58209cf5efc2e3a632235f8558d291db03faacbb2440af4f4e1f59a8b62056e0d5c25820564e11a14064fc1e09f2bdedc11ce8ddce21be7b62523278506d460b85d203a8f65840acd2653e80c14186144fc55136ab93736ede5e9bdf9ebe230fe3382ade83f607c2a0696ea1a6fcfcaa5b025bf3a02bb11b3d1bcbf4aff95de40022ebd84a4401",
+     "action": {
+      "end": "registered",
+      "receipt": "d284585fa40132045820f07be1d79fcbc30918709596becd8b25849f4426d9212d11966d14080eb8a3d40fa3017368747470733a2f2f6c6f672e6578616d706c65027675726e3a6578616d706c653a61727469666163743a31061a6b2b4dbc19018b01a119018ca12081586a830704835820e13797acadd15c34ce15e8733ec11087a325ccf194d448e29c8c49cb316ed3cb58209cf5efc2e3a632235f8558d291db03faacbb2440af4f4e1f59a8b62056e0d5c25820564e11a14064fc1e09f2bdedc11ce8ddce21be7b62523278506d460b85d203a8f65840acd2653e80c14186144fc55136ab93736ede5e9bdf9ebe230fe3382ade83f607c2a0696ea1a6fcfcaa5b025bf3a02bb11b3d1bcbf4aff95de40022ebd84a4401",
+      "location": "https://log.example/entries/ab"
+     }
+    }
+   ]
+  },
+  {
+   "name": "ignored",
+   "options": {
+    "resume": "https://log.example/entries/ab",
+    "alg": -19
+   },
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab?alg=-19"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 200,
+     "headers": {},
+     "body": "d284585fa401260458203871d92fecedd789ad849602326439b59b899eaf5633f03f8adcdc7bb84554280fa3017368747470733a2f2f6c6f672e6578616d706c65027675726e3a6578616d706c653a61727469666163743a31061a6b2b4dbc19018b01a119018ca12081586a830704835820e13797acadd15c34ce15e8733ec11087a325ccf194d448e29c8c49cb316ed3cb58209cf5efc2e3a632235f8558d291db03faacbb2440af4f4e1f59a8b62056e0d5c25820564e11a14064fc1e09f2bdedc11ce8ddce21be7b62523278506d460b85d203a8f65840e0d15a982ab3a45ead5b4bf826aa7b6c7cf1ce303a889b6f83c828580b63de70442c9a4d68724003f4fc3532abbe026cad601b4a1991aa338dea37aa87f96e20",
+     "action": {
+      "end": "not-available",
+      "receipt": "d284585fa401260458203871d92fecedd789ad849602326439b59b899eaf5633f03f8adcdc7bb84554280fa3017368747470733a2f2f6c6f672e6578616d706c65027675726e3a6578616d706c653a61727469666163743a31061a6b2b4dbc19018b01a119018ca12081586a830704835820e13797acadd15c34ce15e8733ec11087a325ccf194d448e29c8c49cb316ed3cb58209cf5efc2e3a632235f8558d291db03faacbb2440af4f4e1f59a8b62056e0d5c25820564e11a14064fc1e09f2bdedc11ce8ddce21be7b62523278506d460b85d203a8f65840e0d15a982ab3a45ead5b4bf826aa7b6c7cf1ce303a889b6f83c828580b63de70442c9a4d68724003f4fc3532abbe026cad601b4a1991aa338dea37aa87f96e20",
+      "alg": -7,
+      "location": "https://log.example/entries/ab"
+     }
+    }
+   ]
+  },
+  {
+   "name": "no-such-key",
+   "options": {
+    "resume": "https://log.example/entries/ab",
+    "alg": -19
+   },
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab?alg=-19"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 404,
+     "headers": {},
+     "body": "",
+     "action": {
+      "end": "not-available",
+      "status": 404,
+      "location": "https://log.example/entries/ab"
+     }
+    }
+   ]
+  },
+  {
+   "name": "refused",
+   "options": {
+    "resume": "https://log.example/entries/ab",
+    "alg": -19
+   },
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab?alg=-19"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 400,
+     "headers": {},
+     "body": "",
+     "action": {
+      "end": "not-available",
+      "status": 400,
+      "location": "https://log.example/entries/ab"
+     }
+    }
+   ]
+  },
+  {
+   "name": "query-kept",
+   "options": {
+    "resume": "https://log.example/entries/ab?log=1",
+    "alg": -19
+   },
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab?log=1&alg=-19"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 200,
+     "headers": {},
+     "body": "d284585fa40132045820f07be1d79fcbc30918709596becd8b25849f4426d9212d11966d14080eb8a3d40fa3017368747470733a2f2f6c6f672e6578616d706c65027675726e3a6578616d706c653a61727469666163743a31061a6b2b4dbc19018b01a119018ca12081586a830704835820e13797acadd15c34ce15e8733ec11087a325ccf194d448e29c8c49cb316ed3cb58209cf5efc2e3a632235f8558d291db03faacbb2440af4f4e1f59a8b62056e0d5c25820564e11a14064fc1e09f2bdedc11ce8ddce21be7b62523278506d460b85d203a8f65840acd2653e80c14186144fc55136ab93736ede5e9bdf9ebe230fe3382ade83f607c2a0696ea1a6fcfcaa5b025bf3a02bb11b3d1bcbf4aff95de40022ebd84a4401",
+     "action": {
+      "end": "registered",
+      "receipt": "d284585fa40132045820f07be1d79fcbc30918709596becd8b25849f4426d9212d11966d14080eb8a3d40fa3017368747470733a2f2f6c6f672e6578616d706c65027675726e3a6578616d706c653a61727469666163743a31061a6b2b4dbc19018b01a119018ca12081586a830704835820e13797acadd15c34ce15e8733ec11087a325ccf194d448e29c8c49cb316ed3cb58209cf5efc2e3a632235f8558d291db03faacbb2440af4f4e1f59a8b62056e0d5c25820564e11a14064fc1e09f2bdedc11ce8ddce21be7b62523278506d460b85d203a8f65840acd2653e80c14186144fc55136ab93736ede5e9bdf9ebe230fe3382ade83f607c2a0696ea1a6fcfcaa5b025bf3a02bb11b3d1bcbf4aff95de40022ebd84a4401",
+      "location": "https://log.example/entries/ab?log=1"
+     }
+    }
+   ]
+  },
+  {
+   "name": "alg-replaced",
+   "options": {
+    "resume": "https://log.example/entries/ab?alg=-7&log=1",
+    "alg": -19
+   },
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab?log=1&alg=-19"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 200,
+     "headers": {},
+     "body": "d284585fa40132045820f07be1d79fcbc30918709596becd8b25849f4426d9212d11966d14080eb8a3d40fa3017368747470733a2f2f6c6f672e6578616d706c65027675726e3a6578616d706c653a61727469666163743a31061a6b2b4dbc19018b01a119018ca12081586a830704835820e13797acadd15c34ce15e8733ec11087a325ccf194d448e29c8c49cb316ed3cb58209cf5efc2e3a632235f8558d291db03faacbb2440af4f4e1f59a8b62056e0d5c25820564e11a14064fc1e09f2bdedc11ce8ddce21be7b62523278506d460b85d203a8f65840acd2653e80c14186144fc55136ab93736ede5e9bdf9ebe230fe3382ade83f607c2a0696ea1a6fcfcaa5b025bf3a02bb11b3d1bcbf4aff95de40022ebd84a4401",
+     "action": {
+      "end": "registered",
+      "receipt": "d284585fa40132045820f07be1d79fcbc30918709596becd8b25849f4426d9212d11966d14080eb8a3d40fa3017368747470733a2f2f6c6f672e6578616d706c65027675726e3a6578616d706c653a61727469666163743a31061a6b2b4dbc19018b01a119018ca12081586a830704835820e13797acadd15c34ce15e8733ec11087a325ccf194d448e29c8c49cb316ed3cb58209cf5efc2e3a632235f8558d291db03faacbb2440af4f4e1f59a8b62056e0d5c25820564e11a14064fc1e09f2bdedc11ce8ddce21be7b62523278506d460b85d203a8f65840acd2653e80c14186144fc55136ab93736ede5e9bdf9ebe230fe3382ade83f607c2a0696ea1a6fcfcaa5b025bf3a02bb11b3d1bcbf4aff95de40022ebd84a4401",
+      "location": "https://log.example/entries/ab?alg=-7&log=1"
+     }
+    }
+   ]
+  },
+  {
+   "name": "still-running",
+   "options": {
+    "resume": "https://log.example/entries/ab",
+    "alg": -19
+   },
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab?alg=-19"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 204,
+     "headers": {},
+     "body": "",
+     "action": {
+      "wait": 250
+     }
+    },
+    {
+     "at": 260,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab?alg=-19"
+     }
+    },
+    {
+     "at": 270,
+     "event": "response",
+     "status": 200,
+     "headers": {},
+     "body": "d284585fa40132045820f07be1d79fcbc30918709596becd8b25849f4426d9212d11966d14080eb8a3d40fa3017368747470733a2f2f6c6f672e6578616d706c65027675726e3a6578616d706c653a61727469666163743a31061a6b2b4dbc19018b01a119018ca12081586a830704835820e13797acadd15c34ce15e8733ec11087a325ccf194d448e29c8c49cb316ed3cb58209cf5efc2e3a632235f8558d291db03faacbb2440af4f4e1f59a8b62056e0d5c25820564e11a14064fc1e09f2bdedc11ce8ddce21be7b62523278506d460b85d203a8f65840acd2653e80c14186144fc55136ab93736ede5e9bdf9ebe230fe3382ade83f607c2a0696ea1a6fcfcaa5b025bf3a02bb11b3d1bcbf4aff95de40022ebd84a4401",
+     "action": {
+      "end": "registered",
+      "receipt": "d284585fa40132045820f07be1d79fcbc30918709596becd8b25849f4426d9212d11966d14080eb8a3d40fa3017368747470733a2f2f6c6f672e6578616d706c65027675726e3a6578616d706c653a61727469666163743a31061a6b2b4dbc19018b01a119018ca12081586a830704835820e13797acadd15c34ce15e8733ec11087a325ccf194d448e29c8c49cb316ed3cb58209cf5efc2e3a632235f8558d291db03faacbb2440af4f4e1f59a8b62056e0d5c25820564e11a14064fc1e09f2bdedc11ce8ddce21be7b62523278506d460b85d203a8f65840acd2653e80c14186144fc55136ab93736ede5e9bdf9ebe230fe3382ade83f607c2a0696ea1a6fcfcaa5b025bf3a02bb11b3d1bcbf4aff95de40022ebd84a4401",
+      "location": "https://log.example/entries/ab"
+     }
+    }
+   ]
+  },
+  {
+   "name": "busy",
+   "options": {
+    "resume": "https://log.example/entries/ab",
+    "alg": -19
+   },
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab?alg=-19"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 429,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": "",
+     "action": {
+      "wait": 1000
+     }
+    },
+    {
+     "at": 1010,
+     "event": "timer",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab?alg=-19"
+     }
+    },
+    {
+     "at": 1020,
+     "event": "response",
+     "status": 200,
+     "headers": {},
+     "body": "d284585fa40132045820f07be1d79fcbc30918709596becd8b25849f4426d9212d11966d14080eb8a3d40fa3017368747470733a2f2f6c6f672e6578616d706c65027675726e3a6578616d706c653a61727469666163743a31061a6b2b4dbc19018b01a119018ca12081586a830704835820e13797acadd15c34ce15e8733ec11087a325ccf194d448e29c8c49cb316ed3cb58209cf5efc2e3a632235f8558d291db03faacbb2440af4f4e1f59a8b62056e0d5c25820564e11a14064fc1e09f2bdedc11ce8ddce21be7b62523278506d460b85d203a8f65840acd2653e80c14186144fc55136ab93736ede5e9bdf9ebe230fe3382ade83f607c2a0696ea1a6fcfcaa5b025bf3a02bb11b3d1bcbf4aff95de40022ebd84a4401",
+     "action": {
+      "end": "registered",
+      "receipt": "d284585fa40132045820f07be1d79fcbc30918709596becd8b25849f4426d9212d11966d14080eb8a3d40fa3017368747470733a2f2f6c6f672e6578616d706c65027675726e3a6578616d706c653a61727469666163743a31061a6b2b4dbc19018b01a119018ca12081586a830704835820e13797acadd15c34ce15e8733ec11087a325ccf194d448e29c8c49cb316ed3cb58209cf5efc2e3a632235f8558d291db03faacbb2440af4f4e1f59a8b62056e0d5c25820564e11a14064fc1e09f2bdedc11ce8ddce21be7b62523278506d460b85d203a8f65840acd2653e80c14186144fc55136ab93736ede5e9bdf9ebe230fe3382ade83f607c2a0696ea1a6fcfcaa5b025bf3a02bb11b3d1bcbf4aff95de40022ebd84a4401",
+      "location": "https://log.example/entries/ab"
+     }
+    }
+   ]
+  },
+  {
+   "name": "unreadable",
+   "options": {
+    "resume": "https://log.example/entries/ab",
+    "alg": -19
+   },
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab?alg=-19"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 200,
+     "headers": {},
+     "body": "d284",
+     "action": {
+      "end": "protocol",
+      "reason": "not-a-receipt",
+      "location": "https://log.example/entries/ab"
+     }
+    }
+   ]
+  },
+  {
+   "name": "not-strict",
+   "options": {
+    "resume": "https://log.example/entries/ab",
+    "alg": -19
+   },
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab?alg=-19"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 200,
+     "headers": {},
+     "body": "d28459005fa401260458203871d92fecedd789ad849602326439b59b899eaf5633f03f8adcdc7bb84554280fa3017368747470733a2f2f6c6f672e6578616d706c65027675726e3a6578616d706c653a61727469666163743a31061a6b2b4dbc19018b01a119018ca12081586a830704835820e13797acadd15c34ce15e8733ec11087a325ccf194d448e29c8c49cb316ed3cb58209cf5efc2e3a632235f8558d291db03faacbb2440af4f4e1f59a8b62056e0d5c25820564e11a14064fc1e09f2bdedc11ce8ddce21be7b62523278506d460b85d203a8f65840e0d15a982ab3a45ead5b4bf826aa7b6c7cf1ce303a889b6f83c828580b63de70442c9a4d68724003f4fc3532abbe026cad601b4a1991aa338dea37aa87f96e20",
+     "action": {
+      "end": "protocol",
+      "reason": "not-a-receipt",
+      "location": "https://log.example/entries/ab"
+     }
+    }
+   ]
+  },
+  {
+   "name": "other-tree",
+   "options": {
+    "resume": "https://log.example/entries/ab",
+    "alg": -7
+   },
+   "steps": [
+    {
+     "at": 0,
+     "event": "start",
+     "action": {
+      "send": "GET",
+      "url": "https://log.example/entries/ab?alg=-7"
+     }
+    },
+    {
+     "at": 10,
+     "event": "response",
+     "status": 200,
+     "headers": {},
+     "body": "d2845860a401260458203871d92fecedd789ad849602326439b59b899eaf5633f03f8adcdc7bb84554280fa3017368747470733a2f2f6c6f672e6578616d706c65027675726e3a6578616d706c653a61727469666163743a31061a6b2b4dbc19018b1863a119018ca12081586a830704835820e13797acadd15c34ce15e8733ec11087a325ccf194d448e29c8c49cb316ed3cb58209cf5efc2e3a632235f8558d291db03faacbb2440af4f4e1f59a8b62056e0d5c25820564e11a14064fc1e09f2bdedc11ce8ddce21be7b62523278506d460b85d203a8f65840af71ff064a1dd57a6f5e44d997d88e1285be5f4d11eae2d6f0f815f14531a3ef6bfc11580ac93aa318a2f69788bba449e2b0cccb71e1d88139cfa44f484c94d4",
+     "action": {
+      "end": "registered",
+      "receipt": "d2845860a401260458203871d92fecedd789ad849602326439b59b899eaf5633f03f8adcdc7bb84554280fa3017368747470733a2f2f6c6f672e6578616d706c65027675726e3a6578616d706c653a61727469666163743a31061a6b2b4dbc19018b1863a119018ca12081586a830704835820e13797acadd15c34ce15e8733ec11087a325ccf194d448e29c8c49cb316ed3cb58209cf5efc2e3a632235f8558d291db03faacbb2440af4f4e1f59a8b62056e0d5c25820564e11a14064fc1e09f2bdedc11ce8ddce21be7b62523278506d460b85d203a8f65840af71ff064a1dd57a6f5e44d997d88e1285be5f4d11eae2d6f0f815f14531a3ef6bfc11580ac93aa318a2f69788bba449e2b0cccb71e1d88139cfa44f484c94d4",
+      "location": "https://log.example/entries/ab"
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -14,6 +14,8 @@ Byte strings are hexadecimal. The keys are test keys: never use them.
 | `rsa.json` | Statements with RSA: `accept` and `reject` as in `statement.json` |
 | `refusals.json` | Inputs that are easy to accept by mistake: statements and receipts, each with its key and category. `statements_accept`: valid ones close to them |
 | `receipt.json` | `accept`: receipt, root, stated size and index. `reject`: receipt and error category |
+| `checkpoint.json` | Checkpoints, cosignatures, a witness policy, a witness request, a proof file |
+| `client.json`, `client-algorithm.json` | Runs of the client: events in, actions out. The second file asks for a receipt of a given algorithm |
 
 ECDSA signatures here use the nonce of RFC 6979. A signer with a random nonce
 gives other bytes, as does PS256 with a random salt; compare `to_be_signed` and check the signature instead.
