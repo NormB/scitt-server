@@ -69,17 +69,24 @@ pub(crate) fn write_new(path: &Path, text: &str) -> Result<(), Error> {
 ///
 /// [`Error`] if others can use the file, or if it has no such key.
 pub fn read_private_key(path: &Path) -> Result<SigningKey, Error> {
+    let pem = read_private(path)?;
+    let place = path.display().to_string();
+    SigningKey::from_pkcs8_pem(&pem).map_err(|error| Error::from(error).within(&place))
+}
+
+/// Reads a file that nobody but its owner can read or write.
+pub(crate) fn read_private(path: &Path) -> Result<Zeroizing<String>, Error> {
     let file = File::open(path).map_err(Error::file(path))?;
     let mode = file.metadata().map_err(Error::file(path))?.permissions().mode();
-    let place = path.display().to_string();
     if mode & 0o077 != 0 {
+        let place = path.display().to_string();
         let text = format!("others than its owner can use this private key: chmod 600 {place}");
         return Err(Error::new(text).within(&place));
     }
     // As long as it can get, so that no copy of the key is left behind.
     let mut pem = Zeroizing::new(String::with_capacity(MAX_KEY_FILE_LEN));
     file.take(MAX_KEY_FILE_LEN as u64).read_to_string(&mut pem).map_err(Error::file(path))?;
-    SigningKey::from_pkcs8_pem(&pem).map_err(|error| Error::from(error).within(&place))
+    Ok(pem)
 }
 
 /// The right to write to a log, which one process has at a time. The system

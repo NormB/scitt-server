@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The scitt-server contributors
+//! The service over TLS (SRV-410).
+
+mod common;
+
+use std::io::{Read as _, Write as _};
+use std::net::{SocketAddr, TcpStream};
+use std::path::Path;
+use std::process::Command;
+use std::sync::Arc;
+use std::time::Duration;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use common::{Directory, Log, Server, program};
+use rustls::crypto::SupportedKxGroup;
+use rustls::crypto::aws_lc_rs::{self, kx_group};
+use rustls::pki_types::{CertificateDer, ServerName};
+use rustls::{
+    CipherSuite, ClientConfig, ClientConnection, NamedGroup, ProtocolVersion, RootCertStore,
+    StreamOwned,
+};
+use scitt::key::{Algorithm, KeyType};
+use scitt::signer::SigningKey;
+
+/// One item of DER with a length below 65,536.
+fn der(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
+    let content = parts.concat();
+    let [high, low] = u16::try_from(content.len()).expect("a short item").to_be_bytes();
+    let head = match (high, low) {
+        (0, 0..=127) => vec![tag, low],
+        (0, _) => vec![tag, 0x81, low],
+        _ => vec![tag, 0x82, high, low],
+    };
+    [head, content].concat()
+}
+
+/// Writes a new key and a certificate for 127.0.0.1 that it signs for itself,
+/// RFC 5280 written out by hand. Returns the certificate.
+fn certificate(directory: &Path) -> Vec<u8> {
+    let key = SigningKey::generate(KeyType::P256).expect("a key");
+    let sequence = |parts: &[&[u8]]| der(0x30, parts);
+    let algorithm = sequence(&[b"\x06\x08\x2a\x86\x48\xce\x3d\x04\x03\x02"]);
+    let name = sequence(&[&der(0x31, &[&sequence(&[b"\x06\x03\x55\x04\x03", &der(12, &[b"t"])])])]);
+    let validity = sequence(&[&der(23, &[b"260101000000Z"]), &der(24, &[b"21000101000000Z"])]);
+    let address = der(4, &[&sequence(&[&der(0x87, &[&[127, 0, 0, 1]])])]);
+    let extensions = sequence(&[&sequence(&[b"\x06\x03\x55\x1d\x11", &address])]);
+    let signed = sequence(&[
+        &der(0xa0, &[&[2, 1, 2]]),
+        &[2, 1, 1],
+        &algorithm,
+        &name,
+        &validity,
+        &name,
+        &key.public_key().to_spki(),
+        &der(0xa3, &[&extensions]),
+    ]);
+    // r and s, as X.509 has them.
+    let raw = key.sign(&signed).expect("a signature");
+    let number = |bytes: &[u8]| {
+        let start = bytes.iter().position(|byte| *byte != 0).expect("not 0");
+        let sign: &[u8] = if bytes[start] >= 0x80 { &[0] } else { &[] };
+        der(2, &[sign, &bytes[start..]])
+    };
+    let signature = sequence(&[&number(&raw[..32]), &number(&raw[32..])]);
+    let certificate = sequence(&[&signed, &algorithm, &der(3, &[&[0], &signature])]);
+    let pem = format!(
+        "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
+        STANDARD.encode(&certificate)
+    );
+    std::fs::write(directory.join("cert.pem"), pem).expect("a file");
+    let pem = key.to_pkcs8_pem().expect("a PEM text");
+    std::fs::write(directory.join("key.pem"), pem.as_str()).expect("a file");
+    mode(&directory.join("key.pem"), 0o600);
+    certificate
+}
+
+fn mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("the mode");
+}
+
+fn command(log: &Log, files: &Path) -> Command {
+    let mut command = program();
+    command.args(["serve", "--listen", "127.0.0.1:0", "--data"]).arg(log.path());
+    command.arg("--tls-cert").arg(files.join("cert.pem"));
+    command.arg("--tls-key").arg(files.join("key.pem"));
+    command
+}
+
+/// What a client offers.
+struct Offer {
+    groups: Vec<&'static dyn SupportedKxGroup>,
+    suites: fn(CipherSuite) -> bool,
+    versions: &'static [&'static rustls::SupportedProtocolVersion],
+}
+
+/// Gets the start page over TLS. Returns what was agreed.
+fn get(
+    address: SocketAddr,
+    root: &[u8],
+    offer: Offer,
+) -> Result<(NamedGroup, ProtocolVersion), std::io::Error> {
+    let mut provider = aws_lc_rs::default_provider();
+    provider.kx_groups = offer.groups;
+    provider.cipher_suites.retain(|suite| (offer.suites)(suite.suite()));
+    let mut roots = RootCertStore::empty();
+    roots.add(CertificateDer::from(root.to_vec())).expect("a root");
+    let config = ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_protocol_versions(offer.versions)
+        .expect("the versions")
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let name = ServerName::try_from("127.0.0.1").expect("a name");
+    let connection = ClientConnection::new(Arc::new(config), name).expect("a client");
+    let stream = TcpStream::connect(address)?;
+    stream.set_read_timeout(Some(Duration::from_secs(20)))?;
+    let mut stream = StreamOwned::new(connection, stream);
+    stream.write_all(b"GET / HTTP/1.1\r\nHost: log.example\r\nConnection: close\r\n\r\n")?;
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer)?;
+    assert!(answer.starts_with("HTTP/1.1 200 OK"), "{answer}");
+    let group = stream.conn.negotiated_key_exchange_group().expect("a key exchange").name();
+    Ok((group, stream.conn.protocol_version().expect("a version")))
+}
+
+const TLS_13: &[&rustls::SupportedProtocolVersion] = &[&rustls::version::TLS13];
+const TLS_12: &[&rustls::SupportedProtocolVersion] = &[&rustls::version::TLS12];
+
+#[test]
+fn the_key_exchange_is_post_quantum_if_the_client_can() {
+    let log = Log::new(Algorithm::Es256);
+    let files = Directory::new();
+    let root = certificate(files.path());
+    let server = Server::run(command(&log, files.path())).expect("it starts");
+    let any = |_: CipherSuite| true;
+    let chacha = |suite| suite == CipherSuite::TLS13_CHACHA20_POLY1305_SHA256;
+    let (hybrid, p256, x25519): (&dyn SupportedKxGroup, &dyn SupportedKxGroup, _) =
+        (kx_group::X25519MLKEM768, kx_group::SECP256R1, kx_group::X25519);
+    let offer = |groups, suites, versions| {
+        get(server.address, &root, Offer { groups, suites, versions }).ok()
+    };
+    let hybrid_name = Some((NamedGroup::X25519MLKEM768, ProtocolVersion::TLSv1_3));
+    assert_eq!(offer(vec![hybrid, p256], any, TLS_13), hybrid_name, "a new client");
+    assert_eq!(offer(vec![p256, hybrid], any, TLS_13), hybrid_name, "whatever it likes best");
+    let classic = Some((NamedGroup::secp256r1, ProtocolVersion::TLSv1_3));
+    assert_eq!(offer(vec![p256], any, TLS_13), classic, "an old client");
+    let old = Some((NamedGroup::secp256r1, ProtocolVersion::TLSv1_2));
+    assert_eq!(offer(vec![p256], any, TLS_12), old, "TLS 1.2");
+    assert_eq!(offer(vec![x25519], any, TLS_13), None, "X25519 alone is not one of NIST");
+    assert_eq!(offer(vec![p256], chacha, TLS_13), None, "nor is ChaCha20");
+    assert!(common::send(server.address, "GET", "/", &[], b"").is_err(), "plain HTTP");
+}
+
+/// The files are read again at a SIGHUP, and wrong ones change nothing.
+#[test]
+fn a_new_certificate_is_taken_without_a_restart() {
+    let log = Log::new(Algorithm::Es256);
+    let files = Directory::new();
+    let old = certificate(files.path());
+    let server = Server::run(command(&log, files.path())).expect("it starts");
+    let works = |root: &[u8]| {
+        let groups: Vec<&dyn SupportedKxGroup> = vec![kx_group::X25519MLKEM768];
+        get(server.address, root, Offer { groups, suites: |_| true, versions: TLS_13 }).is_ok()
+    };
+    let reload = || {
+        let id = server.child.id().to_string();
+        let sent = Command::new("kill").args(["-HUP", &id]).status().expect("a signal");
+        assert!(sent.success(), "a signal");
+        std::thread::sleep(Duration::from_millis(300));
+    };
+    assert!(works(&old), "the first one");
+    let new = certificate(files.path());
+    mode(&files.path().join("key.pem"), 0o644);
+    reload();
+    assert!(works(&old), "the old one stays, because others can read the new key");
+    mode(&files.path().join("key.pem"), 0o600);
+    reload();
+    assert!(works(&new) && !works(&old), "the new one");
+}
+
+#[test]
+fn wrong_files_stop_the_start() {
+    let log = Log::new(Algorithm::Es256);
+    let files = Directory::new();
+    let other = Directory::new();
+    certificate(files.path());
+    certificate(other.path());
+    let error = |files: &Path| {
+        let output = command(&log, files).output().expect("it ends");
+        assert!(!output.status.success(), "it must not start");
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    };
+    mode(&files.path().join("key.pem"), 0o640);
+    assert!(error(files.path()).contains("chmod 600"), "a key that others can read");
+    mode(&files.path().join("key.pem"), 0o600);
+    std::fs::copy(other.path().join("key.pem"), files.path().join("key.pem")).expect("a copy");
+    assert!(error(files.path()).contains("cert.pem"), "the key of another certificate");
+    std::fs::write(files.path().join("cert.pem"), "").expect("a file");
+    assert!(error(files.path()).contains("cert.pem"), "no certificate");
+}

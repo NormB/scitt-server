@@ -339,7 +339,7 @@ fn refused(log: &Log, options: &[&str]) -> String {
 fn plain_http_stays_on_this_machine_unless_the_risk_is_named() {
     let log = Log::new(Algorithm::Es256);
     let error = refused(&log, &["--listen", "0.0.0.0:0"]);
-    assert!(error.contains("no TLS"), "{error}");
+    assert!(error.contains("not a loopback address"), "{error}");
     assert!(error.contains("EXPERIMENTAL"), "{error}");
     let mut command = program();
     command.arg("serve").arg("--data").arg(log.path());
@@ -348,7 +348,7 @@ fn plain_http_stays_on_this_machine_unless_the_risk_is_named() {
     let output = command.output().expect("it ends");
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(error.contains("INSECURE"), "{error}");
-    assert!(!error.contains("no TLS"), "{error}");
+    assert!(!error.contains("not a loopback address"), "{error}");
 }
 
 /// SRV-305.
