@@ -16,8 +16,8 @@
 //!
 //! # Writing one
 //!
-//! A [`Draft`] is turned into the bytes to be signed. The caller signs them,
-//! with a key that this crate never sees, and gets the statement.
+//! A [`Draft`] is turned into the bytes to be signed. The caller signs them
+//! where its key is, and gets the statement.
 //!
 //! ```
 //! use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};

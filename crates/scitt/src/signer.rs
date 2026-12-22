@@ -72,12 +72,8 @@ impl SigningKey {
     /// [`Category::Unsupported`] if keys of this type cannot be made, and
     /// [`Category::Key`] if the library has no random numbers.
     pub fn generate(key_type: KeyType) -> Result<Self, Error> {
-        let private = crypto::SigningKey::generate(key_type).map_err(|error| match error {
-            KeyError::Invalid => key("the key could not be made"),
-            KeyError::Unsupported => {
-                Error::new(Category::Unsupported, "keys of this type cannot be made")
-            }
-        })?;
+        let private = crypto::SigningKey::generate(key_type)
+            .map_err(|error| error.error("the key could not be made"))?;
         Self::new(key_type, private)
     }
 
@@ -106,10 +102,17 @@ impl SigningKey {
         let mut der = Zeroizing::new(Vec::with_capacity(base64.len()));
         STANDARD.decode_vec(&*base64, &mut der).map_err(|_| key("the PEM block is not base64"))?;
         let stated = stated_public_key(&der)?;
-        let (key_type, private) = KeyType::FIXED
-            .into_iter()
-            .find_map(|found| Some((found, crypto::SigningKey::from_pkcs8(found, &der).ok()?)))
-            .ok_or(key("the private key is of no type that is supported, or damaged"))?;
+        let mut read = Err(KeyError::Invalid);
+        for key_type in KeyType::FIXED {
+            read = crypto::SigningKey::from_pkcs8(key_type, &der).map(|found| (key_type, found));
+            if !matches!(read, Err(KeyError::Invalid | KeyError::Unsupported)) {
+                break;
+            }
+        }
+        let (key_type, private) = read.map_err(|error| match error {
+            KeyError::Outdated => error.error(""),
+            _ => key("the private key is of no type that is supported, or damaged"),
+        })?;
         let found = Self::new(key_type, private)?;
         if stated.is_some_and(|stated| stated != found.public.as_raw()) {
             return Err(key("the public key beside the private key is another one"));
@@ -135,7 +138,7 @@ impl SigningKey {
             .private
             .to_pkcs8()
             .map_err(|_| key("the key cannot be written: it was read without its seed"))?;
-        let der = der.as_ref();
+        let der: &[u8] = der.as_ref();
         // `encode_string` would leave a copy on the stack.
         let mut base64 = Zeroizing::new(vec![0; der.len().div_ceil(3) * 4]);
         STANDARD.encode_slice(der, &mut base64).map_err(|_| key("the key cannot be written"))?;
@@ -215,7 +218,7 @@ fn stated_public_key(der: &[u8]) -> Result<Option<&[u8]>, Error> {
 }
 
 /// The tag and the content of the first DER item, and what follows it.
-fn der_item(bytes: &[u8]) -> Option<(u8, &[u8], &[u8])> {
+pub(crate) fn der_item(bytes: &[u8]) -> Option<(u8, &[u8], &[u8])> {
     let (tag, len, rest) = match bytes {
         [tag, len @ 0..=0x7f, rest @ ..] | [tag, 0x81, len, rest @ ..] => {
             (*tag, usize::from(*len), rest)

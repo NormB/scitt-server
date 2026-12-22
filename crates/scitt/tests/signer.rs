@@ -6,7 +6,12 @@
 mod common;
 
 use aws_lc_rs::encoding::AsRawBytes as _;
-use aws_lc_rs::signature::{KeyPair as _, ML_DSA_65_SIGNING, PqdsaKeyPair};
+use aws_lc_rs::signature::{
+    ECDSA_P256_SHA256_FIXED, ECDSA_P256_SHA256_FIXED_SIGNING, ECDSA_P384_SHA384_FIXED,
+    ECDSA_P384_SHA384_FIXED_SIGNING, ED25519, EcdsaKeyPair, Ed25519KeyPair, KeyPair as _,
+    ML_DSA_65, ML_DSA_65_SIGNING, ML_DSA_87, ML_DSA_87_SIGNING, PqdsaKeyPair, UnparsedPublicKey,
+    VerificationAlgorithm,
+};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use common::{ALGORITHMS, bytes, cases, text, vectors};
@@ -95,6 +100,52 @@ fn a_signature_fits_into_a_statement() {
         let bytes = unsigned.sign(&key).expect("a statement");
         let statement = Statement::read(&bytes).expect("a statement");
         assert!(statement.verify(key.public_key()).is_ok(), "{algorithm:?}");
+    }
+}
+
+/// Another library, called directly, reads what is written here, and verifies
+/// what is signed here. For a build on `aws-lc` it is the same one.
+#[test]
+fn keys_and_signatures_are_those_of_another_library() {
+    for algorithm in ALGORITHMS {
+        let key = SigningKey::generate(algorithm.key_type()).expect("a key");
+        let written = key.to_pkcs8_pem().expect("a PEM text");
+        let base64: String =
+            written.as_str().lines().filter(|line| !line.starts_with('-')).collect();
+        let der = STANDARD.decode(base64).expect("base64");
+        let same = |public: &[u8]| {
+            assert_eq!(public, key.public_key().as_raw(), "{algorithm:?}: the public key");
+        };
+        let verifier: &dyn VerificationAlgorithm = match algorithm.key_type() {
+            KeyType::P256 => {
+                let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &der);
+                same(pair.expect("a key").public_key().as_ref());
+                &ECDSA_P256_SHA256_FIXED
+            }
+            KeyType::P384 => {
+                let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P384_SHA384_FIXED_SIGNING, &der);
+                same(pair.expect("a key").public_key().as_ref());
+                &ECDSA_P384_SHA384_FIXED
+            }
+            KeyType::Ed25519 => {
+                same(Ed25519KeyPair::from_pkcs8(&der).expect("a key").public_key().as_ref());
+                &ED25519
+            }
+            KeyType::MlDsa65 => {
+                let pair = PqdsaKeyPair::from_pkcs8(&ML_DSA_65_SIGNING, &der).expect("a key");
+                same(pair.public_key().as_ref());
+                &ML_DSA_65
+            }
+            _ => {
+                let pair = PqdsaKeyPair::from_pkcs8(&ML_DSA_87_SIGNING, &der).expect("a key");
+                same(pair.public_key().as_ref());
+                &ML_DSA_87
+            }
+        };
+        let signature = key.sign(b"message").expect("a signature");
+        let public = UnparsedPublicKey::new(verifier, key.public_key().as_raw());
+        assert!(public.verify(b"message", &signature).is_ok(), "{algorithm:?}: the signature");
+        assert!(public.verify(b"another", &signature).is_err(), "{algorithm:?}: for one message");
     }
 }
 

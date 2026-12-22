@@ -38,6 +38,10 @@ all of them. The check of the test vectors needs the Python package
    scripts/check-rust.sh   # format, clippy, documentation, tests, oldest Rust, cargo-deny
    ```
 
+   For a change to `crates/scitt/src/crypto/`, run `scripts/check-openssl.sh`
+   too, on a system with OpenSSL 3.5 or later. CI runs it for every change to
+   the Rust code.
+
    Code that reads input from outside also has a target in `fuzz/`.
    `scripts/fuzz.sh` runs them all, with a nightly Rust and cargo-fuzz; CI does
    so every night.
@@ -127,7 +131,8 @@ have; GPL, LGPL and AGPL are not among them. New versions are taken as soon as
 they are released: Dependabot proposes them once a week, and CI has to pass.
 
 Actions in workflows are pinned by commit. The tools in `scripts/tools.sh` are
-pinned by SHA-256 and updated by hand. OSV-Scanner looks for known
+pinned by SHA-256 and updated by hand, and so is the container image that the
+jobs on OpenSSL run in (`ci.yml` and `interop.yml`). OSV-Scanner looks for known
 vulnerabilities in every lock file, and CodeQL reads the code, on each pull
 request and once a week.
 

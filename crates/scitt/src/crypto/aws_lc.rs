@@ -33,6 +33,17 @@ impl Hasher {
     }
 }
 
+/// The SHA-256 of `parts`, one after the other.
+pub(crate) fn sha256(parts: &[&[u8]]) -> [u8; 32] {
+    let mut hasher = Hasher::new(HashAlgorithm::Sha256);
+    for part in parts {
+        hasher.update(part);
+    }
+    let mut out = [0; 32];
+    hasher.finish(&mut out);
+    out
+}
+
 #[derive(Clone)]
 pub(crate) enum VerifyingKey {
     Usual(ParsedPublicKey),
