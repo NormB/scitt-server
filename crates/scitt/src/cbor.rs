@@ -16,6 +16,10 @@ use crate::{Category, Error};
 /// The deepest level at which an item is read. The outer item is at level 1.
 const MAX_LEVEL: usize = 16;
 
+/// The nesting at which the parser gives up. It counts levels in its own way,
+/// so it gets more than enough, and `convert` has the exact limit.
+const PARSER_LEVELS: usize = 32;
+
 /// The key of a map: a header label or a claim name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
@@ -179,9 +183,7 @@ fn check_form(bytes: &[u8], form: &[u8]) -> Result<(), Error> {
 }
 
 fn parse(mut bytes: &[u8]) -> Result<ciborium::Value, Error> {
-    // The parser counts levels in its own way, so it gets room for the tag
-    // and `convert` has the exact limit.
-    let value = ciborium::de::from_reader_with_recursion_limit(&mut bytes, 2 * MAX_LEVEL)
+    let value = ciborium::de::from_reader_with_recursion_limit(&mut bytes, PARSER_LEVELS)
         .map_err(|_| encoding("the input is not CBOR"))?;
     if !bytes.is_empty() {
         return Err(encoding("there are bytes after the item"));
@@ -410,6 +412,9 @@ mod tests {
         assert!(read(&nested(16)).is_ok(), "16 levels");
         assert!(read(&nested(17)).is_err(), "17 levels");
         assert!(read(&nested(100_000)).is_err(), "100,000 levels");
+        let maps = |levels: usize| [b"\xa1\x00".repeat(levels - 1), vec![0x00]].concat();
+        assert!(read(&maps(16)).is_ok(), "16 levels of maps");
+        assert!(read(&maps(17)).is_err(), "17 levels of maps");
         let tagged = |levels| [&[0xd2][..], &nested(levels)].concat();
         assert!(read_tagged(&tagged(16), 18).is_ok(), "the tag is not a level");
         assert!(read_tagged(&tagged(17), 18).is_err(), "17 levels in a tag");
@@ -426,6 +431,20 @@ mod tests {
         ] {
             assert!(read_tagged(bytes, 18).is_err(), "{what}");
         }
+    }
+
+    #[test]
+    fn a_map_finds_its_values() {
+        let Ok(Value::Map(map)) = read(b"\xa3\x01\x0a\x61a\x0b\x61b\x0c") else {
+            panic!("a map");
+        };
+        assert_eq!(map.get(1), Some(&Value::Int(10)), "a number");
+        assert_eq!(map.get(2), None, "another number");
+        assert_eq!(map.get_text("a"), Some(&Value::Int(11)), "a text");
+        assert_eq!(map.get_text("b"), Some(&Value::Int(12)), "the second text");
+        assert_eq!(map.get_text("c"), None, "another text");
+        assert_eq!((map.len(), map.is_empty()), (3, false), "three keys");
+        assert_eq!((Map::empty().len(), Map::empty().is_empty()), (0, true), "none");
     }
 
     #[test]

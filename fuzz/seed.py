@@ -40,9 +40,20 @@ def proof(first, second, path):
 
 
 def main():
-    seed("statement", cases(load("statement.json"), "statement"))
-    seed("receipt", cases(load("receipt.json"), "receipt"))
-    seed("public_key", [bytes.fromhex(key["cose_key"]) for key in load("keys.json")["keys"]])
+    refusals = load("refusals.json")
+    statements = refusals["statements_accept"] + refusals["statements"]
+    seed("statement", [
+        *cases(load("statement.json"), "statement"),
+        *cases(load("rsa.json"), "statement"),
+        *(bytes.fromhex(case["statement"]) for case in statements),
+    ])
+    seed("receipt", [
+        *cases(load("receipt.json"), "receipt"),
+        *(bytes.fromhex(case["receipt"]) for case in refusals["receipts"]),
+    ])
+    keys = load("keys.json")
+    keys = keys["keys"] + keys["rsa_keys"] + keys["reject"]
+    seed("public_key", [bytes.fromhex(key["cose_key"]) for key in keys])
     file = load("checkpoint.json")
     texts = [case["note"] for part in ("accept", "reject") for case in file[part]]
     texts += [file["log_vkey"], *file["witness_vkeys"], file["policy_2_of_3"]]

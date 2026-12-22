@@ -146,6 +146,8 @@ fn a_statement_is_checked_before_it_is_sent() {
     let content = content.finish(&[0; 64]).expect("a signature");
     let profile = Some(StatementError::Profile(ProfileError::ContentPayload));
     assert_eq!(refused(content.clone(), Options::default()), profile, "content");
+    let shown = profile.map(|error| error.to_string());
+    assert_eq!(shown.as_deref(), Some("the statement breaks the rule content-payload"), "shown");
     let mut options = Options::default();
     options.profile = None;
     assert_eq!(refused(content, options), None, "content that the caller allows");
@@ -194,6 +196,7 @@ fn a_location_is_kept_only_if_it_is_on_the_host() {
         ("//LOG.example/1", "https://LOG.example/1"),
         ("entries/1", "https://log.example/entries/1"),
         ("../1", "https://log.example/1"),
+        ("/entries/a%2Fb", "https://log.example/entries/a%2Fb"),
     ] {
         assert_eq!(resume(location).as_deref(), Ok(url), "{location}");
     }
@@ -270,6 +273,51 @@ fn a_run_tells_the_time_left_and_the_last_problem() {
     assert_eq!((problem.status, problem.detail.as_deref()), (503, Some("later")), "why");
 }
 
+/// Draft 09 answers a poll with 302. Without the option it has no meaning.
+#[test]
+fn a_redirect_of_a_poll_needs_the_option() {
+    let poll = |draft_09: bool| {
+        let mut options = Options::default();
+        options.draft_09 = draft_09;
+        let registration = Registration::resume(&service(), "/entries/1", options);
+        let mut registration = registration.expect("a location");
+        let _ = registration.handle(Event::Start, at(0));
+        let answer = Response::new(302, b"").location(Some("/entries/1"));
+        match registration.handle(Event::Response(answer), at(10)) {
+            Action::Wait(_) => None,
+            Action::End(Outcome::Protocol { reason, .. }) => Some(reason),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(poll(true), None, "still running");
+    assert_eq!(poll(false), Some(ProtocolError::Status), "no meaning");
+}
+
+/// A caller that slept too long does not send any more: the time left would be
+/// zero, which some HTTP libraries read as no limit.
+#[test]
+fn nothing_is_sent_after_the_deadline() {
+    let late = |at_timer: u64| {
+        let mut registration = start(Options::default());
+        let busy = Event::Response(Response::new(429, b""));
+        let _ = registration.handle(busy, at(10));
+        match registration.handle(Event::Timer, at(at_timer)) {
+            Action::Send(request) => request.time_left,
+            Action::End(Outcome::NotRegistered { .. }) => None,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(late(59_999), Some(Duration::from_millis(1)), "just before it");
+    assert_eq!(late(60_000), None, "at the deadline");
+    assert_eq!(late(100_000), None, "after it");
+    let mut options = Options::default();
+    options.deadline = Duration::ZERO;
+    let mut registration =
+        Registration::resume(&service(), "/entries/1", options).expect("a location");
+    let end = registration.handle(Event::Start, at(0));
+    assert!(matches!(end, Action::End(Outcome::Pending { .. })), "no time at all: {end:?}");
+}
+
 #[test]
 fn an_event_that_cannot_happen_changes_nothing() {
     let mut registration =
@@ -311,6 +359,7 @@ fn an_answer_is_a_receipt_only_with_its_type_and_length() {
     for bad in ["", "text/html", "application/cose-key", "application/cbor"] {
         assert_eq!(answer(b"r", Some(bad)), wrong, "{bad:?}");
     }
+    assert_eq!(ProtocolError::NotAReceipt.to_string(), "not-a-receipt", "shown");
     assert_eq!(answer(b"", None), wrong, "an empty body");
     assert_eq!(answer(&vec![0; 65_536], None), None, "the longest receipt");
     assert_eq!(answer(&vec![0; 65_537], None), wrong, "a longer one");
@@ -356,6 +405,15 @@ fn a_problem_is_read_in_its_forms() {
     assert_eq!(read(long.as_bytes()), texts(None, Some(&long[..400])), "200 characters");
     let (_, cut) = read(&vec![0xa0; 100_000]);
     assert_eq!(cut.map(|text| text.chars().count()), Some(200), "a long body");
+    // {-1: "Bad", 0: h'00..'}, as long as a problem can be, and one byte more.
+    let padded = |len: usize| {
+        let rest = u16::try_from(len - 10).expect("a short problem").to_be_bytes();
+        let head = [&b"\xa2\x20\x63Bad\x00\x59"[..], &rest].concat();
+        [head, vec![0; len - 10]].concat()
+    };
+    assert_eq!(padded(16_384).len(), 16_384, "the length");
+    assert_eq!(read(&padded(16_384)).0.as_deref(), Some("Bad"), "16,384 bytes");
+    assert_eq!(read(&padded(16_385)).0, None, "16,385 bytes");
     assert_eq!(problem(400, b"\xa2\x20\x63Bad\x21\x63why").to_string(), "400 Bad: why", "shown");
     assert_eq!(problem(413, b"").to_string(), "413", "without a text");
 }
@@ -366,6 +424,7 @@ fn the_requests_for_keys_are_at_the_root_of_the_host() {
     let all = service.keys_request();
     assert_eq!(all.url, "https://log.example:8443/.well-known/scitt-keys", "all keys");
     assert_eq!(all.headers, [("Accept", "application/cbor")], "the header");
+    assert_eq!(all.max_answer_len, 65_537, "one byte more than a key set can have");
     let one = service.key_request(&[0xfb, 0xff]);
     assert_eq!(one.url, "https://log.example:8443/.well-known/scitt-keys/-_8", "one key");
     assert_eq!(one.method, Method::Get, "the method");
@@ -414,7 +473,13 @@ fn a_key_set_is_read_and_unknown_keys_are_counted() {
     };
     assert_eq!(many(256), None, "256 keys");
     assert_eq!(many(257), Some(Category::Limit), "257 keys");
-    assert_eq!(refused(&vec![0; 65_537]), Some(Category::Limit), "a long body");
+    // [{1: 4, -1: h'00..'}]
+    let long = |len: usize| {
+        let rest = u16::try_from(len - 8).expect("a length").to_be_bytes();
+        refused(&[&b"\x81\xa2\x01\x04\x20\x59"[..], &rest, &vec![0; len - 8]].concat())
+    };
+    assert_eq!(long(65_536), None, "65,536 bytes");
+    assert_eq!(long(65_537), Some(Category::Limit), "65,537 bytes");
     let one = FetchedKeys::read_one(&keys[0]).expect("one key");
     assert_eq!(one.untrusted().len(), 1, "one key");
     assert!(FetchedKeys::read_one(b"\xa1\x01\x04").is_err(), "one of an unknown type");

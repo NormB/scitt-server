@@ -15,6 +15,7 @@ pub mod key;
 pub mod log_proof;
 pub mod policy;
 pub mod receipt;
+mod rsa;
 pub mod statement;
 pub mod tile;
 pub mod tree;

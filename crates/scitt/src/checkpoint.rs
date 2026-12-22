@@ -95,7 +95,8 @@ pub enum SignatureType {
     /// 4: Ed25519 over the text and a time.
     Ed25519Cosignature,
     /// 6: ML-DSA-44 over the signer's name, a time, the origin, the size and
-    /// the root. It does not cover [extension lines](Checkpoint::extensions).
+    /// the root. The time is not 0. It does not cover
+    /// [extension lines](Checkpoint::extensions).
     MlDsa44Cosignature,
 }
 
@@ -115,6 +116,16 @@ impl SignatureType {
             Self::Ed25519 | Self::Ed25519Cosignature => KeyType::Ed25519,
             Self::MlDsa44Cosignature => KeyType::MlDsa44,
         }
+    }
+
+    /// Refuses the time 0 of ML-DSA. It marks a signature over a part of the
+    /// tree, which does not say that this is the newest state of the log.
+    const fn check_time(self, time: u64) -> Result<(), Error> {
+        if matches!(self, Self::MlDsa44Cosignature) && time == 0 {
+            let rule = "a signature without a time is not one of a checkpoint";
+            return Err(Error::new(Category::Signature, rule));
+        }
+        Ok(())
     }
 
     /// Whether a time comes before the signature.
@@ -364,7 +375,9 @@ impl SignatureLine {
                 .value
                 .split_first_chunk()
                 .ok_or(Error::new(Category::Signature, "a cosignature has no time"))?;
-            (u64::from_be_bytes(*time), signature)
+            let time = u64::from_be_bytes(*time);
+            key.signature_type.check_time(time)?;
+            (time, signature)
         } else {
             (0, self.value.as_slice())
         };
@@ -416,7 +429,8 @@ impl SignedCheckpoint {
     ///
     /// # Errors
     ///
-    /// [`Category::Signature`] if it has the wrong length,
+    /// [`Category::Signature`] if it has the wrong length, or is one by
+    /// ML-DSA with the time 0,
     /// [`Category::Note`] if there is one by this key already, and
     /// [`Category::Limit`].
     pub fn add_signature(
@@ -426,27 +440,46 @@ impl SignedCheckpoint {
         signature: &[u8],
     ) -> Result<(), Error> {
         key.key.key_type().check_signature_len(signature)?;
+        key.signature_type.check_time(time)?;
         let time = time.to_be_bytes();
         let time = if key.signature_type.has_time() { &time[..] } else { &[] };
         let value = [time, signature].concat();
         self.push(SignatureLine { name: key.name.clone(), id: key.id, value })
     }
 
-    /// Adds the signature lines that a witness answered to an
-    /// `add-checkpoint` request
-    /// ([tlog-witness](https://c2sp.org/tlog-witness@v1.1.0)). None are
-    /// checked: use [`verify`](Self::verify) on the result.
+    /// Adds the signatures that a witness answered to an `add-checkpoint`
+    /// request ([tlog-witness](https://c2sp.org/tlog-witness@v1.1.0)), if they
+    /// are by one of `witnesses` and not there yet. Signatures by other keys
+    /// are ignored. Returns how many were added.
     ///
     /// # Errors
     ///
-    /// [`Category::Note`] if a line has another form or its signature is there
-    /// already, and [`Category::Limit`]. The checkpoint is then unchanged.
-    pub fn add_witness_answer(&mut self, answer: &[u8]) -> Result<(), Error> {
-        let lines = read_text(answer)?;
+    /// The checkpoint is then unchanged.
+    ///
+    /// - [`Category::Note`]: a line has another form.
+    /// - [`Category::Signature`]: a signature by one of the witnesses does not
+    ///   verify.
+    /// - [`Category::Key`]: one of the witnesses has a key for logs.
+    /// - [`Category::Limit`]: there are too many signatures.
+    pub fn add_witness_answer(
+        &mut self,
+        answer: &[u8],
+        witnesses: &[KeyLine],
+    ) -> Result<usize, Error> {
+        check_witness_keys(witnesses)?;
+        let text = read_text(answer)?;
         let mut with = self.clone();
-        with.add_lines(lines.strip_suffix('\n').unwrap_or(lines))?;
+        for line in text.strip_suffix('\n').unwrap_or(text).split('\n') {
+            let line = SignatureLine::read(line)?;
+            let known = witnesses.iter().find(|witness| line.is_by(witness));
+            if let Some(witness) = known.filter(|_| !with.has(&line)) {
+                line.verify(witness, &with.checkpoint)?;
+                with.push(line)?;
+            }
+        }
+        let added = with.signatures.len() - self.signatures.len();
         *self = with;
-        Ok(())
+        Ok(added)
     }
 
     fn add_lines(&mut self, lines: &str) -> Result<(), Error> {
@@ -454,11 +487,16 @@ impl SignedCheckpoint {
         lines.split('\n').try_for_each(|line| self.push(SignatureLine::read(line)?))
     }
 
+    /// True if there is a signature with the name and the key id of `line`.
+    fn has(&self, line: &SignatureLine) -> bool {
+        self.signatures.iter().any(|other| other.name == line.name && other.id == line.id)
+    }
+
     fn push(&mut self, line: SignatureLine) -> Result<(), Error> {
         if self.signatures.len() >= MAX_SIGNATURES {
             return Err(Error::new(Category::Limit, "the checkpoint has too many signatures"));
         }
-        if self.signatures.iter().any(|other| other.name == line.name && other.id == line.id) {
+        if self.has(&line) {
             return Err(note("two signatures have the same name and key id"));
         }
         self.signatures.push(line);
@@ -511,10 +549,8 @@ impl SignedCheckpoint {
             return Err(Error::new(Category::Signature, "the log did not sign the checkpoint"));
         }
         let mut cosignatures: Vec<Cosignature> = Vec::new();
+        check_witness_keys(witnesses)?;
         for witness in witnesses {
-            if !witness.signature_type.has_time() {
-                return Err(Error::new(Category::Key, "the key of a witness is one for logs"));
-            }
             if let Some(time) = time(witness)? {
                 if !cosignatures.iter().any(|other| other.witness.key == witness.key) {
                     cosignatures.push(Cosignature { witness: witness.clone(), time });
@@ -522,6 +558,15 @@ impl SignedCheckpoint {
             }
         }
         Ok(VerifiedCheckpoint { note: self.clone(), log_keys, cosignatures })
+    }
+}
+
+/// Refuses keys of the type that signs no time.
+fn check_witness_keys(witnesses: &[KeyLine]) -> Result<(), Error> {
+    if witnesses.iter().all(|witness| witness.signature_type.has_time()) {
+        Ok(())
+    } else {
+        Err(Error::new(Category::Key, "the key of a witness is one for logs"))
     }
 }
 
@@ -569,6 +614,7 @@ pub struct VerifiedCheckpoint {
 
 /// How a second checkpoint of a log follows the first.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use = "it can be a fork"]
 #[non_exhaustive]
 pub enum Relation {
     /// Both have the same size and root.

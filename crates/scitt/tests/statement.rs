@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::{ALGORITHMS, bytes, cases, key_pair, passes, text, vector_key, vectors};
+use common::{STATEMENT_ALGORITHMS, bytes, cases, key_pair, passes, text, vector_key, vectors};
 use proptest::prelude::*;
 use scitt::cbor::Value;
 use scitt::key::{Algorithm, KeyType, PublicKey};
@@ -41,8 +41,8 @@ fn category<T>(result: Result<T, scitt::Error>) -> Option<Category> {
 
 #[test]
 fn accepted_vectors_have_their_bytes_entry_and_verdict() {
-    let file = vectors("statement.json");
-    for case in cases(&file, "accept") {
+    let (file, rsa) = (vectors("statement.json"), vectors("rsa.json"));
+    for case in cases(&file, "accept").iter().chain(cases(&rsa, "accept")) {
         let name = text(case, "name");
         let statement = Statement::read(&bytes(case, "statement")).expect(name);
         let cose = statement.cose();
@@ -51,6 +51,10 @@ fn accepted_vectors_have_their_bytes_entry_and_verdict() {
         assert_eq!(verified.entry().as_slice(), bytes(case, "entry"), "{name}: its entry");
         assert_eq!(verified.payload(), bytes(case, "payload"), "{name}: its payload");
         assert_eq!(*verified.key(), key, "{name}: its key");
+        assert_eq!(verified.issuer(), statement.issuer(), "{name}: its issuer");
+        assert_eq!(verified.subject(), statement.subject(), "{name}: its subject");
+        assert_eq!(verified.issued_at(), statement.issued_at(), "{name}: its time");
+        assert_eq!(verified.hash_envelope(), statement.hash_envelope(), "{name}: its digest");
         assert_eq!(cose.payload(), Some(bytes(case, "payload").as_slice()), "{name}: payload");
         assert_eq!(cose.registered_form(), bytes(case, "registered_form"), "{name}: form");
         assert_eq!(cose.entry().as_slice(), bytes(case, "entry"), "{name}: entry");
@@ -72,13 +76,56 @@ fn accepted_vectors_have_their_bytes_entry_and_verdict() {
 
 #[test]
 fn rejected_vectors_have_their_category() {
-    let file = vectors("statement.json");
-    for case in cases(&file, "reject") {
-        let key = vector_key(case["key"].as_str().unwrap_or(text(&file, "reject_key")));
-        let result = Statement::read(&bytes(case, "statement"))
-            .and_then(|statement| passes(statement.verify(&key)));
-        let got = result.map_err(|error| error.category().as_str());
-        assert_eq!(got, Err(text(case, "error")), "{}", text(case, "name"));
+    let (file, rsa) = (vectors("statement.json"), vectors("rsa.json"));
+    let refusals = vectors("refusals.json");
+    for (file, list) in [(&file, "reject"), (&rsa, "reject"), (&refusals, "statements")] {
+        for case in cases(file, list) {
+            let key = case["key"].as_str().unwrap_or_else(|| text(file, "reject_key"));
+            let result = Statement::read(&bytes(case, "statement"))
+                .and_then(|statement| passes(statement.verify(&vector_key(key))));
+            let got = result.map_err(|error| error.category().as_str());
+            assert_eq!(got, Err(text(case, "error")), "{}", text(case, "name"));
+        }
+    }
+}
+
+/// Statements that need a second look: they are accepted, some of them by one
+/// level only.
+#[test]
+fn accepted_edge_cases_have_their_verdicts() {
+    let file = vectors("refusals.json");
+    for case in cases(&file, "statements_accept") {
+        let name = text(case, "name");
+        let statement = bytes(case, "statement");
+        let key = vector_key(text(case, "key"));
+        let read = Statement::read(&statement).expect(name);
+        assert_eq!(passes(read.verify(&key)), Ok(()), "{name}: signature");
+        let verdict = HashOnlyProfile::default().check(&read);
+        let verdict = verdict.map_or_else(ProfileError::as_str, |()| "pass");
+        assert_eq!(verdict, text(case, "hash_only_profile"), "{name}: hash-only profile");
+        let first_level = CoseStatement::read(&statement);
+        let got = first_level.map_or_else(|error| error.category().as_str(), |_| "accept");
+        assert_eq!(got, case["cose_level"].as_str().unwrap_or("accept"), "{name}: first level");
+    }
+    let case = cases(&file, "statements").iter().find(|case| text(case, "name") == "detached");
+    let case = case.expect("the case");
+    let detached = read(&bytes(case, "statement"));
+    assert_eq!(detached.cose().entry().as_slice(), bytes(case, "entry"), "another entry");
+}
+
+#[test]
+fn hash_algorithms_have_their_registered_numbers() {
+    let hashes = [HashAlgorithm::Sha256, HashAlgorithm::Sha384, HashAlgorithm::Sha512];
+    assert_eq!(hashes.map(HashAlgorithm::number), [-16, -43, -44], "the IANA registry");
+    for hash in hashes {
+        assert_eq!(HashAlgorithm::from_number(hash.number()), Some(hash), "{hash:?}");
+        assert_eq!(hash.digest(b"").len(), hash.digest_len(), "{hash:?}: length");
+        let mut state = hash.hasher();
+        for part in [&b"in "[..], b"", b"parts"] {
+            state.update(part);
+        }
+        assert_eq!(state.finish(), hash.digest(b"in parts"), "{hash:?}: in parts");
+        assert_eq!(format!("{:?}", hash.hasher()), format!("Hasher({hash:?})"), "shown");
     }
 }
 
@@ -144,7 +191,7 @@ fn written_statements_are_those_of_the_vectors() {
 
 #[test]
 fn every_algorithm_signs_and_verifies_with_its_own_keys_only() {
-    let pairs = ALGORITHMS.map(|algorithm| (algorithm, key_pair(algorithm)));
+    let pairs = STATEMENT_ALGORITHMS.map(|algorithm| (algorithm, key_pair(algorithm)));
     for (algorithm, (signer, key)) in &pairs {
         let unsigned = envelope().key(key).prepare(*algorithm).expect("a statement");
         let signature = signer.sign(&unsigned.to_be_signed());
@@ -167,10 +214,12 @@ fn every_algorithm_signs_and_verifies_with_its_own_keys_only() {
                 "{algorithm:?} statement, {other:?} key"
             );
         }
-        let short = &signature[..signature.len() - 1];
+        let short = if algorithm.key_type() == KeyType::Rsa { 255 } else { signature.len() - 1 };
+        let short = &signature[..short];
         assert_eq!(category(unsigned.finish(short)), Some(Category::Signature), "a cut one");
-        // The DER form of an ECDSA signature is longer.
-        let long = [&signature[..], &[0; 6]].concat();
+        // The DER form of an ECDSA signature is longer. RSA keys differ in length, up to 1024.
+        let more = if algorithm.key_type() == KeyType::Rsa { 1025 - signature.len() } else { 6 };
+        let long = [&signature[..], &vec![0; more]].concat();
         assert_eq!(category(unsigned.finish(&long)), Some(Category::Signature), "a longer one");
     }
 }
@@ -182,7 +231,7 @@ fn what_is_written_is_read_back() {
             .key_id(b"a key")
             .certificates(vec![vec![1], vec![2]])
             .certificate_hash()
-            .issued_at(-1)
+            .issued_at(-77)
             .statement_type("application/example+cose")
             .preimage_content_type(scitt::statement::ContentType::Format(50))
             .payload_location("https://issuer.example/1"),
@@ -190,7 +239,7 @@ fn what_is_written_is_read_back() {
     let statement = read(&bytes.expect("a statement"));
     assert_eq!(statement.issuer(), ISSUER, "issuer");
     assert_eq!(statement.subject(), SUBJECT, "subject");
-    assert_eq!(statement.issued_at(), Some(-1), "time");
+    assert_eq!(statement.issued_at(), Some(-77), "time");
     assert_eq!(statement.key_id(), Some(&b"a key"[..]), "kid");
     assert_eq!(statement.certificates(), [&[1][..], &[2]], "certificates");
     assert_eq!(statement.hash_envelope(), Ok(Some((SHA256, &[7; 32][..]))), "digest");
@@ -461,6 +510,10 @@ fn a_payload_kept_apart_is_given_for_the_check() {
     let (with, apart) = (read(&with), read(&apart));
     assert_eq!(apart.cose().payload(), None, "the payload is not in it");
     assert_eq!(passes(apart.verify_detached(&key, &[7; 32])), Ok(()), "with the payload");
+    let payload = [7; 32];
+    let verified = apart.verify_detached(&key, &payload).expect("the payload");
+    assert_eq!(verified.hash_envelope(), Ok(Some((SHA256, &payload[..]))), "its digest");
+    assert_eq!(category(apart.hash_envelope()), Some(Category::Header), "without the payload");
     let wrong = apart.cose().verify_detached(&key, &[8; 32]);
     assert_eq!(category(wrong), Some(Category::Signature), "with another payload");
     assert_eq!(category(apart.cose().verify(&key)), Some(Category::Header), "without it");
@@ -590,6 +643,7 @@ fn an_error_says_the_rule_and_nothing_of_the_input() {
     assert_eq!(error.to_string(), "encoding: the tag around the item is missing", "the text");
     let key = PublicKey::from_pem("secret").expect_err("not a key");
     assert_eq!(key.to_string(), "key: the text is not one PEM block of a public key", "the text");
+    assert_eq!(ProfileError::PayloadMissing.to_string(), "payload-missing", "the reason word");
     let raw = PublicKey::from_raw(KeyType::Ed25519, b"secret").expect_err("not a key");
     assert_eq!(raw.category(), Category::Key, "the category");
 }

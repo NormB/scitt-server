@@ -26,6 +26,8 @@ host="$(rustc "+$toolchain" -vV | sed -n 's/^host: //p')"
 # Assigned on its own, so that a failure to list ends the script.
 targets="$(cargo "+$toolchain" fuzz list)"
 [ -n "$targets" ] || { echo "fuzz: there is no target" >&2; exit 1; }
+# The test vectors are the first inputs.
+python3 -I fuzz/seed.py
 failed=()
 for target in $targets; do
   echo "fuzz: $target, $seconds s"

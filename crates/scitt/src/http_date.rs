@@ -24,7 +24,7 @@ pub(crate) fn parse(text: &str, now: u64) -> Option<u64> {
             let (day, month, year) = (parts.next()?, parts.next()?, number(parts.next()?, 2)?);
             // The year is the last one that is not more than 50 years ahead.
             let latest = 1970 + now / (365 * DAY) + 50;
-            let year = latest - (latest + 100 - year) % 100;
+            let year = latest - (latest - year) % 100;
             seconds(year, month, day, time)
         }
         _ => None,
@@ -83,6 +83,7 @@ mod tests {
             ("Wed, 23 Dec 2026 04:26:45 GMT", 1_798_000_005),
             ("Mon, 01 Mar 2100 00:00:00 GMT", 4_107_542_400),
             ("Fri, 31 Dec 9999 23:59:59 GMT", 253_402_300_799),
+            ("Sat, 31 Dec 2016 23:59:60 GMT", 1_483_228_800),
         ] {
             assert_eq!(parse(text, NOW), Some(expected), "{text}");
         }
