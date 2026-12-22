@@ -52,6 +52,21 @@ What the reviewer looks for:
 - Comments and documentation say what the code does now, in plain words.
 - A claim about a standard names the document and the section.
 
+## The website
+
+`website/` holds the site scitt-server.com, built with
+[Zola](https://www.getzola.org/). Its pages for the specification, the design
+and the decisions are made from `docs/`, so change them there. To build and
+check it, then look at it:
+
+```sh
+scripts/tools.sh ~/.local/bin zola
+python3 -I scripts/website.py build
+zola --root website serve
+```
+
+The site has no script, no inline style and nothing loaded from another site.
+
 ## Signing off commits
 
 Each commit carries a

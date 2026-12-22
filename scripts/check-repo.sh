@@ -31,6 +31,7 @@ with() { # tool, then the command that needs it
 
 python3 -I scripts/scan_forbidden.py tree
 python3 -I scripts/test_scripts.py --quiet
+python3 -I scripts/test_website.py --quiet
 python3 -I scripts/test_release.py --quiet
 with typos typos
 # Files and headings inside the repository. Links to other sites are checked

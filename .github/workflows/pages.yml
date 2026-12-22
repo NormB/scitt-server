@@ -1,0 +1,57 @@
+name: Website
+
+# Builds and checks the website on every pull request and on main, and
+# publishes it on GitHub Pages from main. A fork publishes nothing.
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths: ['docs/**', 'website/**', 'scripts/website.py', 'scripts/tools.sh', '.github/workflows/pages.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: website
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Zola
+        run: |
+          scripts/tools.sh "$RUNNER_TEMP/tools" zola
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+      - name: Build and check
+        run: python3 -I scripts/website.py build website/public
+      - name: Keep the result for the next job
+        if: github.ref == 'refs/heads/main' && github.repository == 'NormB/scitt-server'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: website/public
+          # .well-known/security.txt; the check refuses any other hidden file.
+          include-hidden-files: true
+
+  publish:
+    name: publish
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.repository == 'NormB/scitt-server'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Publish on GitHub Pages
+        id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

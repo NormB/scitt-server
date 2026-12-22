@@ -1,0 +1,6 @@
+# RFC 9116. scripts/website.py fails the build 30 days before Expires.
+Contact: https://github.com/NormB/scitt-server/security/advisories/new
+Expires: 2027-12-01T00:00:00Z
+Policy: https://github.com/NormB/scitt-server/blob/main/SECURITY.md
+Preferred-Languages: en
+Canonical: https://scitt-server.com/.well-known/security.txt
