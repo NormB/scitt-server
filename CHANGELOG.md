@@ -12,7 +12,8 @@ Nothing is released yet.
 
 - The library crate `scitt`: the Merkle tree of RFC 9162 with inclusion and
   consistency proofs; signed statements and hash envelopes, written, read and
-  checked; receipts (RFC 9942), written, and checked offline; signatures with
-  ECDSA (P-256, P-384), Ed25519 and ML-DSA (65, 87).
+  checked; receipts (RFC 9942), written, and checked offline; checkpoints and
+  their cosignatures, trust policies, proof files and tiles in the formats of
+  C2SP; signatures with ECDSA (P-256, P-384), Ed25519 and ML-DSA.
 
 [Unreleased]: https://github.com/NormB/scitt-server/commits/main

@@ -59,6 +59,8 @@ pub enum TreeError {
     WrongHashCount,
     /// A hash that the proof needs is not there.
     MissingHash,
+    /// An entry is too long for a [`tile`](crate::tile).
+    EntryTooLong,
 }
 
 impl TreeError {
@@ -74,6 +76,7 @@ impl TreeError {
             Self::OlderRootMismatch => "the proof leads to another root of the older tree",
             Self::WrongHashCount => "the number of hashes does not fit the tree size",
             Self::MissingHash => "a hash that the proof needs is missing",
+            Self::EntryTooLong => "an entry of a tile has at most 65,535 bytes",
         }
     }
 }
@@ -395,6 +398,23 @@ pub fn root_from_inclusion(
     tree_size: u64,
     path: &[Hash],
 ) -> Result<Hash, TreeError> {
+    follow(leaf_hash, leaf_index, tree_size, path).map(|(root, _)| root)
+}
+
+/// [`root_from_inclusion`], and whether the path holds for this index only, in
+/// a tree of this size.
+///
+/// Each index has its own order of left and right turns. If a path leads to
+/// one root by two of them, then at the turn nearest the root where they
+/// differ `node_hash(p, a) == node_hash(b, p)`, so `a == p` unless SHA-256
+/// collides. Without a step at which the hash computed is the one given there
+/// is no second order.
+pub(crate) fn follow(
+    leaf_hash: &Hash,
+    leaf_index: u64,
+    tree_size: u64,
+    path: &[Hash],
+) -> Result<(Hash, bool), TreeError> {
     if tree_size > MAX_SIZE {
         return Err(TreeError::SizeTooLarge);
     }
@@ -404,10 +424,12 @@ pub fn root_from_inclusion(
     let mut node = leaf_index;
     let mut last = tree_size - 1;
     let mut hash = *leaf_hash;
+    let mut one_index = true;
     for sibling in path {
         if last == 0 {
             return Err(TreeError::PathTooLong);
         }
+        one_index &= hash != *sibling;
         if climb(&mut node, &mut last) {
             hash = node_hash(sibling, &hash);
         } else {
@@ -417,7 +439,7 @@ pub fn root_from_inclusion(
     if last != 0 {
         return Err(TreeError::PathTooShort);
     }
-    Ok(hash)
+    Ok((hash, one_index))
 }
 
 /// Moves `node`, and `last`, the last node of its level, up to the level of

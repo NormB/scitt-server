@@ -179,10 +179,12 @@ fn the_kid_and_alg_of_a_cose_key_count() {
 #[test]
 fn algorithms_have_their_registered_numbers() {
     let numbers = ALGORITHMS.map(Algorithm::number);
-    assert_eq!(numbers, [-7, -9, -35, -51, -19, -8, -49, -50], "the IANA registry");
+    assert_eq!(numbers, [-7, -9, -35, -51, -19, -49, -50], "the IANA registry");
     for algorithm in ALGORITHMS {
         assert_eq!(Algorithm::from_number(algorithm.number()), Some(algorithm), "{algorithm:?}");
     }
+    assert_eq!(Algorithm::from_number(-8), Some(Algorithm::EdDsa), "the older number");
+    assert_eq!(Algorithm::EdDsa.number(), -8, "the older number");
     assert_eq!(Algorithm::from_number(-257), None, "RS256 is not one of them");
 }
 

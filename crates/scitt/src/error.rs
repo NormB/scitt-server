@@ -28,6 +28,11 @@ pub enum Category {
     Signature,
     /// The log is another one than the caller trusts.
     Issuer,
+    /// A checkpoint, a policy or a proof file has not the form of its text
+    /// format.
+    Note,
+    /// Too few witnesses signed a checkpoint.
+    Quorum,
     /// A size limit is exceeded.
     Limit,
 }
@@ -46,6 +51,8 @@ impl Category {
             Self::Proof => "proof",
             Self::Signature => "signature",
             Self::Issuer => "issuer",
+            Self::Note => "note",
+            Self::Quorum => "quorum",
             Self::Limit => "limit",
         }
     }

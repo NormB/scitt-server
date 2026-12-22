@@ -252,6 +252,8 @@ fn a_receipt_that_cannot_be_written_is_refused() {
         assert_eq!(write(&good, &claims, es256), Some(Category::Claims), "{claims:?}");
     }
     assert_eq!(write(&good, &CLAIMS, Algorithm::MlDsa65), Some(Category::Key), "ML-DSA-65");
+    let deprecated = write(&good, &CLAIMS, Algorithm::EdDsa);
+    assert_eq!(deprecated, Some(Category::Unsupported), "EdDSA, -8");
     let unsigned = UnsignedReceipt::new(&[0; 32], &good, &CLAIMS, &key, es256).expect("one");
     assert_eq!(category(unsigned.finish(&[0; 70])), Some(Category::Signature), "a DER signature");
 }

@@ -95,6 +95,15 @@ impl KeyType {
         }
     }
 
+    /// Refuses a signature of another length.
+    pub(crate) fn check_signature_len(self, signature: &[u8]) -> Result<(), Error> {
+        if signature.len() == self.signature_len() {
+            Ok(())
+        } else {
+            Err(Error::new(Category::Signature, "the signature has the wrong length"))
+        }
+    }
+
     const ALL: [Self; 6] =
         [Self::P256, Self::P384, Self::Ed25519, Self::MlDsa44, Self::MlDsa65, Self::MlDsa87];
 }
@@ -116,7 +125,8 @@ pub enum Algorithm {
     Esp384,
     /// `Ed25519`, -19.
     Ed25519,
-    /// `EdDSA`, -8: the older number, here with an Ed25519 key only.
+    /// `EdDSA`, -8: the older number, here with an Ed25519 key only. It is
+    /// deprecated, so it is read and not written.
     EdDsa,
     /// `ML-DSA-65`, -49 ([RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html)).
     MlDsa65,
@@ -157,6 +167,17 @@ impl Algorithm {
         Self::ALL.into_iter().find(|algorithm| algorithm.number() == number)
     }
 
+    /// Refuses an algorithm that is only read.
+    pub(crate) const fn check_writable(self) -> Result<(), Error> {
+        match self {
+            Self::EdDsa => {
+                let rule = "EdDSA is deprecated: Ed25519 has its own number";
+                Err(Error::new(Category::Unsupported, rule))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// The type of the keys that this algorithm uses.
     #[must_use]
     pub const fn key_type(self) -> KeyType {
@@ -166,15 +187,6 @@ impl Algorithm {
             Self::Ed25519 | Self::EdDsa => KeyType::Ed25519,
             Self::MlDsa65 => KeyType::MlDsa65,
             Self::MlDsa87 => KeyType::MlDsa87,
-        }
-    }
-
-    /// Refuses a signature that has not the length of this algorithm's.
-    pub(crate) fn check_len(self, signature: &[u8]) -> Result<(), Error> {
-        if signature.len() == self.key_type().signature_len() {
-            Ok(())
-        } else {
-            Err(Error::new(Category::Signature, "the signature has the wrong length"))
         }
     }
 }
@@ -413,7 +425,12 @@ impl PublicKey {
         signature: &[u8],
     ) -> Result<(), Error> {
         self.check_algorithm(algorithm)?;
-        algorithm.check_len(signature)?;
+        self.verify_raw(message, signature)
+    }
+
+    /// Checks a signature of the one kind that a key of this type makes.
+    pub(crate) fn verify_raw(&self, message: &[u8], signature: &[u8]) -> Result<(), Error> {
+        self.key_type.check_signature_len(signature)?;
         if self.verifying.verify(message, signature) {
             Ok(())
         } else {

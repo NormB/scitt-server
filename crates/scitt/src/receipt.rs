@@ -20,6 +20,7 @@
 //! - **Where in the log the entry is, and how large the log was.** Neither
 //!   number is signed, and one receipt can verify with several
 //!   ([erratum 9316](https://www.rfc-editor.org/errata/eid9316)).
+//!   [`VerifiedReceipt::position`] proves them with a checkpoint.
 //!
 //! ```
 //! use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
@@ -46,6 +47,7 @@
 //! ```
 
 use crate::cbor::{self, Map, Value};
+use crate::checkpoint::VerifiedCheckpoint;
 use crate::cose::{self, Sign1, header};
 use crate::key::{Algorithm, PublicKey};
 use crate::tree::{self, Hash};
@@ -93,9 +95,11 @@ impl InclusionProof {
         Self { leaf_index, tree_size, path }
     }
 
-    fn root(&self, entry: &[u8]) -> Result<Hash, Error> {
+    /// The root to which the path leads, and whether it does so for this
+    /// index only.
+    pub(crate) fn root(&self, entry: &[u8]) -> Result<(Hash, bool), Error> {
         let leaf = tree::leaf_hash(entry);
-        Ok(tree::root_from_inclusion(&leaf, self.leaf_index, self.tree_size, &self.path)?)
+        Ok(tree::follow(&leaf, self.leaf_index, self.tree_size, &self.path)?)
     }
 
     fn read(bytes: &[u8]) -> Result<Self, Error> {
@@ -176,7 +180,8 @@ impl UnsignedReceipt {
     ///
     /// [`Category::Proof`] if the proof cannot belong to its tree or the tree
     /// has one entry, [`Category::Claims`] if the log or the subject has no
-    /// name, and [`Category::Key`] if the key is not one for the algorithm.
+    /// name, [`Category::Key`] if the key is not one for the algorithm, and
+    /// [`Category::Unsupported`] for [`Algorithm::EdDsa`].
     pub fn new(
         entry: &[u8],
         proof: &InclusionProof,
@@ -184,11 +189,12 @@ impl UnsignedReceipt {
         key: &PublicKey,
         algorithm: Algorithm,
     ) -> Result<Self, Error> {
+        algorithm.check_writable()?;
         key.check_algorithm(algorithm)?;
         if proof.tree_size == 1 {
             return Err(proof_error("RFC 9942 has no receipt for a log with one entry"));
         }
-        let root = proof.root(entry)?;
+        let (root, _) = proof.root(entry)?;
         let registered_at = i64::try_from(claims.registered_at).ok();
         let (false, false, Some(iat)) =
             (claims.log.is_empty(), claims.subject.is_empty(), registered_at)
@@ -225,7 +231,7 @@ impl UnsignedReceipt {
     /// [`Category::Signature`] if the signature has not the length of the
     /// algorithm's. An ECDSA signature must be r and s, not the DER form.
     pub fn finish(&self, signature: &[u8]) -> Result<Vec<u8>, Error> {
-        self.algorithm.check_len(signature)?;
+        self.algorithm.key_type().check_signature_len(signature)?;
         Ok(cose::encode(&self.protected, &self.unprotected, None, signature))
     }
 }
@@ -331,7 +337,7 @@ impl Receipt {
         if log.name.is_some() && log.name != self.issuer {
             return Err(Error::new(Category::Issuer, "the receipt is not from this log"));
         }
-        let roots: Vec<Hash> =
+        let roots: Vec<(Hash, bool)> =
             self.proofs.iter().map(|proof| proof.root(entry)).collect::<Result<_, _>>()?;
         let algorithm = self.cose.algorithm()?;
         let id = match self.cose.protected.get(cose::KID) {
@@ -345,13 +351,14 @@ impl Receipt {
                 error = unfit;
                 continue;
             }
-            for (proof, root) in self.proofs.iter().zip(&roots) {
+            for (proof, (root, one_index)) in self.proofs.iter().zip(&roots) {
                 match self.cose.verify(key, root) {
                     Ok(()) => {
                         return Ok(VerifiedReceipt {
                             receipt: self,
                             proof,
                             root: *root,
+                            one_index: *one_index,
                             key: key.clone(),
                         });
                     }
@@ -374,6 +381,8 @@ pub struct VerifiedReceipt<'a> {
     receipt: &'a Receipt,
     proof: &'a InclusionProof,
     root: Hash,
+    /// Whether the path holds for this index only.
+    one_index: bool,
     key: PublicKey,
 }
 
@@ -409,12 +418,47 @@ impl<'a> VerifiedReceipt<'a> {
         self.receipt.issued_at
     }
 
+    /// The position of the entry, proven with a checkpoint of the same log.
+    ///
+    /// A checkpoint is signed with its size. If its root is that of the
+    /// receipt, its size is that of the tree, and then the path proves the
+    /// index. `None` if the roots differ: the checkpoint is then one of
+    /// another moment, which is no fault.
+    ///
+    /// # Errors
+    ///
+    /// [`Category::Proof`] if the roots are equal and the receipt states
+    /// another size: somebody changed it.
+    pub fn position(&self, checkpoint: &VerifiedCheckpoint) -> Result<Option<Position>, Error> {
+        let checkpoint = checkpoint.checkpoint();
+        if *checkpoint.root() != self.root {
+            return Ok(None);
+        }
+        if checkpoint.size() != self.proof.tree_size {
+            return Err(proof_error("the receipt states another tree size than the checkpoint"));
+        }
+        let leaf_index = self.one_index.then_some(self.proof.leaf_index);
+        Ok(Some(Position { tree_size: checkpoint.size(), leaf_index }))
+    }
+
     /// The index and the tree size that the receipt states. **They are not
-    /// signed**: anybody can have changed them.
+    /// signed**: anybody can have changed them. [`position`](Self::position)
+    /// proves them.
     #[must_use]
     pub const fn unproven_position(&self) -> &'a InclusionProof {
         self.proof
     }
+}
+
+/// Where an entry is in a log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Position {
+    /// The number of entries in the tree.
+    pub tree_size: u64,
+    /// The index of the entry, from 0. `None` if the path would also hold for
+    /// another index, which happens only when the log has equal subtrees.
+    pub leaf_index: Option<u64>,
 }
 
 /// `iss`, `sub` and `iat`, each if it is there.
