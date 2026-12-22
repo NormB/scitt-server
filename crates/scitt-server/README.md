@@ -43,9 +43,12 @@ scitt-client register --url http://127.0.0.1:8080 \
 | `checkpoint-public-keys.txt` | Their public keys, for everybody who follows the log |
 | `operator-key.pem` | The private key that signed the policy. The service does not need it: move it to another machine |
 
-and prints the thumbprint of the receipt key. Give the public key or the
-thumbprint to those who check receipts, by another way than this service. A key that is fetched from the
-service that signs with it proves nothing by itself.
+and beside it `log.anchor`, the anchor file, which gets a line for each
+checkpoint. It belongs on another disk: see [Backup](#backup).
+
+`init` also prints the thumbprint of the receipt key. Give the public key or the
+thumbprint to those who check receipts, by another way than this service. A key
+that is fetched from the service that signs with it proves nothing by itself.
 
 `--algorithm ml-dsa-65` makes a service whose receipts are meant to resist
 quantum computers. Few verifiers know them yet.
@@ -75,6 +78,27 @@ Or put a proxy with TLS in front of it. If the proxy is on another machine or in
 another container, `--insecure-plain-http-on-network` allows it to listen on an
 address that is not loopback. Everybody on the way can then read and change
 everything.
+
+## Backup
+
+```sh
+scitt-server backup --data ./log --out ./copy
+scitt-server verify --data ./copy
+```
+
+The copy is the whole log as it was at one moment, and the service can run
+meanwhile. The private keys are not in it: keep a copy of them elsewhere.
+
+**An older copy must never go on as the log.** It would give places to other
+statements, and contradict receipts that are out. So each start compares the log
+with the anchor file, whose place `init --anchor FILE` chooses. If the file knows
+a newer or another state, the service gives receipts and registers nothing, and
+says why. Keep the anchor file on another disk, and out of what you restore.
+
+If the anchor file itself is lost, the service registers nothing either, because
+nothing confirms that the log is the newest. If you are sure that it is, the
+operator can say so: `scitt-server override`, with the same three steps as for a
+policy, below. The log then has an entry about it.
 
 ## Changing the policy
 
@@ -121,6 +145,11 @@ there, and `verify` judges each entry by the policy before it.
   [tiles](https://c2sp.org/tlog-tiles) under `/tlog/1/tile/`, the statements
   with their times 256 at a time under `/tlog/1/statements/`, and one statement
   at `/entries/{id}/statement`.
+- With less than 256 MiB of free disk (`--min-free-disk`) it registers nothing
+  and still gives receipts.
+- `--metrics 127.0.0.1:9090` serves numbers for Prometheus: entries, commit
+  times, refusals by reason, waiting requests, free disk. No issuer, subject or
+  address is in them.
 - At every start the tree is computed again from the identifiers of all entries
   and compared with the tiles and the newest checkpoint. A stored statement is compared with its
   identifier before a receipt is signed for it.
@@ -131,13 +160,11 @@ there, and `verify` judges each entry by the policy before it.
 - **No witnesses.** An operator can show different logs to different people.
   Two checkpoints that contradict each other prove it, but nobody compares them
   unless the users do.
-- **No protection against an old backup.** If you start the service from an
-  older copy of its directory, it gives places in the log to other statements,
-  and so contradicts receipts that are already out. Do not do it.
+- No way to repair a log from which entries are lost, and none to start a
+  successor. It can only be read.
 - **A changed time of registration is not found.** The time is in the signed
   receipt and in the database, but not in the tree. Whoever can write the
   database can change it, and new receipts then have the changed time.
-- **A full disk stops the whole service**, and with it the reading of receipts.
 - No rate limits, only limits on size, time, connections and waiting requests.
 - No certificates of issuers (`x5chain`, `x5t`): such statements are refused.
 - No way to change the keys of a log.

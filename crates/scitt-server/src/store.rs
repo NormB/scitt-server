@@ -4,24 +4,29 @@
 //! a signed checkpoint for each commit.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension as _, TransactionBehavior, params};
-use scitt::checkpoint::KeyLine;
+use scitt::checkpoint::{KeyLine, SignedCheckpoint};
 use scitt::receipt::InclusionProof;
 use scitt::statement::{CoseStatement, Statement};
 use scitt::tree::{Hash, leaf_hash};
 
 use crate::Error;
+use crate::anchor::{Anchor, Finding};
 use crate::batch::Place;
 use crate::checkpoint::{self, Signer};
+use crate::metrics::LogNumbers;
 use crate::policy::Rules;
 use crate::tiles::{self, Check, Request, Tree};
 
 /// Marks a file as one of this program: "scit".
 const APPLICATION_ID: i32 = 0x7363_6974;
 /// The format of the tables. A program refuses every other one.
-const FORMAT: i32 = 3;
+const FORMAT: i32 = 5;
 
 /// After how many entries the write-ahead log is moved into the database.
 const ENTRIES_PER_CHECKPOINT: u64 = 256;
@@ -35,7 +40,8 @@ const TABLES: &str = "
     ) STRICT;
     CREATE TABLE log (
         only INTEGER PRIMARY KEY CHECK (only = 1),
-        url TEXT NOT NULL
+        url TEXT NOT NULL,
+        anchor TEXT NOT NULL
     ) STRICT;
     CREATE TABLE own (
         number INTEGER PRIMARY KEY REFERENCES entry (number)
@@ -55,6 +61,16 @@ pub(crate) struct Entry {
     pub(crate) time: u64,
     /// The registered form.
     pub(crate) statement: Vec<u8>,
+}
+
+/// What the anchor file says about the log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Standing {
+    Confirmed,
+    /// It does not know the newest state. An operator can go on.
+    Unconfirmed(String),
+    /// It knows a state that this log does not have. Nobody can go on.
+    Contradicted(String),
 }
 
 /// Who makes an entry.
@@ -78,6 +94,9 @@ pub(crate) struct Store {
     in_journal: u64,
     /// A write failed, and nobody knows what is on the disk.
     failed: bool,
+    /// `None` until the anchor file has confirmed the log.
+    anchor: Option<Anchor>,
+    numbers: Arc<LogNumbers>,
 }
 
 impl Store {
@@ -85,6 +104,7 @@ impl Store {
     pub(crate) fn create(
         path: &Path,
         url: &str,
+        anchor: &Path,
         entries: &[Entry],
         signer: &Signer,
     ) -> Result<(), Error> {
@@ -96,11 +116,15 @@ impl Store {
         let transaction = db.transaction()?;
         transaction.execute_batch(TABLES)?;
         transaction.execute_batch(tiles::TABLE)?;
-        transaction.execute("INSERT INTO log (only, url) VALUES (1, ?1)", [url])?;
-        add(&transaction, 0, entries, Maker::Own, signer)?;
+        let anchor_text =
+            anchor.to_str().ok_or_else(|| Error::new("the anchor path is no text"))?;
+        let sql = "INSERT INTO log (only, url, anchor) VALUES (1, ?1, ?2)";
+        transaction.execute(sql, [url, anchor_text])?;
+        let (size, root) = add(&transaction, 0, entries, Maker::Own, signer)?;
         transaction.pragma_update(None, "application_id", APPLICATION_ID)?;
         transaction.pragma_update(None, "user_version", FORMAT)?;
         transaction.commit()?;
+        Anchor::create(anchor)?.add(size, &root, entries.last().map_or(0, |entry| entry.time))?;
         db.close().map_err(|(_, error)| error.into())
     }
 
@@ -116,7 +140,9 @@ impl Store {
         move_to_database(&db, "TRUNCATE")?;
 
         let size = db.query_row("SELECT count(*) FROM entry", [], |row| row.get(0))?;
-        Ok(Self { db, size, in_journal: 0, failed: false })
+        let numbers = Arc::new(LogNumbers::default());
+        numbers.set_entries(size);
+        Ok(Self { db, size, in_journal: 0, failed: false, anchor: None, numbers })
     }
 
     /// Computes the tree again from the entries, and compares it with the tiles
@@ -144,6 +170,60 @@ impl Store {
     /// The address of the service.
     pub(crate) fn url(&self) -> Result<String, Error> {
         Ok(self.db.query_row("SELECT url FROM log", [], |row| row.get(0))?)
+    }
+
+    /// The path of the anchor file that the log was made with.
+    pub(crate) fn anchor_path(&self) -> Result<PathBuf, Error> {
+        let path: String = self.db.query_row("SELECT anchor FROM log", [], |row| row.get(0))?;
+        Ok(path.into())
+    }
+
+    /// Compares the log with the anchor file. Nothing can be written before
+    /// that has succeeded, or [`override_anchor`](Self::override_anchor).
+    pub(crate) fn confirm(&mut self, path: &Path) -> Result<Standing, Error> {
+        // The signatures of old checkpoints are for `verify` to check.
+        let root_of = |size| {
+            let note = checkpoint_of(&self.db, Some(size))?;
+            let root = |note: Vec<u8>| Ok(*SignedCheckpoint::read(&note)?.checkpoint().root());
+            note.map(root).transpose()
+        };
+        let sql = "SELECT max(size) FROM checkpoint WHERE size < ?1";
+        let before = self.db.query_row(sql, [self.size], |row| row.get(0))?;
+        match Anchor::compare(path, root_of, self.size, before)? {
+            Finding::Confirmed(anchor) => self.anchor = Some(anchor),
+            Finding::OneBehind(mut anchor) => {
+                let root = Tree::new(&self.db, self.size).root()?;
+                let sql = "SELECT time FROM entry ORDER BY number DESC LIMIT 1";
+                let time = self.db.query_row(sql, [], |row| row.get(0))?;
+                anchor.add(self.size, &root, time)?;
+                self.anchor = Some(anchor);
+            }
+            Finding::Unknown(why) => return Ok(Standing::Unconfirmed(why)),
+            Finding::Contradicted(why) => return Ok(Standing::Contradicted(why)),
+        }
+        Ok(Standing::Confirmed)
+    }
+
+    /// Goes on without a confirmation, with a new anchor file in the place of
+    /// one that does not know the log.
+    pub(crate) fn override_anchor(&mut self, path: &Path) -> Result<(), Error> {
+        if path.exists() {
+            let old = path.with_added_extension(format!("before-{}", self.size));
+            std::fs::rename(path, old).map_err(Error::file(path))?;
+        }
+        self.anchor = Some(Anchor::create(path)?);
+        Ok(())
+    }
+
+    /// The size and the root of the tree.
+    pub(crate) fn state(&self) -> Result<(u64, Hash), Error> {
+        self.usable()?;
+        Ok((self.size, Tree::new(&self.db, self.size).root()?))
+    }
+
+    /// The numbers for metrics, which can be read without waiting for a write.
+    pub(crate) fn numbers(&self) -> Arc<LogNumbers> {
+        Arc::clone(&self.numbers)
     }
 
     pub(crate) const fn size(&self) -> u64 {
@@ -211,10 +291,17 @@ impl Store {
         signer: &Signer,
     ) -> Result<(), Error> {
         self.usable()?;
+        let Some(anchor) = &mut self.anchor else {
+            return Err(Error::new("nothing has confirmed that this is the newest log"));
+        };
         self.failed = true;
+        let start = Instant::now();
         let transaction = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let size = add(&transaction, self.size, new, maker, signer)?;
+        let (size, root) = add(&transaction, self.size, new, maker, signer)?;
         transaction.commit()?;
+        anchor.add(size, &root, new.last().map_or(0, |entry| entry.time))?;
+        self.numbers.add_commit(start.elapsed());
+        self.numbers.set_entries(size);
         self.in_journal += new.len() as u64;
         if self.in_journal >= ENTRIES_PER_CHECKPOINT {
             move_to_database(&self.db, "PASSIVE")?;
@@ -283,6 +370,19 @@ pub(crate) fn open_to_read(path: &Path) -> Result<Connection, Error> {
     Ok(db)
 }
 
+/// The size and the root of the tree.
+pub(crate) fn newest(db: &Connection) -> Result<(u64, Hash), Error> {
+    let size = db.query_row("SELECT count(*) FROM entry", [], |row| row.get(0))?;
+    Ok((size, Tree::new(db, size).root()?))
+}
+
+/// Writes a copy of the whole database, as it is at one moment, to a new file.
+pub(crate) fn copy(db: &Connection, to: &Path) -> Result<(), Error> {
+    let name = to.to_str().ok_or_else(|| Error::new("the path of the copy is no text"))?;
+    db.execute("VACUUM INTO ?1", [name])?;
+    File::open(to).and_then(|file| file.sync_all()).map_err(Error::file(to))
+}
+
 /// The rules in force: what the statements of the service itself say, one after
 /// the other.
 pub(crate) fn rules(db: &Connection) -> Result<Rules, Error> {
@@ -297,7 +397,11 @@ pub(crate) fn rules(db: &Connection) -> Result<Rules, Error> {
     for entry in later {
         let place = format!("entry {}", entry.index);
         let next = Statement::read(&entry.statement).map_err(Error::from);
-        next.and_then(|statement| rules.next(&statement)).map_err(|e| e.within(&place))?;
+        let state = || {
+            let size = entry.index;
+            Ok((size, Tree::new(db, size).root()?))
+        };
+        next.and_then(|statement| rules.next(&statement, state)).map_err(|e| e.within(&place))?;
     }
     Ok(rules)
 }
@@ -323,14 +427,14 @@ pub(crate) fn read_all(
 }
 
 /// Adds entries to a log of `size` entries, with the tiles and the checkpoint
-/// of the new size, which it returns.
+/// of the new size. Returns the size and the root.
 fn add(
     db: &Connection,
     size: u64,
     entries: &[Entry],
     maker: Maker,
     signer: &Signer,
-) -> Result<u64, Error> {
+) -> Result<(u64, Hash), Error> {
     let mut tree = Tree::new(db, size);
     let mut time = 0;
     for entry in entries {
@@ -342,10 +446,11 @@ fn add(
         time = entry.time;
     }
     tree.save()?;
-    let note = signer.sign(tree.size(), tree.root()?, time)?;
+    let root = tree.root()?;
+    let note = signer.sign(tree.size(), root, time)?;
     let sql = "INSERT INTO checkpoint (size, note) VALUES (?1, ?2)";
     db.execute(sql, params![tree.size(), note.into_bytes()])?;
-    Ok(tree.size())
+    Ok((tree.size(), root))
 }
 
 fn insert(db: &Connection, entry: &Entry) -> Result<(), Error> {
@@ -422,7 +527,9 @@ mod tests {
             statement: vec![index],
         };
         let signer = Signer::generate("log.example/tlog/1", true).expect("keys");
-        Store::create(&path, "https://log.example", &[entry(0), entry(1)], &signer).expect("a log");
+        let anchor = path.with_extension("anchor");
+        Store::create(&path, "https://log.example", &anchor, &[entry(0), entry(1)], &signer)
+            .expect("a log");
         let mut store = Store::open(&path).expect("the log");
         let setting = |name| store.db.pragma_query_value(None, name, |row| row.get(0));
         let mode: String =
@@ -431,6 +538,8 @@ mod tests {
         for (name, expected) in [("synchronous", 2_i64), ("secure_delete", 1)] {
             assert_eq!(setting(name), Ok(expected), "{name}");
         }
+        assert!(store.append(&[entry(2)], Maker::Issuer, &signer).is_err(), "not confirmed");
+        assert_eq!(store.confirm(&anchor), Ok(Standing::Confirmed));
         store.append(&[entry(2), entry(3)], Maker::Issuer, &signer).expect("two entries");
         assert!(store.append(&[entry(4), entry(2)], Maker::Issuer, &signer).is_err(), "one twice");
         assert!(store.append(&[entry(4)], Maker::Issuer, &signer).is_err(), "after a failed write");
@@ -442,5 +551,6 @@ mod tests {
         assert_eq!(store.find(&[4; 32]), Ok(None), "what was not");
         drop(store);
         std::fs::remove_file(&path).expect("the file");
+        std::fs::remove_file(&anchor).expect("the anchor file");
     }
 }

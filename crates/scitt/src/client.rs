@@ -89,7 +89,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use crate::cbor::{self, Value};
-use crate::key::PublicKey;
+use crate::key::{Algorithm, PublicKey};
 use crate::receipt::{self, Receipt};
 use crate::statement::{HashOnlyProfile, ProfileError, Statement};
 use crate::url::{Scheme, Url};
@@ -161,9 +161,8 @@ impl ServiceUrl {
 
     /// A `location` that the service gave, or a caller kept, as a URL on this
     /// service's host. `None` if it is on another one.
-    fn locate(&self, location: &str) -> Option<String> {
-        let url = self.entries().resolve(location)?;
-        url.has_origin_of(&self.0).then(|| url.to_string())
+    fn locate(&self, location: &str) -> Option<Url> {
+        self.entries().resolve(location).filter(|url| url.has_origin_of(&self.0))
     }
 
     /// The request for the public keys of the service. Read the answer with
@@ -197,6 +196,8 @@ impl fmt::Display for ServiceUrl {
         self.0.fmt(f)
     }
 }
+
+const OTHER_HOST: Error = url_error("the location is not on the host of the service");
 
 const fn url_error(rule: &'static str) -> Error {
     Error::new(Category::Url, rule)
@@ -446,6 +447,17 @@ pub enum Outcome {
         /// The last problem that the service sent, if any.
         last_problem: Option<Problem>,
     },
+    /// The service gave no receipt under the algorithm that
+    /// [`Registration::resume_with_algorithm`] asked for.
+    ///
+    /// **This says nothing about whether the statement is registered.** To
+    /// know that, ask again with [`Registration::resume`].
+    NotAvailable {
+        /// The location that the run started from.
+        location: String,
+        /// What came instead.
+        reason: Unavailable,
+    },
     /// The service does not keep to the protocol.
     Protocol {
         /// What it did.
@@ -454,6 +466,23 @@ pub enum Outcome {
         /// statement.
         location: Option<String>,
     },
+}
+
+/// What a service gave instead of a receipt under the algorithm asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Unavailable {
+    /// A receipt under another algorithm. A service that does not know the
+    /// parameter `alg` may ignore it.
+    OtherAlgorithm {
+        /// The receipt, not checked.
+        receipt: UncheckedReceipt,
+        /// The number of the algorithm that it states, in the
+        /// [registry of COSE](https://www.iana.org/assignments/cose/cose.xhtml#algorithms).
+        algorithm: i64,
+    },
+    /// An error, for example 404.
+    Problem(Problem),
 }
 
 /// How a service broke the protocol.
@@ -555,6 +584,8 @@ pub struct Registration {
     options: Options,
     /// Where the receipt will be. With one, the registration polls.
     location: Option<String>,
+    /// The one algorithm that the receipt may have, if the caller asked for it.
+    wanted: Option<Wanted>,
     /// The requests sent, and the waits made, since the start or since the
     /// first poll.
     sent: u32,
@@ -563,6 +594,14 @@ pub struct Registration {
     in_doubt: bool,
     last_problem: Option<Problem>,
     next: Next,
+}
+
+/// An algorithm that the caller asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Wanted {
+    algorithm: Algorithm,
+    /// The location with the algorithm in its query.
+    url: String,
 }
 
 /// What the caller was told to do last.
@@ -602,10 +641,39 @@ impl Registration {
     ///
     /// [`Category::Url`] if the location is not on the host of the service.
     pub fn resume(service: &ServiceUrl, location: &str, options: Options) -> Result<Self, Error> {
-        let location = service
-            .locate(location)
-            .ok_or(url_error("the location is not on the host of the service"))?;
-        Ok(Self::at(service, Vec::new(), Some(location), options))
+        let location = service.locate(location).ok_or(OTHER_HOST)?;
+        Ok(Self::at(service, Vec::new(), Some(location.to_string()), options))
+    }
+
+    /// [`resume`](Self::resume), for a receipt under one algorithm. It is for
+    /// a service with several keys, such as one that also signs with
+    /// [`Algorithm::MlDsa65`]: what it gives without being asked is a receipt
+    /// under its first key.
+    ///
+    /// The algorithm is in the query of the request, as `alg` with its
+    /// [`number`](Algorithm::number). A service without such a receipt ends
+    /// the run with [`Outcome::NotAvailable`]. The location in an outcome is
+    /// always the one given here, without the algorithm.
+    ///
+    /// The algorithm that a receipt states is compared here, and nothing else
+    /// in it is checked.
+    ///
+    /// # Errors
+    ///
+    /// [`Category::Url`] if the location is not on the host of the service,
+    /// and [`Category::Unsupported`] for RSA, which signs no receipts.
+    pub fn resume_with_algorithm(
+        service: &ServiceUrl,
+        location: &str,
+        algorithm: Algorithm,
+        options: Options,
+    ) -> Result<Self, Error> {
+        algorithm.check_for_receipt()?;
+        let location = service.locate(location).ok_or(OTHER_HOST)?;
+        let url = location.with_parameter("alg", &algorithm.number().to_string()).to_string();
+        let mut run = Self::at(service, Vec::new(), Some(location.to_string()), options);
+        run.wanted = Some(Wanted { algorithm, url });
+        Ok(run)
     }
 
     fn at(
@@ -619,6 +687,7 @@ impl Registration {
             statement,
             options,
             location,
+            wanted: None,
             sent: 0,
             waits: 0,
             in_doubt: false,
@@ -659,7 +728,8 @@ impl Registration {
 
     fn request(&self, now: Now) -> Request<'_> {
         let (method, url, headers, body) = if let Some(location) = &self.location {
-            (Method::Get, location.clone(), GET_HEADERS, &[][..])
+            let url = self.wanted.as_ref().map_or(location, |wanted| &wanted.url);
+            (Method::Get, url.clone(), GET_HEADERS, &[][..])
         } else {
             let url = self.service.entries().to_string();
             (Method::Post, url, POST_HEADERS, self.statement.as_slice())
@@ -693,7 +763,7 @@ impl Registration {
             200 | 201 => {
                 // A location on another host is dropped: the receipt is here.
                 let location = response.location.and_then(|found| self.service.locate(found));
-                self.location = location;
+                self.location = location.map(|url| url.to_string());
                 self.receipt(response)
             }
             202 => self.accepted(response, now),
@@ -713,7 +783,7 @@ impl Registration {
         let Some(location) = self.service.locate(location) else {
             return self.protocol(ProtocolError::LocationOrigin);
         };
-        self.location = Some(location);
+        self.location = Some(location.to_string());
         self.sent = 0;
         self.waits = 0;
         self.last_problem = None;
@@ -757,6 +827,9 @@ impl Registration {
     fn refused(&mut self, response: &Response<'_>) -> Next {
         let problem = Problem::read(response);
         Next::End(match self.location.take() {
+            Some(location) if self.wanted.is_some() => {
+                Outcome::NotAvailable { location, reason: Unavailable::Problem(problem) }
+            }
             Some(location) => Outcome::Failed { location, problem },
             None => Outcome::Refused { problem },
         })
@@ -773,10 +846,18 @@ impl Registration {
         if !kind_ok || response.body.is_empty() || response.body.len() > receipt::MAX_LEN {
             return self.protocol(ProtocolError::NotAReceipt);
         }
-        Next::End(Outcome::Registered {
-            receipt: UncheckedReceipt(response.body.to_vec()),
-            location: self.location.take(),
-        })
+        let receipt = UncheckedReceipt(response.body.to_vec());
+        if let Some(wanted) = &self.wanted {
+            let Ok(algorithm) = receipt::stated_algorithm(response.body) else {
+                return self.protocol(ProtocolError::NotAReceipt);
+            };
+            if algorithm != wanted.algorithm.number() {
+                let location = self.location.take().unwrap_or_default();
+                let reason = Unavailable::OtherAlgorithm { receipt, algorithm };
+                return Next::End(Outcome::NotAvailable { location, reason });
+            }
+        }
+        Next::End(Outcome::Registered { receipt, location: self.location.take() })
     }
 
     fn protocol(&mut self, reason: ProtocolError) -> Next {

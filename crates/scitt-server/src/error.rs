@@ -118,6 +118,12 @@ impl Refusal {
         self.title
     }
 
+    /// The word for the rule that is broken.
+    #[must_use]
+    pub fn word(&self) -> &str {
+        self.detail.split(':').next().unwrap_or_default()
+    }
+
     /// The word for the rule that is broken, a colon, and a sentence.
     #[must_use]
     pub fn detail(&self) -> &str {

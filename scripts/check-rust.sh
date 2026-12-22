@@ -37,6 +37,14 @@ cargo nextest run --workspace "${features[@]}" --locked --no-fail-fast
 # cargo-nextest runs no documentation tests.
 cargo test --workspace "${features[@]}" --locked --doc
 
+# On OpenSSL before 3.5, such as that of Ubuntu 24.04, the library refuses all
+# keys and says why. scripts/check-openssl.sh has the tests for newer ones.
+if pkg-config --exists 'libcrypto >= 3.0' && pkg-config --exists 'libcrypto < 3.5'; then
+  cargo test -p scitt --no-default-features --features openssl --locked --test openssl
+else
+  echo "check-rust: no OpenSSL 3.0 to 3.4 here, its refusal is not tested"
+fi
+
 # Each crate builds with the Rust its manifest names, and with nothing newer
 # than it by accident.
 for manifest in crates/*/Cargo.toml; do

@@ -46,11 +46,13 @@
 #[cfg(not(unix))]
 compile_error!("scitt-server needs Unix: it checks who can read a private key");
 
+mod anchor;
 mod batch;
 mod checkpoint;
 mod error;
 mod files;
 mod http;
+mod metrics;
 mod policy;
 mod service;
 mod store;
@@ -60,7 +62,10 @@ mod verify;
 
 pub use error::{Error, ErrorKind, Refusal, RegisterError};
 pub use files::read_private_key;
-pub use http::serve;
-pub use service::{Registered, Service, Setup, init, next_policy, sign_policy};
+pub use http::{Options, serve};
+pub use policy::Change;
+pub use service::{
+    Registered, Service, Setup, Signed, backup, init, next_override, next_policy, sign_change,
+};
 pub use tls::Tls;
 pub use verify::{Verified, verify};

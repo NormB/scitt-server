@@ -23,7 +23,7 @@ fn filled() -> Log {
 }
 
 /// SRV-220, SRV-308. The last column says whether a start finds it too: it
-/// reads the first two statements and the newest checkpoint only.
+/// reads the first two statements only. It fails, or the log is read-only.
 #[test]
 fn a_change_is_found() {
     // `flip` changes one byte of a value.
@@ -44,7 +44,7 @@ fn a_change_is_found() {
         ("a tile", flip("tile", "hashes", "level = 0"), "tile 0 of level 0", true),
         ("a tile too many", "INSERT INTO tile VALUES (1, 0, x'00')".into(), "tiles", true),
         ("the newest checkpoint", flip("checkpoint", "note", "size = 6"), "checkpoint 6", true),
-        ("an older checkpoint", flip("checkpoint", "note", "size = 4"), "checkpoint 4", false),
+        ("an older checkpoint", flip("checkpoint", "note", "size = 4"), "checkpoint 4", true),
         ("no checkpoint", "DELETE FROM checkpoint WHERE size = 6".into(), "no checkpoint", true),
         ("a size too much", "UPDATE checkpoint SET size = 7 WHERE size = 3".into(), "sizes", true),
         ("another format", "PRAGMA user_version = 1".into(), "format 1", true),
@@ -64,7 +64,9 @@ fn a_change_is_found() {
         drop(db);
         let error = verify(log.path(), &[]).expect_err(what).to_string();
         assert!(error.contains(place), "{what}: {error}");
-        assert_eq!(Service::open(log.path()).is_err(), at_start, "{what}: at the start");
+        let start = Service::open(log.path());
+        let found = start.map_or(true, |service| service.read_only().is_some());
+        assert_eq!(found, at_start, "{what}: at the start");
     }
 }
 
@@ -112,8 +114,12 @@ fn a_kept_checkpoint_shows_a_fork_and_a_loss() {
         let file = file.expect("a file");
         std::fs::copy(file.path(), copy.path().join(file.file_name())).expect("a copy");
     }
+    // The copy gets an anchor file of its own, or it would be read-only.
+    let anchor = log.beside("copy.anchor");
+    std::fs::copy(log.anchor(), &anchor).expect("a copy");
     let register = |directory: &std::path::Path, subject: &str| {
-        let service = Service::open(directory).expect("the log");
+        let anchor = (directory == copy.path()).then_some(anchor.as_path());
+        let service = Service::open_with_anchor(directory, anchor).expect("the log");
         service.register(&log.statement(subject)).expect("a registration");
         service.checkpoint(None).expect("the log").expect("a checkpoint")
     };
@@ -164,10 +170,10 @@ fn a_setup_with_a_wrong_value_makes_no_log() {
         ("another algorithm", Setup::new(LOG, Algorithm::Ed25519).issuer(ISSUER, key.clone())),
     ] {
         let directory = Directory::new();
-        assert!(init(directory.path(), &setup).is_err(), "{what}");
+        assert!(init(&directory.path().join("log"), &setup).is_err(), "{what}");
         let mut entries = directory.path().read_dir().expect("a directory");
         assert!(entries.next().is_none(), "{what}: nothing is written");
     }
     let directory = Directory::new();
-    init(directory.path(), &good).expect("the good one");
+    init(&directory.path().join("log"), &good).expect("the good one");
 }

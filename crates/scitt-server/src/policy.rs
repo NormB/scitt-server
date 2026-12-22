@@ -54,6 +54,7 @@ macro_rules! constant {
 }
 constant!(PolicyType, Policy, "policy");
 constant!(KeysType, Keys, "keys");
+constant!(OverrideType, Override, "override");
 constant!(Order, None, "none");
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -95,6 +96,44 @@ struct IssuerText {
     roots: Vec<String>,
     name_in_certificate: bool,
     sub_prefixes: Vec<String>,
+}
+
+/// The operator lets the log go on although nothing confirmed its state.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OverrideText {
+    r#type: OverrideType,
+    version: u32,
+    name: String,
+    origin: String,
+    size: u64,
+    /// In hexadecimal.
+    root: String,
+}
+
+/// A change that the operator signs, in the three steps next, sign and apply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Change {
+    /// Who may register, and with which rules.
+    Policy,
+    /// The log goes on although no anchor file confirms its state.
+    Override,
+}
+
+impl Change {
+    /// The kind that a JSON text says it is.
+    pub(crate) fn of(json: &[u8]) -> Result<Self, Error> {
+        #[derive(Deserialize)]
+        struct Any {
+            r#type: String,
+        }
+        match from_json::<Any>(json)?.r#type.as_str() {
+            "policy" => Ok(Self::Policy),
+            "override" => Ok(Self::Override),
+            _ => Err(Error::new("this version does not support a statement of this type")),
+        }
+    }
 }
 
 /// Who may register what, as a `policy` statement says it.
@@ -257,9 +296,7 @@ impl Policy {
                 hex(id)
             )));
         }
-        if (&new.name, &new.origin) != (&old.name, &old.origin) {
-            return Err(Error::new("policy: the name and the origin of a log never change"));
-        }
+        self.check_name(&new.name, &new.origin)?;
         Ok(next)
     }
 
@@ -298,6 +335,15 @@ impl Policy {
     /// The name of the log in its checkpoints.
     pub(crate) fn origin(&self) -> &str {
         &self.text.origin
+    }
+
+    /// Compares the name and the origin in the JSON of a statement of the
+    /// service with those of the log, which never change.
+    fn check_name(&self, name: &str, origin: &str) -> Result<(), Error> {
+        if (name, origin) == (self.name(), self.origin()) {
+            return Ok(());
+        }
+        Err(Error::new("a statement of the service has another name or origin than the log"))
     }
 
     /// Whether `statement` is, or says it is, one of the service itself. No
@@ -387,6 +433,8 @@ pub(crate) fn write_own(
 struct KeysText {
     r#type: KeysType,
     version: u32,
+    name: String,
+    origin: String,
     number: u64,
     previous: Option<String>,
     receipt_keys: Vec<ReceiptKeyText>,
@@ -417,11 +465,13 @@ pub(crate) struct Keys {
 }
 
 impl Keys {
-    /// The first `keys` statement of a log, as JSON.
-    pub(crate) fn first(&self) -> Result<Vec<u8>, Error> {
+    /// The first `keys` statement of the log `name`, as JSON.
+    pub(crate) fn first(&self, name: &str, origin: &str) -> Result<Vec<u8>, Error> {
         to_json(&KeysText {
             r#type: KeysType::Keys,
             version: VERSION,
+            name: name.to_owned(),
+            origin: origin.to_owned(),
             number: 1,
             previous: None,
             receipt_keys: vec![ReceiptKeyText {
@@ -437,6 +487,7 @@ impl Keys {
     pub(crate) fn from_statement(statement: &Statement, policy: &Policy) -> Result<Self, Error> {
         policy.check_own(statement)?;
         let text: KeysText = from_json(statement.cose().payload().unwrap_or_default())?;
+        policy.check_name(&text.name, &text.origin)?;
         let [key] = text.receipt_keys.as_slice() else {
             return Err(Error::new("keys: this version supports exactly one receipt key"));
         };
@@ -492,13 +543,41 @@ impl Rules {
         Ok(Self { policy, keys, policy_id: first.cose().entry() })
     }
 
-    /// The rules after `statement`, one of the service itself.
-    pub(crate) fn next(&mut self, statement: &Statement) -> Result<(), Error> {
+    /// The rules after `statement`, one of the service itself. `state` gives
+    /// the size and the root of the log before it.
+    pub(crate) fn next(
+        &mut self,
+        statement: &Statement,
+        state: impl FnOnce() -> Result<(u64, Hash), Error>,
+    ) -> Result<(), Error> {
+        let payload = statement.cose().payload().unwrap_or_default();
+        if Change::of(payload)? == Change::Override {
+            self.policy.check_own(statement)?;
+            let text: OverrideText = from_json(payload)?;
+            self.policy.check_name(&text.name, &text.origin)?;
+            let (size, root) = state()?;
+            if text.version != VERSION || (text.size, text.root) != (size, hex(&root)) {
+                return Err(Error::new("override: it is for another state of the log"));
+            }
+            return Ok(());
+        }
         let policy = self.policy.next(&self.policy_id, statement)?;
         self.keys.check_operator_keys(&policy)?;
         self.policy = policy;
         self.policy_id = statement.cose().entry();
         Ok(())
+    }
+
+    /// The JSON with which the operator lets the log go on from this state.
+    pub(crate) fn draft_override(&self, size: u64, root: &Hash) -> Result<String, Error> {
+        pretty(&OverrideText {
+            r#type: OverrideType::Override,
+            version: VERSION,
+            name: self.policy.name().to_owned(),
+            origin: self.policy.origin().to_owned(),
+            size,
+            root: hex(root),
+        })
     }
 
     /// The policy in force as JSON with the number and the previous entry of
@@ -541,29 +620,50 @@ impl PolicyText {
 
     /// The JSON, in lines that a person can edit.
     pub(crate) fn to_pretty_json(&self) -> Result<String, Error> {
-        serde_json::to_string_pretty(self).map_err(|error| Error::new(format!("JSON: {error}")))
+        pretty(self)
     }
 }
 
-/// Signs the JSON of a policy with an operator key. Returns the statement and
+fn pretty(value: &impl Serialize) -> Result<String, Error> {
+    serde_json::to_string_pretty(value).map_err(|error| Error::new(format!("JSON: {error}")))
+}
+
+/// Signs the JSON of a change with an operator key. Returns the statement and
 /// what it says.
 pub(crate) fn sign(
+    change: Change,
     json: &[u8],
     operator: &SigningKey,
     time: u64,
 ) -> Result<(Vec<u8>, String), Error> {
-    let policy = Policy::read(json)?;
+    if Change::of(json)? != change {
+        return Err(Error::new("the JSON is of another type than this command signs"));
+    }
     let algorithm = match operator.public_key().key_type() {
         KeyType::P256 => Algorithm::Es256,
         KeyType::P384 => Algorithm::Es384,
         KeyType::Ed25519 => Algorithm::Ed25519,
         KeyType::MlDsa65 => Algorithm::MlDsa65,
         KeyType::MlDsa87 => Algorithm::MlDsa87,
-        _ => return Err(Error::new("a key of this type cannot sign a policy")),
+        _ => return Err(Error::new("a key of this type cannot sign for the operator")),
     };
-    let (name, origin) = (policy.name(), policy.origin());
-    let statement = write_own(name, origin, time, json.to_vec(), operator, algorithm)?;
-    Ok((statement, policy.summary()))
+    let (name, origin, summary) = match change {
+        Change::Policy => {
+            let policy = Policy::read(json)?;
+            let summary = policy.summary();
+            (policy.text.name, policy.text.origin, summary)
+        }
+        Change::Override => {
+            let OverrideText { name, origin, size, root, .. } = from_json(json)?;
+            let summary = format!(
+                "override for {name}: go on with {size} entries and the root {root:?}.\n  If the \
+                 log ever had more entries, this makes a FORK, which nobody can undo"
+            );
+            (name, origin, summary)
+        }
+    };
+    let statement = write_own(&name, &origin, time, json.to_vec(), operator, algorithm)?;
+    Ok((statement, summary))
 }
 
 /// Bytes in hexadecimal.
@@ -623,6 +723,31 @@ mod tests {
         let end = start + good[start..].find(']').expect("their end");
         let without = [&good[..start], &good[end..]].concat();
         assert!(Policy::read(without.as_bytes()).is_err(), "no operator key");
+    }
+
+    /// SRV-209.
+    #[test]
+    fn the_keys_of_another_log_are_refused() {
+        let operator = SigningKey::generate(KeyType::P256).expect("a key");
+        let (name, origin) = ("https://log.example", "log.example/tlog/1");
+        let issuer = operator.public_key().clone();
+        let issuers = [("https://issuer.example".to_owned(), vec![issuer])];
+        let policy = Policy::first(name, origin, operator.public_key(), &issuers);
+        let policy = Policy::read(&policy.expect("a policy")).expect("a policy");
+        let signer = crate::checkpoint::Signer::generate(origin, false).expect("keys");
+        let receipt = SigningKey::generate(KeyType::P256).expect("a key").public_key().clone();
+        let keys = Keys { receipt, algorithm: Algorithm::Es256, checkpoint: signer.lines() };
+        for (stated_name, stated_origin, good) in [
+            (name, origin, true),
+            ("https://other.example", origin, false),
+            (name, "log.example/tlog/2", false),
+        ] {
+            let json = keys.first(stated_name, stated_origin).expect("JSON");
+            let bytes = write_own(name, origin, 1, json, &operator, Algorithm::Es256);
+            let statement = Statement::read(&bytes.expect("a statement")).expect("a statement");
+            let read = Keys::from_statement(&statement, &policy);
+            assert_eq!(read.is_ok(), good, "{stated_name} {stated_origin}: {read:?}");
+        }
     }
 
     /// The prefixes of a row, which only a policy made by hand has so far.

@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The scitt-server contributors
+//! Numbers about the service for its operator, in the text format of
+//! [Prometheus](https://prometheus.io/docs/instrumenting/exposition_formats/).
+//! No issuer, no subject and no address is in them.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::time::Duration;
+
+/// The upper ends of the ranges in which commit times are counted.
+const BUCKETS: [(&str, Duration); 9] = [
+    ("0.001", Duration::from_millis(1)),
+    ("0.0025", Duration::from_micros(2_500)),
+    ("0.005", Duration::from_millis(5)),
+    ("0.01", Duration::from_millis(10)),
+    ("0.025", Duration::from_millis(25)),
+    ("0.05", Duration::from_millis(50)),
+    ("0.1", Duration::from_millis(100)),
+    ("0.25", Duration::from_millis(250)),
+    ("1", Duration::from_secs(1)),
+];
+
+/// What the log has done.
+#[derive(Debug, Default)]
+pub(crate) struct LogNumbers {
+    entries: AtomicU64,
+    commits: AtomicU64,
+    commit_micros: AtomicU64,
+    /// Commits that took at most the time of each bucket.
+    within: [AtomicU64; BUCKETS.len()],
+}
+
+impl LogNumbers {
+    pub(crate) fn set_entries(&self, entries: u64) {
+        self.entries.store(entries, Relaxed);
+    }
+
+    pub(crate) fn add_commit(&self, time: Duration) {
+        self.commits.fetch_add(1, Relaxed);
+        self.commit_micros.fetch_add(u64::try_from(time.as_micros()).unwrap_or(u64::MAX), Relaxed);
+        for (count, (_, limit)) in self.within.iter().zip(BUCKETS) {
+            if time <= limit {
+                count.fetch_add(1, Relaxed);
+            }
+        }
+    }
+}
+
+/// How often a request was refused, by the first word of the detail.
+#[derive(Debug, Default)]
+pub(crate) struct Refusals(Mutex<BTreeMap<String, u64>>);
+
+impl Refusals {
+    pub(crate) fn add(&self, word: &str) {
+        if let Ok(mut counts) = self.0.lock() {
+            match counts.get_mut(word) {
+                Some(count) => *count += 1,
+                None => {
+                    counts.insert(word.to_owned(), 1);
+                }
+            }
+        }
+    }
+}
+
+/// What is true at the moment of the question.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Now {
+    /// Requests that use the log or wait for it.
+    pub(crate) queue: usize,
+    /// `None` if the system does not say.
+    pub(crate) free_disk: Option<u64>,
+    /// Less space is free than the operator set as the limit.
+    pub(crate) disk_low: bool,
+    /// The anchor file does not confirm the state of the log.
+    pub(crate) unconfirmed: bool,
+}
+
+/// The whole text.
+pub(crate) fn text(log: &LogNumbers, refusals: &Refusals, now: Now) -> String {
+    let mut out = String::new();
+    let mut metric = |name: &str, kind: &str, help: &str, lines: &[(String, String)]| {
+        // Writing to a string does not fail.
+        let _ = writeln!(out, "# HELP scitt_{name} {help}\n# TYPE scitt_{name} {kind}");
+        for (suffix, value) in lines {
+            let _ = writeln!(out, "scitt_{name}{suffix} {value}");
+        }
+    };
+    let one = |value: String| [(String::new(), value)];
+    let version = (format!("{{version=\"{}\"}}", env!("CARGO_PKG_VERSION")), "1".to_owned());
+    metric("build_info", "gauge", "The version of the program.", &[version]);
+    let entries = log.entries.load(Relaxed).to_string();
+    metric("entries", "gauge", "Entries in the log.", &one(entries));
+
+    let commits = log.commits.load(Relaxed);
+    let mut lines: Vec<(String, String)> = BUCKETS
+        .iter()
+        .zip(&log.within)
+        .map(|((limit, _), count)| (format!("_bucket{{le=\"{limit}\"}}"), count.load(Relaxed)))
+        .chain([("_bucket{le=\"+Inf\"}".to_owned(), commits), ("_count".to_owned(), commits)])
+        .map(|(suffix, count)| (suffix, count.to_string()))
+        .collect();
+    let time = Duration::from_micros(log.commit_micros.load(Relaxed));
+    lines.push(("_sum".to_owned(), time.as_secs_f64().to_string()));
+    let help = "Time to write a batch of entries and sync it to the disk.";
+    metric("commit_seconds", "histogram", help, &lines);
+
+    if let Ok(counts) = refusals.0.lock() {
+        let line =
+            |(word, count): (&String, &u64)| (format!("{{reason=\"{word}\"}}"), count.to_string());
+        let lines: Vec<_> = counts.iter().map(line).collect();
+        let help = "Requests refused, by the first word of the detail.";
+        metric("refusals_total", "counter", help, &lines);
+    }
+    let help = "Requests that use the log or wait for it.";
+    metric("queue", "gauge", help, &one(now.queue.to_string()));
+    if let Some(free) = now.free_disk {
+        let help = "Free space on the disk of the log.";
+        metric("disk_free_bytes", "gauge", help, &one(free.to_string()));
+    }
+    let reasons = [("disk", now.disk_low), ("anchor", now.unconfirmed)];
+    let reasons = reasons
+        .map(|(reason, holds)| (format!("{{reason=\"{reason}\"}}"), u8::from(holds).to_string()));
+    metric("read_only", "gauge", "1 if nothing is registered, and why.", &reasons);
+    out
+}
