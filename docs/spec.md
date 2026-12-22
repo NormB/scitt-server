@@ -4,8 +4,8 @@ State: draft of 22 December 2026. It says exactly what the library `scitt`
 and the program `scitt-server` do. The reasons are in [design.md](design.md),
 the choices in [decisions.md](decisions.md).
 
-**Part 1, the library, comes first because it is built first.** Its sections
-2 to 5 are complete. The sections marked *to be written* follow.
+**Part 1, the library, is complete.** Part 2, the server, is complete enough
+to start building it; what is open is listed in section 19.
 
 ## 1. Conventions
 
@@ -51,10 +51,12 @@ one fault, so the order of checks does not matter for them.
 | `signature` | The signature does not verify over the bytes rebuilt |
 | `issuer` | The receipt names another log than the caller expects |
 | `limit` | A size limit is exceeded |
+| `note` | A checkpoint, proof file, key line or witness policy is malformed |
+| `fork` | Two valid checkpoints of one log contradict each other |
 
 ---
 
-# Part 1: the library
+## Part 1: the library
 
 ## 2. CBOR
 
@@ -319,10 +321,467 @@ above, checked with the same program:
 
 ---
 
-*To be written: 6 checkpoints and cosignatures; 7 the client; 8 limits,
-interface and vectors. Part 2: the server.*
+## 6. Checkpoints and cosignatures
+
+Text formats of C2SP: [signed-note][note] v1.1.0, [tlog-checkpoint][cp]
+v1.1.0, [tlog-cosignature][cosig] v1.1.0, [tlog-policy][pol] and
+[tlog-proof][tp] (both without a released version). `LF` is the byte `h'0a'`;
+base64 is the standard alphabet with padding.
+
+### 6.1 Form
+
+```text
+body      = origin LF size LF base64(root) LF        size in decimal
+note      = body LF signature-line...
+line      = h'e28094' " " name " " base64(key-id || signature) LF
+key-id    = first 4 bytes of H(name LF type || public key)
+```
+
+| Type | Who signs | Signature field | Signed bytes |
+|---|---|---|---|
+| `h'01'` | The log, Ed25519 | 64 bytes | `body` |
+| `h'04'` | A witness, Ed25519 | time (8 bytes, big-endian, seconds since 1970), 64 bytes | `"cosignature/v1" LF "time " time LF body` |
+| `h'06'` | A witness, ML-DSA-44 | time, 2420 bytes | The structure `CosignedSubtree` of tlog-cosignature, with start 0 and end the size |
+
+A key is written `name+hex(key-id)+base64(type || public key)`, called a key
+line here.
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| LIB-501 | The library MUST write checkpoints with exactly three lines of text and one signature line of type `h'01'`, whose name is the origin. | tlog-checkpoint; no extension lines: its advice, as a rule: Own | `log-only`, byte for byte |
+| LIB-502 | An origin or key name MUST be 1 to 255 bytes of UTF-8 without `+`, Unicode spaces or control characters. | tlog-cosignature | Own test |
+| LIB-503 | When reading: valid UTF-8; no byte below `h'20'` but LF; the last byte LF; text and signatures split at the last empty line; at least one signature line, and every one of the form above; size without leading zeros and at most 2^63-1; the root 32 bytes; base64 canonical. Else `note`. | signed-note, tlog-checkpoint | `leading-zero`, `no-blank-line`, `no-final-newline`, `carriage-return`, `root-31-bytes`, `root-not-canonical` |
+| LIB-504 | Extension lines MUST be accepted when reading, returned as unverified text, and included in the signed bytes. | tlog-checkpoint | `extension-line` |
+| LIB-505 | Two signature lines with the same name and key id MUST be refused: `note`. | tlog-checkpoint | `same-signature-twice` |
+| LIB-506 | Signatures of unknown keys MUST be ignored. A signature line whose name and key id are those of a known key and that does not verify MUST make the whole note invalid: `signature`. | signed-note | `unknown-signer`, `bad-cosignature` |
+| LIB-507 | The caller gives the log's key line and the witnesses' key lines. The origin MUST be compared first; another one is `issuer`. Without a valid signature by the log's key the result is `signature`. | tlog-checkpoint | `other-origin`, `no-log-signature`, `wrong-signature` |
+| LIB-508 | The result MUST list each witness whose cosignature verified, with its time. Two key lines with the same public key MUST NOT count as two witnesses. | tlog-cosignature, tlog-policy | `two-witnesses`; own test |
+| LIB-509 | A key line MUST be refused if its key id is not the one computed from its name, type and key. | signed-note (recommended id); as a condition: Own | Own test |
+| LIB-510 | At least 16 signature lines MUST be accepted; more than 64, or a note over 262,144 bytes, is `limit`. | signed-note (16); upper bounds: Own | Own test |
+| LIB-511 | Type `h'06'` MAY be behind a build feature. Without it such a line is one of an unknown key. | Own (D5) | Own test |
+
+### 6.2 Quorum
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| LIB-520 | The library MUST read a tlog-policy file: `log`, `witness`, `group` with a number, `any` or `all`, one `quorum`, comments and empty lines; names defined before they are used; no name twice in a group; no key twice. Up to 32 logs, witnesses and groups each. Else `note`. | tlog-policy | `policy_2_of_3`; own tests |
+| LIB-521 | It MUST say whether the witnesses of LIB-508 satisfy the quorum. | tlog-policy | `quorum` in `checkpoint.json` |
+| LIB-522 | A checkpoint without a satisfied quorum MUST NOT be returned under the same type as one with it. | Own (D4) | Compile-time |
+| LIB-523 | The documentation MUST say: with k of n required, 2k - n dishonest witnesses are enough to hide a second log, and none is needed if 2k is not more than n. | Own (D4) | Review |
+
+### 6.3 Two checkpoints, proof files, witnesses
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| LIB-530 | Given two valid checkpoints of one origin and a consistency path, the library MUST answer: the same, the second extends the first, or `proof` if the path does not show it. | LIB-314 | `add_checkpoint_request` |
+| LIB-531 | Two valid checkpoints of one origin with the same size and different roots are `fork`. The result MUST hold both notes, so that they can be shown to others. A failed path alone MUST NOT be called a fork: the path may be wrong. | tlog-checkpoint; Own | Own test |
+| LIB-532 | The library MUST write and read a tlog-proof file and check it from an entry, the log's key and a policy. Its index and size are then proven as in LIB-431 and LIB-432. `extra` MUST be returned as unverified. | tlog-proof | `tlog_proof`, byte for byte |
+| LIB-533 | It MUST write the body of a witness's `add-checkpoint` request, read its answer (signature lines), and read the size in a 409 answer. | tlog-witness | `add_checkpoint_request`, byte for byte |
+
+## 7. The client
+
+One value holds one registration. It does nothing by itself: the caller
+passes in what happened and gets back one action. Section 7 is the whole
+behaviour; `client.json` holds 30 complete runs.
+
+### 7.1 Interface
+
+| Event in | With |
+|---|---|
+| Start | - |
+| Timer | The wait asked for is over |
+| Response | Status, headers, body |
+| Error | No complete response came |
+
+Every event also carries the time since the start in milliseconds, the time of
+day in seconds, and one random byte.
+
+| Action out | With |
+|---|---|
+| Send | Method, URL, headers, body, and the most bytes of the answer to read |
+| Wait | Milliseconds |
+| End | An outcome, below |
+
+| Outcome | Means | The caller can |
+|---|---|---|
+| `registered` | A receipt came. It is **not checked** | Check it (section 5) |
+| `pending` | Accepted; time or polls ran out | Resume later from the location |
+| `refused` | The service said no to the statement | Read the problem, change the statement |
+| `failed` | Accepted, and then not registered | Read the problem |
+| `not-registered` | Every attempt was turned away before processing | Try later |
+| `unknown` | An attempt may or may not have registered | Look up the entry, or send again |
+| `protocol` | The answer breaks SCRAPI | Report it; reason `no-location`, `location-origin`, `not-a-receipt` or `status` |
+
+### 7.2 Requests
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| LIB-601 | The library MUST NOT open sockets or files, read a clock, or draw random numbers. | Own (D14) | Review; the crate has no such dependency |
+| LIB-602 | The base URL MUST be `https`; `http` only if the caller allows it by name. User information, query and fragment MUST be refused. A path is kept. | SCRAPI 4.4.1.2; Own | `base-path`; own test |
+| LIB-603 | Registration MUST be `POST <base>/entries` with `Content-Type: application/cose`, `Accept: application/cose`, and the statement as the body, unchanged at each attempt. | SCRAPI 2.3 | All runs |
+| LIB-604 | Before the first request the statement MUST pass the SCITT level of section 3.3. It MUST pass the profile of section 3.4 too, unless the caller turns that off. | Own (D3) | Own test |
+| LIB-605 | A poll MUST be `GET <location>` with `Accept: application/cose` and no body. | SCRAPI 2.4 | All runs |
+| LIB-606 | The caller MUST be told, in the documentation, not to follow redirects by itself. | LIB-611 | Review |
+
+### 7.3 Answers
+
+To the `POST`:
+
+| Answer | Then |
+|---|---|
+| 201, 200 | `registered`, if there is a body and the content type is absent, `application/cose` or `application/scitt-receipt+cose`; else `protocol` |
+| 202 | Take the location and poll. Without one: `protocol` |
+| 429, 503 | Wait, send again |
+| 408, other 5xx, error | In doubt. With the option *repeatable*: wait, send again. Without: `unknown` |
+| Other 4xx | `refused` |
+| Anything else | `protocol` |
+
+To a `GET`:
+
+| Answer | Then |
+|---|---|
+| 200 | As 201 above |
+| 204, 202 | Wait, poll again |
+| 408, 429, 5xx, error | Wait, poll again |
+| Other 4xx | `failed` |
+| Anything else | `protocol` |
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| LIB-610 | The tables MUST be followed. | SCRAPI 2, 2.3, 2.4, 5.1; RFC 9110 9.2.2 | All runs |
+| LIB-611 | The location MUST be resolved against the request's URL and MUST have the scheme, host (without regard to case) and port of the base URL, and no user information. If not, the result is `protocol` after a 202, and after a 201 or 200 the receipt is returned without a location. So a credential of the caller never goes to another host. | RFC 9110 10.2.2; Own | `location-*`, `created-elsewhere` |
+| LIB-612 | *Repeatable* MUST be off by default. It says that the service gives the same entry for the same bytes. scitt-server does; SCRAPI does not promise it. | RFC 9110 9.2.2 | `post-lost`, `post-lost-repeatable`, `post-500` |
+| LIB-613 | If one attempt was in doubt, a run that ends without an answer MUST end as `unknown`, not `not-registered`. | Own | `lost-then-busy` |
+| LIB-614 | An option for SCRAPI revision 09 MUST be off by default. With it, 303 to a `POST` counts as 202, and 302 to a `GET` as 204. scitt-ccf-ledger needs it. | Own (D14) | `draft-09`, `redirect-not-followed` |
+| LIB-615 | A run MUST be able to start from a location kept earlier. | SCRAPI 2.4 | `resumed` |
+
+### 7.4 Waiting
+
+```text
+full = min(250 * 2^n, 30000) ms     n = number of waits before this one
+wait = floor(full / 2) + floor(full * random / 510)     random = 0..255
+```
+
+n starts again at 0 when polling begins.
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| LIB-620 | Without a usable `Retry-After` the wait MUST be the one above. | SCRAPI 5.1 (backoff with jitter); numbers: Own | `accepted-then-receipt`, `jitter-lowest` |
+| LIB-621 | `Retry-After` MUST be used instead when it is a number of seconds or an HTTP date; a date in the past is 0. Anything else is ignored. A number too large for the type MUST count as past the deadline. | SCRAPI 5.1, RFC 9110 10.2.3 | `retry-after-*` |
+| LIB-622 | There MUST be a deadline, 60 seconds by default. If a wait would reach it, the run ends at once. | SCRAPI 5.1; number: Own | `retry-after-past-deadline` |
+| LIB-623 | At most 4 `POST` and 16 `GET` by default. | SCRAPI 5.1 (a cap); numbers: Own | `busy-four-times`, `sixteen-polls` |
+
+### 7.5 Problems and keys
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| LIB-630 | `refused` and `failed` MUST carry the status and, if the body is a map of RFC 9290, title (-1) and detail (-2), as text or as tag 38 around a language and a text. This is the one place where tag 38 is read; other members are skipped. | SCRAPI 2, [RFC 9290](https://www.rfc-editor.org/rfc/rfc9290.html) | Own test |
+| LIB-631 | If the body is not such a map, its first 200 characters MUST be given instead. Control characters MUST be replaced in all text that comes from the service. | Own | Own test |
+| LIB-632 | The library MUST give the request for the key set, `GET /.well-known/scitt-keys` at the root of the host, with `Accept: application/cbor`, and for one key by its `kid` in base64url. | SCRAPI 2.1, 2.2 | Own test |
+| LIB-633 | It MUST read a COSE key set: an array of maps. EC2 keys on P-256 with both coordinates and OKP keys on Ed25519 are read; others are skipped and counted. A P-256 point that is not on the curve is `key`. | 9052 7, 9053 7.1 | `keys.json`; own test |
+| LIB-634 | A fetched key set MUST have another type than a trusted one, with an explicit step between them. The documentation MUST say that fetching a key from the service that signs with it proves nothing by itself. | 9943 7.1 (the key must be trusted); type: Own | Compile-time |
+
+## 8. Limits and interface
+
+| Limit | Default |
+|---|---|
+| Statement read | 65,536 bytes |
+| Statement for the hash-only profile | 32,768 bytes |
+| Receipt read | 65,536 bytes |
+| Problem read | 16,384 bytes |
+| Key set read | 65,536 bytes, 256 keys |
+| Proofs in a receipt | 16 |
+| Note read | 262,144 bytes, 64 signatures |
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| LIB-701 | Input over a limit MUST be refused as `limit` before it is decoded. A caller MAY set another value. | Own | Own test, one byte over |
+| LIB-702 | No input MUST cause a panic, an endless loop, or memory use beyond a fixed multiple of its length. | Own | Fuzzing of each reading function |
+| LIB-703 | `unsafe` MUST be forbidden in the crate. | Own | Compile-time |
+| LIB-704 | An error MUST carry its category, and a fixed text saying which rule failed. It MUST NOT contain parts of the input. | Own | Own test |
+| LIB-705 | Types of `coset`, `ciborium` and `aws-lc-rs` MUST NOT be in the public interface. | Own (D10) | Review |
+| LIB-706 | Public enums and structs that may grow MUST be `non_exhaustive`. | Own | Review |
+| LIB-707 | The crate MUST build with Rust 1.85 and without an async runtime. | Own (D14) | CI |
+| LIB-708 | The bytes of every form the library writes are part of its promise from version 1.0 on: a change needs a new major version. | Own | Vectors in CI |
+
+## 9. What this means for test vectors
+
+| File | A conforming library must |
+|---|---|
+| `statement.json`, `accept` | Read each at the SCITT level; compute the given signed bytes, registered form, entry and leaf; verify under the named key; give the profile's verdict. Writing the same content gives the same bytes, except `map-order` and `transparent-form`, and except ECDSA signatures made with a random nonce |
+| `statement.json`, `reject` | Refuse each with the given category under the key `reject_key` |
+| `tree.json` | Compute every root and path; accept every path; refuse each after any one bit is changed |
+| `receipt.json` | As above. For `accept`, also return the root, and size and index as unproven |
+| `checkpoint.json` | Read and write as given; the witnesses and times listed; the quorum as listed; the same categories |
+| `client.json` | Give exactly these actions for these events |
+| scitt-cose | Section 5.5 |
+
+A change of one bit in the protected header, payload or signature of an
+accepted statement or receipt must make it fail. A change in the unprotected
+header of a receipt must make it fail or change only what is reported as
+unproven or unsigned.
+
+`generate.py` is a second implementation of the writing side, the tree and the
+client. If it and the crate differ, this text decides; if the text does not
+decide, the text is wrong and is fixed first.
+
+**Not in the files**, and needed as tests in the crate: everything marked "own
+test" above.
+
+---
+
+## Part 2: the server
+
+A receipt and a checkpoint are written by the library as in Part 1. This part
+says when, over what, and who may ask.
+
+## 10. Registration
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| SRV-101 | The checks MUST be made in this order, and the first that fails gives the answer: length; rate limit; access token, if used; media type; SCITT level of section 3.3; profile of section 3.4 with the values of the policy; a policy row for `iss`; the issuer's key; the signature. | Own; signature and policy checks: 9943 6.3 | One statement for each check that fails it and all later ones |
+| SRV-102 | Accepted media types: `application/cose` and `application/scitt-statement+cose`, with or without parameters. | SCRAPI 2.3, 9943 10.1 | Own test |
+| SRV-103 | What is stored and hashed MUST be the registered form of section 4.1. Attached receipts (394) are dropped. | 9943 6.3 | `transparent-form` gives the entry of `ed25519-kid` |
+| SRV-104 | Nothing outside the statement, the policy and the time MUST decide whether a statement is registered. Tokens, addresses and headers may only cause a refusal for that request. | SCRAPI 4.4.2.3 | Own test: the same statement with and without a token |
+| SRV-105 | The policy that counts is the newest in the log at the moment of writing. If it changed since the checks, they MUST be made again. | 9943 5.1.1.1 | Own test with a policy change between check and write |
+| SRV-106 | The same registered form MUST give the same entry, index and location every time, and never a second entry. | SCRAPI 2.3.1; Own | Own test, also with 100 requests at once |
+| SRV-107 | A refusal MUST NOT write to the log. | 9943 6.3 | Size unchanged |
+
+## 11. The policy in the log
+
+### 11.1 Service statements
+
+The service's own statements have a JSON payload with label 3
+`application/json`, `iss` the log's name, `sub` its origin, `iat`, and `kid`.
+They are signed with an **operator key**, which is not needed on the server.
+
+| `type` | Says |
+|---|---|
+| `policy` | The rules, section 11.2 |
+| `keys` | The receipt keys and the checkpoint key, section 14 |
+| `removal` | A body was removed, section 17 |
+| `override` | The operator let the log go on although nobody confirmed its state, section 16 |
+| `successor`, `predecessor` | The log ends, or continues another, section 16 |
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| SRV-201 | Entry 0 MUST be a `policy` signed by one of the operator keys it lists. Entry 1 MUST be a `keys` statement. Both MUST be written in one transaction, before the first checkpoint. | 9943 5.1.2, 9.4.3; two entries: LIB-402 | First published size is 2 |
+| SRV-202 | A later service statement MUST be signed by an operator key of the policy then in force. | Own (D12) | Refused with another key |
+| SRV-203 | Service statements MUST be accepted from a local command only. The same bytes sent to `POST /entries` MUST be refused, unless they are in the log already. | Own | Own test |
+| SRV-204 | A service statement takes effect from the entry after it. | 9943 5.1.1.1 | Replay test |
+| SRV-205 | JSON MUST be refused with a repeated member, a member not named here, or a wrong type. | Own | Own test |
+| SRV-206 | `policy` and `keys` statements MUST each carry `number`, from 1 upward without gaps, and `previous`, the entry of the one before, `null` for the first. | Own | Own test |
+
+### 11.2 The policy
+
+| Member | Type | Meaning |
+|---|---|---|
+| `type`, `version` | `"policy"`, 1 | Version of this format |
+| `number`, `previous` | integer, text or null | SRV-206 |
+| `name` | URI | `iss` of receipts |
+| `origin` | text | Origin of checkpoints |
+| `operator_keys` | array | COSE keys, base64url. Who may sign the next service statement |
+| `algorithms` | array of integers | Statement signatures. Default -7, -9, -19 |
+| `hash_algorithms` | array of integers | Default -16, -43, -44 |
+| `extra_headers` | array of integers | Labels allowed beyond LIB-243. Default none |
+| `limits` | object | `statement`, `iss`, `sub`, `certificates`; defaults of LIB-246 and LIB-247; `statement` at most 65,536 |
+| `issuers` | array | Rows, below |
+| `witnesses` | text | A tlog-policy file, `quorum none` if there are none |
+| `receipt_after_quorum` | boolean | Section 14. Default false |
+| `removal` | boolean | Section 17. Default false |
+| `order` | `"none"` | The log promises no order but its own (9943 9.1) |
+| `runs_until` | date or null | How long the operator means to run the log |
+
+An issuer row:
+
+| Member | Meaning |
+|---|---|
+| `iss` | Compared byte for byte. One row for each |
+| `keys` | COSE keys. The statement's `kid` must be the thumbprint of one |
+| `roots` | Root certificates, DER in base64. `x5chain` must lead to one |
+| `name_in_certificate` | Default true: the first certificate must have `iss` as a URI name |
+| `sub_prefixes` | `sub` must start with one of them. Default: any |
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| SRV-210 | A statement whose `iss` has no row MUST be refused: reason `issuer`. | Own (D11) | Own test |
+| SRV-211 | With `x5chain`, a path MUST be built and checked to a root of that row, at the time of registration; reasons `chain`, `certificate-time`. | 9943 5.1.1.1 | Own tests: expired, other root, missing link |
+| SRV-212 | With `kid` and no `x5chain`, only the row's keys MUST be tried. A `kid` in a statement with `x5chain` MUST be ignored. | 9943 6 | Own test |
+| SRV-213 | A statement with `x5t` and no `x5chain` MUST be refused: the service does not look for certificates. | Own | Own test |
+| SRV-214 | Revocation lists MUST NOT be read. | Own (D11): an auditor could not repeat the answer | Review |
+| SRV-215 | No network request MUST be made to decide on a statement. | Own (D11) | Own test without a network |
+| SRV-216 | A policy that would refuse its own next service statement, or lists no operator key, MUST be refused. | Own | Own test |
+
+### 11.3 Repeating the decisions
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| SRV-220 | `scitt-server verify`, given only what is public (sections 13.3 and 13.4), MUST repeat every decision: each entry against the policy in force before it, the tree against each checkpoint given, service statements in order. It MUST name the first entry that fails. | 9943 5.1.1.2, 5.1.3 | One changed byte in each kind of data |
+| SRV-221 | The time of registration MUST be stored and published for each entry, because certificates are checked against it. | 9943 5.1.1.2, 7 | SRV-220 with an expired certificate |
+
+## 12. The log
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| SRV-301 | All state of a log MUST be in one SQLite file, except private keys and the anchor file. Write-ahead log, `synchronous = FULL`, `secure_delete` on. | Own (D4) | Own test reads the settings |
+| SRV-302 | One batch MUST be one transaction: bodies, times, index of entries, tiles, tree state, checkpoint. At most 1,000 entries and 100 ms of waiting, both settings. | Own (D4) | Own test |
+| SRV-303 | Indexes MUST be consecutive from 0. | 9162 2.1 | SRV-220 |
+| SRV-304 | A receipt, a checkpoint or a 2xx answer MUST NOT leave the process before the transaction is committed and the anchor file is synced. | 9943 6.3; anchor: Own | SRV-309 |
+| SRV-305 | Two processes MUST NOT write to one log. The second MUST refuse to start. | Own | Own test |
+| SRV-306 | If a commit or a sync fails, the process MUST stop writing and exit. It MUST NOT try the same sync again. | Own: after a failed sync the state of the file is not known | Own test with a failing file system |
+| SRV-307 | If free disk space is under a set limit, the log MUST become read-only: `GET` works, `POST` gets 503. | Own | Own test |
+| SRV-308 | At every start the tree state MUST be computed from the stored tiles and compared with the newest checkpoint; a difference stops the start. | Own | One changed byte in a tile |
+| SRV-309 | A process killed at any moment MUST lose no entry that was answered with 2xx, and MUST start again without help. | Own | 10,000 kills at random moments under load; every receipt kept by the client is checked afterwards |
+| SRV-310 | Two different checkpoints of the same size MUST never be signed. | tlog-checkpoint | SRV-309, and section 16 |
+
+A read-only log answers every `GET`; it writes nothing and signs no new
+checkpoint.
+
+**Anchor file.** One line for each published checkpoint: size, space, root in
+base64, space, seconds since 1970, LF. A last line without LF was cut by a
+crash: it is ignored, and removed before the next line is written.
+
+## 13. HTTP
+
+### 13.1 SCRAPI
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| SRV-401 | The four resources of SCRAPI MUST be served: `/.well-known/scitt-keys`, `/.well-known/scitt-keys/{kid}`, `POST /entries`, `GET /entries/{id}`. | SCRAPI 2.1 to 2.4 | Conformance program |
+| SRV-402 | `{id}` is the entry, 64 lowercase hexadecimal digits. Any other form is 400 "Invalid locator". | SCRAPI 2.3.3; form: Own (D2) | Conformance program |
+| SRV-403 | `POST` MUST answer 201 with the receipt, `Location` and `Content-Type: application/cose`; 202 only as in SRV-507. | SCRAPI 2.3.1, 2.3.2 | Conformance program |
+| SRV-404 | `Location` MUST be the absolute URL of `/entries/{id}`, made from the configured public URL, not from the request. | SCRAPI 2.3.1; Own | Own test with a false `Host` |
+| SRV-405 | `GET /entries/{id}` MUST answer 200 with a fresh receipt; 204 with `Retry-After` and `Cache-Control: no-store` while SRV-507 holds it back; 404 otherwise. | SCRAPI 2.4 | Conformance program |
+| SRV-406 | A key MUST be found by its `kid` in base64url without padding. Our `kid` values are 32 bytes and have no other form in a URL. | SCRAPI 2.2 | Conformance program |
+| SRV-407 | Every 4xx and 5xx MUST have a body of RFC 9290 with title and detail, as in the table below. | SCRAPI 2 | Every refusal |
+| SRV-408 | Requests MUST be limited by address and by issuer. Over the limit the answer is 429 with `Retry-After`. | SCRAPI 4.3, 5.3 | Conformance program |
+
+| Cause | Status | Title | First word of `detail` |
+|---|---|---|---|
+| Too long | 413 | Statement Too Large | `length` |
+| Media type | 415 | Unsupported Media Type | `media-type` |
+| `encoding`, `header`, `critical`, `claims` | 400 | Malformed request | The category |
+| Algorithm not in the policy | 400 | Bad Signature Algorithm | `algorithm` |
+| No payload | 400 | Payload Missing | `payload-missing` |
+| Profile | 400 | Rejected | The reason word of section 3.4 |
+| Policy row | 400 | Rejected | `issuer`, `subject`, `key`, `chain`, `certificate-name`, `certificate-time` |
+| Signature | 400 | Rejected | `signature` |
+| Token | 401 | Unauthorized | `token` |
+| Unknown entry | 404 | Not Found | `entry` |
+| Unknown key | 404 | No such key | `key` |
+| Rate | 429 | Too Many Requests | `rate` |
+| Queue full, read-only | 503 | Service Unavailable | `queue`, `read-only` |
+
+After the first word comes `: ` and a sentence. The first words are part of
+the interface and do not change.
+
+### 13.2 Serving
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| SRV-410 | TLS 1.2 or later, or plain HTTP on a loopback address or a Unix socket only. | SCRAPI 4.4.1.2; Own | Refused start |
+| SRV-411 | Time to read a request, number of connections and length of the queue MUST be limited. | SCRAPI 4.4.1.1 | Own test: slow sender |
+| SRV-412 | Browsers MAY read from any origin; `POST` from another origin MUST NOT be enabled. | Own | Own test |
+
+### 13.3 The log for everybody
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| SRV-420 | `/tlog/{n}/checkpoint`, `/tlog/{n}/tile/...` MUST be served as tlog-tiles says; `{n}` is the number of the log, 1 for the first. The origin is the public URL without scheme, then `/tlog/{n}`. | [tlog-tiles][tiles] | An outside tile reader |
+| SRV-421 | A partial tile MUST be served for every published size, and MAY be given up when the full tile exists. | tlog-tiles | Own test |
+| SRV-422 | Hash tiles MUST never be deleted. | Own (D7) | Review |
+| SRV-423 | Published checkpoints MUST be kept with their cosignatures and served at `/tlog/{n}/checkpoint/{size}`; 404 for a size never published. Those without cosignature MAY be deleted after 30 days if a cosigned one covers them. | Own | Own test |
+
+### 13.4 Bodies and proofs
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| SRV-430 | `/entries/{id}/statement` MUST answer with the registered form. | 9943 5.1.1.2; path as in scitt-ccf-ledger | Own test |
+| SRV-431 | `/entries/{id}/tlog-proof` MUST answer with a file of LIB-532 against the newest cosigned checkpoint that covers the entry; 404 if there is none. | [tlog-proof][tp] | Library |
+| SRV-432 | `/tlog/{n}/statements/{k}` MUST answer with a CBOR array for entries 256k to 256k+255 or to the published size: for each `[time, body]`, with `null` for a removed body. | Own | SRV-220 |
+
+## 14. Receipts and keys
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| SRV-501 | A receipt MUST have the form of section 5.1: `iss` the policy's `name`, `sub` the statement's, `iat` the time of registration, also when issued again later. | 9943 6, 7 | Conformance program |
+| SRV-502 | Its size MUST be that of a published checkpoint: the newest with a satisfied quorum that covers the entry; if there is none, the newest that covers it. | Own (D13) | LIB-431 succeeds for every receipt |
+| SRV-503 | The receipt key, the checkpoint key and each operator key MUST be different keys. | 9943 9.4 | Refused start |
+| SRV-504 | The receipt key in use MUST be listed in the newest `keys` statement. A new key signs from the entry after that statement. | 9943 9.4 | Own test |
+| SRV-505 | All receipt keys ever listed MUST be served for ever, also withdrawn ones. | SCRAPI 2.1 | Own test after a rotation |
+| SRV-506 | A `keys` statement can mark a key as withdrawn, with a time and a reason. From then on no receipt MUST be signed with it. | 9943 9.4.2 | Own test |
+| SRV-507 | If the policy says `receipt_after_quorum`, no receipt MUST be given before the quorum. `POST` waits up to 2 seconds, then answers 202 with `Location` and `Retry-After`. | SCRAPI 2.3.2; Own (D13) | Conformance program with a slow witness |
+| SRV-508 | Private keys MUST be read from files that only the service's user can read, or from a file descriptor. A file others can read MUST stop the start. | Own | Own test |
+
+## 15. Checkpoints and witnesses
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| SRV-601 | Each committed batch MUST give one checkpoint, signed with Ed25519, type `h'01'`. | [tlog-checkpoint][cp]; the [witness network](https://witness-network.org/participate) asks for this type | Own test |
+| SRV-602 | The newest checkpoint MUST be sent to each witness of the policy, at most once in 10 seconds by default, with a proof from the size the witness last confirmed. | [tlog-witness][witness] | Against an outside witness |
+| SRV-603 | A cosignature MUST be checked before it is stored or served. | LIB-506 | Own test |
+| SRV-604 | On 409 with a size not above ours the service MUST send again with a proof from that size. | tlog-witness | Own test |
+| SRV-605 | On 409 with a size above ours, or if a witness shows a cosigned checkpoint that contradicts ours, the log MUST become read-only at once and say why in log and metrics. | Own (D4) | Own test |
+| SRV-606 | A witness that does not answer MUST NOT delay registration, except under SRV-507. | Own (D13) | Own test |
+
+## 16. Start, backup, restore, succession
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| SRV-701 | Every start MUST be read-only until SRV-702 to SRV-704 are passed. | Own (D4) | Own test |
+| SRV-702 | If the anchor file has a line with a larger size than the database, or another root for a size the database can compute, writing MUST be refused. | Own | Restored old file |
+| SRV-703 | Each witness of the policy MUST be asked for its newest checkpoint of this log. The rule of SRV-605 applies. | tlog-witness, "Monitor Retrieval Mechanism" | Restored old file, old anchor file, witness ahead |
+| SRV-704 | Writing MUST wait until the anchor file or one witness has confirmed the database. The anchor file confirms it if its last whole line is the database's newest checkpoint or the one directly before; the second is what a crash between commit and anchor leaves, and the missing line is then added. A witness confirms it if the newest checkpoint it holds is one of ours. Without either, the operator can give a signed `override` statement for exactly this size and root; it is the next entry. | Own | Own test for each case |
+| SRV-705 | `backup` MUST make a consistent copy while the service runs, and `verify` MUST accept the copy. | Own | Own test under load |
+| SRV-706 | `restore` MUST take missing entries from a follower or an export, and MUST check them against the newest checkpoint known before the log is written to again. | Own | Restore to a smaller size, then repair |
+| SRV-707 | If entries are lost, the log MUST NOT be continued. `successor` makes a new log with a new number, origin, checkpoint key and receipt key. | 9943 9.4.2 (new credentials) | Own test |
+| SRV-708 | A planned succession MUST end the old log with a `successor` statement (new origin and keys). The new log's entry 2 MUST be a `predecessor` statement with the old log's final checkpoint and its cosignatures. The old log then refuses every entry and stays readable. | Own | Own test |
+
+## 17. Removal of a body
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| SRV-801 | Only if the policy says `removal`, and has said so in every policy since entry 0. | Own (D7) | Own test |
+| SRV-802 | Only by a `removal` statement signed by an operator key, naming entry and a reason of a fixed list: `law`, `court`, `mistake`. It MUST NOT describe the content. | Own (D7) | Own test |
+| SRV-803 | The body MUST be deleted from the database, its journal included. The entry, the tree, the time and all receipts stay. | Own (D7) | The bytes are not in the files afterwards |
+| SRV-804 | `/entries/{id}/statement` then answers 410; `GET /entries/{id}` still gives a receipt, without `sub`. | Own | Own test |
+| SRV-805 | `verify` MUST list removed entries as not checked, not as errors, and only if a `removal` statement names them. | 9943 5.1.1.2 is not met for this entry | Own test |
+| SRV-806 | Service statements MUST NOT be removable. | Own | Own test |
+
+## 18. Operation
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| SRV-901 | Commands: `init`, `serve`, `policy`, `keys`, `backup`, `restore`, `verify`, `follow`, `export`, `successor`, `remove`. | Own | Help text |
+| SRV-902 | An unknown setting, or one of the wrong type, MUST stop the start. | Own | Own test |
+| SRV-903 | `iss`, `sub`, certificates, tokens and addresses MUST NOT be in metrics. Logs MUST NOT hold statements or tokens. | Own | Own test searches the output |
+| SRV-904 | Metrics MUST include: entries; refusals by first word; queue; commit time; age of the newest cosignature of each witness; free disk; read-only and why. | Own | Own test |
+| SRV-905 | The database MUST hold a format number. A newer program changes it only on command and after a backup; an older program refuses it. | Own | Own test |
+| SRV-906 | The entry rule, the tree and the form of service statements MUST NOT change within a log. | Own (D2) | Files of every released version in CI |
+| SRV-907 | `unsafe` MUST be forbidden in the crate. | Own | Compile-time |
+| SRV-908 | Until stage 3 is done, the start page, `--help` and the documentation MUST say "experimental" and that the operator has to be trusted. | Own | Own test |
+
+## 19. Open points
+
+| No. | Point | Needed before |
+|---|---|---|
+| O-1 | The entry rule (LIB-302) after the working group has been asked | Release 1.0 of the library; the first log meant to last |
+| O-2 | SCRAPI as an RFC: read again and compare with section 7 and 13 | Stage 2 |
+| O-3 | Extended key usage of issuer certificates: ignored, or named in the policy row | SRV-211 |
+| O-4 | How the local command reaches the running service (SRV-203): Unix socket or a stop | Stage 2 |
+| O-5 | Media types of service statements: `application/json`, or registered ones | First public log |
+| O-6 | How a client learns of a withdrawn key; SCRAPI has no field for it | Stage 3 |
+| O-7 | One `GET /entries/{id}` over several logs of one service: the newest log first is assumed | Stage 3 |
+| O-8 | Whether `sub` may be missing from a receipt after a removal (SRV-804): 9943 section 6 requires it | SRV-804 |
+| O-9 | ML-DSA for receipts and cosignatures | After stage 3 |
+| O-10 | Form of access tokens | Stage 2, if they are kept |
 
 [sc]: https://github.com/action-state-group/scitt-cose/tree/9131dcfa2f730938478a2604248dd1fe17c59d75/test-vectors
 [ccf]: https://datatracker.ietf.org/doc/html/draft-ietf-scitt-receipts-ccf-profile-08
-[tiles]: https://c2sp.org/tlog-tiles@v1.0.0
-[witness]: https://c2sp.org/tlog-witness@v1.1.0
+[tiles]: https://github.com/C2SP/C2SP/blob/tlog-tiles/v1.0.0/tlog-tiles.md
+[witness]: https://github.com/C2SP/C2SP/blob/tlog-witness/v1.1.0/tlog-witness.md
+[note]: https://github.com/C2SP/C2SP/blob/signed-note/v1.1.0/signed-note.md
+[cp]: https://github.com/C2SP/C2SP/blob/tlog-checkpoint/v1.1.0/tlog-checkpoint.md
+[cosig]: https://github.com/C2SP/C2SP/blob/tlog-cosignature/v1.1.0/tlog-cosignature.md
+[pol]: https://c2sp.org/tlog-policy
+[tp]: https://c2sp.org/tlog-proof

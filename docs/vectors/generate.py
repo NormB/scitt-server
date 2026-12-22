@@ -11,12 +11,15 @@ public labels: never use them.
 Needs Python 3.10 and the `cryptography` package.
 """
 
+import base64
 import datetime
+import email.utils
 import hashlib
 import hmac
 import json
 import pathlib
 import struct
+import urllib.parse
 
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
@@ -679,6 +682,288 @@ def receipt_vectors(entry):
 
 STATEMENT = statement(ISSUER_ED)["bytes"]
 
+# --- checkpoints (C2SP signed-note, tlog-checkpoint, tlog-cosignature) -------
+
+ORIGIN = "log.example/tlog/1"
+CHECKPOINT = Ed25519("scitt-server test vector: checkpoint ed25519")
+WITNESSES = [Ed25519("scitt-server test vector: witness %d" % i) for i in range(1, 4)]
+
+
+def b64(data):
+    return base64.b64encode(data).decode()
+
+
+def key_id(name, kind, public):
+    return sha256(name.encode() + b"\n" + bytes([kind]) + public)[:4]
+
+
+def vkey(name, kind, public):
+    return "%s+%s+%s" % (name, key_id(name, kind, public).hex(), b64(bytes([kind]) + public))
+
+
+def body_of(size, root, extra=()):
+    return "".join(x + "\n" for x in (ORIGIN, str(size), b64(root), *extra))
+
+
+def log_line(body, key=CHECKPOINT, name=ORIGIN):
+    return "\u2014 %s %s\n" % (name, b64(key_id(name, 1, key.public) + key.sign(body.encode())))
+
+
+def witness_line(i, body, when):
+    name, key = "witness%d.example" % (i + 1), WITNESSES[i]
+    message = "cosignature/v1\ntime %d\n%s" % (when, body)
+    return "\u2014 %s %s\n" % (
+        name,
+        b64(key_id(name, 4, key.public) + struct.pack(">Q", when) + key.sign(message.encode())),
+    )
+
+
+# The example of c2sp.org/signed-note: key id and signature.
+assert key_id("example.com/foo", 1, base64.b64decode("AekyeRrm56hApGFkyQR4ZCbV54Id2LKaANYcrnKv3U2k")[1:]).hex() == "530d903a"
+ed25519.Ed25519PublicKey.from_public_bytes(
+    base64.b64decode("AekyeRrm56hApGFkyQR4ZCbV54Id2LKaANYcrnKv3U2k")[1:]
+).verify(
+    base64.b64decode(
+        "Uw2QOkn8srV1yJGh2VYRlL1Tnagv1YEq6TfXppzi2ONncAlTgK7Ztg1ERYNZXsYjOBH3mFXmRKuwHjG1Yu72IneyaQM="
+    )[4:],
+    b"This is an example message.\n",
+)
+
+
+def checkpoint_vectors(entry):
+    tree = LEAVES[:7]
+    tree[4] = sha256(b"\x00" + entry)
+    root = mth(tree)
+    body = body_of(7, root)
+    plain = body + "\n" + log_line(body)
+    when = IAT + 120
+    two = plain + witness_line(0, body, when) + witness_line(1, body, when + 1)
+    good = [
+        {"name": "log-only", "note": plain, "witnesses": []},
+        {"name": "two-witnesses", "note": two, "witnesses": [[1, when], [2, when + 1]]},
+        {
+            "name": "unknown-signer",
+            "note": two + log_line(body, WITNESSES[2], "other.example"),
+            "witnesses": [[1, when], [2, when + 1]],
+        },
+    ]
+    ext = body_of(7, root, ["extension"])
+    good.append(
+        {"name": "extension-line", "note": ext + "\n" + log_line(ext) + witness_line(0, ext, when), "witnesses": [[1, when]]}
+    )
+    for g in good:
+        g.update(size=7, root=root)
+    bad = [
+        ("no-log-signature", "signature", body + "\n" + witness_line(0, body, when)),
+        ("wrong-signature", "signature", body_of(8, root) + "\n" + log_line(body)),
+        ("bad-cosignature", "signature", plain + witness_line(0, body_of(8, root), when)),
+        ("other-origin", "issuer", plain.replace(ORIGIN, "other.example/tlog/1")),
+        ("leading-zero", "note", plain.replace("\n7\n", "\n07\n")),
+        ("no-blank-line", "note", body + log_line(body)),
+        ("no-final-newline", "note", plain[:-1]),
+        ("carriage-return", "note", plain.replace("\n", "\r\n")),
+        ("root-31-bytes", "note", plain.replace(b64(root), b64(root[:31]))),
+        ("root-not-canonical", "note", plain.replace(b64(root), b64(root)[:-2] + chr(ord(b64(root)[-2]) + 1) + "=")),
+        ("same-signature-twice", "note", plain + log_line(body)),
+    ]
+    n = 7
+    first = mth(LEAVES[:4])
+    names = ["witness%d.example" % (i + 1) for i in range(3)]
+    keys = [vkey(name, 4, w.public) for name, w in zip(names, WITNESSES)]
+    return {
+        "origin": ORIGIN,
+        "log_vkey": vkey(ORIGIN, 1, CHECKPOINT.public),
+        "witness_vkeys": keys,
+        "accept": good,
+        "reject": [{"name": a, "error": b, "note": c} for a, b, c in bad],
+        "policy_2_of_3": "log %s\n" % vkey(ORIGIN, 1, CHECKPOINT.public)
+        + "".join("witness w%d %s\n" % (i + 1, k) for i, k in enumerate(keys))
+        + "group all3 2 w1 w2 w3\nquorum all3\n",
+        "quorum": {"log-only": False, "two-witnesses": True, "unknown-signer": True, "extension-line": False},
+        "add_checkpoint_request": {
+            "old": 4,
+            "old_root": first,
+            "note": "checkpoint 'log-only'; the tree's first four entries are those of tree.json",
+            "body": "old 4\n" + "".join(b64(x) + "\n" for x in proof(4, tree)) + "\n" + plain,
+        },
+        "tlog_proof": {
+            "entry": entry,
+            "index": 4,
+            "text": "c2sp.org/tlog-proof@v1\nindex 4\n" + "".join(b64(x) + "\n" for x in path(4, tree)) + "\n" + two,
+        },
+    }
+
+# --- the client's state machine (spec section 7) -----------------------------
+
+BASE = "https://log.example"
+START_UNIX = 1798000000
+
+
+class Client:
+    """A model of section 7: events in, one action out. Times in milliseconds."""
+
+    def __init__(self, base=BASE, repeatable=False, draft_09=False, deadline=60000, jitter=255, resume=None):
+        self.base, self.repeatable, self.draft_09 = base, repeatable, draft_09
+        self.deadline, self.jitter = deadline, jitter
+        self.location, self.sent, self.waits = resume, 0, 0
+        self.doubt = False
+
+    def start(self, now):
+        return self.send()
+
+    def timer(self, now):
+        return self.send()
+
+    def send(self):
+        self.sent += 1
+        if self.location:
+            return {"send": "GET", "url": self.location}
+        return {"send": "POST", "url": self.base + "/entries"}
+
+    def end(self, outcome, **more):
+        if self.location and "location" not in more:
+            more["location"] = self.location
+        return {"end": outcome, **more}
+
+    def again(self, now, headers, why):
+        limit = 16 if self.location else 4
+        full = min(250 << self.waits, 30000)
+        wait = full // 2 + full * self.jitter // 510
+        self.waits += 1
+        after = self.retry_after(now, headers)
+        wait = wait if after is None else after
+        if self.sent >= limit or now + wait >= self.deadline:
+            return self.end("pending" if self.location else "unknown" if self.doubt else why)
+        return {"wait": wait}
+
+    @staticmethod
+    def retry_after(now, headers):
+        v = headers.get("retry-after")
+        if v is None:
+            return None
+        if v.isascii() and v.isdigit():
+            return int(v) * 1000
+        try:
+            at = int(email.utils.parsedate_to_datetime(v).timestamp())
+        except (TypeError, ValueError):
+            return None
+        return max(0, at * 1000 - (START_UNIX * 1000 + now))
+
+    def goto(self, now, headers):
+        text = headers.get("location")
+        if text is None:
+            return self.end("protocol", reason="no-location")
+        url = urllib.parse.urljoin(self.base + "/entries", text)
+        a, b = urllib.parse.urlsplit(url), urllib.parse.urlsplit(self.base)
+        port = {"https": 443, "http": 80}
+        if (a.scheme, (a.hostname or "").lower(), a.port or port.get(a.scheme)) != (
+            b.scheme, b.hostname.lower(), b.port or port[b.scheme]
+        ) or a.username is not None:
+            return self.end("protocol", reason="location-origin")
+        self.location, self.sent, self.waits = url, 0, 0
+        return None
+
+    def receipt(self, headers, body):
+        kind = headers.get("content-type", "application/cose").split(";")[0].strip().lower()
+        if kind not in ("application/cose", "application/scitt-receipt+cose") or not body:
+            return self.end("protocol", reason="not-a-receipt")
+        return self.end("registered", receipt=body)
+
+    def response(self, now, status, headers, body):
+        polling = self.location is not None
+        if polling:
+            if status == 200:
+                return self.receipt(headers, body)
+            if status in (202, 204) or (status == 302 and self.draft_09):
+                return self.again(now, headers, None)
+            if status in (408, 429) or status >= 500:
+                return self.again(now, headers, None)
+            if 400 <= status < 500:
+                return self.end("failed", status=status)
+            return self.end("protocol", reason="status")
+        if status in (200, 201):
+            if "location" in headers:
+                self.goto(now, headers)  # a bad one is dropped: the receipt is here
+            return self.receipt(headers, body)
+        if status == 202 or (status == 303 and self.draft_09):
+            return self.goto(now, headers) or self.again(now, headers, None)
+        if status in (429, 503):
+            return self.again(now, headers, "not-registered")
+        if status == 408 or status >= 500:
+            return self.unclear(now, headers)
+        if 400 <= status < 500:
+            return self.end("refused", status=status)
+        return self.end("protocol", reason="status")
+
+    def unclear(self, now, headers):
+        self.doubt = True
+        if self.repeatable:
+            return self.again(now, headers, "unknown")
+        return self.end("unknown")
+
+    def io_error(self, now):
+        if self.location:
+            return self.again(now, {}, None)
+        return self.unclear(now, {})
+
+
+def client_vectors():
+    out = []
+    receipt, there = "d284", {"location": "/entries/ab"}
+
+    def run(name, *events, **options):
+        client, now = Client(**options), 0
+        steps = [{"at": 0, "event": "start", "action": client.start(0)}]
+        for e in events:
+            if "wait" in steps[-1]["action"]:
+                now += steps[-1]["action"]["wait"]
+                steps.append({"at": now, "event": "timer", "action": client.timer(now)})
+            now += 10
+            if e == "io-error":
+                action = client.io_error(now)
+                step = {"at": now, "event": e}
+            else:
+                status, headers, *body = e
+                body = body[0] if body else ""
+                action = client.response(now, status, headers, body)
+                step = {"at": now, "event": "response", "status": status, "headers": headers, "body": body}
+            steps.append({**step, "action": action})
+        out.append({"name": name, "options": options, "steps": steps})
+
+    run("created", (201, {**there, "content-type": "application/cose"}, receipt))
+    run("created-no-location", (201, {}, receipt))
+    run("accepted-then-receipt", (202, there), (204, {}), (204, {}), (200, {}, receipt))
+    run("retry-after-seconds", (202, {**there, "retry-after": "2"}), (204, {"retry-after": "1"}), (200, {}, receipt))
+    run("retry-after-date", (202, {**there, "retry-after": email.utils.formatdate(START_UNIX + 5, usegmt=True)}), (200, {}, receipt))
+    run("retry-after-past-deadline", (202, {**there, "retry-after": "60"}))
+    run("retry-after-nonsense", (202, {**there, "retry-after": "soon"}), (200, {}, receipt))
+    run("registration-failed", (202, there), (404, {}))
+    run("refused", (400, {}))
+    run("busy-then-created", (503, {"retry-after": "1"}), (429, {}), (201, there, receipt))
+    run("busy-four-times", (429, {}), (429, {}), (429, {}), (429, {}))
+    run("poll-survives-errors", (202, there), "io-error", (500, {}), (429, {}), (200, {}, receipt))
+    run("post-lost", "io-error")
+    run("post-lost-repeatable", "io-error", (201, there, receipt), repeatable=True)
+    run("post-500", (500, {}))
+    run("post-500-repeatable", (500, {}), (201, there, receipt), repeatable=True)
+    run("lost-then-busy", "io-error", (429, {}), (429, {}), (429, {}), repeatable=True)
+    run("created-elsewhere", (201, {"location": "https://other.example/entries/ab"}, receipt))
+    run("location-other-host", (202, {"location": "https://other.example/entries/ab"}))
+    run("location-other-scheme", (202, {"location": "http://log.example/entries/ab"}))
+    run("location-userinfo", (202, {"location": "https://u@log.example/entries/ab"}))
+    run("location-same-port", (202, {"location": "https://LOG.example:443/entries/ab"}), (200, {}, receipt))
+    run("accepted-no-location", (202, {}))
+    run("html-instead-of-receipt", (200, {"content-type": "text/html"}, "3c"))
+    run("redirect-not-followed", (303, there))
+    run("draft-09", (303, there), (302, there), (200, {}, receipt), draft_09=True)
+    run("sixteen-polls", (202, there), *[(204, {"retry-after": "0"})] * 16)
+    run("base-path", (202, {"location": "/log/entries/ab"}), (200, {}, receipt), base="https://log.example/log")
+    run("jitter-lowest", (202, there), (204, {}), (200, {}, receipt), jitter=0)
+    run("resumed", (204, {}), (200, {}, receipt), resume="https://log.example/entries/ab")
+    return {"start_unix_time": START_UNIX, "defaults": {
+        "base": BASE, "repeatable": False, "draft_09": False, "deadline": 60000, "jitter": 255, "resume": None,
+    }, "cases": out}
+
 
 def main():
     write("keys.json", {
@@ -692,6 +977,8 @@ def main():
     write("statement.json", statement_vectors())
     write("tree.json", tree_vectors())
     write("receipt.json", receipt_vectors(sha256(STATEMENT)))
+    write("client.json", client_vectors())
+    write("checkpoint.json", checkpoint_vectors(sha256(STATEMENT)))
 
 
 def write(name, value):
@@ -704,7 +991,7 @@ def write(name, value):
             return [plain(x) for x in v]
         return v
 
-    (HERE / name).write_text(json.dumps(plain(value), indent=1) + "\n")
+    (HERE / name).write_text(json.dumps(plain(value), indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

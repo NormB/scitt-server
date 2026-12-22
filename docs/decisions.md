@@ -1,44 +1,47 @@
-# Open decisions
+# Decisions
 
-State: 22 December 2026. Nothing here is decided. Each entry gives the
-options, a recommendation, and what a change costs later. Reasons and sources
-are in [design.md](design.md).
+**Decided** means the project's owner decided it. **Working assumption** means
+the recommendation is followed until there is a reason to change it. Each entry
+gives the options, the reason, and what a change costs later. More reasons and
+the sources are in [design.md](design.md); the exact rules in
+[spec.md](spec.md).
 
-| # | Decision | Recommendation | Cost to change later | Needed for |
+| # | Decision | Choice | State | Cost to change later |
 |---|---|---|---|---|
-| **D1** | Build or join | Build the library, then decide on the server | Low until stage 2 | Now |
-| **D2** | What one log entry is | SHA-256 of the statement | **Impossible** in a running log | Now |
-| **D3** | What may be logged | Hash envelopes only, by default | Loosening: low. Tightening: old entries stay | Now |
-| **D4** | Storage, tiles, witnesses | One SQLite file; C2SP formats | Storage: medium. Formats: high | Now |
-| D5 | Receipt algorithm | ES256 (-7) by default, Ed25519 (-19) as a choice | Low | Stage 2 |
-| **D6** | Who runs the first service, and priority | The owner, privately; no public instance before stage 3 | A public promise is hard to take back | Now |
-| D7 | Removal of a statement body | Possible, off unless the policy says so | High: must be announced from entry 0 | Stage 2 |
-| D8 | sipnab's statement | Hash envelope over a salted record | Low now, higher once statements are logged | Stage 1 |
-| D9 | What vcon-server registers | Its server checkpoint | Low | Stage 2 |
-| D10 | CBOR and COSE library | `coset`, hidden behind our own types | Low while hidden | Stage 1 |
-| D11 | Who may write | Issuers listed in the policy | Low: a new policy | Stage 2 |
-| D12 | Policy format and signer | JSON, signed by an offline operator key | Medium: old formats must stay readable | Stage 2 |
-| D13 | Receipt before or after witnesses | Before; "after" as a setting | Low | Stage 2 |
-| D14 | Library limits | No input or output, Rust 1.85 | High after 1.0 | Stage 1 |
-| D15 | Name | Keep `scitt-server`; search the trademark registers | Rises with every user | Before opening the repository |
-| D16 | Outside review | One, before "experimental" is dropped | - | Ask for quotes in stage 2 |
-
-Bold numbers are the five to take first.
+| D1 | Build or join | Build: the library first, then the server | Decided, 2026-12-22 | Low until stage 2 |
+| D2 | What one log entry is | SHA-256 of the statement | Decided, 2026-12-22 | **Impossible** in a running log |
+| D3 | What may be logged | Hash envelopes only, by default | Decided, 2026-12-22 | Loosening: low. Tightening: old entries stay |
+| D4 | Storage, tiles, witnesses | One SQLite file; C2SP formats | Decided, 2026-12-22 | Storage: medium. Formats: high |
+| D5 | Receipt algorithm | ES256 (-7) by default, Ed25519 (-19) as a choice | Working assumption, 2026-12-22 | Low |
+| D6 | Who runs the first service, and priority | The owner, privately; no public instance before stage 3 | Decided, 2026-12-22 | A public promise is hard to take back |
+| D7 | Removal of a statement body | Possible, off unless the policy says so | Working assumption, 2026-12-22 | High: must be announced from entry 0 |
+| D8 | sipnab's statement | Hash envelope over a salted record | Working assumption, 2026-12-22 | Low now, higher once statements are logged |
+| D9 | What vcon-server registers | Its server checkpoint | Working assumption, 2026-12-22 | Low |
+| D10 | CBOR and COSE library | `coset`, hidden behind our own types | Working assumption, 2026-12-22 | Low while hidden |
+| D11 | Who may write | Issuers listed in the policy | Working assumption, 2026-12-22 | Low: a new policy |
+| D12 | Policy format and signer | JSON, signed by an offline operator key | Working assumption, 2026-12-22 | Medium: old formats must stay readable |
+| D13 | Receipt before or after witnesses | Before; "after" as a setting | Working assumption, 2026-12-22 | Low |
+| D14 | Library limits | No input or output, Rust 1.85 | Working assumption, 2026-12-22 | High after 1.0 |
+| D15 | Name | Keep `scitt-server` | Working assumption, 2026-12-22 | Rises with every user |
+| D16 | Outside review | One, before "experimental" is dropped | Working assumption, 2026-12-22 | - |
 
 ## D1. Build, or join an existing project
 
+*Decided, 22 December 2026.*
+
 | Option | For | Against |
 |---|---|---|
-| a. Build library and server | Exactly the properties wanted | A third product for one maintainer |
-| **b. Build the library, decide on the server after it** | Useful with any service; replaces code in sipnab; small | The main gap, an easy server, stays open for now |
+| **a. Build, the library first and then the server** | Exactly the properties wanted; the library is useful with any service and replaces code in sipnab | Much work for one maintainer |
+| b. Build only the library | Small | The main gap, an easy server, stays open |
 | c. Contribute to scittles or capsule-anchor | Users and code exist | Both are Python; the tree entry of scittles would have to change, which breaks its logs; capsule-anchor is built around one application and PostgreSQL |
 | d. Run scitt-ccf-ledger | Most mature; tied to the standard's authors | Hardware and operation do not fit "anyone can host" |
 
-**Recommendation:** b. Whether the other projects want contributions was not
-asked; nobody was contacted.
-**Cost later:** moving from b to c or d costs only the server not built.
+**Choice:** a.
+**Cost later:** low until the server exists.
 
 ## D2. What one log entry is
+
+*Decided, 22 December 2026.*
 
 | Option | For | Against |
 |---|---|---|
@@ -46,12 +49,14 @@ asked; nobody was contacted.
 | **b. SHA-256 of the statement** | The scitt-cose vectors do this; same digest as in the CCF profile; equals the entry identifier; bodies can be removed | Auditors fetch bodies separately; must be documented for verifiers |
 | c. SHA-256 of the signed bytes, without signature | Second signature forms and re-signing do not make a new entry | The tree does not prove which signature was logged |
 
-**Recommendation:** b, after asking the SCITT working group how others read
-the RFC. The owner would have to ask; it is a public post.
+**Choice:** b. How others read the RFC is a question for the SCITT working
+group; until it is answered no log is meant to last.
 **Cost later:** none possible for an existing log. A new rule needs a new log,
 and every verifier must know both.
 
 ## D3. What may be logged
+
+*Decided, 22 December 2026.*
 
 | Option | For | Against |
 |---|---|---|
@@ -59,11 +64,13 @@ and every verifier must know both.
 | b. Everything, with a size limit | Best compatibility | Content and personal data will be logged for ever |
 | c. Take everything, log hashes, discard payloads | Compatible and small | The service sees content; the logged signature can no longer be checked |
 
-**Recommendation:** a.
+**Choice:** a.
 **Cost later:** opening is a policy change. Closing does not remove what is
 already in the log.
 
 ## D4. Storage, tiles and witnesses
+
+*Decided, 22 December 2026.*
 
 | Question | Options | Recommendation |
 |---|---|---|
@@ -76,6 +83,8 @@ root hash. The published formats are used by witnesses and followers; changing
 them means a successor log.
 
 ## D5. Receipt algorithm
+
+*Working assumption, 22 December 2026.*
 
 | Option | For | Against |
 |---|---|---|
@@ -90,18 +99,20 @@ common verifiers accept it, and offer d as an additional receipt.
 
 ## D6. Who runs the first service, and what waits for it
 
+*Decided, 22 December 2026.*
+
 | Option | For | Against |
 |---|---|---|
 | **a. The owner, privately, marked experimental** | Real use, no promise to anyone | A log that only its owner uses proves little |
 | b. A public instance early | Users can try it | A promise for years, abuse, data protection duties |
 | c. Only software, no instance | Least work | Nobody sees it work |
 
-**Recommendation:** a until stage 3 ends, then decide on b. Of the owner's
-three projects, vcon-server's 2027 plan goes first; stage 1 must be ready
-before its SCITT work planned for June 2027.
+**Choice:** a until stage 3 ends, then decide on b.
 **Cost later:** a public log cannot be switched off without hurting its users.
 
 ## D7. Removal of a statement body
+
+*Working assumption, 22 December 2026.*
 
 | Option | For | Against |
 |---|---|---|
@@ -115,6 +126,8 @@ public instance.
 earlier issuers. It also needs D2 option b.
 
 ## D8. sipnab's statement
+
+*Working assumption, 22 December 2026.*
 
 Today: JSON payload with event, vCon identifier, hash, time and the store's
 URL; `sub` is the vCon's UUID; RS256 or ES256.
@@ -130,6 +143,8 @@ in the same JSON, unless others must find all events of a vCon by it.
 
 ## D9. What vcon-server registers
 
+*Working assumption, 22 December 2026.*
+
 | Option | For | Against |
 |---|---|---|
 | **a. The hash of each server checkpoint** | One statement covers all tenants and records | A proof for one record needs vcon-server's own proof as well |
@@ -140,6 +155,8 @@ have to change.
 **Cost later:** low; both can run side by side.
 
 ## D10. CBOR and COSE library
+
+*Working assumption, 22 December 2026.*
 
 | Option | For | Against |
 |---|---|---|
@@ -153,6 +170,8 @@ the statement is encoded again and compared byte by byte.
 
 ## D11. Who may write
 
+*Working assumption, 22 December 2026.*
+
 | Option | For | Against |
 |---|---|---|
 | **a. Issuers listed in the policy** | The decision can be repeated by an auditor | The operator must add each issuer |
@@ -164,6 +183,8 @@ the statement is encoded again and compared byte by byte.
 
 ## D12. Policy format and signer
 
+*Working assumption, 22 December 2026.*
+
 | Question | Options | Recommendation |
 |---|---|---|
 | Format | **Fixed JSON fields**; a policy language such as Rego or JavaScript, as scitt-ccf-ledger has | Fixed fields: an auditor can check them without running a program |
@@ -173,6 +194,8 @@ the statement is encoded again and compared byte by byte.
 old version must stay readable for as long as the log.
 
 ## D13. Receipt before or after witnesses
+
+*Working assumption, 22 December 2026.*
 
 | Option | For | Against |
 |---|---|---|
@@ -185,6 +208,8 @@ ask again.
 
 ## D14. Limits of the library
 
+*Working assumption, 22 December 2026.*
+
 | Question | Options | Recommendation |
 |---|---|---|
 | Input and output | **None**; blocking client; asynchronous client | None: sipnab blocks, vcon-server is asynchronous |
@@ -195,18 +220,20 @@ ask again.
 
 ## D15. Name
 
+*Working assumption, 22 December 2026.*
+
 | Option | For | Against |
 |---|---|---|
 | **a. Keep `scitt-server`; library `scitt`** | Says what it is; both free on crates.io on 22 December 2026 | Sounds official; "SCITT" is an IETF working group's name |
 | b. A name of its own | No confusion; can be protected | The domain is already registered; needs explaining |
 
 **Recommendation:** a, with "independent, not an IETF product" on every front
-page, after a search in the trademark registers, which has **not** been done.
-crates.io gives names to whoever publishes first, so `scitt` can be lost
-before stage 1 ends. Publishing an empty crate to hold it is not recommended.
+page. The trademark registers have not been searched.
 **Cost later:** rises with every link and package.
 
 ## D16. Outside review
+
+*Working assumption, 22 December 2026.*
 
 | Option | For | Against |
 |---|---|---|
@@ -214,6 +241,5 @@ before stage 1 ends. Publishing an empty crate to hold it is not recommended.
 | b. Design now, code later | Finds mistakes before the entry rule is fixed | Two reviews |
 | c. None | Free | The service asks for trust and has not earned it |
 
-**Recommendation:** a, plus a free early check: the working group question in
-D2. vcon-server plans its own review for September 2027; asking for both at
-once may save money. No price was asked for.
+**Recommendation:** a, plus an early check of the entry rule by asking the
+working group (D2).

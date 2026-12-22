@@ -1,8 +1,9 @@
 # Design of scitt-server
 
-State of this document: proposal, 22 December 2026. No code exists.
-Decisions still open are in [decisions.md](decisions.md); D1 to D16 below
-refer to it.
+State: 22 December 2026, before the first release. This document gives the
+reasons. The exact rules are in [spec.md](spec.md); where the two differ, the
+specification holds. D1 to D16 are the decisions in
+[decisions.md](decisions.md).
 
 How to read the claims: a linked claim was read at that source, in the
 revision given in [Sources](#sources), on 22 December 2026. **Measured** means
@@ -112,8 +113,8 @@ that auditors or mirrors took are out of reach. D7 asks for a decision.
 
 Base: [draft-ietf-scitt-scrapi-11][scrapi], 26 June 2026. It is approved and
 in the RFC Editor's queue; the [datatracker][scrapi-dt] showed "Awaiting
-Publisher" on 21 December 2026. So its content is close to fixed, and the
-README's "still changing" is out of date. It was not always so: revision 10
+Publisher" on 21 December 2026. So its content is close to fixed. It was not
+always so: revision 10
 answered a running registration with 303 and 302, revision 11 with 202 and
 204.
 
@@ -139,7 +140,7 @@ fits:
 
 | Condition | Status | Title |
 |---|---|---|
-| Not CBOR, not a tagged COSE_Sign1, not in deterministic form | 400 | Malformed request |
+| Not strict CBOR, or not a tagged COSE_Sign1 | 400 | Malformed request |
 | Algorithm not in the policy | 400 | Bad Signature Algorithm |
 | No payload | 400 | Payload Missing |
 | Bad signature, chain, issuer, header or length | 400 | Rejected (`detail` starts with a fixed reason word) |
@@ -196,8 +197,8 @@ anchors must be registered as signed statements, and the most recent one in
 the log applies.
 
 - The policy is a JSON document: issuers, roots, keys, limits, allowed
-  algorithms and headers, the log's name and public keys, the witness rule,
-  whether bodies may be removed, and the digest of the previous policy.
+  algorithms and headers, the log's name, the witness rule, whether bodies
+  may be removed, and the entry of the previous policy.
 - It is signed with an **operator key that is not kept on the server**.
 - The service's own statements (policy, keys, removal, override, successor)
   are the only ones whose payload is content and not a hash.
@@ -229,16 +230,16 @@ to change later (D2):
 Proposal, the second row made exact, and the same digest as the CCF profile:
 
 ```text
-S     = tagged COSE_Sign1, deterministic encoding, unprotected header empty
-entry = SHA-256(S)                 (32 bytes, also the entry identifier)
+R     = tagged COSE_Sign1 with an empty unprotected header
+entry = SHA-256(R)                 (32 bytes, also the entry identifier)
 leaf  = SHA-256(0x00 || entry)     (RFC 9162 section 2.1.1)
 ```
 
 A body can then be removed without breaking a proof, and the 65,535-byte limit
-of an entry in the tile format does not matter. Input that is not in this form
-is refused, never rewritten. The working group is
-[discussing statement identifiers][ident] now; the rule should be raised there
-before stage 2.
+of an entry in the tile format does not matter. The framing around the signed
+bytes has one accepted encoding. The protected header is kept as signed. The working group is
+[discussing statement identifiers][ident] now; the rule belongs in that
+discussion.
 
 ### Storage
 
@@ -406,7 +407,7 @@ old. That needs a query to the log, a witness or a follower.
 | Operator, careless | Restore an old backup | Section 9 | A fork no outside party has seen yet |
 | Dishonest witnesses | Cosign a fork | Several independent ones | With 2 of 3 required, one dishonest witness is enough |
 | Sender of malformed input | Exploit parsers | No `unsafe` in our code, strict CBOR, depth and size limits, fuzzing | Bugs in dependencies |
-| Issuer with two encodings of one statement | Confuse identity | One accepted encoding | An ECDSA signature has a second valid form; it becomes a second, harmless entry |
+| Sender of two encodings of one statement | Confuse identity | One accepted framing | An ECDSA signature has a second valid form; it becomes a second, harmless entry |
 | Supplier of a dependency | Malicious release | Lock file, `cargo-deny`, few dependencies, reproducible build as a goal | A subtle change |
 | Quantum computer, later | Forge ES256 and Ed25519 | ML-DSA cosignatures and receipts; successor log | Old receipts without a post-quantum cosignature |
 
@@ -547,7 +548,7 @@ if other work takes the time.
 Useful alone: stage 1 gives sipnab and vcon-server receipt checking against
 **any** service. Stage 2 serves tests and private use; its page must say that
 its operator has to be trusted. The time and price of the outside review are
-**not known**; ask early. vcon-server plans one of its own for September 2027.
+**not known**.
 
 **If time is short, cut in this order:** ML-DSA; `follow` (use a tile export
 and `verify`); built-in TLS (use a proxy); tokens; `kid` issuers; CCF receipt
@@ -561,8 +562,8 @@ witnesses before the word
 | Risk | Assessment | Answer |
 |---|---|---|
 | The standard changes | Low for SCRAPI, which waits for publication. Real for the entry rule and statement identifiers | One module for each; raise the entry rule with the working group first |
-| Nobody hosts one | The main risk. Others already run public services: capsule-anchor's answered with 83,026 entries, and [one more][markovian] offers tiles, witnesses and receipts | Decide after stage 1 whether the server is needed. Ask two possible operators before stage 2 |
-| A third product for one maintainer | High. vcon-server alone has milestones every one or two months in 2027 | Stage 1 replaces code instead of adding a product; a stop is planned after each stage |
+| Nobody hosts one | The main risk. Others already run public services: capsule-anchor's answered with 83,026 entries, and [one more][markovian] offers tiles, witnesses and receipts | The library is useful with any of them. Look for a second operator early |
+| One maintainer, who also has sipnab and vcon-server | High | Stage 1 replaces code instead of adding a product; each stage is useful alone |
 | The first users share one owner | An owner's own log proves little to others | Independent witnesses; aim for stage 4 |
 | An abandoned log | Hurts everyone who relied on it | No public instance before stage 3; the policy states how long it will run; static export |
 | Name | See below | State clearly what it is not |
@@ -577,8 +578,7 @@ witnesses before the word
   or reference implementation. README and web site should say: independent, not
   an IETF product.
 - A web search showed no registered mark "SCITT". The trademark registers
-  themselves (USPTO, EUIPO, CIPO) were **not searched**. Do that before
-  spending on the name.
+  themselves were **not searched**.
 
 ## 14. The web site in the design stage
 
@@ -607,18 +607,17 @@ It must not say "secure", "compliant", "tamper-proof" or "GDPR-ready". While
 the repository is private its links would fail, so the page waits until the
 repository opens.
 
-## 15. The five decisions to take first
+## 15. The five decisions taken first
 
-1. **Build, or join an existing project?** (D1) Proposal: build the library;
-   decide on the server when stage 1 is done.
-2. **What exactly is one entry?** (D2) Proposal: the SHA-256 of the statement.
-   Never changeable in a running log.
-3. **Hashes only, as the default?** (D3) Proposal: yes, although sipnab's
-   statement must change.
-4. **One SQLite file, C2SP tiles and witnesses?** (D4) Proposal: yes.
-5. **Who runs the first service, and what else waits for it?** (D6) Proposal:
-   the owner, privately and marked experimental, with no public instance
-   before stage 3, and vcon-server's 2027 plan first.
+Decided on 22 December 2026:
+
+1. **Build** (D1): the library first, then the server.
+2. **One entry** (D2) is the SHA-256 of the statement. It can never change in
+   a running log.
+3. **Hashes only** (D3) is the default.
+4. **One SQLite file, C2SP tiles and witnesses** (D4).
+5. **The first service** (D6) is run by the project's owner, privately and
+   marked experimental. No public instance before stage 3 is done.
 
 ## Sources
 
@@ -647,11 +646,11 @@ No code was copied from any of them.
 [lifecycle]: https://datatracker.ietf.org/doc/html/draft-howe-vcon-lifecycle-02
 [ident]: https://datatracker.ietf.org/doc/html/draft-gruszka-scitt-statement-identification-07
 [edpb]: https://www.edpb.europa.eu/system/files/2026-07/edpb_guidelines_202502_blockchain_v2_en.pdf
-[tiles]: https://c2sp.org/tlog-tiles@v1.0.0
-[checkpoint]: https://c2sp.org/tlog-checkpoint@v1.1.0
-[witness]: https://c2sp.org/tlog-witness@v1.1.0
-[cosignature]: https://c2sp.org/tlog-cosignature@v1.1.0
-[note]: https://c2sp.org/signed-note@v1.1.0
+[tiles]: https://github.com/C2SP/C2SP/blob/tlog-tiles/v1.0.0/tlog-tiles.md
+[checkpoint]: https://github.com/C2SP/C2SP/blob/tlog-checkpoint/v1.1.0/tlog-checkpoint.md
+[witness]: https://github.com/C2SP/C2SP/blob/tlog-witness/v1.1.0/tlog-witness.md
+[cosignature]: https://github.com/C2SP/C2SP/blob/tlog-cosignature/v1.1.0/tlog-cosignature.md
+[note]: https://github.com/C2SP/C2SP/blob/signed-note/v1.1.0/signed-note.md
 [proof]: https://c2sp.org/tlog-proof
 [tlogpolicy]: https://c2sp.org/tlog-policy
 [wn]: https://witness-network.org/

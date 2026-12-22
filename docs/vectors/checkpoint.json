@@ -1,0 +1,137 @@
+{
+ "origin": "log.example/tlog/1",
+ "log_vkey": "log.example/tlog/1+7e061b72+AXNLY8GhWbCmf559S7+SWhwaKHZZIPwa7/Z4fVQ3LKJw",
+ "witness_vkeys": [
+  "witness1.example+e5286426+BDxeK68WgkqeLQAahCIiSc9E2HETjDy/csz9eWn2KFY2",
+  "witness2.example+09a180d4+BJPJFo4ubZ+vy7rPs1/cvo0s7adK13oTHbN6DvFDEW5z",
+  "witness3.example+1464ff11+BE67UwMKZ1Lex99MuWm1OHKsjAr1qAcKWvpteV4ZfuGs"
+ ],
+ "accept": [
+  {
+   "name": "log-only",
+   "note": "log.example/tlog/1\n7\nMgPTSCF07nnJO+CyDTN8vKAl0ip7NuufVIUBSnSeywI=\n\n— log.example/tlog/1 fgYbcofexYQL4wqUgXDkDI0fO3aLjCkhYvvJMdhUNQj5kXfsM3CrFiv+rngG6uLrmypj/HBTNDKpL8TywrAn9s4nOw4=\n",
+   "witnesses": [],
+   "size": 7,
+   "root": "3203d3482174ee79c93be0b20d337cbca025d22a7b36eb9f5485014a749ecb02"
+  },
+  {
+   "name": "two-witnesses",
+   "note": "log.example/tlog/1\n7\nMgPTSCF07nnJO+CyDTN8vKAl0ip7NuufVIUBSnSeywI=\n\n— log.example/tlog/1 fgYbcofexYQL4wqUgXDkDI0fO3aLjCkhYvvJMdhUNQj5kXfsM3CrFiv+rngG6uLrmypj/HBTNDKpL8TywrAn9s4nOw4=\n— witness1.example 5ShkJgAAAABrK034HUsK4indfDfO5RRbTODM8QaLApxoi+ldR/nu4eiQcFqQof/hCqeX8KbRFe31fV2TGW313TksRcutb3WxGzjIAg==\n— witness2.example CaGA1AAAAABrK035aIikIZgnPMxPzkw5+fXoXmPClPu4e02efegd8hh9N1wF0S2bxYgKto2/bRKVRcKueW0TrEKTxpPbVvmZ6OrNDA==\n",
+   "witnesses": [
+    [
+     1,
+     1798000120
+    ],
+    [
+     2,
+     1798000121
+    ]
+   ],
+   "size": 7,
+   "root": "3203d3482174ee79c93be0b20d337cbca025d22a7b36eb9f5485014a749ecb02"
+  },
+  {
+   "name": "unknown-signer",
+   "note": "log.example/tlog/1\n7\nMgPTSCF07nnJO+CyDTN8vKAl0ip7NuufVIUBSnSeywI=\n\n— log.example/tlog/1 fgYbcofexYQL4wqUgXDkDI0fO3aLjCkhYvvJMdhUNQj5kXfsM3CrFiv+rngG6uLrmypj/HBTNDKpL8TywrAn9s4nOw4=\n— witness1.example 5ShkJgAAAABrK034HUsK4indfDfO5RRbTODM8QaLApxoi+ldR/nu4eiQcFqQof/hCqeX8KbRFe31fV2TGW313TksRcutb3WxGzjIAg==\n— witness2.example CaGA1AAAAABrK035aIikIZgnPMxPzkw5+fXoXmPClPu4e02efegd8hh9N1wF0S2bxYgKto2/bRKVRcKueW0TrEKTxpPbVvmZ6OrNDA==\n— other.example +7bSsFUmqdspAFgZNp/ZcE1m54JVeRHh/dzuxx25N1kH0fgyOBdTldQQWBBHv8rhCSgaeFEbbUjYD8Oc+hZNTuVGEA8=\n",
+   "witnesses": [
+    [
+     1,
+     1798000120
+    ],
+    [
+     2,
+     1798000121
+    ]
+   ],
+   "size": 7,
+   "root": "3203d3482174ee79c93be0b20d337cbca025d22a7b36eb9f5485014a749ecb02"
+  },
+  {
+   "name": "extension-line",
+   "note": "log.example/tlog/1\n7\nMgPTSCF07nnJO+CyDTN8vKAl0ip7NuufVIUBSnSeywI=\nextension\n\n— log.example/tlog/1 fgYbcr8mFWZTOIkYUsRUB2MhL4yM4gHuWTrVnX9PGAo+7kRW+gj+O3gdXZkRhX66aEgD8nNWwepkaXT5XI6eQ/Suiwc=\n— witness1.example 5ShkJgAAAABrK034NZhxWCZ+6eD057gUIPzh5C9nH9bu82s+oC6MNBGwxZ8idU6MDFvAdWGWEBat9b5Q6iVodsmcQdCU4lQH1BJyAQ==\n",
+   "witnesses": [
+    [
+     1,
+     1798000120
+    ]
+   ],
+   "size": 7,
+   "root": "3203d3482174ee79c93be0b20d337cbca025d22a7b36eb9f5485014a749ecb02"
+  }
+ ],
+ "reject": [
+  {
+   "name": "no-log-signature",
+   "error": "signature",
+   "note": "log.example/tlog/1\n7\nMgPTSCF07nnJO+CyDTN8vKAl0ip7NuufVIUBSnSeywI=\n\n— witness1.example 5ShkJgAAAABrK034HUsK4indfDfO5RRbTODM8QaLApxoi+ldR/nu4eiQcFqQof/hCqeX8KbRFe31fV2TGW313TksRcutb3WxGzjIAg==\n"
+  },
+  {
+   "name": "wrong-signature",
+   "error": "signature",
+   "note": "log.example/tlog/1\n8\nMgPTSCF07nnJO+CyDTN8vKAl0ip7NuufVIUBSnSeywI=\n\n— log.example/tlog/1 fgYbcofexYQL4wqUgXDkDI0fO3aLjCkhYvvJMdhUNQj5kXfsM3CrFiv+rngG6uLrmypj/HBTNDKpL8TywrAn9s4nOw4=\n"
+  },
+  {
+   "name": "bad-cosignature",
+   "error": "signature",
+   "note": "log.example/tlog/1\n7\nMgPTSCF07nnJO+CyDTN8vKAl0ip7NuufVIUBSnSeywI=\n\n— log.example/tlog/1 fgYbcofexYQL4wqUgXDkDI0fO3aLjCkhYvvJMdhUNQj5kXfsM3CrFiv+rngG6uLrmypj/HBTNDKpL8TywrAn9s4nOw4=\n— witness1.example 5ShkJgAAAABrK034N0XBx+6WMwV62qS4XodvdLpitS5z8oMEolZiJJ4Q/eu21+SMHP0U3uq/hB7Rq/r9GN1OeGWGiEammirIbXMqCQ==\n"
+  },
+  {
+   "name": "other-origin",
+   "error": "issuer",
+   "note": "other.example/tlog/1\n7\nMgPTSCF07nnJO+CyDTN8vKAl0ip7NuufVIUBSnSeywI=\n\n— other.example/tlog/1 fgYbcofexYQL4wqUgXDkDI0fO3aLjCkhYvvJMdhUNQj5kXfsM3CrFiv+rngG6uLrmypj/HBTNDKpL8TywrAn9s4nOw4=\n"
+  },
+  {
+   "name": "leading-zero",
+   "error": "note",
+   "note": "log.example/tlog/1\n07\nMgPTSCF07nnJO+CyDTN8vKAl0ip7NuufVIUBSnSeywI=\n\n— log.example/tlog/1 fgYbcofexYQL4wqUgXDkDI0fO3aLjCkhYvvJMdhUNQj5kXfsM3CrFiv+rngG6uLrmypj/HBTNDKpL8TywrAn9s4nOw4=\n"
+  },
+  {
+   "name": "no-blank-line",
+   "error": "note",
+   "note": "log.example/tlog/1\n7\nMgPTSCF07nnJO+CyDTN8vKAl0ip7NuufVIUBSnSeywI=\n— log.example/tlog/1 fgYbcofexYQL4wqUgXDkDI0fO3aLjCkhYvvJMdhUNQj5kXfsM3CrFiv+rngG6uLrmypj/HBTNDKpL8TywrAn9s4nOw4=\n"
+  },
+  {
+   "name": "no-final-newline",
+   "error": "note",
+   "note": "log.example/tlog/1\n7\nMgPTSCF07nnJO+CyDTN8vKAl0ip7NuufVIUBSnSeywI=\n\n— log.example/tlog/1 fgYbcofexYQL4wqUgXDkDI0fO3aLjCkhYvvJMdhUNQj5kXfsM3CrFiv+rngG6uLrmypj/HBTNDKpL8TywrAn9s4nOw4="
+  },
+  {
+   "name": "carriage-return",
+   "error": "note",
+   "note": "log.example/tlog/1\r\n7\r\nMgPTSCF07nnJO+CyDTN8vKAl0ip7NuufVIUBSnSeywI=\r\n\r\n— log.example/tlog/1 fgYbcofexYQL4wqUgXDkDI0fO3aLjCkhYvvJMdhUNQj5kXfsM3CrFiv+rngG6uLrmypj/HBTNDKpL8TywrAn9s4nOw4=\r\n"
+  },
+  {
+   "name": "root-31-bytes",
+   "error": "note",
+   "note": "log.example/tlog/1\n7\nMgPTSCF07nnJO+CyDTN8vKAl0ip7NuufVIUBSnSeyw==\n\n— log.example/tlog/1 fgYbcofexYQL4wqUgXDkDI0fO3aLjCkhYvvJMdhUNQj5kXfsM3CrFiv+rngG6uLrmypj/HBTNDKpL8TywrAn9s4nOw4=\n"
+  },
+  {
+   "name": "root-not-canonical",
+   "error": "note",
+   "note": "log.example/tlog/1\n7\nMgPTSCF07nnJO+CyDTN8vKAl0ip7NuufVIUBSnSeywJ=\n\n— log.example/tlog/1 fgYbcofexYQL4wqUgXDkDI0fO3aLjCkhYvvJMdhUNQj5kXfsM3CrFiv+rngG6uLrmypj/HBTNDKpL8TywrAn9s4nOw4=\n"
+  },
+  {
+   "name": "same-signature-twice",
+   "error": "note",
+   "note": "log.example/tlog/1\n7\nMgPTSCF07nnJO+CyDTN8vKAl0ip7NuufVIUBSnSeywI=\n\n— log.example/tlog/1 fgYbcofexYQL4wqUgXDkDI0fO3aLjCkhYvvJMdhUNQj5kXfsM3CrFiv+rngG6uLrmypj/HBTNDKpL8TywrAn9s4nOw4=\n— log.example/tlog/1 fgYbcofexYQL4wqUgXDkDI0fO3aLjCkhYvvJMdhUNQj5kXfsM3CrFiv+rngG6uLrmypj/HBTNDKpL8TywrAn9s4nOw4=\n"
+  }
+ ],
+ "policy_2_of_3": "log log.example/tlog/1+7e061b72+AXNLY8GhWbCmf559S7+SWhwaKHZZIPwa7/Z4fVQ3LKJw\nwitness w1 witness1.example+e5286426+BDxeK68WgkqeLQAahCIiSc9E2HETjDy/csz9eWn2KFY2\nwitness w2 witness2.example+09a180d4+BJPJFo4ubZ+vy7rPs1/cvo0s7adK13oTHbN6DvFDEW5z\nwitness w3 witness3.example+1464ff11+BE67UwMKZ1Lex99MuWm1OHKsjAr1qAcKWvpteV4ZfuGs\ngroup all3 2 w1 w2 w3\nquorum all3\n",
+ "quorum": {
+  "log-only": false,
+  "two-witnesses": true,
+  "unknown-signer": true,
+  "extension-line": false
+ },
+ "add_checkpoint_request": {
+  "old": 4,
+  "old_root": "564e11a14064fc1e09f2bdedc11ce8ddce21be7b62523278506d460b85d203a8",
+  "note": "checkpoint 'log-only'; the tree's first four entries are those of tree.json",
+  "body": "old 4\nufb883Fm9OMUCu1wzHCJYqeyRHrG0e6vTDGLHhQyraU=\n\nlog.example/tlog/1\n7\nMgPTSCF07nnJO+CyDTN8vKAl0ip7NuufVIUBSnSeywI=\n\n— log.example/tlog/1 fgYbcofexYQL4wqUgXDkDI0fO3aLjCkhYvvJMdhUNQj5kXfsM3CrFiv+rngG6uLrmypj/HBTNDKpL8TywrAn9s4nOw4=\n"
+ },
+ "tlog_proof": {
+  "entry": "73b077d0e2cc92a47e2f258c4013e0c6452a958d5bb39a6886afb227bceb291a",
+  "index": 4,
+  "text": "c2sp.org/tlog-proof@v1\nindex 4\n4TeXrK3RXDTOFehzPsEQh6MlzPGU1EjinIxJyzFu08s=\nnPXvwuOmMiNfhVjSkdsD+qy7JECvT04fWai2IFbg1cI=\nVk4RoUBk/B4J8r3twRzo3c4hvntiUjJ4UG1GC4XSA6g=\n\nlog.example/tlog/1\n7\nMgPTSCF07nnJO+CyDTN8vKAl0ip7NuufVIUBSnSeywI=\n\n— log.example/tlog/1 fgYbcofexYQL4wqUgXDkDI0fO3aLjCkhYvvJMdhUNQj5kXfsM3CrFiv+rngG6uLrmypj/HBTNDKpL8TywrAn9s4nOw4=\n— witness1.example 5ShkJgAAAABrK034HUsK4indfDfO5RRbTODM8QaLApxoi+ldR/nu4eiQcFqQof/hCqeX8KbRFe31fV2TGW313TksRcutb3WxGzjIAg==\n— witness2.example CaGA1AAAAABrK035aIikIZgnPMxPzkw5+fXoXmPClPu4e02efegd8hh9N1wF0S2bxYgKto2/bRKVRcKueW0TrEKTxpPbVvmZ6OrNDA==\n"
+ }
+}
