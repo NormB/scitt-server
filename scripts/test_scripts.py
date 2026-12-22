@@ -52,6 +52,7 @@ class ScanLine(unittest.TestCase):
             "alice@example.com, bob@mail.example.org, x@host.invalid",
             "192.0.2.1, 198.51.100.7, 127.0.0.1, 0.0.0.0",
             "RFC 9162 section 2.1.3.1",
+            "https://c2sp.org/tlog-tiles@v1.0.0",
         ]:
             with self.subTest(text=text):
                 self.assertEqual(reasons(text), [])

@@ -46,7 +46,8 @@ PATTERNS = [
     ("access token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36}|github_(p)at_[A-Za-z0-9_]{22,}|cio[A-Za-z0-9]{32}|AKIA[A-Z0-9]{16})\b")),
 ]
 
-EMAIL = re.compile(r"[A-Za-z0-9._%+\[\]-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)")
+# The last part of a host name is letters, so "tlog-tiles@v1.0.0" is no address.
+EMAIL = re.compile(r"[A-Za-z0-9._%+\[\]-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})\b")
 RESERVED_DOMAINS = ("example.com", "example.net", "example.org")
 RESERVED_TLDS = (".example", ".invalid", ".test", ".localhost")
 # GitHub's own service address, with which Dependabot signs its commits off.

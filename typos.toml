@@ -16,6 +16,8 @@ extend-exclude = [
 extend-ignore-re = [
   # Digests and commit ids.
   "\\b[0-9a-f]{7,64}\\b",
+  # Names in code: `like-this`.
+  "`[^`\n]+`",
 ]
 
 [default.extend-words]
