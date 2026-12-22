@@ -324,7 +324,7 @@ it advises refusing requests rather than deleting. What an operator does:
   -7 for now because verifiers know it (D5).
 - ML-DSA-65 makes a receipt about 4 KB instead of 0.9 (measured with a
   signature of its size). Few verifiers know it yet, so a service can have
-  both kinds of key (D17). D18 proposes how a client asks for the second
+  both kinds of key (D17). D18 says how a client asks for the second
   receipt.
 - Statement algorithms are a policy list. RSA is for statements only: PS256, and
   RS256, which sipnab uses with an RSA key. RS256 is "not recommended" in the

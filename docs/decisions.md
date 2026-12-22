@@ -1,8 +1,7 @@
 # Decisions
 
 **Decided** means the project's owner decided it. **Working assumption** means
-the recommendation is followed until there is a reason to change it.
-**Proposal** means that nothing is built on it yet. Each entry
+the recommendation is followed until there is a reason to change it. Each entry
 gives the options, the reason, and what a change costs later. More reasons and
 the sources are in [design.md](design.md); the exact rules in
 [spec.md](spec.md).
@@ -26,7 +25,7 @@ the sources are in [design.md](design.md); the exact rules in
 | D15 | Name | Keep `scitt-server` | Working assumption, 2026-12-22 | Rises with every user |
 | D16 | Outside review | One, before "experimental" is dropped | Working assumption, 2026-12-22 | - |
 | D17 | Post-quantum signatures, standards, cryptographic library | ML-DSA from the start; NIST algorithms; a library chosen at build | Decided, 2026-12-22; details open | Low for the library, high for formats |
-| D18 | Two receipts with different algorithms | `GET /entries/{id}?alg=` for the second one | Proposal, 2026-12-22 | Low |
+| D18 | Two receipts with different algorithms | `GET /entries/{id}?alg=` for the second one | Decided, 2026-12-22 | Low |
 
 ## D1. Build, or join an existing project
 
@@ -279,7 +278,7 @@ been used stays readable for as long as the log.
 
 ## D18. Two receipts with different algorithms
 
-*Proposal, 22 December 2026. Not decided.*
+*Decided, 22 December 2026.*
 
 A service that has a classic and a post-quantum receipt key (D17) can give two
 receipts for one entry. SCRAPI returns one, and says nothing about a second. A
@@ -297,7 +296,7 @@ What must stay true: a client that knows only SCRAPI sends `POST /entries` or
 | e. The statement with all receipts attached (394), `/entries/{id}/transparent` | A standard format (RFC 9943 section 7) that holds several receipts; good for an archive | Larger; impossible once a body was removed |
 | f. One algorithm per service; register with two services | Nothing to define; two operators are better than one | Two logs to run or trust |
 
-**Proposal:** c. In detail:
+**Choice:** c. In detail:
 
 - Without `alg` the answer is the receipt under the first active key of the
   `keys` statement. That statement is in the log, so the order cannot change

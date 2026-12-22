@@ -520,6 +520,7 @@ To a `GET`:
 | LIB-613 | If one attempt was in doubt, a run that ends without an answer MUST end as `unknown`, not `not-registered`. | Own | `lost-then-busy` |
 | LIB-614 | An option for SCRAPI revision 09 MUST be off by default. With it, 303 to a `POST` counts as 202, and 302 to a `GET` as 204. scitt-ccf-ledger needs it. | Own (D14) | `draft-09`, `redirect-not-followed` |
 | LIB-615 | A run MUST be able to start from a location kept earlier. | SCRAPI 2.4 | `resumed` |
+| LIB-616 | The library MUST be able to ask for a receipt of a given algorithm, by adding `alg` to the query of a location. If the receipt that comes has another `alg`, the result MUST say that the service has no such receipt, and MUST hold the receipt that came. | Own (D18): a service that does not know `alg` may ignore it | Own test: a service that ignores it |
 
 ### 7.4 Waiting
 
@@ -764,6 +765,8 @@ crash: it is ignored, and removed before the next line is written.
 | Signature | 400 | Rejected | `signature` |
 | Token | 401 | Unauthorized | `token` |
 | Unknown entry | 404 | Not Found | `entry` |
+| `alg` in the query is no number, or twice | 400 | Malformed request | `query` |
+| No active key for `alg` | 404 | Not Found | `algorithm` |
 | Unknown key | 404 | No such key | `key` |
 | Unknown path | 404 | Not Found | `path` |
 | Wrong method | 405, with `Allow` | Method Not Allowed | `method` |
@@ -815,6 +818,10 @@ the interface and do not change.
 | SRV-506 | A `keys` statement can mark a key as withdrawn. From then on no receipt MUST be signed with it. | 9943 9.4.2 | Own test |
 | SRV-507 | If the policy says `receipt_after_quorum`, no receipt MUST be given before the quorum. `POST` waits up to 2 seconds, then answers 202 with `Location` and `Retry-After`. | SCRAPI 2.3.2; Own (D13) | Conformance program with a slow witness |
 | SRV-508 | Private keys MUST be read from files that only the service's user can read, or from a file descriptor. A file others can read MUST stop the start. | Own | Own test |
+| SRV-510 | With more than one active receipt key, `GET /entries/{id}?alg=N` MUST answer with a receipt under the first active key whose `alg` is N, the COSE number in decimal. Without `alg` it MUST be the first active key, as SCRAPI expects. | Own (D18) | Both receipts of one entry; the plain answer has the same `alg` before and after |
+| SRV-511 | Both receipts MUST be for the same tree size when nothing was published between the two requests. | SRV-502; Own (D18) | One checkpoint proves the size of both |
+| SRV-512 | An `alg` that is no integer, or is given twice, MUST be 400. One without an active key MUST be 404. An unknown entry is 404 in every case. | Own (D18) | Own test |
+| SRV-513 | `POST /entries` MUST NOT read `alg`. `Location` MUST NOT contain it. | Own (D18) | Own test |
 
 ## 15. Checkpoints and witnesses
 
@@ -876,7 +883,6 @@ the interface and do not change.
 | O-6 | How a client learns of a withdrawn key; SCRAPI has no field for it | Stage 3 |
 | O-7 | One `GET /entries/{id}` over several logs of one service: the newest log first is assumed | Stage 3 |
 | O-8 | Whether `sub` may be missing from a receipt after a removal (SRV-804): 9943 section 6 requires it | SRV-804 |
-| O-9 | A service with receipt keys of two algorithms: how a client asks for the second receipt. SCRAPI has no way; [D18](decisions.md#d18-two-receipts-with-different-algorithms) has a proposal | Stage 2 |
 | O-10 | Form of access tokens | Stage 2, if they are kept |
 | O-11 | Which algorithms a policy for US government use allows, and the choice of the cryptographic library (D17) | Stage 2 |
 
