@@ -55,10 +55,12 @@ mod policy;
 mod service;
 mod store;
 mod tiles;
+mod tls;
 mod verify;
 
 pub use error::{Error, ErrorKind, Refusal, RegisterError};
 pub use files::read_private_key;
 pub use http::serve;
 pub use service::{Registered, Service, Setup, init, next_policy, sign_policy};
+pub use tls::Tls;
 pub use verify::{Verified, verify};

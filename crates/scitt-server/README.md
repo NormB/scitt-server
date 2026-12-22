@@ -57,6 +57,25 @@ checks that the log continues a checkpoint that you kept or that somebody else
 gave you. That finds a second version of the log (exit code 4) and lost entries
 (exit code 3).
 
+## On a network
+
+Without further options the service listens on this machine only. For others to
+reach it, give it a certificate:
+
+```sh
+scitt-server serve --data ./log --listen 0.0.0.0:443 \
+  --tls-cert fullchain.pem --tls-key tls-key.pem
+```
+
+It speaks TLS 1.3 and 1.2, with algorithms of NIST. A client that can gets the
+key exchange X25519MLKEM768, which is meant to resist quantum computers. After a
+SIGHUP the files are read again; wrong ones change nothing.
+
+Or put a proxy with TLS in front of it. If the proxy is on another machine or in
+another container, `--insecure-plain-http-on-network` allows it to listen on an
+address that is not loopback. Everybody on the way can then read and change
+everything.
+
 ## Changing the policy
 
 The policy is in the log, and so is each change of it. The operator signs a
@@ -119,9 +138,6 @@ there, and `verify` judges each entry by the policy before it.
   receipt and in the database, but not in the tree. Whoever can write the
   database can change it, and new receipts then have the changed time.
 - **A full disk stops the whole service**, and with it the reading of receipts.
-- No TLS. It listens on this machine only, so put a proxy with TLS in front of
-  it. `--insecure-plain-http-on-network` allows another address, and everybody
-  on the way can then read and change everything.
 - No rate limits, only limits on size, time, connections and waiting requests.
 - No certificates of issuers (`x5chain`, `x5t`): such statements are refused.
 - No way to change the keys of a log.

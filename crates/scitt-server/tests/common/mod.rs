@@ -111,7 +111,7 @@ impl Server {
         let address = BufReader::new(output)
             .lines()
             .map_while(Result::ok)
-            .find_map(|line| line.strip_prefix("listening on ")?.parse().ok());
+            .find_map(|line| line.strip_prefix("listening on ")?.split(',').next()?.parse().ok());
         match address {
             Some(address) => Ok(Self { child, address }),
             None => Err(Error::other(format!("it ended: {}", child.wait()?))),
