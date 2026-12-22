@@ -1,0 +1,37 @@
+[package]
+name = "scitt-server"
+description = "Experimental. A small SCITT transparency service: it records signed statements in a log that can only grow, and answers with receipts that can be checked offline."
+version = "0.1.0-alpha.1"
+edition.workspace = true
+rust-version = "1.99"
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/scitt-server"
+readme = "README.md"
+keywords = ["scitt", "transparency", "merkle", "cose", "receipt"]
+categories = ["command-line-utilities", "cryptography"]
+# Only what a build and the crates.io page need. Each pattern starts with /
+# so it matches at the crate root only.
+include = ["/src/**/*.rs", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+
+[dependencies]
+base64 = "0.23.1"
+ciborium = { version = "0.2.2", default-features = false, features = ["std"] }
+clap = { version = "4.6.10", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", features = ["http1", "server"] }
+hyper-util = { version = "0.1.22", features = ["tokio"] }
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "fallible_uint"] }
+scitt = { path = "../scitt", version = "=0.1.0-alpha.2", features = ["signer"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.54.2", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+zeroize = "1.9.2"
+
+[dev-dependencies]
+hex = "0.4.3"
+rusqlite = { version = "0.44.0", default-features = false, features = ["functions"] }
+
+[lints]
+workspace = true

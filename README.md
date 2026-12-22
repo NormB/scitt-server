@@ -7,8 +7,11 @@ Transparency and Trust.
 > **Status: experimental.** An alpha of the library
 > [`scitt`](https://crates.io/crates/scitt) is published. Do not use it for
 > anything real: its API will change, and nobody outside the project has
-> reviewed it. The server and the client are being built. The
-> [specification](docs/spec.md) is written and can still change.
+> reviewed it. The same holds for the first, small version of the server,
+> [`scitt-server`](crates/scitt-server/README.md): it registers statements and
+> gives receipts, and has no signed checkpoints, no witnesses and no TLS yet.
+> [`scitt-client`](crates/scitt-client/README.md) is a command for its users.
+> The [specification](docs/spec.md) is written and can still change.
 
 ## What it is for
 

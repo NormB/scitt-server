@@ -1,0 +1,110 @@
+# scitt-server
+
+> **Experimental. Do not rely on it.** Nobody independent has reviewed this
+> program, its interface and the format of its log will change without a way to
+> convert, and its users have to trust the operator.
+
+A small transparency service for
+[SCITT](https://www.rfc-editor.org/rfc/rfc9943.html). Issuers send it signed
+statements about the hash of something. It checks them against its policy,
+records them in a log that can only grow, and answers with a receipt that
+anybody can check offline.
+
+It is one program with one SQLite file.
+
+## Try it
+
+It needs Linux or another Unix, and a C compiler to build it. The command
+`scitt-client`, from the same project, makes keys and statements.
+
+```sh
+cargo install --locked scitt-server@0.1.0-alpha.1 scitt-client@0.1.0-alpha.1
+
+scitt-client keygen --algorithm es256 --out issuer.pem
+scitt-server init --data ./log --url http://127.0.0.1:8080 \
+  --issuer https://issuer.example issuer.pem.pub
+scitt-server serve --data ./log
+
+# In another terminal, for some file:
+scitt-client sign --key issuer.pem --issuer https://issuer.example \
+  --subject urn:example:1 --out statement.cose README.md
+scitt-client register --url http://127.0.0.1:8080 \
+  --service-key log/receipt-public-key.pem --out receipt.cose statement.cose
+```
+
+`init` makes the directory with
+
+| File | What it is |
+|---|---|
+| `log.sqlite` | The whole log |
+| `receipt-key.pem` | The private key that signs receipts. `serve` refuses to start if others can read it |
+| `receipt-public-key.pem` | Its public key, for everybody who checks receipts |
+| `operator-key.pem` | The private key that signed the policy. The service does not need it: move it to another machine |
+
+and prints the thumbprint of the receipt key. Give the public key or the
+thumbprint to those who check receipts, by another way than this service. A key that is fetched from the
+service that signs with it proves nothing by itself.
+
+`--algorithm ml-dsa-65` makes a service whose receipts are meant to resist
+quantum computers. Few verifiers know them yet.
+
+`scitt-server verify --data ./log` checks the whole log without a network: every
+statement, every signature, the policy's decision for each, and the tree. The
+service can run meanwhile.
+
+## What it does
+
+- The resources of
+  [draft-ietf-scitt-scrapi-11](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11):
+  `POST /entries`, `GET /entries/{id}`, `GET /.well-known/scitt-keys` and one
+  key by its identifier. Errors are problem details of
+  [RFC 9290](https://www.rfc-editor.org/rfc/rfc9290.html).
+- Hashes only: a statement with content, or with a header that could hold some,
+  is refused.
+- Only issuers that the policy names, each with its public keys. The policy is
+  entry 0 of the log, signed by the operator. Entry 1 names the receipt key.
+- `GET /entries/{id}?alg=N` gives a receipt only if it has the COSE algorithm
+  `N`. A service has one receipt key so far.
+- An answer with a receipt is sent only after the entry is committed and synced
+  to the disk. If a write fails, the service stops.
+- The same statement twice gives the same entry.
+- At every start the tree is computed again from the identifiers of all entries
+  and compared with the stored root. A stored statement is compared with its
+  identifier before a receipt is signed for it.
+- One process at a time can write to a log.
+
+## What it does not do yet
+
+- **No signed checkpoints and no witnesses.** An operator can show different
+  logs to different people, and nobody can prove it.
+- **No protection against an old backup.** If you start the service from an
+  older copy of its directory, it gives places in the log to other statements,
+  and so contradicts receipts that are already out. Do not do it.
+- **A changed time of registration is not found.** The time is in the signed
+  receipt and in the database, but not in the tree. Whoever can write the
+  database can change it, and new receipts then have the changed time.
+- **A full disk stops the whole service**, and with it the reading of receipts.
+- No TLS. It listens on this machine only, so put a proxy with TLS in front of
+  it. `--insecure-plain-http-on-network` allows another address, and everybody
+  on the way can then read and change everything.
+- No rate limits, only limits on size, time, connections and waiting requests.
+- No certificates of issuers (`x5chain`, `x5t`): such statements are refused.
+- No way to change the policy or the keys of a log.
+- No batches: each statement waits for its own sync to the disk.
+- The hashes of the tree are in memory, 64 bytes for each entry.
+
+The [specification](https://github.com/NormB/scitt-server/blob/main/docs/spec.md)
+says what the finished service will do.
+
+## As a library
+
+The parts of the program can be used in another program, or in a test: see the
+documentation on docs.rs.
+
+## Standing
+
+Independent open-source software, not a product of the IETF. Report a security
+problem as
+[SECURITY.md](https://github.com/NormB/scitt-server/blob/main/SECURITY.md) says.
+
+Minimum Rust version: 1.99. License: MIT or Apache-2.0, at your choice.
