@@ -199,6 +199,10 @@ mod member {
     pub(super) const CRV_OR_PUB: i64 = -1;
     pub(super) const X: i64 = -2;
     pub(super) const Y: i64 = -3;
+    /// The private part of OKP and EC2.
+    pub(super) const D: i64 = -4;
+    /// The private part of AKP.
+    pub(super) const PRIV: i64 = -2;
 }
 
 /// The key types of COSE.
@@ -277,14 +281,14 @@ impl PublicKey {
     }
 
     /// A COSE key ([RFC 9052 section 7](https://www.rfc-editor.org/rfc/rfc9052.html#section-7)).
-    /// Its `kid` and `alg` are kept, and members that do not matter for a
-    /// public key are ignored.
+    /// Its `kid` and `alg` are kept, and unknown members are ignored.
     ///
     /// # Errors
     ///
     /// [`Category::Encoding`] if the bytes are not strict CBOR.
     /// [`Category::Key`] or [`Category::Unsupported`] if it is not a whole
-    /// public key of a [`KeyType`], or if a member has the wrong type.
+    /// public key of a [`KeyType`], if a member has the wrong type, or if the
+    /// key has its private part with it.
     pub fn from_cose_key(bytes: &[u8]) -> Result<Self, Error> {
         match cbor::read(bytes)? {
             Value::Map(map) => Self::from_cose_map(&map),
@@ -302,6 +306,11 @@ impl PublicKey {
             Some(Value::Bytes(bytes)) => Ok(bytes.as_slice()),
             _ => Err(key("a part of the COSE key is missing or is not a byte string")),
         };
+        let kty = number(member::KTY)?;
+        let private = if kty == Some(kty::AKP) { member::PRIV } else { member::D };
+        if map.get(private).is_some() {
+            return Err(key("the COSE key has its private part with it"));
+        }
         let stated_alg = number(member::ALG)?;
         let curve = match map.get(member::CRV_OR_PUB) {
             Some(Value::Int(curve)) => Some(*curve),
@@ -314,7 +323,7 @@ impl PublicKey {
             }
             Self::from_raw(key_type, &[&[0x04], x, y].concat())
         };
-        let mut found = match (number(member::KTY)?, curve, stated_alg) {
+        let mut found = match (kty, curve, stated_alg) {
             (Some(kty::OKP), Some(6), _) => Self::from_raw(KeyType::Ed25519, bytes(member::X)?),
             (Some(kty::EC2), Some(1), _) => point(KeyType::P256),
             (Some(kty::EC2), Some(2), _) => point(KeyType::P384),
