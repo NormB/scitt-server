@@ -4,7 +4,9 @@
 
 mod common;
 
-use common::{ALGORITHMS, Signer, bytes, cases, key_pair, text, vectors};
+use aws_lc_rs::encoding::{AsDer as _, PublicKeyX509Der};
+use aws_lc_rs::signature::KeyPair as _;
+use common::{STATEMENT_ALGORITHMS, Signer, bytes, cases, key_pair, text, vectors};
 use scitt::Category;
 use scitt::key::{Algorithm, KeyType, PublicKey};
 
@@ -30,12 +32,22 @@ fn refused(cose_key: &str) -> Option<Category> {
 #[test]
 fn keys_of_the_vectors_have_their_thumbprints() {
     let file = vectors("keys.json");
-    for case in cases(&file, "keys") {
+    for case in cases(&file, "keys").iter().chain(cases(&file, "rsa_keys")) {
         let name = text(case, "name");
         let key = PublicKey::from_cose_key(&bytes(case, "cose_key")).expect(name);
         assert_eq!(key.thumbprint().as_slice(), bytes(case, "kid"), "{name}: thumbprint");
         assert_eq!(key.to_cose_key(), bytes(case, "cose_key"), "{name}: written again");
         assert_eq!(key.id(), bytes(case, "kid"), "{name}: the id is the thumbprint");
+    }
+}
+
+#[test]
+fn refused_keys_of_the_vectors_have_their_category() {
+    let file = vectors("keys.json");
+    for case in cases(&file, "reject") {
+        let error = PublicKey::from_cose_key(&bytes(case, "cose_key")).err();
+        let got = error.map(|error| error.category().as_str());
+        assert_eq!(got, Some(text(case, "error")), "{}", text(case, "name"));
     }
 }
 
@@ -46,7 +58,6 @@ fn every_type_has_a_cose_key() {
         let read = PublicKey::from_cose_key(&key.to_cose_key()).expect("a COSE key");
         assert_eq!(read, key, "{key_type:?}");
         assert_eq!(read.key_type(), key_type, "{key_type:?}: type");
-        assert_eq!(read.as_raw().len(), key_type.key_len(), "{key_type:?}: length");
     }
 }
 
@@ -54,8 +65,15 @@ fn every_type_has_a_cose_key() {
 /// their thumbprints as `kid`.
 #[test]
 fn ml_dsa_thumbprints_are_those_of_the_rfc() {
-    use aws_lc_rs::signature::{KeyPair as _, ML_DSA_65_SIGNING, ML_DSA_87_SIGNING, PqdsaKeyPair};
+    use aws_lc_rs::signature::{
+        ML_DSA_44_SIGNING, ML_DSA_65_SIGNING, ML_DSA_87_SIGNING, PqdsaKeyPair,
+    };
     for (key_type, algorithm, expected) in [
+        (
+            KeyType::MlDsa44,
+            &ML_DSA_44_SIGNING,
+            "b8969ab4b37da9f0684e42647eb8a0be8b5b661ebf5d76f0583bf5b8d3a8059a",
+        ),
         (
             KeyType::MlDsa65,
             &ML_DSA_65_SIGNING,
@@ -73,28 +91,121 @@ fn ml_dsa_thumbprints_are_those_of_the_rfc() {
     }
 }
 
-/// `aws-lc-rs` writes X.509 keys from its own key pairs.
+/// The X.509 form of a key, as `aws-lc-rs` writes it.
+fn x509(signer: &Signer) -> Vec<u8> {
+    let der: PublicKeyX509Der<'_> = match signer {
+        Signer::Ecdsa(pair) => pair.public_key().as_der().expect("DER"),
+        Signer::Ed25519(pair) => pair.public_key().as_der().expect("DER"),
+        Signer::MlDsa(pair) => pair.public_key().as_der().expect("DER"),
+        Signer::Rsa(pair, _) => pair.public_key().as_der().expect("DER"),
+    };
+    der.as_ref().to_vec()
+}
+
 #[test]
 fn every_type_has_an_x509_key() {
-    use aws_lc_rs::encoding::{AsDer as _, PublicKeyX509Der};
-    for key_type in TYPES {
-        let signer = Signer::generate(key_type);
-        let der: PublicKeyX509Der<'_> = match &signer {
-            Signer::Ecdsa(pair) => {
-                aws_lc_rs::signature::KeyPair::public_key(&**pair).as_der().expect("DER")
-            }
-            Signer::Ed25519(pair) => {
-                aws_lc_rs::signature::KeyPair::public_key(pair).as_der().expect("DER")
-            }
-            Signer::MlDsa(pair) => {
-                aws_lc_rs::signature::KeyPair::public_key(&**pair).as_der().expect("DER")
-            }
-        };
-        let key = PublicKey::from_spki(der.as_ref()).expect("an X.509 key");
+    let signers = TYPES.map(|key_type| (key_type, Signer::generate(key_type)));
+    let (rsa, _) = key_pair(Algorithm::Ps256);
+    let (longer_rsa, _) = key_pair(Algorithm::Rs256);
+    let rsa = [rsa, longer_rsa].map(|signer| (KeyType::Rsa, signer));
+    for (key_type, signer) in signers.into_iter().chain(rsa) {
+        let der = x509(&signer);
+        let key = PublicKey::from_spki(&der).expect("an X.509 key");
         assert_eq!(key.as_raw(), signer.raw_public_key(), "{key_type:?}");
         assert_eq!(key.key_type(), key_type, "{key_type:?}: type");
-        let cut = PublicKey::from_spki(&der.as_ref()[..der.as_ref().len() - 1]);
-        assert!(cut.is_err(), "{key_type:?}: one byte less");
+        assert_eq!(key.to_spki(), der, "{key_type:?}: written again");
+        assert_eq!(PublicKey::from_pem(&key.to_pem()), Ok(key.clone()), "{key_type:?}: PEM");
+        let pem = key.to_pem();
+        let lines: Vec<&str> = pem.lines().collect();
+        let body = &lines[1..lines.len() - 1];
+        let (last, others) = body.split_last().expect("base64");
+        assert!(others.iter().all(|line| line.len() == 64), "{key_type:?}: whole lines");
+        assert!((1..=64).contains(&last.len()), "{key_type:?}: the last line");
+        assert_eq!(PublicKey::from_raw(key_type, key.as_raw()), Ok(key.clone()), "{key_type:?}");
+        assert_eq!(PublicKey::from_cose_key(&key.to_cose_key()), Ok(key), "{key_type:?}: COSE");
+        let refused = |der: &[u8]| {
+            let error = PublicKey::from_spki(der).err().map(|error| error.category());
+            assert_eq!(error, Some(Category::Key), "{key_type:?}: another form");
+        };
+        refused(&der[..der.len() - 1]);
+        refused(&[&der[..], &[0]].concat());
+        // No single byte before the key itself can be another one.
+        for at in 0..12 {
+            let mut other = der.clone();
+            other[at] ^= 1;
+            refused(&other);
+        }
+    }
+}
+
+/// An `RSAPublicKey` has one form, and only an odd modulus of 2048 to 8192
+/// bits and an odd exponent above 2^16 are taken.
+#[test]
+fn rsa_keys_have_one_form() {
+    let der = |tag: u8, content: &[u8]| {
+        let len = u16::try_from(content.len()).expect("short").to_be_bytes();
+        let head = match content.len() {
+            0..=0x7f => vec![tag, len[1]],
+            0x80..=0xff => vec![tag, 0x81, len[1]],
+            _ => vec![tag, 0x82, len[0], len[1]],
+        };
+        [&head[..], content].concat()
+    };
+    let with = |modulus: &[u8], exponent: &[u8]| {
+        let raw = der(0x30, &[der(0x02, modulus), der(0x02, exponent)].concat());
+        PublicKey::from_raw(KeyType::Rsa, &raw).err().map(|error| error.category())
+    };
+    let (_, key) = key_pair(Algorithm::Ps256);
+    let raw = key.as_raw().to_vec();
+    // 30 82 .. .., 02 82 01 01, 00 and 256 bytes, 02 03 01 00 01.
+    let modulus = &raw[8..8 + 257];
+    let e = [1, 0, 1];
+    assert_eq!(with(modulus, &e), None, "the key");
+    let key_error = Some(Category::Key);
+    assert_eq!(with(&modulus[1..], &e), key_error, "a negative modulus");
+    assert_eq!(with(&[&[0], modulus].concat(), &e), key_error, "two zeros before it");
+    assert_eq!(with(modulus, &[0, 1, 0, 1]), key_error, "a zero before the exponent");
+    assert_eq!(with(modulus, &[3]), key_error, "the exponent 3");
+    assert_eq!(with(modulus, &[0, 0xff, 0xff]), key_error, "the exponent 2^16 - 1");
+    assert_eq!(with(modulus, &[1, 0, 2]), key_error, "an even exponent");
+    assert_eq!(with(modulus, &[]), key_error, "no exponent");
+    assert_eq!(with(modulus, &[&[1][..], &[0; 31], &[1]].concat()), key_error, "a long one");
+    let mut even = modulus.to_vec();
+    even[256] ^= 1;
+    assert_eq!(with(&even, &e), key_error, "an even modulus");
+    let mut short = modulus.to_vec();
+    short[1] &= 0x7f;
+    assert_eq!(with(&short[1..], &e), key_error, "2047 bits");
+    let long = [&[0x01][..], &[0; 1023], &[0x01]].concat();
+    assert_eq!(with(&long, &e), key_error, "8193 bits");
+    let more = [&raw[..], &[0]].concat();
+    let got = PublicKey::from_raw(KeyType::Rsa, &more).err().map(|error| error.category());
+    assert_eq!(got, key_error, "a byte after the key");
+}
+
+#[test]
+fn an_rsa_signature_belongs_to_one_scheme_and_length() {
+    let pairs = [Algorithm::Ps256, Algorithm::Rs256].map(|algorithm| {
+        let (signer, key) = key_pair(algorithm);
+        (algorithm, signer.sign(b"message"), key)
+    });
+    for (algorithm, signature, key) in &pairs {
+        assert_eq!(key.verify(*algorithm, b"message", signature), Ok(()), "{algorithm:?}");
+        for (other, other_signature, _) in &pairs {
+            let refused = |signature: &[u8], what: &str| {
+                let error = key.verify(*other, b"message", signature).err();
+                let error = error.map(|error| error.category());
+                assert_eq!(error, Some(Category::Signature), "{algorithm:?}, {other:?}: {what}");
+            };
+            if other != algorithm {
+                refused(signature, "the other scheme");
+            }
+            refused(&signature[1..], "a short signature");
+            refused(&[&[0], &signature[..]].concat(), "a long signature");
+            if other != algorithm {
+                refused(other_signature, "a signature by another key");
+            }
+        }
     }
 }
 
@@ -110,6 +221,7 @@ fn a_pem_key_is_read() {
         "19bf44096984cdfe8541bac167dc3b96c85086aa30b6b6cb0c5c38ad703166e1",
         "its raw bytes"
     );
+    assert_eq!(key.to_pem(), ed25519, "written again");
     for (what, pem) in [
         ("nothing", String::new()),
         ("two blocks", ed25519.repeat(2)),
@@ -287,14 +399,14 @@ fn the_kid_and_alg_of_a_cose_key_count() {
 
 #[test]
 fn algorithms_have_their_registered_numbers() {
-    let numbers = ALGORITHMS.map(Algorithm::number);
-    assert_eq!(numbers, [-7, -9, -35, -51, -19, -49, -50], "the IANA registry");
-    for algorithm in ALGORITHMS {
+    let numbers = STATEMENT_ALGORITHMS.map(Algorithm::number);
+    assert_eq!(numbers, [-7, -9, -35, -51, -19, -49, -50, -37, -257], "the IANA registry");
+    for algorithm in STATEMENT_ALGORITHMS {
         assert_eq!(Algorithm::from_number(algorithm.number()), Some(algorithm), "{algorithm:?}");
     }
     assert_eq!(Algorithm::from_number(-8), Some(Algorithm::EdDsa), "the older number");
     assert_eq!(Algorithm::EdDsa.number(), -8, "the older number");
-    assert_eq!(Algorithm::from_number(-257), None, "RS256 is not one of them");
+    assert_eq!(Algorithm::from_number(-38), None, "PS384 is not one of them");
 }
 
 #[test]

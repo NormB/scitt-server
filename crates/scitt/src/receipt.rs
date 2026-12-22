@@ -179,7 +179,7 @@ impl UnsignedReceipt {
     /// [`Category::Proof`] if the proof cannot belong to its tree or the tree
     /// has one entry, [`Category::Claims`] if the log or the subject has no
     /// name, [`Category::Key`] if the key is not one for the algorithm, and
-    /// [`Category::Unsupported`] for [`Algorithm::EdDsa`].
+    /// [`Category::Unsupported`] for [`Algorithm::EdDsa`] and RSA.
     pub fn new(
         entry: &[u8],
         proof: &InclusionProof,
@@ -188,6 +188,7 @@ impl UnsignedReceipt {
         algorithm: Algorithm,
     ) -> Result<Self, Error> {
         algorithm.check_writable()?;
+        algorithm.check_for_receipt()?;
         key.check_algorithm(algorithm)?;
         if proof.tree_size == 1 {
             return Err(proof_error("RFC 9942 has no receipt for a log with one entry"));
@@ -341,6 +342,7 @@ impl Receipt {
         let roots: Vec<(Hash, bool)> =
             self.proofs.iter().map(|proof| proof.root(entry)).collect::<Result<_, _>>()?;
         let algorithm = self.cose.algorithm()?;
+        algorithm.check_for_receipt()?;
         let id = match self.cose.protected.get(cose::KID) {
             Some(Value::Bytes(id)) => Some(id),
             _ => None,

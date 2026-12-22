@@ -4,9 +4,11 @@
 #![allow(dead_code, reason = "each test program uses a part of this")]
 
 use aws_lc_rs::rand::SystemRandom;
+use aws_lc_rs::rsa::KeySize;
 use aws_lc_rs::signature::{
     ECDSA_P256_SHA256_FIXED_SIGNING, ECDSA_P384_SHA384_FIXED_SIGNING, EcdsaKeyPair, Ed25519KeyPair,
     KeyPair as _, ML_DSA_44_SIGNING, ML_DSA_65_SIGNING, ML_DSA_87_SIGNING, PqdsaKeyPair,
+    RSA_PKCS1_SHA256, RSA_PSS_SHA256, RsaKeyPair, RsaSignatureEncoding,
 };
 use scitt::key::{Algorithm, KeyType, PublicKey};
 use serde_json::Value;
@@ -36,7 +38,8 @@ pub fn bytes(case: &Value, member: &str) -> Vec<u8> {
 /// The public key with this name in keys.json.
 pub fn vector_key(name: &str) -> PublicKey {
     let file = vectors("keys.json");
-    let found = cases(&file, "keys").iter().find(|key| text(key, "name") == name);
+    let keys = cases(&file, "keys").iter().chain(cases(&file, "rsa_keys"));
+    let found = keys.into_iter().find(|key| text(key, "name") == name);
     PublicKey::from_cose_key(&bytes(found.expect("a known key"), "cose_key")).expect("a key")
 }
 
@@ -45,6 +48,7 @@ pub enum Signer {
     Ecdsa(Box<EcdsaKeyPair>),
     Ed25519(Ed25519KeyPair),
     MlDsa(Box<PqdsaKeyPair>),
+    Rsa(Box<RsaKeyPair>, &'static RsaSignatureEncoding),
 }
 
 impl Signer {
@@ -64,11 +68,16 @@ impl Signer {
         }
     }
 
+    pub fn rsa(size: KeySize, encoding: &'static RsaSignatureEncoding) -> Self {
+        Self::Rsa(Box::new(RsaKeyPair::generate(size).expect("a key")), encoding)
+    }
+
     pub fn raw_public_key(&self) -> &[u8] {
         match self {
             Self::Ecdsa(pair) => pair.public_key().as_ref(),
             Self::Ed25519(pair) => pair.public_key().as_ref(),
             Self::MlDsa(pair) => pair.public_key().as_ref(),
+            Self::Rsa(pair, _) => pair.public_key().as_ref(),
         }
     }
 
@@ -84,13 +93,23 @@ impl Signer {
                 signature.truncate(len);
                 signature
             }
+            Self::Rsa(pair, encoding) => {
+                let mut signature = vec![0; pair.public_modulus_len()];
+                let random = SystemRandom::new();
+                pair.sign(*encoding, &random, message, &mut signature).expect("a signature");
+                signature
+            }
         }
     }
 }
 
 /// A new key pair for `algorithm`.
 pub fn key_pair(algorithm: Algorithm) -> (Signer, PublicKey) {
-    let signer = Signer::generate(algorithm.key_type());
+    let signer = match algorithm {
+        Algorithm::Ps256 => Signer::rsa(KeySize::Rsa2048, &RSA_PSS_SHA256),
+        Algorithm::Rs256 => Signer::rsa(KeySize::Rsa3072, &RSA_PKCS1_SHA256),
+        _ => Signer::generate(algorithm.key_type()),
+    };
     let key = PublicKey::from_raw(algorithm.key_type(), signer.raw_public_key()).expect("a key");
     (signer, key)
 }
@@ -100,7 +119,20 @@ pub fn passes<T>(result: Result<T, scitt::Error>) -> Result<(), scitt::Error> {
     result.map(|_| ())
 }
 
-/// Every algorithm that is written.
+/// The algorithms of a statement.
+pub const STATEMENT_ALGORITHMS: [Algorithm; 9] = [
+    Algorithm::Es256,
+    Algorithm::Esp256,
+    Algorithm::Es384,
+    Algorithm::Esp384,
+    Algorithm::Ed25519,
+    Algorithm::MlDsa65,
+    Algorithm::MlDsa87,
+    Algorithm::Ps256,
+    Algorithm::Rs256,
+];
+
+/// The algorithms of a receipt.
 pub const ALGORITHMS: [Algorithm; 7] = [
     Algorithm::Es256,
     Algorithm::Esp256,

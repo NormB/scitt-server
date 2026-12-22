@@ -14,7 +14,9 @@
 //! use scitt::client::{Action, Event, Now, Options, Outcome, Registration, Request, Response, ServiceUrl};
 //!
 //! /// Runs a registration. `send` makes one HTTP request and returns the
-//! /// status, a function for the headers, and the body.
+//! /// status, a function for the headers, and the body. It gives up after
+//! /// `request.time_left`, reads at most `request.max_answer_len` bytes of the
+//! /// body, and follows no redirect.
 //! fn run<H: Fn(&str) -> Option<String>>(
 //!     mut registration: Registration,
 //!     mut send: impl FnMut(&Request<'_>) -> std::io::Result<(u16, H, Vec<u8>)>,
@@ -62,6 +64,7 @@
 //! // A service that answers at once.
 //! let outcome = run(registration, |request| {
 //!     assert_eq!(request.url, "https://log.example/entries");
+//!     assert!(request.time_left <= Some(Duration::from_secs(60)));
 //!     Ok((201, |_: &str| None, b"a receipt".to_vec()))
 //! });
 //! let Outcome::Registered { receipt, .. } = outcome else { panic!("{outcome:?}") };
@@ -73,8 +76,11 @@
 //!
 //! - **Not follow redirects.** Its HTTP library must be told so. A credential
 //!   in a header would otherwise reach another host.
-//! - Check the receipt with [`Receipt::verify`]. A service, or anybody
-//!   between, can send anything.
+//! - **End a request after [`Request::time_left`]** and stop reading an answer
+//!   at [`Request::max_answer_len`]. A service can answer slowly, or without
+//!   end.
+//! - Check the receipt with [`Receipt::verify_statement`]. A service, or
+//!   anybody between, can send anything.
 
 use std::fmt;
 use std::time::Duration;
@@ -370,7 +376,8 @@ pub struct Request<'a> {
     /// The most bytes of the answer's body to read. One that is longer is cut
     /// there and handed over.
     pub max_answer_len: usize,
-    /// The time until [`Options::deadline`]: how long to wait for the answer.
+    /// The time until [`Options::deadline`]: how long to wait for the whole
+    /// answer. It is never zero. `None` for a request outside a registration.
     pub time_left: Option<Duration>,
 }
 
@@ -385,7 +392,7 @@ impl UncheckedReceipt {
         &self.0
     }
 
-    /// Reads the receipt. [`Receipt::verify`] then checks it.
+    /// Reads the receipt. [`Receipt::verify_statement`] then checks it.
     ///
     /// # Errors
     ///
@@ -626,10 +633,7 @@ impl Registration {
     /// waits, changes nothing: the last action is given again.
     pub fn handle(&mut self, event: Event<'_>, now: Now) -> Action<'_> {
         self.next = match (std::mem::replace(&mut self.next, Next::Start), event) {
-            (Next::Start, Event::Start) | (Next::Wait(_), Event::Timer) => {
-                self.sent += 1;
-                Next::Send
-            }
+            (Next::Start, Event::Start) | (Next::Wait(_), Event::Timer) => self.send(now),
             (Next::Send, Event::Response(response)) => self.answered(&response, now),
             (Next::Send, Event::Error) => self.unclear(None, now),
             // Without the first event there is nothing to give again.
@@ -642,6 +646,15 @@ impl Registration {
             Next::Wait(time) => Action::Wait(*time),
             Next::End(outcome) => Action::End(outcome.clone()),
         }
+    }
+
+    /// Sends the next request, unless the caller came too late.
+    fn send(&mut self, now: Now) -> Next {
+        if now.elapsed >= self.options.deadline {
+            return self.gave_up();
+        }
+        self.sent += 1;
+        Next::Send
     }
 
     fn request(&self, now: Now) -> Request<'_> {

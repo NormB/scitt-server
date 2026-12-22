@@ -7,7 +7,10 @@
 
 mod common;
 
-use common::{ALGORITHMS, Signer, bytes, cases, key_pair, passes, text, vector_key, vectors};
+use common::{
+    ALGORITHMS, STATEMENT_ALGORITHMS, Signer, bytes, cases, key_pair, passes, text, vector_key,
+    vectors,
+};
 use proptest::prelude::*;
 use scitt::Category;
 use scitt::key::{Algorithm, PublicKey};
@@ -70,13 +73,17 @@ fn accepted_vectors_verify_and_show_what_is_proven() {
 
 #[test]
 fn rejected_vectors_have_their_category() {
-    let file = vectors("receipt.json");
-    let entry = bytes(&file, "entry");
-    for case in cases(&file, "reject") {
-        let log = TrustedLog::with_key(vector_key(text(case, "key")));
-        let got = verdict(&bytes(case, "receipt"), &entry, &log);
-        let expected = text(case, "error");
-        assert_eq!(got.map(Category::as_str), Some(expected), "{}", text(case, "name"));
+    let (file, refusals) = (vectors("receipt.json"), vectors("refusals.json"));
+    let entry = bytes(&refusals, "receipts_entry");
+    for (list, name) in [(&file, "reject"), (&refusals, "receipts")] {
+        for case in cases(list, name) {
+            let log = TrustedLog::with_key(vector_key(text(case, "key")));
+            let entry =
+                if case["entry"].is_string() { bytes(case, "entry") } else { entry.clone() };
+            let got = verdict(&bytes(case, "receipt"), &entry, &log);
+            let expected = text(case, "error");
+            assert_eq!(got.map(Category::as_str), Some(expected), "{}", text(case, "name"));
+        }
     }
 }
 
@@ -109,9 +116,10 @@ fn a_written_receipt_is_that_of_the_vector() {
 /// one with one against quantum computers, and the reverse.
 #[test]
 fn every_statement_algorithm_goes_with_every_receipt_algorithm() {
+    let issuers = STATEMENT_ALGORITHMS.map(|algorithm| (algorithm, key_pair(algorithm)));
     let pairs = ALGORITHMS.map(|algorithm| (algorithm, key_pair(algorithm)));
     let hash = HashAlgorithm::Sha256;
-    for (of_statement, (issuer, issuer_key)) in &pairs {
+    for (of_statement, (issuer, issuer_key)) in &issuers {
         let draft = Draft::hash_envelope("https://issuer.example", "urn:x:1", hash, &[1; 32]);
         let unsigned = draft.expect("a digest").key(issuer_key).prepare(*of_statement);
         let unsigned = unsigned.expect("a statement");
@@ -362,6 +370,11 @@ fn a_receipt_that_cannot_be_written_is_refused() {
         assert_eq!(write(&good, &claims, es256), Some(Category::Claims), "{claims:?}");
     }
     assert_eq!(write(&good, &CLAIMS, Algorithm::MlDsa65), Some(Category::Key), "ML-DSA-65");
+    for rsa in [Algorithm::Ps256, Algorithm::Rs256] {
+        let (_, rsa_key) = key_pair(rsa);
+        let got = category(UnsignedReceipt::new(&[0; 32], &good, &CLAIMS, &rsa_key, rsa));
+        assert_eq!(got, Some(Category::Unsupported), "{rsa:?}");
+    }
     let deprecated = write(&good, &CLAIMS, Algorithm::EdDsa);
     assert_eq!(deprecated, Some(Category::Unsupported), "EdDSA, -8");
     let unsigned = UnsignedReceipt::new(&[0; 32], &good, &CLAIMS, &key, es256).expect("one");

@@ -7,6 +7,8 @@
 
 mod common;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use common::{Signer, bytes, cases, text, vector_key, vectors};
 use proptest::prelude::*;
 use scitt::Category;
@@ -207,6 +209,29 @@ fn every_signature_type_signs_and_verifies() {
         let got = category(read(&text).verify(&[false_log.line], &[]));
         assert_eq!(got, Some(Category::Signature), "{signature_type:?}: another key");
     }
+}
+
+/// In tlog-cosignature an ML-DSA signature with the time 0 is one over a part
+/// of the tree. It does not say that this is the newest state of the log.
+#[test]
+fn an_ml_dsa_signature_without_a_time_does_not_count() {
+    let log = Party::new(ORIGIN, SignatureType::Ed25519);
+    let witness = Party::new("w.example", SignatureType::MlDsa44Cosignature);
+    let mut signed = SignedCheckpoint::new(Checkpoint::new(ORIGIN, 9, [3; 32]).expect("one"));
+    log.sign(&mut signed, 0);
+    let signature = witness.signer.sign(&signed.checkpoint().to_be_signed(&witness.line, 0));
+    let added = signed.add_signature(&witness.line, 0, &signature);
+    assert_eq!(category(added), Some(Category::Signature), "it is not added");
+    // As somebody else would write it: time 1, whose bytes are then made 0.
+    signed.add_signature(&witness.line, 1, &signature).expect("a signature");
+    let text = signed.to_string();
+    let line = text.lines().last().expect("the witness's line");
+    let (start, value) = line.rsplit_once(' ').expect("base64");
+    let mut value = STANDARD.decode(value).expect("base64");
+    value[4..12].fill(0);
+    let forged = text.replace(line, &format!("{start} {}", STANDARD.encode(value)));
+    let got = read(&forged).verify(std::slice::from_ref(&log.line), &[witness.line]);
+    assert_eq!(category(got), Some(Category::Signature), "it is not counted");
 }
 
 /// A log can sign with Ed25519 and with ML-DSA. A caller who trusts only one
@@ -417,8 +442,7 @@ fn the_request_to_a_witness_is_that_of_the_vector() {
         .skip(1)
         .take_while(|line| !line.is_empty())
         .map(|line| {
-            use base64::Engine as _;
-            let hash = base64::engine::general_purpose::STANDARD.decode(line).expect("base64");
+            let hash = STANDARD.decode(line).expect("base64");
             hash.try_into().expect("32 bytes")
         })
         .collect();
@@ -436,24 +460,46 @@ fn the_request_to_a_witness_is_that_of_the_vector() {
 #[test]
 fn the_answers_of_a_witness_are_read() {
     let file = vectors("checkpoint.json");
+    let witnesses = witness_keys(&file);
     let (alone, with) = (note(&file, "log-only"), note(&file, "two-witnesses"));
     let answer = with.strip_prefix(alone).expect("the witnesses' lines come last");
     let mut signed = read(alone);
-    assert_eq!(signed.add_witness_answer(answer.as_bytes()), Ok(()), "two lines");
+    assert_eq!(signed.add_witness_answer(answer.as_bytes(), &witnesses), Ok(2), "two lines");
     assert_eq!(signed.to_string(), with, "they are added");
     let before = signed.clone();
+    for (what, answer) in
+        [("the same lines again", answer), ("a signature by nobody known", "\u{2014} a AAAAAAA=\n")]
+    {
+        let got = signed.add_witness_answer(answer.as_bytes(), &witnesses);
+        assert_eq!(got, Ok(0), "{what}: nothing to add");
+        assert_eq!(signed, before, "{what}: nothing is added");
+    }
     for (what, answer) in [
-        ("the same lines again", answer),
         ("nothing", ""),
         ("an empty line", "\n"),
         ("another text", "error\n"),
         ("a line without end", "\u{2014} a AAAAAAA="),
         ("a good line and a bad one", "\u{2014} a AAAAAAA=\nerror\n"),
     ] {
-        let got = category(signed.add_witness_answer(answer.as_bytes()));
+        let got = category(signed.add_witness_answer(answer.as_bytes(), &witnesses));
         assert_eq!(got, Some(Category::Note), "{what}");
         assert_eq!(signed, before, "{what}: nothing is added");
     }
+
+    // A good line, and one with the name and the id of a witness and a wrong
+    // signature. Taken in, it would make the whole checkpoint invalid.
+    let mut lines = answer.lines();
+    let (good, other) = (lines.next().expect("a line"), lines.next().expect("a line"));
+    let (start, value) = other.rsplit_once(' ').expect("base64");
+    let mut value = STANDARD.decode(value).expect("base64");
+    *value.last_mut().expect("a signature") ^= 1;
+    let bad = format!("{good}\n{start} {}\n", STANDARD.encode(value));
+    let mut signed = read(alone);
+    let got = category(signed.add_witness_answer(bad.as_bytes(), &witnesses));
+    assert_eq!(got, Some(Category::Signature), "a wrong signature");
+    assert_eq!(signed.to_string(), alone, "nothing is added");
+    let own = category(signed.add_witness_answer(answer.as_bytes(), &[log_key(&file)]));
+    assert_eq!(own, Some(Category::Key), "a log's key is no witness's");
     assert_eq!(read_conflict(b"20852014\n"), Ok(20_852_014), "a size");
     assert_eq!(read_conflict(b"0\n"), Ok(0), "size 0");
     for body in [&b"12"[..], b"012\n", b"-1\n", b"\n", b"1\n2\n", b"9223372036854775808\n"] {

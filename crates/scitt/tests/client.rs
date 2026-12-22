@@ -270,6 +270,31 @@ fn a_run_tells_the_time_left_and_the_last_problem() {
     assert_eq!((problem.status, problem.detail.as_deref()), (503, Some("later")), "why");
 }
 
+/// A caller that slept too long does not send any more: the time left would be
+/// zero, which some HTTP libraries read as no limit.
+#[test]
+fn nothing_is_sent_after_the_deadline() {
+    let late = |at_timer: u64| {
+        let mut registration = start(Options::default());
+        let busy = Event::Response(Response::new(429, b""));
+        let _ = registration.handle(busy, at(10));
+        match registration.handle(Event::Timer, at(at_timer)) {
+            Action::Send(request) => request.time_left,
+            Action::End(Outcome::NotRegistered { .. }) => None,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(late(59_999), Some(Duration::from_millis(1)), "just before it");
+    assert_eq!(late(60_000), None, "at the deadline");
+    assert_eq!(late(100_000), None, "after it");
+    let mut options = Options::default();
+    options.deadline = Duration::ZERO;
+    let mut registration =
+        Registration::resume(&service(), "/entries/1", options).expect("a location");
+    let end = registration.handle(Event::Start, at(0));
+    assert!(matches!(end, Action::End(Outcome::Pending { .. })), "no time at all: {end:?}");
+}
+
 #[test]
 fn an_event_that_cannot_happen_changes_nothing() {
     let mut registration =

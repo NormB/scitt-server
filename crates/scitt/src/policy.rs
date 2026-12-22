@@ -195,9 +195,7 @@ impl<'a> Reader<'a> {
         match words {
             [b"log", key, url @ ..] => {
                 let key = key_line(key)?;
-                if self.logs.iter().any(|log| log.key.key() == key.key()) {
-                    return Err(note("the policy has a log twice"));
-                }
+                self.check_new(key.key())?;
                 self.logs.push(Log { key, url: read_url(url)? });
                 check_count(self.logs.len())
             }
@@ -206,9 +204,7 @@ impl<'a> Reader<'a> {
                 if key.signature_type() == SignatureType::Ed25519 {
                     return Err(note("the key of a witness is one for logs"));
                 }
-                if self.witnesses.iter().any(|witness| witness.key.key() == key.key()) {
-                    return Err(note("the policy has a witness twice"));
-                }
+                self.check_new(key.key())?;
                 self.define(name, Member::Witness(key.key().clone()))?;
                 self.witnesses.push(Witness { key, url: read_url(url)? });
                 check_count(self.witnesses.len())
@@ -244,6 +240,17 @@ impl<'a> Reader<'a> {
             }
             _ => Err(note("a line of the policy has a wrong form")),
         }
+    }
+
+    /// Refuses a public key that is there already, also one that a log and a
+    /// witness share: the log would be its own witness.
+    fn check_new(&self, key: &PublicKey) -> Result<(), Error> {
+        let logs = self.logs.iter().map(|log| log.key.key());
+        let mut known = logs.chain(self.witnesses.iter().map(|witness| witness.key.key()));
+        if known.any(|known| known == key) {
+            return Err(note("the policy has a public key twice"));
+        }
+        Ok(())
     }
 
     fn define(&mut self, name: &'a [u8], member: Member) -> Result<(), Error> {
