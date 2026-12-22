@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{# SPDX-License-Identifier: MIT OR Apache-2.0 #}
+{# SPDX-FileCopyrightText: The scitt-server contributors #}
+{% block title %}scitt-server: {{ section.title | lower }}{% endblock title %}
+{% block og_title %}scitt-server: {{ section.title | lower }}{% endblock og_title %}
+{% block content %}
+{% set x = section.extra %}
+<div class="page">
+  <section class="hero">
+    <div>
+      <p class="status">{{ x.status }}</p>
+      <h1>{{ section.title }}</h1>
+      <p class="lead">Someone signs a statement: “this file is version 2”. A transparency service records it in a log that can only grow and returns a receipt. Anyone can check later that the statement was recorded and has not changed.</p>
+      <p class="cta">
+        {% for p in section.pages %}{% if loop.first %}<a class="button button-primary" href="{{ p.permalink }}">Read the {{ p.title | lower }}</a>{% endif %}{% endfor %}
+        <a class="button" href="{{ config.extra.repo | safe }}">Source on GitHub</a>
+      </p>
+    </div>
+    {# The proof a receipt carries, drawn: the statement's own leaf, the two
+       hashes the receipt gives, and the root they lead to. Colors come from
+       style.scss. #}
+    <figure class="tree">
+      <svg viewBox="0 0 360 250" role="img" aria-labelledby="tree-title">
+        <title id="tree-title">A tree of hashes over four statements. The path from one statement to the root is highlighted.</title>
+        <g class="edge">
+          <path d="M45 190 90 125M225 190 270 125M315 190 270 125"/>
+          <path d="M270 125 180 60"/>
+        </g>
+        <g class="edge on"><path d="M135 190 90 125 180 60"/></g>
+        <g class="node">
+          <rect x="17" y="174" width="56" height="32" rx="6" class="given"/>
+          <rect x="197" y="174" width="56" height="32" rx="6"/>
+          <rect x="287" y="174" width="56" height="32" rx="6"/>
+          <rect x="242" y="109" width="56" height="32" rx="6" class="given"/>
+          <rect x="107" y="174" width="56" height="32" rx="6" class="on"/>
+          <rect x="62" y="109" width="56" height="32" rx="6" class="on"/>
+          <rect x="145" y="40" width="70" height="38" rx="6" class="root"/>
+        </g>
+        <text x="180" y="64" class="on-root">root</text>
+        <text x="135" y="230">yours</text>
+        <text x="45" y="195">hash</text>
+        <text x="270" y="130">hash</text>
+      </svg>
+      <figcaption>A receipt holds the signed root and the two hashes marked “hash”. With your statement, they lead to the root, so the receipt can be checked offline.</figcaption>
+    </figure>
+  </section>
+
+  <section aria-labelledby="state">
+    <h2 id="state">Where the project is</h2>
+    <ol class="state">
+      {% for s in x.state %}
+      <li class="{{ s.kind }}">
+        <h3>{{ s.name }}</h3>
+        <p class="tag">{{ s.state }}</p>
+        <p>{{ s.text | markdown(inline=true) | safe }}</p>
+      </li>
+      {% endfor %}
+    </ol>
+  </section>
+
+  <div class="split">
+    <section aria-labelledby="not">
+      <h2 id="not">What it will not do</h2>
+      <ul>
+        <li><strong>Store your content.</strong> A log is permanent, so by default it will take only the hash of what you sign.</li>
+        <li><strong>Tell you that a statement is true.</strong> A receipt shows who signed it, that it was recorded, and that it has not changed since.</li>
+        <li><strong>Prove on its own that everyone sees the same log.</strong> That takes independent witnesses, which the design includes.</li>
+      </ul>
+    </section>
+    <section aria-labelledby="read">
+      <h2 id="read">Read</h2>
+      <ul class="links">
+        {% for p in section.pages %}
+        <li><a href="{{ p.permalink }}">{{ p.title }}</a> <span>{{ p.description }}</span></li>
+        {% endfor %}
+      </ul>
+      <h3>The standards</h3>
+      <ul class="links">
+        {% for s in x.standards %}
+        <li><a href="{{ s.url | safe }}">{{ s.name }}</a> <span>{{ s.text }}</span></li>
+        {% endfor %}
+      </ul>
+    </section>
+  </div>
+
+  <section class="today" aria-labelledby="today">
+    <h2 id="today">Need something today?</h2>
+    <p>These exist now. They are other projects, not connected with this one.</p>
+    <ul class="links">
+      {% for o in x.others %}
+      <li><a href="{{ o.url | safe }}">{{ o.name }}</a> <span>{{ o.text }}</span></li>
+      {% endfor %}
+    </ul>
+  </section>
+</div>
+{% endblock content %}

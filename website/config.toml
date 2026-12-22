@@ -1,0 +1,13 @@
+base_url = "https://scitt-server.com"
+title = "scitt-server"
+description = "A small transparency service that anyone can host. The specification is written, the library is being built, and nothing is released yet."
+default_language = "en"
+compile_sass = true
+build_search_index = false
+generate_feeds = false
+
+[link_checker]
+internal_level = "error"
+
+[extra]
+repo = "https://github.com/NormB/scitt-server"

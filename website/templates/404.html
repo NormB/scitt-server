@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{# SPDX-License-Identifier: MIT OR Apache-2.0 #}
+{# SPDX-FileCopyrightText: The scitt-server contributors #}
+{% block title %}Page not found | {{ config.title }}{% endblock title %}
+{% block og_title %}Page not found | {{ config.title }}{% endblock og_title %}
+{% block content %}
+<div class="page missing">
+  <h1>Page not found</h1>
+  <p>There is no page at this address. Try one of these:</p>
+  <ul>
+    <li><a href="{{ get_url(path='/') }}">Home</a></li>
+    {% set home = get_section(path="_index.md") %}
+    {% for p in home.pages %}<li><a href="{{ p.permalink }}">{{ p.title }}</a></li>{% endfor %}
+  </ul>
+</div>
+{% endblock content %}

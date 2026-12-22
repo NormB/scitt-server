@@ -5,3 +5,6 @@
 *.pem
 __pycache__/
 /website/public/
+# Written from docs/ by scripts/website.py.
+/website/content/*.md
+!/website/content/_index.md

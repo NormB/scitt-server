@@ -4,9 +4,9 @@ A small transparency service that anyone can host, for
 [SCITT](https://www.rfc-editor.org/rfc/rfc9943.html): Supply Chain Integrity,
 Transparency and Trust.
 
-> **Status: design stage. There is no software here yet.** Nothing can be
-> installed or run. This page says what the project is for, and changes when
-> that does.
+> **Status: nothing is released yet.** The [specification](docs/spec.md) is
+> written and the library `scitt` is being built from it. The server comes
+> after the library. There is nothing to install or run.
 
 ## What it is for
 
