@@ -19,6 +19,10 @@ pub(crate) const PAYLOAD_HASH_ALG: i64 = 258;
 pub(crate) const PREIMAGE_CONTENT_TYPE: i64 = 259;
 pub(crate) const PAYLOAD_LOCATION: i64 = 260;
 pub(crate) const RECEIPTS: i64 = 394;
+/// The kind of tree of a receipt, `vds`.
+pub(crate) const VDS: i64 = 395;
+/// The proofs of a receipt, `vdp`.
+pub(crate) const VDP: i64 = 396;
 
 /// The CBOR tag of a `COSE_Sign1`.
 const TAG: u64 = 18;

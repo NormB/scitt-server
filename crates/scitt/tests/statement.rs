@@ -5,12 +5,13 @@
 
 mod common;
 
-use common::{ALGORITHMS, bytes, cases, key_pair, text, vector_key, vectors};
+use common::{ALGORITHMS, bytes, cases, key_pair, passes, text, vector_key, vectors};
 use proptest::prelude::*;
 use scitt::cbor::Value;
 use scitt::key::{Algorithm, KeyType, PublicKey};
 use scitt::statement::{
-    CoseStatement, Draft, HashAlgorithm, HashOnlyProfile, ProfileError, Statement,
+    CertificateBinding, CoseStatement, Draft, HashAlgorithm, HashOnlyProfile, ProfileError,
+    Statement,
 };
 use scitt::{Category, tree};
 
@@ -45,7 +46,11 @@ fn accepted_vectors_have_their_bytes_entry_and_verdict() {
         let name = text(case, "name");
         let statement = Statement::read(&bytes(case, "statement")).expect(name);
         let cose = statement.cose();
-        assert_eq!(cose.verify(&vector_key(text(case, "key"))), Ok(()), "{name}: signature");
+        let key = vector_key(text(case, "key"));
+        let verified = statement.verify(&key).expect(name);
+        assert_eq!(verified.entry().as_slice(), bytes(case, "entry"), "{name}: its entry");
+        assert_eq!(verified.payload(), bytes(case, "payload"), "{name}: its payload");
+        assert_eq!(*verified.key(), key, "{name}: its key");
         assert_eq!(cose.payload(), Some(bytes(case, "payload").as_slice()), "{name}: payload");
         assert_eq!(cose.registered_form(), bytes(case, "registered_form"), "{name}: form");
         assert_eq!(cose.entry().as_slice(), bytes(case, "entry"), "{name}: entry");
@@ -54,8 +59,14 @@ fn accepted_vectors_have_their_bytes_entry_and_verdict() {
         let verdict = HashOnlyProfile::default().check(&statement);
         let verdict = verdict.map_or_else(ProfileError::as_str, |()| "pass");
         assert_eq!(verdict, text(case, "hash_only_profile"), "{name}: hash-only profile");
-        let no_digest = matches!(name, "embedded-payload" | "digest-length");
-        assert_eq!(statement.hash_envelope().is_none(), no_digest, "{name}: digest");
+        let envelope = statement.hash_envelope();
+        match name {
+            "embedded-payload" => assert_eq!(envelope, Ok(None), "{name}: no envelope"),
+            "digest-length" => {
+                assert_eq!(category(envelope), Some(Category::Header), "{name}: no digest");
+            }
+            _ => assert!(matches!(envelope, Ok(Some(_))), "{name}: a digest"),
+        }
     }
 }
 
@@ -65,7 +76,7 @@ fn rejected_vectors_have_their_category() {
     for case in cases(&file, "reject") {
         let key = vector_key(case["key"].as_str().unwrap_or(text(&file, "reject_key")));
         let result = Statement::read(&bytes(case, "statement"))
-            .and_then(|statement| statement.cose().verify(&key));
+            .and_then(|statement| passes(statement.verify(&key)));
         let got = result.map_err(|error| error.category().as_str());
         assert_eq!(got, Err(text(case, "error")), "{}", text(case, "name"));
     }
@@ -139,7 +150,7 @@ fn every_algorithm_signs_and_verifies_with_its_own_keys_only() {
         let signature = signer.sign(&unsigned.to_be_signed());
         let statement = read(&unsigned.finish(&signature).expect("the length of the algorithm"));
         assert_eq!(statement.cose().algorithm_number(), algorithm.number(), "{algorithm:?}");
-        assert_eq!(statement.cose().verify(key), Ok(()), "{algorithm:?}");
+        assert_eq!(passes(statement.verify(key)), Ok(()), "{algorithm:?}");
         assert_eq!(statement.key_id(), Some(key.thumbprint().as_slice()), "{algorithm:?}: kid");
         for (other, (_, other_key)) in &pairs {
             if other == algorithm {
@@ -182,7 +193,7 @@ fn what_is_written_is_read_back() {
     assert_eq!(statement.issued_at(), Some(-1), "time");
     assert_eq!(statement.key_id(), Some(&b"a key"[..]), "kid");
     assert_eq!(statement.certificates(), [&[1][..], &[2]], "certificates");
-    assert_eq!(statement.hash_envelope(), Some((SHA256, &[7; 32][..])), "digest");
+    assert_eq!(statement.hash_envelope(), Ok(Some((SHA256, &[7; 32][..]))), "digest");
     assert_eq!(statement.claims().len(), 3, "claims");
     let header = |label| statement.cose().protected().get(label);
     assert_eq!(header(16), Some(&Value::Text("application/example+cose".to_owned())), "typ");
@@ -276,6 +287,11 @@ fn wrong_headers_are_refused() {
         ("typ as bytes", "1040", Category::Header),
         ("x5t as bytes", "182240", Category::Header),
         ("x5t with one part", "1822812f", Category::Header),
+        ("x5t with a short SHA-256", "1822822f4100", Category::Header),
+        ("x5t with a short SHA-384", "182282382a4100", Category::Header),
+        ("x5t with a short SHA-512", "182282382b4100", Category::Header),
+        ("the tree of a receipt", "19018b01", Category::Header),
+        ("the proofs of a receipt", "19018ca0", Category::Header),
         ("x5chain as text", "18216161", Category::Header),
         ("x5chain as an empty array", "182180", Category::Header),
         ("x5chain with a text", "182182410161 61", Category::Header),
@@ -292,11 +308,21 @@ fn wrong_headers_are_refused() {
     }
     let crit = protected(5, &format!("{pad}0282010f"));
     assert_eq!(read(&crit, "a0"), None, "crit with alg and claims");
+    // The first level checks no claims, so it cannot satisfy that crit.
+    let first = |more: &str| {
+        let bytes = from_parts(&protected(5, &format!("{pad}{more}")), "a0", "f6");
+        category(CoseStatement::read(&bytes))
+    };
+    assert_eq!(first("0282010f"), Some(Category::Critical), "first level: crit with claims");
+    assert_eq!(first("028101"), None, "first level: crit with alg");
+    assert_eq!(first("0281190102"), Some(Category::Critical), "first level: crit with 258");
     for (what, unprotected, expected) in [
         ("crit", "a1028101", Category::Critical),
         ("kid", "a1044131", Category::Header),
         ("preimage content type", "a119010301", Category::Header),
         ("payload location", "a11901046161", Category::Header),
+        ("the tree of a receipt", "a119018b01", Category::Header),
+        ("the proofs of a receipt", "a119018ca0", Category::Header),
         ("x5chain of one in an array", "a1182181 4101", Category::Header),
     ] {
         let unprotected = unprotected.replace(' ', "");
@@ -311,6 +337,89 @@ fn wrong_headers_are_refused() {
         let protected = format!("a4013204 4131{claims}{pad}").replace(' ', "");
         assert_eq!(read(&protected, "a0"), Some(Category::Claims), "claims: {what}");
     }
+}
+
+/// What is only in the unprotected header is not signed, and does not stand
+/// in for what is missing in the protected one.
+#[test]
+fn a_header_that_is_only_unprotected_does_not_count() {
+    let read = |protected: &str, unprotected: &str| {
+        let pad = format!("18637840{}", "61".repeat(64));
+        category(Statement::read(&from_parts(&format!("{protected}{pad}"), unprotected, "f6")))
+    };
+    let claims = "0fa20163613a62026162";
+    assert_eq!(read(&format!("a401320441 31{claims}").replace(' ', ""), "a0"), None, "whole");
+    let got = read(&format!("a3044131{claims}"), "a10132");
+    assert_eq!(got, Some(Category::Header), "alg");
+    let got = read("a30132044131", &format!("a1{claims}"));
+    assert_eq!(got, Some(Category::Claims), "claims");
+    let got = read(&format!("a30132{claims}"), "a1044131");
+    assert_eq!(got, Some(Category::Header), "kid");
+    let got = read(&format!("a30132{claims}"), "a118214131");
+    assert_eq!(got, Some(Category::Header), "x5chain");
+}
+
+/// The certificates and `x5t` belong together for each hash the crate has.
+#[test]
+fn a_certificate_hash_is_compared_for_every_hash() {
+    let certificate = [0x30; 5];
+    let with = |number: &str, hash: &[u8], in_protected: bool| {
+        let len = u8::try_from(hash.len()).expect("short");
+        let head = if len < 24 { format!("{:02x}", 0x40 + len) } else { format!("58{len:02x}") };
+        let x5t = format!("182282{number}{head}{}", hex::encode(hash));
+        let chain = format!("182145{}", hex::encode(certificate));
+        let (more, unprotected) = if in_protected {
+            (format!("{chain}{x5t}"), "a0".to_owned())
+        } else {
+            (format!("044131{x5t}"), format!("a1{chain}"))
+        };
+        let claims = "0fa20163613a62026162";
+        let protected = format!("a40132{claims}{more}");
+        let read = Statement::read(&from_parts(&protected, &unprotected, "f6"));
+        read.map(|statement| statement.certificate_binding()).map_err(|error| error.category())
+    };
+    let hashes = [HashAlgorithm::Sha256, HashAlgorithm::Sha384, HashAlgorithm::Sha512];
+    for (hash, number) in hashes.into_iter().zip(["2f", "382a", "382b"]) {
+        let good = hash.digest(&certificate);
+        let mut wrong = good.clone();
+        wrong[0] ^= 1;
+        let signed = Ok(Some(CertificateBinding::Signed));
+        assert_eq!(with(number, &good, true), signed, "{hash:?}: signed chain");
+        let bound = Ok(Some(CertificateBinding::Hash));
+        assert_eq!(with(number, &good, false), bound, "{hash:?}: chain bound by its hash");
+        for in_protected in [true, false] {
+            let got = with(number, &wrong, in_protected);
+            assert_eq!(got, Err(Category::Header), "{hash:?}: another certificate");
+        }
+    }
+    // SHA-256 cut to 64 bits, -15: nothing here compares it.
+    let cut = HashAlgorithm::Sha256.digest(&certificate)[..8].to_vec();
+    assert_eq!(with("2e", &cut, true), Err(Category::Unsupported), "an unknown hash");
+    let pad = format!("18637840{}", "61".repeat(64));
+    let unbound = from_parts(&protected(4, &pad), &format!("a1182145{}", "30".repeat(5)), "f6");
+    let unbound = read(&unbound).certificate_binding();
+    assert_eq!(unbound, Some(CertificateBinding::None), "an unprotected chain alone");
+    let none = read(&from_parts(&protected(4, &pad), "a0", "f6")).certificate_binding();
+    assert_eq!(none, None, "no certificates");
+}
+
+/// A receipt with its root attached has the bytes of a statement that the log
+/// signed about a subject that somebody else chose.
+#[test]
+fn a_receipt_is_no_statement() {
+    let receipts = vectors("receipt.json");
+    let case = cases(&receipts, "accept").iter().find(|case| text(case, "name") == "es256");
+    let case = case.expect("the case");
+    let receipt = bytes(case, "receipt");
+    // The payload is the null before the signature of 64 bytes.
+    let at = receipt.len() - 67;
+    assert_eq!(receipt[at], 0xf6, "the detached payload");
+    let root = [&[0x58, 32][..], &bytes(case, "root")].concat();
+    let attached = [&receipt[..at], &root, &receipt[at + 1..]].concat();
+    let sign1 = CoseStatement::read(&attached).expect("a COSE_Sign1");
+    let key = vector_key(text(case, "key"));
+    assert_eq!(passes(sign1.verify(&key)), Ok(()), "the log's signature holds for it");
+    assert_eq!(category(Statement::read(&attached)), Some(Category::Header), "no statement");
 }
 
 #[test]
@@ -351,7 +460,7 @@ fn a_payload_kept_apart_is_given_for_the_check() {
     let apart = [&with[..payload], &[0xf6], &with[payload + 34..]].concat();
     let (with, apart) = (read(&with), read(&apart));
     assert_eq!(apart.cose().payload(), None, "the payload is not in it");
-    assert_eq!(apart.cose().verify_detached(&key, &[7; 32]), Ok(()), "with the payload");
+    assert_eq!(passes(apart.verify_detached(&key, &[7; 32])), Ok(()), "with the payload");
     let wrong = apart.cose().verify_detached(&key, &[8; 32]);
     assert_eq!(category(wrong), Some(Category::Signature), "with another payload");
     assert_eq!(category(apart.cose().verify(&key)), Some(Category::Header), "without it");
@@ -381,8 +490,8 @@ fn the_second_form_of_an_ecdsa_signature_is_another_entry() {
     }
     let second = read(&bytes);
     let key = vector_key("issuer-p256");
-    assert_eq!(first.cose().verify(&key), Ok(()), "(r, s)");
-    assert_eq!(second.cose().verify(&key), Ok(()), "(r, n - s)");
+    assert_eq!(passes(first.verify(&key)), Ok(()), "(r, s)");
+    assert_eq!(passes(second.verify(&key)), Ok(()), "(r, n - s)");
     assert_ne!(first.cose().entry(), second.cose().entry(), "two entries");
 }
 
@@ -453,12 +562,26 @@ fn the_limits_of_the_hash_only_profile() {
     assert_eq!(header(b"\x18\x63", b"\x00"), refused, "another unprotected header");
     assert_eq!(header(b"\x61a", b"\x00"), refused, "an unprotected header with a name");
 
+    // A certificate hash that nobody compares has room for anything.
+    let hidden = |hash: &str| {
+        let claims = "0fa20163613a62026162";
+        let more = format!("044131{claims}18228{hash}1901022f");
+        let protected = hex::decode(format!("a50132{more}")).expect("hexadecimal");
+        let len = u8::try_from(protected.len()).expect("short");
+        let head = [&[0xd2, 0x84, 0x58, len][..], &protected, &[0xa0, 0x58, 32]].concat();
+        profile.check(&read(&[&head[..], &[7; 32], &[0x41, 0]].concat()))
+    };
+    let sha256 = format!("22f5820{}", "00".repeat(32));
+    assert_eq!(hidden(&sha256), Ok(()), "x5t with SHA-256");
+    let named = format!("261785820{}", "20".repeat(32));
+    assert_eq!(hidden(&named), Err(ProfileError::HashAlgorithm), "x5t with a hash named x");
+
     // SHA-1 in place of SHA-256.
     let mut other = unsigned(base()).expect("a statement");
     let at = other.windows(4).position(|part| part == [0x19, 0x01, 0x02, 0x2f]).expect("258");
     other[at + 3] = 0x2d;
     assert_eq!(profile.check(&read(&other)), Err(ProfileError::HashAlgorithm), "SHA-1");
-    assert_eq!(read(&other).hash_envelope(), None, "SHA-1 has no name here");
+    assert_eq!(category(read(&other).hash_envelope()), Some(Category::Unsupported), "SHA-1");
 }
 
 #[test]
@@ -481,7 +604,7 @@ proptest! {
         let mut bytes = bytes(case, "statement");
         let at = at.index(bytes.len());
         bytes[at] ^= 1_u8 << bit;
-        let result = CoseStatement::read(&bytes).and_then(|statement| statement.verify(&key));
+        let result = CoseStatement::read(&bytes).and_then(|statement| passes(statement.verify(&key)));
         prop_assert!(result.is_err(), "bit {} of byte {}", bit, at);
     }
 

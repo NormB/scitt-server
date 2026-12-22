@@ -3,14 +3,18 @@
 //! Receipts against docs/vectors/receipt.json, and the rules of docs/spec.md,
 //! section 5, that no vector covers.
 
+#![allow(clippy::format_collect, reason = "short test texts")]
+
 mod common;
 
-use common::{ALGORITHMS, Signer, bytes, cases, key_pair, text, vector_key, vectors};
+use common::{ALGORITHMS, Signer, bytes, cases, key_pair, passes, text, vector_key, vectors};
 use proptest::prelude::*;
 use scitt::Category;
 use scitt::key::{Algorithm, PublicKey};
-use scitt::receipt::{InclusionProof, LogClaims, Receipt, TrustedLog, UnsignedReceipt};
-use scitt::statement::{CoseStatement, Draft, HashAlgorithm};
+use scitt::receipt::{
+    InclusionProof, LogClaims, Receipt, SubjectMatch, TrustedLog, UnsignedReceipt,
+};
+use scitt::statement::{CoseStatement, Draft, HashAlgorithm, Statement};
 use scitt::tree::{self, Hash, TreeError};
 
 const LOG: &str = "https://log.example";
@@ -123,7 +127,7 @@ fn every_statement_algorithm_goes_with_every_receipt_algorithm() {
 
             let transparent = statement.with_receipts(&[&receipt]).expect(&what);
             let transparent = CoseStatement::read(&transparent).expect(&what);
-            assert_eq!(transparent.verify(issuer_key), Ok(()), "{what}: statement");
+            assert_eq!(passes(transparent.verify(issuer_key)), Ok(()), "{what}: statement");
             assert_eq!(transparent.entry(), entry, "{what}: the entry stays");
             let found = transparent.receipts().expect(&what);
             assert_eq!(found, [receipt.as_slice()], "{what}: the receipt is attached");
@@ -196,6 +200,9 @@ fn the_kid_chooses_among_several_keys() {
     let (false_key, false_pq) = (claimed(&other), claimed(&pq));
     assert_eq!(with(&[&false_key]), Some(Category::Signature), "another key with the kid");
     assert_eq!(with(&[&false_pq]), Some(Category::Key), "a key of another type with the kid");
+    let signature = Some(Category::Signature);
+    assert_eq!(with(&[&false_key, &false_pq]), signature, "a failed signature counts");
+    assert_eq!(with(&[&false_pq, &false_key]), signature, "in any order");
     assert_eq!(with(&[&false_key, &false_pq, &key]), None, "all keys with the kid are tried");
 
     // A single key is used whatever the kid is.
@@ -213,6 +220,109 @@ fn the_kid_chooses_among_several_keys() {
 fn signer_id(receipt: &[u8]) -> Vec<u8> {
     let at = receipt.windows(3).position(|part| part == [0x04, 0x58, 32]).expect("a kid");
     receipt[at + 3..at + 35].to_vec()
+}
+
+/// What is only in the unprotected header is not signed. The receipt here has
+/// its signature over what the protected header says.
+#[test]
+fn a_header_that_is_only_unprotected_does_not_count() {
+    let (signer, key) = key_pair(Algorithm::Ed25519);
+    let (entry, proof) = proof(5, 2);
+    let root = tree::root_from_inclusion(&tree::leaf_hash(&entry), 2, 5, &proof.path);
+    let root = root.expect("the proof fits");
+    let hashes: String =
+        proof.path.iter().map(|hash| format!("5820{}", hex::encode(hash))).collect();
+    let content = format!("830502{:02x}{hashes}", 0x80 + proof.path.len());
+    let content = format!("58{:02x}{content}", content.len() / 2);
+    let kid = format!("045820{}", hex::encode(key.thumbprint()));
+    let claims = "0fa1016178";
+    let check = |protected: &[&str], unprotected: &[&str]| {
+        let map = |labels: &[&str]| format!("{:02x}{}", 0xa0 + labels.len(), labels.concat());
+        let protected = hex::decode(map(protected)).expect("hexadecimal");
+        let proofs = format!("19018ca12081{content}");
+        let unprotected = [&[proofs.as_str()][..], unprotected].concat();
+        let unprotected = hex::decode(map(&unprotected)).expect("hexadecimal");
+        let bstr = |bytes: &[u8]| {
+            let len = u8::try_from(bytes.len()).expect("short");
+            let head = if len < 24 { vec![0x40 + len] } else { vec![0x58, len] };
+            [&head[..], bytes].concat()
+        };
+        let to_be_signed =
+            [&b"\x84\x6aSignature1"[..], &bstr(&protected), &[0x40], &bstr(&root)].concat();
+        let signature = bstr(&signer.sign(&to_be_signed));
+        let receipt =
+            [&[0xd2, 0x84][..], &bstr(&protected), &unprotected, &[0xf6], &signature].concat();
+        let by_id = TrustedLog::with_keys(vec![key.clone()]);
+        let receipt = Receipt::read(&receipt).map_err(|error| error.category())?;
+        let verified = receipt.verify(&entry, &by_id).map_err(|error| error.category())?;
+        Ok(verified.log_name().map(str::to_owned))
+    };
+    let (alg, vds) = ("0132", "19018b01");
+    let named = Ok(Some("x".to_owned()));
+    assert_eq!(check(&[alg, &kid, claims, vds], &[]), named, "all are protected");
+    assert_eq!(check(&[&kid, claims, vds], &[alg]), Err(Category::Header), "alg");
+    assert_eq!(check(&[alg, &kid, claims], &[vds]), Err(Category::Header), "vds");
+    assert_eq!(check(&[alg, claims, vds], &[&kid]), Err(Category::Key), "kid");
+    assert_eq!(check(&[alg, &kid, vds], &[claims]), Ok(None), "claims are not the log's");
+    assert_eq!(check(&[alg, claims, vds], &[]), Err(Category::Key), "no kid for several keys");
+}
+
+/// A receipt belongs to the statement it was checked for.
+#[test]
+fn a_registered_statement_has_both_checks() {
+    let (issuer, issuer_key) = key_pair(Algorithm::MlDsa65);
+    let (log, log_key) = key_pair(Algorithm::Es256);
+    let statement = |digest: u8| {
+        let hash = HashAlgorithm::Sha256;
+        let draft = Draft::hash_envelope("i", "urn:example:1", hash, &[digest; 32]);
+        let unsigned = draft.expect("a digest").key(&issuer_key).prepare(Algorithm::MlDsa65);
+        let unsigned = unsigned.expect("a statement");
+        let bytes = unsigned.finish(&issuer.sign(&unsigned.to_be_signed())).expect("signed");
+        Statement::read(&bytes).expect("a statement")
+    };
+    let (one, two) = (statement(1), statement(2));
+    let entry = one.cose().entry();
+    let proof = InclusionProof::new(0, 2, vec![[9; 32]]);
+    let receipt = |subject| {
+        let claims = LogClaims::new(LOG, subject, 7);
+        let unsigned = UnsignedReceipt::new(&entry, &proof, &claims, &log_key, Algorithm::Es256);
+        let unsigned = unsigned.expect("a receipt");
+        let bytes = unsigned.finish(&log.sign(&unsigned.to_be_signed())).expect("signed");
+        Receipt::read(&bytes).expect("a receipt")
+    };
+    let trusted = TrustedLog::with_key(log_key.clone());
+    let one = one.verify(&issuer_key).expect("the issuer signed it");
+    let two = two.verify(&issuer_key).expect("the issuer signed it");
+    let same = receipt("urn:example:1");
+    let registered = same.verify_statement(&one, &trusted).expect("the log registered it");
+    assert_eq!(registered.receipt().entry(), entry, "the entry is kept");
+    assert_eq!(*registered.statement(), one, "the statement is kept");
+    assert_eq!(registered.subject_match(), SubjectMatch::Same, "one subject");
+    let other = category(same.verify_statement(&two, &trusted));
+    assert_eq!(other, Some(Category::Signature), "a receipt for another statement");
+    let different = receipt("urn:example:2");
+    let registered = different.verify_statement(&one, &trusted).expect("a valid receipt");
+    assert_eq!(registered.subject_match(), SubjectMatch::Different, "two subjects");
+}
+
+#[test]
+fn attached_receipts_do_not_make_a_statement_that_is_refused() {
+    let file = vectors("statement.json");
+    let original = bytes(&cases(&file, "accept")[0], "statement");
+    let statement = CoseStatement::read(&original).expect("a statement");
+    let rest = statement.with_receipts(&[&vec![0; 60_000]]).expect("it fits").len() - 60_000;
+    let longest = vec![0; 65_536 - rest];
+    let attached = statement.with_receipts(&[&longest]).expect("the longest that fits");
+    assert!(CoseStatement::read(&attached).is_ok(), "65,536 bytes are read again");
+    let longer = vec![0; 65_537 - rest];
+    let got = category(statement.with_receipts(&[&longer]));
+    assert_eq!(got, Some(Category::Limit), "65,537 bytes");
+
+    // {1: -19, 394: [h'']} is protected.
+    let bytes = hex::decode("d28448a2013219018a8140a04040").expect("hexadecimal");
+    let statement = CoseStatement::read(&bytes).expect("a statement");
+    let got = category(statement.with_receipts(&[b"r"]));
+    assert_eq!(got, Some(Category::Header), "receipts in the protected header");
 }
 
 #[test]
