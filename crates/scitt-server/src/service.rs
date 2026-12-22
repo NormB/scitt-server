@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use scitt::checkpoint::KeyLine;
 use scitt::client::ServiceUrl;
 use scitt::key::{Algorithm, PublicKey};
 use scitt::receipt::{InclusionProof, LogClaims, UnsignedReceipt};
@@ -12,9 +13,11 @@ use scitt::signer::SigningKey;
 use scitt::statement::Statement;
 use scitt::tree::Hash;
 
+use crate::checkpoint::Signer;
 use crate::files::{self, WriteLock};
-use crate::policy::{self, Policy, ReceiptKey};
+use crate::policy::{self, Keys, Policy};
 use crate::store::{Entry, Store};
+use crate::tiles::Request;
 use crate::{Error, RegisterError};
 
 /// What a new log is made with.
@@ -28,7 +31,8 @@ pub struct Setup {
 
 impl Setup {
     /// A log whose service is reached at `url` and signs with `algorithm`:
-    /// ES256 or ML-DSA-65.
+    /// ES256 or ML-DSA-65. With ML-DSA-65 it signs its checkpoints with
+    /// ML-DSA-44 too, beside Ed25519.
     #[must_use]
     pub fn new(url: &str, algorithm: Algorithm) -> Self {
         Self { url: url.to_owned(), name: None, algorithm, issuers: Vec::new() }
@@ -55,9 +59,10 @@ impl Setup {
 }
 
 /// Makes a log in `directory`, which must be empty or not there: the database,
-/// the key that signs receipts with its public key, and the operator's key.
+/// the key that signs receipts with its public key, the keys that sign
+/// checkpoints with their public keys, and the operator's key.
 ///
-/// The first entry is the policy and the second names the receipt key, both
+/// The first entry is the policy and the second names the keys of the service, both
 /// signed by the operator. The service does not need the operator's key.
 ///
 /// # Errors
@@ -79,6 +84,7 @@ pub fn init(directory: &Path, setup: &Setup) -> Result<(), Error> {
     let algorithm = setup.algorithm;
     let operator = SigningKey::generate(algorithm.key_type())?;
     let receipt = SigningKey::generate(algorithm.key_type())?;
+    let signer = Signer::generate(&origin, algorithm == Algorithm::MlDsa65)?;
     let time = now()?;
     let own = |json| -> Result<Entry, Error> {
         let bytes = policy::write_own(name, &origin, time, json, &operator, algorithm)?;
@@ -86,8 +92,9 @@ pub fn init(directory: &Path, setup: &Setup) -> Result<(), Error> {
         Ok(Entry { index: 0, id, time, statement })
     };
     let first = own(Policy::first(name, &origin, operator.public_key(), &setup.issuers)?)?;
-    let key = ReceiptKey { algorithm, key: receipt.public_key().clone() };
-    let second = Entry { index: 1, ..own(key.first()?)? };
+    let keys =
+        Keys { receipt: receipt.public_key().clone(), algorithm, checkpoint: signer.lines() };
+    let second = Entry { index: 1, ..own(keys.first()?)? };
     policy::read_first(&first.statement, &second.statement)?;
 
     files::create_directory(directory)?;
@@ -95,7 +102,8 @@ pub fn init(directory: &Path, setup: &Setup) -> Result<(), Error> {
     write(files::OPERATOR_KEY, operator.to_pkcs8_pem()?.as_str())?;
     write(files::RECEIPT_KEY, receipt.to_pkcs8_pem()?.as_str())?;
     write(files::RECEIPT_PUBLIC_KEY, &receipt.public_key().to_pem())?;
-    Store::create(&directory.join(files::DATABASE), &url, &[first, second])?;
+    signer.write(directory)?;
+    Store::create(&directory.join(files::DATABASE), &url, &[first, second], &signer)?;
     files::sync_directory(directory)
 }
 
@@ -111,7 +119,8 @@ pub struct Service {
     store: Mutex<Store>,
     policy: Policy,
     key: SigningKey,
-    algorithm: Algorithm,
+    keys: Keys,
+    signer: Signer,
     url: String,
     /// The last field, so that it is given back after the database is closed.
     _lock: WriteLock,
@@ -142,8 +151,8 @@ impl Registered {
 impl Service {
     /// Opens the log that [`init`] made in `directory`.
     ///
-    /// The tree is computed from the identifiers of all entries, and its root
-    /// is compared with the one that was stored. A statement is compared with
+    /// The tree is computed from the identifiers of all entries, and compared
+    /// with the stored tiles and the newest checkpoint. A statement is compared with
     /// its identifier when it is used, and [`verify`](crate::verify) compares
     /// all of them.
     ///
@@ -164,15 +173,20 @@ impl Service {
         let path = directory.join(files::RECEIPT_KEY);
         let key = files::read_key(&path)?;
         let store = Store::open(&database)?;
-        let (policy, stated) =
-            policy::read_first(&store.at(0)?.statement, &store.at(1)?.statement)?;
-        if stated.key != *key.public_key() {
+        let first = store.range(0, 2)?;
+        let [first, second] = first.as_slice() else {
+            return Err(Error::new("the log has no policy and keys"));
+        };
+        let (policy, keys) = policy::read_first(&first.statement, &second.statement)?;
+        store.check(&keys.checkpoint)?;
+        let signer = Signer::read(directory, policy.origin(), &keys.checkpoint)?;
+        if keys.receipt != *key.public_key() {
             let text = format!("{}: the log names another receipt key", path.display());
             return Err(Error::new(text));
         }
-        let url = store.url().to_owned();
+        let url = store.url()?;
         let store = Mutex::new(store);
-        Ok(Self { store, policy, key, algorithm: stated.algorithm, url, _lock: lock })
+        Ok(Self { store, policy, key, keys, signer, url, _lock: lock })
     }
 
     /// Registers a statement, and returns when it is on the disk. The same
@@ -197,7 +211,7 @@ impl Service {
         let mut store = self.store()?;
         let entry = match store.find(&id)? {
             Some(entry) => entry,
-            None => store.append(&id, now()?, form)?,
+            None => store.append(&id, now()?, form, &self.signer)?,
         };
         let proof = store.proof(entry.index)?;
         drop(store);
@@ -220,10 +234,44 @@ impl Service {
         self.sign(&entry, statement.subject(), &proof).map(Some)
     }
 
+    /// The statement of the entry `id`, as it is registered.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] if the log cannot be read.
+    pub fn statement(&self, id: &Hash) -> Result<Option<Vec<u8>>, Error> {
+        Ok(self.store()?.find(id)?.map(|entry| entry.statement))
+    }
+
+    /// The signed checkpoint of a size, or the newest one, as text. There is
+    /// one for each size that the log had after a registration.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] if the log cannot be read.
+    pub fn checkpoint(&self, size: Option<u64>) -> Result<Option<Vec<u8>>, Error> {
+        self.store()?.checkpoint(size)
+    }
+
+    /// The keys that verify the checkpoints.
+    #[must_use]
+    pub fn checkpoint_keys(&self) -> &[KeyLine] {
+        &self.keys.checkpoint
+    }
+
+    pub(crate) fn tile(&self, request: &Request) -> Result<Option<Vec<u8>>, Error> {
+        self.store()?.tile(request)
+    }
+
+    /// At most `count` entries from `first` on.
+    pub(crate) fn range(&self, first: u64, count: u64) -> Result<Vec<Entry>, Error> {
+        self.store()?.range(first, count)
+    }
+
     fn sign(&self, entry: &Entry, subject: &str, proof: &InclusionProof) -> Result<Vec<u8>, Error> {
         let claims = LogClaims::new(self.policy.name(), subject, entry.time);
         let key = self.key.public_key();
-        let unsigned = UnsignedReceipt::new(&entry.id, proof, &claims, key, self.algorithm)?;
+        let unsigned = UnsignedReceipt::new(&entry.id, proof, &claims, key, self.keys.algorithm)?;
         Ok(unsigned.sign(&self.key)?)
     }
 
@@ -246,7 +294,7 @@ impl Service {
     /// The algorithm that signs the receipts.
     #[must_use]
     pub const fn algorithm(&self) -> Algorithm {
-        self.algorithm
+        self.keys.algorithm
     }
 
     /// The key that verifies the receipts.

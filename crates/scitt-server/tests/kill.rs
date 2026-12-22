@@ -82,7 +82,7 @@ fn nothing_acknowledged_is_lost_when_the_process_is_killed() {
 fn check(log: &Log, acknowledged: &[(Vec<u8>, Vec<u8>)], rounds: u64) {
     assert!(acknowledged.len() as u64 > rounds, "too few answers: {}", acknowledged.len());
     let server: Server = log.start();
-    let verified = scitt_server::verify(log.path()).expect("a good log");
+    let verified = scitt_server::verify(log.path(), &[]).expect("a good log");
 
     let db = rusqlite::Connection::open(log.database()).expect("the database");
     let mut query = db.prepare("SELECT id FROM entry ORDER BY number").expect("a query");
