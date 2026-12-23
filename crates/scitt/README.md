@@ -155,4 +155,7 @@ and against those of other projects: see the folder `interop` of the
 
 Independent open-source software, not a product of the IETF.
 
+[AI_POLICY.md](https://github.com/NormB/scitt-server/blob/main/AI_POLICY.md) says how
+AI coding agents take part in the work.
+
 Minimum Rust version: 1.85. License: MIT or Apache-2.0, at your choice.
