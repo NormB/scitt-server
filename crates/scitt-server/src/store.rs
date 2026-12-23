@@ -3,7 +3,7 @@
 //! The log in its SQLite file: the entries in order, the tiles of the tree, and
 //! a signed checkpoint for each commit.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -15,7 +15,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension as _, TransactionBehavio
 use scitt::certificate::CertificatePath;
 use scitt::checkpoint::{Cosignature, KeyLine, SignedCheckpoint, VerifiedCheckpoint};
 use scitt::policy::Policy as WitnessPolicy;
-use scitt::statement::{CoseStatement, Statement};
+use scitt::statement::{CoseStatement, HashAlgorithm, Statement};
 use scitt::tree::{Hash, MAX_SIZE, leaf_hash};
 
 use crate::anchor::{Anchor, Finding};
@@ -24,7 +24,8 @@ use crate::checkpoint::{self, Signer};
 use crate::metrics::LogNumbers;
 use crate::policy::{Policy, Rules};
 use crate::reader::{Published, State};
-use crate::scan::{Rest, Scan};
+use crate::scan::{self, Rest, Scan};
+use crate::state::{Kept, Known, Progress, Seal};
 use crate::tiles::{self, HASHES, Tree};
 use crate::{Error, Refusal};
 
@@ -52,6 +53,13 @@ const MAX_STORED_LEN: usize = 4 << 20;
 /// Reads a statement of the log, or one of the service that is to be added.
 pub(crate) fn read_stored(statement: &[u8]) -> Result<Statement, Error> {
     Ok(Statement::read_within(statement, MAX_STORED_LEN)?)
+}
+
+/// The identifier of a statement in the form in which it is stored.
+pub(crate) fn hash_of(statement: &[u8]) -> Hash {
+    let mut hash = [0; 32];
+    hash.copy_from_slice(&HashAlgorithm::Sha256.digest(statement));
+    hash
 }
 
 pub(crate) const TABLES: &str = "
@@ -86,6 +94,9 @@ pub(crate) const TABLES: &str = "
 /// `restored` has the size of each checkpoint up to which `restore` brought the
 /// entries. A crash leaves an anchor file one commit behind, and that is not so for
 /// one that ends before such a checkpoint.
+///
+/// `state` has what the service says to itself about all this, with a MAC: see
+/// [`Kept`]. Each commit writes it again.
 const NEW_IN_7: &str = "
     CREATE TABLE cosigned (
         key TEXT PRIMARY KEY,
@@ -97,6 +108,11 @@ const NEW_IN_7: &str = "
     ) STRICT;
     CREATE TABLE restored (
         size INTEGER PRIMARY KEY REFERENCES checkpoint (size)
+    ) STRICT;
+    CREATE TABLE state (
+        only INTEGER PRIMARY KEY CHECK (only = 1),
+        record BLOB NOT NULL,
+        tag BLOB NOT NULL
     ) STRICT;
 ";
 
@@ -221,6 +237,10 @@ pub(crate) struct Store {
     /// Changed only by whoever has the store. The service reads it without.
     standing: Arc<Mutex<Standing>>,
     quorum: Option<Quorum>,
+    /// The record of the service about its log. A service has it from the start on.
+    kept: Option<Kept>,
+    /// The record does not say which checkpoints `restore` brought.
+    is_restored_unknown: bool,
     numbers: Arc<LogNumbers>,
     /// What others may read.
     published: Arc<Published>,
@@ -275,9 +295,23 @@ impl Store {
             unknown: None,
             standing: Arc::new(Mutex::new(Standing::Unasked(None))),
             quorum: None,
+            kept: None,
+            is_restored_unknown: false,
             numbers,
             published: Arc::new(Published::new(State { size, root })),
         })
+    }
+
+    /// Reads the record of the service about the log `name`. This is before
+    /// [`check`](Self::check): without a record every entry has to be compared,
+    /// because nothing else says that the list of the statements of the service,
+    /// and so the policy, is whole.
+    pub(crate) fn begin(&mut self, seal: Option<Seal>, name: &str) -> Result<Known, Error> {
+        let (kept, known) = Kept::read(&self.db, seal, name, self.state(), self.last_time)?;
+        self.is_restored_unknown =
+            known != Known::Record && kept.has_key() && has_format_7(&self.db)?;
+        self.kept = Some(kept);
+        Ok(known)
     }
 
     /// Checks everything but the signatures of issuers: that each statement has
@@ -285,8 +319,10 @@ impl Store {
     /// checkpoint, and that `rules` come from all statements of the service.
     ///
     /// Of a log with more than `most` entries it reads about that many, the
-    /// newest. The rest is what it returns.
-    pub(crate) fn check(&self, rules: &Rules, most: u64) -> Result<Rest, Error> {
+    /// newest. The rest is what it returns. If an earlier service has begun with
+    /// that, this goes on where it was, and reads the next part too: if that one
+    /// ended because of damage, the damage is there.
+    pub(crate) fn check(&mut self, rules: &Rules, most: u64, now: u64) -> Result<Rest, Error> {
         let mut scan = Scan::new(&self.db, rules.policy.name(), self.size)?;
         scan.ends()?;
         let newest = checkpoint_of(&self.db, None)?;
@@ -302,19 +338,76 @@ impl Store {
         if checkpoint::verify_stored(&newest, &rules.keys.checkpoint, leaving)? != (size, root) {
             return Err(Error::new("the entries do not give the newest checkpoint"));
         }
-        // Those of the service are never in the part that waits: the first two
-        // say who may register.
         let tiles = size.div_ceil(HASHES);
         let first = if size > most { tiles.saturating_sub(most.div_ceil(HASHES)) } else { 0 };
         for number in first..tiles {
             scan.entries(number)?;
         }
+        let mut progress = self.progress();
+        let mut left = first;
         if first == 0 {
             scan.above()?;
+        } else if let Some(before) = progress.left {
+            let from = before.min(first);
+            left = from.saturating_sub(scan::PART);
+            for number in left..from {
+                scan.entries(number)?;
+            }
+            progress.starts = progress.starts.saturating_add(1);
+        } else {
+            (progress.since, progress.starts) = (now, 1);
         }
-        self.numbers.set_unchecked(first * HASHES, scan.classical());
-        let anchors = Vec::new();
-        Ok(Rest { tiles: first, size, anchors })
+        // An earlier service was at the end of its check.
+        let is_above_left = left > 0;
+        if first > 0 && !is_above_left {
+            scan.above()?;
+        }
+        progress.left = Some(left);
+        let classical = scan.classical();
+        drop(scan);
+        let kept = self.kept.as_mut();
+        let classical = kept.map_or(classical, |kept| {
+            if first == 0 {
+                kept.set_classical(classical);
+            }
+            kept.set_progress(progress);
+            kept.classical()
+        });
+        self.numbers.set_checked(left * HASHES, classical);
+        self.numbers.set_complete_check(progress.complete);
+        Ok(Rest { tiles: left, size, is_above_left, is_late: false, anchors: Vec::new() })
+    }
+
+    /// The check has come to this: only the tiles before `left` wait, or nothing.
+    /// It is written down with the next commit, or at once if the log can be
+    /// written.
+    pub(crate) fn set_checked(&mut self, left: Option<u64>, now: u64) -> Result<(), Error> {
+        self.usable()?;
+        let Some(kept) = &mut self.kept else { return Ok(()) };
+        let mut progress = kept.progress();
+        progress.left = left;
+        if left.is_none() {
+            progress.complete = now;
+            self.numbers.set_complete_check(now);
+        }
+        kept.set_progress(progress);
+        self.numbers.set_unchecked(left.unwrap_or(0) * HASHES);
+        self.write_record()
+    }
+
+    /// How far the check of every entry is.
+    pub(crate) fn progress(&self) -> Progress {
+        self.kept.as_ref().map(Kept::progress).unwrap_or_default()
+    }
+
+    /// Writes the record alone. A failure changes nothing about the log: the
+    /// record of before is right too.
+    fn write_record(&self) -> Result<(), Error> {
+        let can_write = self.standing()? == Standing::Confirmed && has_format_7(&self.db)?;
+        match &self.kept {
+            Some(kept) if can_write => kept.write(&self.db),
+            _ => Ok(()),
+        }
     }
 
     /// The address of the service.
@@ -361,8 +454,10 @@ impl Store {
         if !anchor.as_ref().is_some_and(|anchor| anchor.is_at(&first)) {
             self.first_anchor = Anchor::open(&first)?;
         }
+        let (size, before) = (self.size, self.size_before()?);
         for anchor in anchor.iter_mut().chain(&mut self.first_anchor) {
-            if let Finding::Contradicted(why) = compare(&self.db, self.size, anchor, all)? {
+            let finding = anchor.compare(roots(&self.db)?, size, before, all)?;
+            if let Finding::Contradicted(why) = finding {
                 return Ok(Standing::Contradicted(why));
             }
         }
@@ -370,7 +465,7 @@ impl Store {
             let why = format!("there is no anchor file at {}", path.display());
             return Ok(Standing::Unconfirmed(why));
         };
-        let finding = compare(&self.db, self.size, &mut found, all)?;
+        let finding = found.compare(roots(&self.db)?, size, before, all)?;
         let written = match &finding {
             Finding::Confirmed => self.cut_or_add(&mut found, false),
             Finding::OneBehind => self.cut_or_add(&mut found, true),
@@ -383,6 +478,18 @@ impl Store {
             (_, Err(error)) => Standing::Unconfirmed(error.to_string()),
             (_, Ok(())) => Standing::Confirmed,
         })
+    }
+
+    /// The size of the checkpoint before the newest one. An anchor file that ends
+    /// there is behind by a crash at most.
+    fn size_before(&self) -> Result<Option<u64>, Error> {
+        // The checkpoint before one that `restore` brought is not the one that the
+        // log signed before it.
+        if self.is_restored_unknown || is_restored(&self.db, self.size)? {
+            return Ok(None);
+        }
+        let sql = "SELECT max(size) FROM checkpoint WHERE size < ?1";
+        Ok(self.db.query_row(sql, [self.size], |row| row.get(0))?)
     }
 
     /// What is known about the state of the log.
@@ -591,14 +698,21 @@ impl Store {
         let start = Instant::now();
         let transaction = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (size, root) = add(&transaction, self.size, new, maker, signer)?;
+        let time = new.last().map_or(self.last_time, |entry| entry.time);
+        let classical = new.iter().filter(|entry| entry.classical).count() as u64;
+        if let Some(kept) = &mut self.kept {
+            for entry in new.iter().filter(|_| maker == Maker::Own) {
+                kept.add_own(entry.index, &entry.id);
+            }
+            kept.grow(State { size, root }, time, classical);
+            kept.write(&transaction)?;
+        }
         transaction.commit()?;
-        anchor.add(size, &root, new.last().map_or(0, |entry| entry.time))?;
+        anchor.add(size, &root, time)?;
         self.numbers.add_commit(start.elapsed());
-        let classical = new.iter().filter(|entry| entry.classical).count();
-        self.numbers.add_entries(new.len() as u64, classical as u64);
+        self.numbers.add_entries(new.len() as u64, classical);
         self.count_writes(pages(new))?;
-        (self.size, self.root) = (size, root);
-        self.last_time = new.last().map_or(self.last_time, |entry| entry.time);
+        (self.size, self.root, self.last_time) = (size, root, time);
         self.numbers.set_newest_time(self.last_time);
         self.publish()?;
         self.failed = false;
@@ -606,13 +720,15 @@ impl Store {
     }
 
     /// Brings a log of an older format to the newest one if it is known to be
-    /// the newest state. Another copy stays as it is.
+    /// the newest state, and writes the record of this start. Another copy stays as
+    /// it is.
     pub(crate) fn convert(&mut self) -> Result<(), Error> {
         self.usable()?;
         if self.standing()? != Standing::Confirmed {
             return Ok(());
         }
-        convert(&mut self.db)
+        convert(&mut self.db)?;
+        self.write_record()
     }
 
     /// Moves the write-ahead log into the database after enough changed pages.
@@ -793,8 +909,12 @@ impl Store {
         if let Some(State { size, .. }) = newest {
             set_quorum(&transaction, size)?;
         }
+        if let Some(kept) = &mut self.kept {
+            kept.cosign(&last, newest.map(|state| state.size));
+            kept.write(&transaction)?;
+        }
         transaction.commit()?;
-        // The checkpoint and the two tables.
+        // The checkpoint and the tables.
         self.count_writes(4)?;
         self.failed = false;
         if let Some(quorum) = &mut self.quorum {
@@ -819,7 +939,8 @@ impl Store {
         if self.failed {
             return Err(Error::new("an earlier write to the log failed"));
         }
-        Ok(())
+        // The check beside the service found something.
+        self.published.failure().map_or(Ok(()), |error| Err(error.clone()))
     }
 }
 
@@ -908,16 +1029,6 @@ pub(crate) fn roots(
         // `restore` cannot get back every checkpoint, but the tree says the same.
         Ok(Some(STANDARD.encode(Tree::new(db, size).root()?).into_bytes()))
     })
-}
-
-/// What `anchor` says about a log of `size` entries.
-fn compare(db: &Connection, size: u64, anchor: &mut Anchor, all: bool) -> Result<Finding, Error> {
-    // The checkpoint before one that `restore` brought is not the one that the
-    // log signed before it, so the file is more than a crash behind.
-    let sql = "SELECT max(size) FROM checkpoint WHERE size < ?1";
-    let before =
-        if is_restored(db, size)? { None } else { db.query_row(sql, [size], |row| row.get(0))? };
-    anchor.compare(roots(db)?, size, before, all)
 }
 
 /// Whether `restore` brought the entries up to this size.
@@ -1057,9 +1168,9 @@ pub(crate) fn copy(db: &Connection, to: &Path) -> Result<(), Error> {
 
 /// What the tables say of the witnesses: the size of the last checkpoint that
 /// each key line signed, and of the last one with a quorum.
-fn cosigned(db: &Connection) -> Result<(HashMap<String, u64>, Option<u64>), Error> {
+pub(crate) fn cosigned(db: &Connection) -> Result<(BTreeMap<String, u64>, Option<u64>), Error> {
     if !has_format_7(db)? {
-        return Ok((HashMap::new(), None));
+        return Ok((BTreeMap::new(), None));
     }
     let mut query = db.prepare("SELECT key, size FROM cosigned")?;
     let last = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;

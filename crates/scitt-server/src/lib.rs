@@ -61,6 +61,7 @@ mod reader;
 mod roots;
 mod scan;
 mod service;
+mod state;
 mod store;
 mod tiles;
 mod tls;

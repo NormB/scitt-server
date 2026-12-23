@@ -4,13 +4,14 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use rustls::crypto::tls13::Hkdf;
 use rustls::crypto::{CryptoProvider, SupportedKxGroup};
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::{Acceptor, ClientHello};
 use rustls::{
     ClientConfig, NamedGroup, PeerIncompatible, RootCertStore, ServerConfig, ServerConnection,
-    SupportedProtocolVersion,
+    SupportedCipherSuite, SupportedProtocolVersion,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_rustls::LazyConfigAcceptor;
@@ -200,6 +201,19 @@ const fn has_ml_kem(group: NamedGroup) -> bool {
         group,
         NamedGroup::X25519MLKEM768 | NamedGroup::secp256r1MLKEM768 | NamedGroup::secp384r1MLKEM1024
     )
+}
+
+/// HMAC and HKDF with SHA-256, from the library that TLS has too.
+pub(crate) fn hkdf() -> &'static dyn Hkdf {
+    #[cfg(feature = "aws-lc")]
+    use rustls::crypto::aws_lc_rs::cipher_suite;
+    #[cfg(all(feature = "openssl", not(feature = "aws-lc")))]
+    use rustls_openssl::cipher_suite;
+
+    match cipher_suite::TLS13_AES_128_GCM_SHA256 {
+        SupportedCipherSuite::Tls13(suite) => suite.hkdf_provider,
+        SupportedCipherSuite::Tls12(_) => unreachable!("it is one of TLS 1.3"),
+    }
 }
 
 /// The algorithms for TLS: those of NIST, and X25519 only together with

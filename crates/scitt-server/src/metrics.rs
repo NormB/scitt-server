@@ -34,8 +34,10 @@ pub(crate) struct LogNumbers {
     /// Those that their issuers signed without ML-DSA, as far as they are
     /// counted.
     classical: AtomicU64,
-    /// Entries from before the start that are not checked and counted yet.
+    /// Entries that the check beside the service has still to compare.
     unchecked: AtomicU64,
+    /// When every entry was compared last, in seconds since 1970.
+    complete_check: AtomicU64,
     /// The time of the newest entry, in seconds since 1970.
     newest_time: AtomicU64,
     commits: AtomicU64,
@@ -92,17 +94,19 @@ impl LogNumbers {
         self.classical.fetch_add(classical, Relaxed);
     }
 
-    /// What a start found: `unchecked` entries are left, and the others have
-    /// `classical` ones among them.
-    pub(crate) fn set_unchecked(&self, unchecked: u64, classical: u64) {
-        self.unchecked.store(unchecked, Relaxed);
+    /// What a start found: `unchecked` entries are left, and the log has
+    /// `classical` ones.
+    pub(crate) fn set_checked(&self, unchecked: u64, classical: u64) {
+        self.set_unchecked(unchecked);
         self.classical.store(classical, Relaxed);
     }
 
-    /// Entries that were checked after the start.
-    pub(crate) fn add_checked(&self, entries: u64, classical: u64) {
-        self.classical.fetch_add(classical, Relaxed);
-        self.unchecked.fetch_sub(entries, Relaxed);
+    pub(crate) fn set_unchecked(&self, entries: u64) {
+        self.unchecked.store(entries, Relaxed);
+    }
+
+    pub(crate) fn set_complete_check(&self, time: u64) {
+        self.complete_check.store(time, Relaxed);
     }
 
     /// How many entries wait to be checked.
@@ -415,16 +419,17 @@ pub(crate) fn text(
     let entries = log.entries.load(Relaxed);
     out.metric("entries", "gauge", "Entries in the log.", &one(&entries));
     let unchecked = log.unchecked();
-    let help = "Entries from before the start that are still to be checked.";
+    let help = "Older entries that the check beside the service has still to compare.";
     out.metric("unchecked_entries", "gauge", help, &one(&unchecked));
+    let complete = log.complete_check.load(Relaxed);
+    let help = "Time when every entry had been compared last, in seconds since 1970, or 0.";
+    out.metric("last_complete_check_seconds", "gauge", help, &one(&complete));
     let classical = log.classical.load(Relaxed);
     let kinds = [("post-quantum", entries.saturating_sub(classical)), ("classical", classical)];
     let line =
         |(kind, count): (&str, u64)| (format!("{{signature=\"{kind}\"}}"), count.to_string());
     let help = "Entries by the signature of the issuer: ML-DSA, or a classical algorithm.";
-    if unchecked == 0 {
-        out.metric("entries_by_signature", "gauge", help, &kinds.map(line));
-    }
+    out.metric("entries_by_signature", "gauge", help, &kinds.map(line));
     out.tls(counts);
 
     let commits = log.commits.load(Relaxed);

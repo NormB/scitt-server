@@ -18,7 +18,7 @@ use scitt::tree::{Hash, leaf_hash, verify_inclusion};
 
 use crate::Error;
 use crate::store::{self, Entry};
-use crate::tiles::{HASHES, Nodes, Request};
+use crate::tiles::{self, HASHES, Nodes, Request};
 
 /// The connections that are kept for the next reads.
 const IDLE_CONNECTIONS: usize = 64;
@@ -180,7 +180,8 @@ impl Readers {
 
     /// The statements from 256 * `number` on, up to 256: an array of CBOR with
     /// their times. And whether they are so many. They are copied once, from the
-    /// database, because an answer can be long.
+    /// database, because an answer can be long, and hashed: they have to give the
+    /// tile of these entries.
     pub(crate) fn statements(&self, number: u64) -> Result<Option<(Vec<u8>, bool)>, Error> {
         self.with(|db, state| {
             let first = number.saturating_mul(HASHES);
@@ -193,6 +194,7 @@ impl Readers {
             let mut query = db.prepare(sql)?;
             let mut rows = query.query([first, first + count])?;
             let (mut found, mut bytes) = (0, Vec::new());
+            let mut hashes = Vec::with_capacity(32 * 256);
             cbor_head(&mut bytes, ARRAY, count);
             while let Some(row) = rows.next()? {
                 let statement = row.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?;
@@ -201,11 +203,18 @@ impl Readers {
                     let expected = (statement.len() as u64 + 32).saturating_mul(count);
                     bytes.reserve(usize::try_from(expected).unwrap_or(0));
                 }
+                hashes.extend_from_slice(&leaf_hash(&store::hash_of(statement)));
                 add_statement(&mut bytes, row.get(0)?, statement);
                 found += 1;
             }
             if found != count {
                 return Err(Error::new(format!("entries are missing after entry {first}")));
+            }
+            // It can be longer by now.
+            let tile = tiles::load(db, (0, number))?;
+            if tile.is_none_or(|tile| tile.get(..hashes.len()) != Some(&hashes)) {
+                let text = format!("the statements after entry {first} do not give their tile");
+                return Err(Error::new(text));
             }
             Ok(Some((bytes, count == HASHES)))
         })

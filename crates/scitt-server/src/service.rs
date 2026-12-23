@@ -27,9 +27,10 @@ use crate::metrics::{self, Counts, Disks, LogNumbers, Now};
 use crate::policy::{
     self, Change, KeyState, Keys, KnownBy, NewIssuer, Next, Policy, ReceiptKey, Rules,
 };
-use crate::rates::{ClientLimits, Rates};
+use crate::rates::{ClientLimits, Rates, Reserved};
 use crate::reader::{Readers, State};
-use crate::scan::{self, Background, Rest};
+use crate::scan::{self, Background, Checked, Rest};
+use crate::state::{Known, Seal};
 use crate::store::{self, Entry, Maker, New, SharedStore, Standing, Store};
 use crate::tiles::Request;
 use crate::{Error, Refusal, RegisterError};
@@ -741,15 +742,35 @@ impl OpenLog {
         let lock = WriteLock::take(directory)?;
         let mut store = Store::open(&database)?;
         let rules = store.rules()?;
+        // Without the private key the use of the log fails later, and says so.
+        let key = PrivateKeys::read(directory, Role::Log.files().1)
+            .and_then(|mut keys| keys.take(rules.keys.checkpoint[0].key()));
+        let seal = key.map_or(Ok(None), |key| Seal::new(&key, rules.policy.name()))?;
         let damage = directory.join(files::DAMAGE);
-        let most = if damage.exists() { u64::MAX } else { most };
-        let mut rest = store.check(&rules, most)?;
+        let most = match store.begin(seal, rules.policy.name())? {
+            _ if damage.exists() => u64::MAX,
+            Known::Record => most,
+            Known::Nothing(why) => {
+                if store.size() > most {
+                    eprintln!(
+                        "FULL CHECK: every entry is compared before the log is used, which takes \
+                         minutes for a long log, because {why}."
+                    );
+                }
+                u64::MAX
+            }
+        };
+        let now = now()?;
+        let mut rest = store.check(&rules, most, now)?;
         let anchor = anchor.map_or_else(|| store.anchor_path(), |path| Ok(path.to_owned()))?;
         let cosigners = Cosigners::new(&rules)?;
         store.confirm(&anchor, cosigners.can_ask(), most == u64::MAX)?;
         // A new file can take the place of one that does not know the log.
         if matches!(store.standing()?, Standing::Confirmed | Standing::Unasked(None)) {
             rest.anchors = store.older_anchors();
+        }
+        if rest.is_empty() {
+            store.set_checked(None, now)?;
         }
         if most == u64::MAX {
             // Somebody has repaired the log.
@@ -833,8 +854,9 @@ pub(crate) enum Admitted {
 /// What a receipt and the limits need besides the place in the log.
 pub(crate) struct Ticket {
     id: Hash,
-    issuer: String,
     subject: String,
+    /// It counts for the limit of its issuer.
+    reserved: Option<Reserved>,
 }
 
 /// A statement that is in the log and on the disk.
@@ -927,11 +949,12 @@ impl Service {
         let (numbers, published) = (store.numbers(), store.published());
         let (url, standing) = (store.url()?, store.shared_standing());
         let readers = Readers::new(&directory.join(files::DATABASE), Arc::clone(&published));
-        let is_left = rest.entries() > 0 || !rest.anchors.is_empty();
-        let background = is_left.then(|| {
-            Background::start(rest, directory, rules.policy.name(), Arc::clone(&numbers), published)
-        });
         let store = Arc::new(SharedStore::new(store));
+        let background = (!rest.is_empty()).then(|| {
+            let (directory, name) = (directory.to_owned(), rules.policy.name().to_owned());
+            let log = Checked { directory, name, store: Arc::clone(&store) };
+            Background::start(rest, log, Arc::clone(&numbers), published)
+        });
         Ok(Self {
             anchor,
             standing,
@@ -1132,7 +1155,7 @@ impl Service {
             Admitted::Known(known) => Ok(known),
             Admitted::Waits(ticket) => {
                 let place = written.recv().map_err(|_| store::poisoned())??;
-                Ok(self.complete(&ticket, place)?)
+                Ok(self.complete(ticket, place)?)
             }
         }
     }
@@ -1167,30 +1190,32 @@ impl Service {
         }
         // After the signature, because everybody can send a statement in the name
         // of an issuer. One that is in the log takes nothing from the issuer.
-        if let Some(rates) = &self.rates
-            && let Err(over) = rates.check_issuer(statement.issuer())
-        {
-            return match self.receipt(&id)? {
-                Some(receipt) => Ok(Admitted::Known(Registered { id, receipt })),
-                None => Err(rates.refuse_issuer(over).into()),
-            };
-        }
+        let reserved = match self.rates().map(|rates| (rates, rates.reserve(statement.issuer()))) {
+            None => None,
+            Some((_, Ok(reserved))) => Some(reserved),
+            Some((rates, Err(over))) => {
+                return match self.receipt(&id)? {
+                    Some(receipt) => Ok(Admitted::Known(Registered { id, receipt })),
+                    None => Err(rates.refuse_issuer(over).into()),
+                };
+            }
+        };
         let classical = policy::is_classical(&statement, certificates.as_ref());
         self.writer.add(New { id, statement: form, classical, certificates }, done)?;
-        let (issuer, subject) = (statement.issuer().to_owned(), statement.subject().to_owned());
-        Ok(Admitted::Waits(Ticket { id, issuer, subject }))
+        let subject = statement.subject().to_owned();
+        Ok(Admitted::Waits(Ticket { id, subject, reserved }))
     }
 
     /// The receipt of a statement that the writer has put into the log.
-    pub(crate) fn complete(&self, ticket: &Ticket, place: Place) -> Result<Registered, Error> {
-        let Ticket { id, issuer, subject } = ticket;
-        if let Some(rates) = self.rates().filter(|_| place.is_new) {
-            rates.add_entry(issuer);
+    pub(crate) fn complete(&self, ticket: Ticket, place: Place) -> Result<Registered, Error> {
+        let Ticket { id, subject, reserved } = ticket;
+        if let Some(reserved) = reserved.filter(|_| place.is_new) {
+            reserved.keep();
         }
         self.grown.notify_one();
-        let proof = self.readers.proof(place.state, place.index, id)?;
-        let receipt = self.sign(id, subject, place.time, &proof, &self.key)?;
-        Ok(Registered { id: *id, receipt })
+        let proof = self.readers.proof(place.state, place.index, &id)?;
+        let receipt = self.sign(&id, &subject, place.time, &proof, &self.key)?;
+        Ok(Registered { id, receipt })
     }
 
     /// Why the log cannot be used any more, if the check beside the service found
