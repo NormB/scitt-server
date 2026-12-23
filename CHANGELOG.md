@@ -11,6 +11,11 @@ an older, shorter form.
 
 ### Added
 
+- **`scitt-conformance`: a new program tests any transparency service against RFC 10103.**
+  - Effect: 39 checks, each with its section and MUST or SHOULD, as text and JSON, with an exit status for CI.
+  - Do: Give it a statement or an issuer key that the service accepts. It makes one entry, or two after a 202.
+  - Limit: It is not on crates.io yet. `cargo install --git` takes it from the repository.
+  - Docs: [Conformance](crates/scitt-conformance/README.md)
 - **`scitt-server`: the public keys of the operators are in a file to hand out.**
   - Effect: `init` and each start write `operator-public-key.pem`, for `scitt-client verify --operator-key`. `policy operator-keys` prints the same.
   - Do: Start an older log once with this version, or use the command.
