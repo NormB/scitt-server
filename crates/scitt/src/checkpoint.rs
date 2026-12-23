@@ -81,8 +81,11 @@ pub(crate) fn read_number(text: &str) -> Option<u64> {
     if canonical && digits { text.parse().ok().filter(|number| *number <= MAX_SIZE) } else { None }
 }
 
-/// A hash in canonical base64.
+/// A hash in canonical base64, which has 44 characters.
 pub(crate) fn read_hash(text: &str) -> Option<Hash> {
+    if text.len() != 44 {
+        return None;
+    }
     STANDARD.decode(text).ok()?.try_into().ok()
 }
 
@@ -219,6 +222,12 @@ impl FromStr for KeyLine {
 }
 
 impl KeyLine {
+    /// True if a signature line cannot tell the two keys, which have the same
+    /// name, apart.
+    pub(crate) fn has_id_of(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+
     fn id_text(&self) -> String {
         format!("{:08x}", u32::from_be_bytes(self.id))
     }
@@ -250,19 +259,31 @@ impl Checkpoint {
     /// [`MAX_SIZE`], or if a tree without entries has another root than
     /// [`EMPTY_ROOT`].
     pub fn new(origin: &str, size: u64, root: Hash) -> Result<Self, Error> {
+        let checkpoint = Self::with_any_root(origin, size, root)?;
+        checkpoint.check_root()?;
+        Ok(checkpoint)
+    }
+
+    fn with_any_root(origin: &str, size: u64, root: Hash) -> Result<Self, Error> {
         if !is_name(origin) {
             return Err(note("the origin has a wrong form"));
         }
         if size > MAX_SIZE {
             return Err(note("a tree has at most 2^63 - 1 entries"));
         }
-        if size == 0 && root != EMPTY_ROOT {
-            return Err(note("a tree without entries has another root"));
-        }
         Ok(Self { origin: origin.to_owned(), size, root, extensions: Vec::new() })
     }
 
-    /// Reads the lines before the signatures.
+    /// Refuses the root of a tree without entries if it is not [`EMPTY_ROOT`].
+    pub(crate) fn check_root(&self) -> Result<(), Error> {
+        if self.size == 0 && self.root != EMPTY_ROOT {
+            return Err(note("a tree without entries has another root"));
+        }
+        Ok(())
+    }
+
+    /// Reads the lines before the signatures. The caller has to
+    /// [check the root](Self::check_root).
     fn read(text: &str) -> Result<Self, Error> {
         let mut lines = text.split('\n');
         let (Some(origin), Some(size), Some(root)) = (lines.next(), lines.next(), lines.next())
@@ -271,7 +292,7 @@ impl Checkpoint {
         };
         let size = read_number(size).ok_or(note("the size is not a number in its short form"))?;
         let root = read_hash(root).ok_or(note("the root is not 32 bytes in base64"))?;
-        let mut checkpoint = Self::new(origin, size, root)?;
+        let mut checkpoint = Self::with_any_root(origin, size, root)?;
         checkpoint.extensions = lines.map(str::to_owned).collect();
         if checkpoint.extensions.iter().any(String::is_empty) {
             return Err(note("an extension line is empty"));
@@ -423,6 +444,15 @@ impl SignedCheckpoint {
     /// [`Category::Limit`] if it is over [`MAX_LEN`] or
     /// [`MAX_SIGNATURES`].
     pub fn read(text: &[u8]) -> Result<Self, Error> {
+        let signed = Self::read_with_any_root(text)?;
+        signed.checkpoint.check_root()?;
+        Ok(signed)
+    }
+
+    /// The same for a witness, which has an answer of its own to the wrong
+    /// root of a tree without entries. It has to
+    /// [check the root](Checkpoint::check_root) itself.
+    pub(crate) fn read_with_any_root(text: &[u8]) -> Result<Self, Error> {
         let text = read_text(text)?;
         let (body, signatures) =
             text.rsplit_once("\n\n").ok_or(note("there is no empty line before the signatures"))?;
@@ -510,6 +540,21 @@ impl SignedCheckpoint {
         Ok(())
     }
 
+    /// The times of the signatures by `keys` that are there. Each has to verify.
+    pub(crate) fn times(&self, keys: &[KeyLine]) -> Result<Vec<u64>, Error> {
+        let by = |key: &KeyLine| {
+            let line = self.signatures.iter().find(|line| line.is_by(key));
+            line.map(|line| line.verify(key, &self.checkpoint))
+        };
+        keys.iter().filter_map(by).collect()
+    }
+
+    /// The lines with the signatures by `keys`: what a witness answers with.
+    pub(crate) fn lines_by(&self, keys: &[KeyLine]) -> String {
+        let lines = self.signatures.iter().filter(|line| keys.iter().any(|key| line.is_by(key)));
+        lines.map(ToString::to_string).collect()
+    }
+
     /// The checkpoint. **Whether anybody signed it is not checked.**
     #[must_use]
     pub const fn checkpoint(&self) -> &Checkpoint {
@@ -569,7 +614,7 @@ impl SignedCheckpoint {
 }
 
 /// Refuses keys of the type that signs no time.
-fn check_witness_keys(witnesses: &[KeyLine]) -> Result<(), Error> {
+pub(crate) fn check_witness_keys(witnesses: &[KeyLine]) -> Result<(), Error> {
     if witnesses.iter().all(|witness| witness.signature_type.has_time()) {
         Ok(())
     } else {
@@ -656,6 +701,14 @@ impl VerifiedCheckpoint {
     #[must_use]
     pub const fn note(&self) -> &SignedCheckpoint {
         &self.note
+    }
+
+    /// The checkpoint with the signatures of the log and of `others` alone.
+    /// The ones of the log are checked.
+    pub(crate) fn into_note(self, others: &[KeyLine]) -> SignedCheckpoint {
+        let Self { mut note, log_keys, .. } = self;
+        note.signatures.retain(|line| log_keys.iter().chain(others).any(|key| line.is_by(key)));
+        note
     }
 
     /// The keys of the log that signed it, at least one.

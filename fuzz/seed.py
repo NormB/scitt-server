@@ -89,7 +89,8 @@ def main():
     file = load("checkpoint.json")
     texts = [case["note"] for part in ("accept", "reject") for case in file[part]]
     texts += [file["log_vkey"], *file["witness_vkeys"], file["policy_2_of_3"]]
-    texts += [file["tlog_proof"]["text"], "7\n"]
+    texts += [file["tlog_proof"]["text"], file["add_checkpoint_request"]["body"], "7\n"]
+    texts += [step["request"] for run in load("witness.json")["runs"] for step in run["steps"]]
     seed("checkpoint", [text.encode() for text in texts])
     file = load("tree.json")
     proofs = [proof(case["index"], case["size"], case["path"]) for case in file["inclusion"]]

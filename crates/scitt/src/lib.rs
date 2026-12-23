@@ -25,5 +25,6 @@ pub mod statement;
 pub mod tile;
 pub mod tree;
 mod url;
+pub mod witness;
 
 pub use error::{Category, Error};

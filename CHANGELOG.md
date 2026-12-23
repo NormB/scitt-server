@@ -11,6 +11,10 @@ an older, shorter form.
 
 ### Added
 
+- **`scitt`: the module `witness` decides whether a witness signs a checkpoint.**
+  - Effect: It answers an `add-checkpoint` request of C2SP tlog-witness, and hands over two checkpoints of one size with different roots.
+  - Limit: The library stores and sends nothing. `scitt-server` has no witness mode yet.
+  - Docs: [Library](crates/scitt/README.md)
 - **`scitt-server keys`: a receipt key can be replaced, or withdrawn if it was stolen.**
   - Effect: `make`, `next`, `sign` and `apply` log keys that the operator signed. The next start signs with them, also for older entries.
   - Do: Stop the service for `apply`. Delete the old private key afterwards.

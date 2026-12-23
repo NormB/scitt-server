@@ -5,14 +5,17 @@ and the program `scitt-server` do. The reasons are in [design.md](design.md),
 the choices in [decisions.md](decisions.md).
 
 **Part 1, the library, is complete.** Part 2, the server, is complete enough
-to start building it; what is open is listed in section 19.
+to start building it; what is open is listed in section 19. Part 4, the
+witness, says what `scitt-server witness` will do. No version of the program has
+it yet.
 
 ## 1. Conventions
 
 - MUST, MUST NOT, SHOULD and MAY have the meaning of
   [BCP 14](https://www.rfc-editor.org/info/bcp14) when in capitals.
 - Each requirement has a number that is never used again for another one:
-  `LIB-` for the library, `SRV-` for the server.
+  `LIB-` for the library, `SRV-` for the server, `CLI-` for the client,
+  `WIT-` for the witness.
 - **Source** names where a requirement comes from. **Own** means it is our
   decision, with its number in decisions.md where it has one. A stricter rule
   than the standard is always marked Own.
@@ -471,6 +474,9 @@ line here.
 | LIB-531 | Two valid checkpoints of one origin with the same size and different roots are `fork`. The result MUST hold both notes, so that they can be shown to others. A failed path alone MUST NOT be called a fork: the path may be wrong. | tlog-checkpoint; Own | Own test |
 | LIB-532 | The library MUST write and read a tlog-proof file and check it from an entry, the log's key and a policy. An unsatisfied policy is `quorum`. Its index and size are then proven as in LIB-431 and LIB-432. `extra` MUST be returned as unverified. | tlog-proof | `tlog_proof`, byte for byte |
 | LIB-533 | It MUST write the body of a witness's `add-checkpoint` request, read its answer (signature lines), and read the size in a 409 answer. | tlog-witness | `add_checkpoint_request`, byte for byte |
+| LIB-534 | The library MUST hold the decision of a witness, without input or output. It takes the known logs with their key lines, the last cosigned checkpoint of the log, the body of a request and the time. It gives a refusal with the status and body of section 21.2, or the new state and what is to be cosigned. | tlog-witness; Own (D14) | `witness.json` |
+| LIB-535 | A new state MUST come only from that decision. A state that is read again MUST carry a valid signature by a key of the log that counts (WIT-102) and a valid cosignature of the witness itself. The errors MUST tell apart that the log did not sign, that the witness did not sign, and that a signature in the name of the witness is false. A log never cosigned MUST have a function of its own, so that a state that cannot be read is not taken for none. A checkpoint that somebody serves (WIT-107) MUST be read as another type than a state. The answer MUST be given out only after the caller has said that the new state is stored, and MUST NOT show in debug output before. While a new state is not stored, no other request for the log can be decided on the same state. | tlog-witness ("MUST persist the new checkpoint before responding"); the form: Own | Own tests. For the last sentence: two examples in the documentation with the same lines in another order. The one that decides one request after the other compiles, the one that decides both at once does not. The stable toolchain does not check which error it is |
+| LIB-536 | If the log signed the checkpoint of a refused request, and it has the size of the last cosigned one and another root, the refusal MUST hold both notes as a fork (LIB-531), also when the answer is 409. The exception is size 0, see section 21.2. If the checkpoint is larger than the last one and the proof does not lead to it, the refusal MUST hold it, and MUST NOT call it a fork. The notes hold the signatures of the log that count (WIT-102) and the witness's own. Cosignatures of other witnesses are left out, because the witness cannot check them. | tlog-witness ("MAY log the request"); Own | `evidence` in `witness.json` |
 
 ## 7. The client
 
@@ -596,6 +602,7 @@ n starts again at 0 when polling begins.
 | Key set read | 65,536 bytes, 256 keys |
 | Proofs in a receipt | 16 |
 | Note read | 262,144 bytes, 64 signatures |
+| Request to a witness read | 131,072 bytes, 63 hashes |
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
@@ -617,6 +624,7 @@ n starts again at 0 when polling begins.
 | `tree.json` | Compute every root and path; accept every path; refuse each after any one bit is changed |
 | `receipt.json` | As above, each `accept` case with its own `entry`. For `accept`, also return the root, and size and index as unproven |
 | `service.json` | For a server: accept or refuse each policy and `keys` statement, and each `transitions` case: the statement `after`, where `before` is in force and is the entry `before_entry`. `<name>` stands for the COSE key of that name in `keys.json`, in base64url |
+| `witness.json` | For a witness with the key line `witness`: begin each of `runs` without a state, with the key lines `logs`, and give each answer in turn. `time` is the clock at that request. For 200 the answer is a cosignature by `witness` with this `time` that verifies; ML-DSA signatures can differ, so `body` is one example. With `again` the answer is byte for byte the last one given with 200. For 409 it is `body`. `evidence` says what the refusal holds: `fork`, `suspect` (LIB-536), or nothing if it is missing |
 | `checkpoint.json` | Read and write as given; `accept_ml_dsa` with the key line `log_vkey_ml_dsa` alone; the witnesses and times listed; the quorum as listed; the same categories |
 | `keys.json` | Read `keys` and `rsa_keys`, with these thumbprints; refuse each of `reject` with its category |
 | `rsa.json` | As `statement.json` |
@@ -929,11 +937,14 @@ the interface and do not change.
 |---|---|---|---|
 | SRV-601 | Each committed batch MUST give one checkpoint, signed with ML-DSA-44, type `h'06'`, and also with Ed25519, type `h'01'`, if the log has such a key, and by no other key of the log. The checkpoint that is the first to cover a `keys` statement MUST be signed with the keys that this statement names. A key of type `h'01'` that it drops MUST sign this one checkpoint too if its private key is still there, so that whoever knows the log by it sees the change; if not, `keys apply` MUST say that they see no checkpoint of the change. `verify` MUST refuse a stored checkpoint with any other signature in the name of the log. The time in the signature of type `h'06'` MUST NOT go back while the size grows: if the clock is behind, SRV-221 gives it. | [tlog-checkpoint][cp], [tlog-cosignature][cosig]; Own (D19) | Own test |
 | SRV-607 | The Ed25519 checkpoint key MUST be made only on request (`init --classical-checkpoint-key`). The reason for it: on 22 December 2026 the [witness network](https://witness-network.org/participate) asked logs for type `h'01'`. The documentation MUST say so, and that who wants post-quantum checkpoints trusts the ML-DSA key alone (LIB-507). | Own (D19) | Own test |
-| SRV-602 | The newest checkpoint MUST be sent to each witness of the policy, at most once in 10 seconds by default, with a proof from the size the witness last confirmed. | [tlog-witness][witness] | Against an outside witness |
+| SRV-602 | The newest checkpoint MUST be sent to each witness that the policy names with a URL, at most once in 10 seconds by default, with a proof from the size the witness last confirmed, and with the signatures of the log alone. The URL is the submission prefix. A policy file has one URL for a witness, so the monitoring prefix is taken to be the same unless the operator names another. The connection follows SRV-410 and SRV-414. | [tlog-witness][witness], [tlog-policy][pol]; Own | Against an outside witness, and against section 21 |
 | SRV-603 | A cosignature MUST be checked before it is stored or served. | LIB-506 | Own test |
 | SRV-604 | On 409 with a size not above ours the service MUST send again with a proof from that size. | tlog-witness | Own test |
 | SRV-605 | The log MUST become read-only at once, and say why in log and metrics, if a witness shows a checkpoint that carries a valid signature by a key of **this log** and that has a size above ours, or another root than ours at the same size. After a 409 with a size above ours the service MUST ask for that checkpoint at the witness's monitoring address. A 409 alone is a number without a signature: the service MUST report the witness and go on, because otherwise any witness could stop the log. | Own (D4) | A witness that invents a size; one that holds a newer checkpoint of this log |
 | SRV-606 | A witness that does not answer MUST NOT delay registration, except under SRV-507. | Own (D13) | Own test |
+| SRV-608 | `/tlog/{n}/checkpoint` MUST answer with the newest checkpoint whose cosignatures satisfy the quorum of the policy, 404 if there is none yet, and `/tlog/{n}/checkpoint/newest` with the newest of all and the cosignatures it has so far. With `quorum none` both are the same. | Own: a reader of the tile format looks at the first address only, and would find a checkpoint without its quorum there | Own test with a slow witness |
+| SRV-609 | The metrics MUST show for each witness the size and time of its last cosignature. If the quorum is not satisfied for longer than a limit (10 minutes by default) while the log grows, that MUST be a warning. | Own (D4) | Own test |
+| SRV-610 | If the quorum cannot be satisfied by cosignatures of type `h'06'` alone, `policy sign` and every start MUST say so (LIB-281). | Own (D19) | Own test |
 
 ## 16. Start, backup, restore, succession
 
@@ -967,7 +978,7 @@ the interface and do not change.
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
-| SRV-901 | Commands: `init`, `serve`, `policy`, `keys`, `backup`, `restore`, `verify`, `follow`, `export`, `successor`, `remove`, `override`. | Own | Help text |
+| SRV-901 | Commands: `init`, `serve`, `policy`, `keys`, `backup`, `restore`, `verify`, `follow`, `export`, `successor`, `remove`, `override`, `witness`. | Own | Help text |
 | SRV-902 | An unknown setting, or one of the wrong type, MUST stop the start. | Own | Own test |
 | SRV-903 | `iss`, `sub`, certificates, tokens and addresses MUST NOT be in metrics. Logs MUST NOT hold statements or tokens. | Own | Own test searches the output |
 | SRV-904 | Metrics MUST include: entries; refusals by first word; queue; commit time; age of the newest cosignature of each witness; free disk; read-only and why. | Own | Own test |
@@ -1005,6 +1016,86 @@ the interface and do not change.
 | CLI-108 | `fetch-keys` MUST also fetch `/keys` if the service has it, and store that signed statement byte for byte beside the keys. A service has none if it answers with a 4xx other than 408 and 429, or with 200 and another content type than `application/cose`: the program then MUST give a warning and store the keys as before. Any other answer without a statement MUST be an error. Keys that the statement calls withdrawn, or does not name, MUST NOT be stored among the keys of the service, and MUST be told. A key with an `alg` that the program does not know is skipped and counted. `verify --keys-statement FILE` uses it without a network, and checks its signature if `--operator-key` is given. Without an operator key the states in it are the service's word: "active" then proves nothing, and the program says so. | Own: SCRAPI's key set has no place for a state | A service with a retired and a withdrawn key; one without a statement; one with something else at `/keys` |
 | CLI-110 | A `keys` statement with a lower `number` than one the user already has MUST be refused, and one with the same number and other bytes MUST be refused as a contradiction: somebody could hide a withdrawal by sending an old statement. A higher number is a contradiction too if a key of the known statement is left out (SRV-230), if a state or an `alg` changed in a way that SRV-236 does not allow, if the checkpoint key of SRV-237 is another one, or, if the number is the next one, if `previous` is not the entry of the known statement (SRV-206). A statement with another `name` or `origin` MUST be refused as one of another log. If a statement is known, a service that gives none (CLI-108) MUST be an error, and nothing is stored. Without an earlier one, or if the statement is the known one byte for byte, the program MUST say that it does not know whether this is the newest. If the number is higher, it MUST say no more than that the statement is newer than the known one. | Own | An old statement after a newer one; the same one again; each contradiction; `transitions` in `service.json` |
 | CLI-109 | `verify` MUST NOT call an entry registered on the word of a withdrawn key alone. This holds also if the withdrawal is only the service's word: a doubt needs less proof than trust. The program MUST say since when the key is in doubt according to the operator, and MUST NOT take the `iat` of the receipt as evidence: whoever has the key writes that too. A fresh receipt settles it, or a cosigned checkpoint that covers the entry with witness times before that moment. If all signatures verify and the registration rests on a withdrawn key alone, the exit code is 13; `register` ends the same way after it asked for another receipt, and says that an entry may exist. Both MUST judge a receipt under a withdrawn key with the key as the statement gives it, so that they say this also to a user who no longer has the key among those of the service (CLI-108). If every given key that could sign the receipt is withdrawn, `register` MUST refuse before it sends anything, with exit code 3: an entry cannot be taken back, and no receipt could prove one. That holds for `--resume` too, because no answer could prove anything. The keys that could sign are the ML-DSA keys, with `--allow-classical-receipt` all of them, and with a named algorithm those of that algorithm. If the statement does not name the key of a receipt that verifies, the program MUST warn that the key is newer than the statement or is not a key of this log; the exit code does not change. A retired key is as good as an active one. | 9943 9.4.2; Own | A receipt under a withdrawn key, with and without what settles it |
+
+### 20.1 Proofs with witnesses
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| CLI-111 | `fetch-proof` MUST fetch `/entries/{id}/tlog-proof` and store it only if it verifies for the statement and a key line of the log that the user gave. | LIB-532 | Own test |
+| CLI-112 | `verify --proof FILE --witness-policy FILE` MUST check the proof with the log and the witnesses of the policy file, and name each witness with its time. An unsatisfied quorum MUST fail with an exit code of its own. | LIB-521, LIB-522 | Every quorum of `checkpoint.json` |
+| CLI-113 | The witness policy is a file of the user. The program MUST be able to take it out of the log's own policy (`/policy`), and MUST then say that a dishonest log would name witnesses that suit it. | Own | Own test |
+| CLI-114 | The program MUST say how many dishonest witnesses are enough to hide a second log from a satisfied quorum: the smallest number that two sets of witnesses share if each satisfies it, which is 2k - n for k of n. Key lines with the same name are one witness here: one operator has them. If the number is 0 or less, or with `quorum none`, the program MUST NOT say that there is one log only. For a quorum made of groups it MAY say that it does not know the number. | LIB-523 | 1 of 2, 2 of 3, 3 of 4, `quorum none`, a group of groups, 2 of 2 keys of one witness |
+
+## Part 4: the witness
+
+## 21. `scitt-server witness`
+
+A witness keeps, for each log it knows, the last checkpoint that it cosigned, and
+cosigns a new one only if that extends the last. It never sees entries. This
+mode lets two operators witness each other's logs. The protocol is
+[tlog-witness][witness] v1.1.0.
+
+### 21.1 Rules
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| WIT-101 | The witness MUST serve `POST {prefix}/add-checkpoint`, and `GET {prefix}/{origin hash}/checkpoint` with the last checkpoint it cosigned, the signatures of the log that it verified and its own cosignatures; 404 if there is none. The origin hash is `H(origin)` in lowercase hexadecimal. The optional `sign-subtree` is 404. | tlog-witness | An outside log and an outside client |
+| WIT-102 | It MUST know its logs from a file of `log` lines as in [tlog-policy][pol], with key line and, if known, URL. No quorum line is needed. If the file has a line of type `h'06'` for an origin, only lines of that type count for this log: for the signature of a request, for the state and for a fork. Another line is then one by an unknown key. Lines of type `h'01'` count only for a log that has no other, and every start MUST warn and name that log. If the stored checkpoint of an origin does not verify with the keys that count, the start MUST be refused: another log would go on under the name of the first. A log that is taken out of the file and put back later MUST keep its state. | tlog-witness; tlog-policy; the rest: Own (D19) | `classical-signature-alone` and the run `classical`; refused start; a log taken out and put back |
+| WIT-103 | It MUST cosign with ML-DSA-44, type `h'06'`, and with Ed25519, type `h'04'`, too only if such a key was asked for. All its keys MUST have one name. Its keys and its name MUST NOT be those of a log it knows. | tlog-witness and tlog-cosignature (SHOULD use ML-DSA-44); as a condition, and the name: Own (D19) | Refused start |
+| WIT-104 | The checks and answers MUST be those of section 21.2, in that order. | tlog-witness; the order: Own | `witness.json` |
+| WIT-105 | The new checkpoint, with the signatures of the log and its own cosignatures, MUST be on the disk, synced, before the answer leaves. Comparing with the last state and storing the new one MUST be one step, also for two requests at once. If storing fails, SRV-306 holds. | tlog-witness | Two requests at once; 10,000 kills at random moments |
+| WIT-106 | The time in a cosignature MUST NOT be before that of the last one for the same log, nor more than 366 days after it, nor after the year 9999. Else the answer is 503, and the log line says which it is. The second limit stops a clock that jumped, or a time in milliseconds, before it is stored. For a log that was silent for longer, the operator can confirm the clock with an option of the start. If a time that is too late was stored, the operator MUST wait or make a new witness key and name; the documentation MUST say so, and that the state is not to be edited. | Follows from what a cosignature states in tlog-cosignature: the largest tree seen as of that time; the limits and the 503: Own | `clock-back`, `clock-far-ahead`; own test |
+| WIT-107 | A witness that starts from an older copy of its state could cosign a second version of a log. At the start it MUST therefore fetch the checkpoint of each log with a URL: `<URL>/checkpoint`, and `<URL>/checkpoint/newest` if the log has it (SRV-608). If one carries a valid cosignature of its own for a larger size, or for the same size with another root, it MUST NOT cosign for this log until the operator has made a new witness key and name. The documentation MUST say that this finds only what the log shows, and that the state is not to be restored from a backup. | tlog-cosignature (all that one cosigner signs is consistent, and its name identifies it); Own | An older copy of the state |
+| WIT-108 | The witness MUST keep the first fork (LIB-536) of each log for good, count all of them in the metrics, and print it with `witness evidence`. Of the checkpoints that LIB-536 does not call a fork it MUST keep the last 16 for each log, one for each size and root, as possible evidence, and MUST NOT call them a fork: the proof can be wrong. They are kept as well as possible only: anybody can send good checkpoints of the log with a wrong proof and so push older ones out. That cannot happen to the first fork. | LIB-531; tlog-witness ("MAY log the request") | Own test |
+| WIT-109 | Nothing MUST be stored or counted for a log before its signature is checked. Checkpoints are public, so anybody can send an old one again; that MUST NOT keep the log from its answer. If the checkpoint is the last one again, with the same text and in the second of its cosignature, the answer MUST be 200 with the stored cosignature lines, without signing or storing. The witness MAY answer 429 if there was more than one request in a second for the log, but only where the answer would be neither 200 nor 409. A fork MUST be kept all the same. | Own; tlog-witness (no other authentication) | `same-again`; an old request sent again and again beside a log that grows, and beside one that does not and asks again for its lost answer |
+| WIT-110 | SRV-410 to SRV-417 (connections) and SRV-508 (key files) hold for the witness. | Own (D19) | Own test |
+| WIT-111 | The documentation MUST say: a witness run by the operator of the log adds nothing; with two operators who witness each other, a log has a quorum of 1 of 1, and the other operator alone can help to hide a second log; and a witness does not judge what is in the log. | LIB-523 | Review |
+
+### 21.2 Answers to `add-checkpoint`
+
+| Check, in this order | If it fails | Body |
+|---|---|---|
+| The body has at most 131,072 bytes | 413 | - |
+| The body has the form of the protocol, at most 63 proof lines and 64 signature lines, and an old size not above the size of the checkpoint | 400 | - |
+| The origin is known | 404 | - |
+| There is no extension line, or the keys of the log that count sign it: type `h'06'` does not | 400 | - |
+| A signature by a key of the log that counts (WIT-102) is there, and all by such keys verify | 403 | - |
+| The old size is that of the last cosigned checkpoint, 0 if there is none | 409, `Content-Type: text/x.tlog.size` | The size of the last one in decimal, LF |
+| The root of size 0 is `H()` | 422 | - |
+| With equal sizes the roots are equal | 422 | - |
+| The proof is empty if the old size is 0 or the sizes are equal, and else leads from the last root to the new one | 422 | - |
+| The clock is neither behind the time of the last cosignature nor too far after it (WIT-106) | 503 | - |
+| None | 200 | The cosignature lines |
+
+Where the body is `-`, it is a line of text for people and no part of the
+interface.
+
+A request with the last size and root is cosigned again, with a new time. In the
+same second the answer is the stored one (WIT-109).
+
+A witness need not learn that a log of `scitt-server` changed its keys: the key of
+type `h'06'` never changes (SRV-237), and a line of type `h'01'` does not count
+beside it. A log that is known by `h'01'` alone stays so: if a line of type `h'06'`
+is added to the file, the stored checkpoint does not verify any more, and the start
+is refused.
+
+Extension lines are refused because an outsider could add any text to a checkpoint
+that the log did sign, and the witness would store and serve it. tlog-checkpoint
+advises logs against them.
+
+Signature lines by other keys are ignored and not stored, also one that has the
+name and key id of the witness itself.
+
+tlog-witness gives the statuses 400 (for an old size above the new one), 403,
+404, 409 and 422, and leaves open in which order the checks are made and what
+the answer to a body of another form is. The order, 413, 503 and 400 for the
+form and for extension lines are ours. 131,072 bytes hold 63 hashes and 16 signatures of 5,000 bytes:
+signed-note asks a reader to take at least 16, and says that a post-quantum one
+can have nearly 5 kB.
+
+A root of size 0 that is not `H()` is 422 here, as tlog-witness says, and not
+`note` as in LIB-503. Such a checkpoint is not kept as evidence: no reader takes
+it.
 
 [sc]: https://github.com/action-state-group/scitt-cose/tree/9131dcfa2f730938478a2604248dd1fe17c59d75/test-vectors
 [ccf]: https://datatracker.ietf.org/doc/html/draft-ietf-scitt-receipts-ccf-profile-08

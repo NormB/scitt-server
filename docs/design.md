@@ -58,7 +58,11 @@ their work, not the service's.
 
 **Non-goals:** storing content; judging whether a statement is true; search
 by person or subject; issuing certificates; a cluster with several writers;
-trusted hardware; being a witness for other logs; payment or accounts.
+trusted hardware; payment or accounts.
+
+The program will also be a witness for the logs of other operators
+([specification](spec.md), section 21), so that two operators can witness each
+other. It judges only that a log grows, not what is in it.
 
 ### How "no content, no personal data" is enforced
 
