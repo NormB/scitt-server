@@ -245,7 +245,7 @@ other one is **classical**.
 | No. | Requirement | Source | Test |
 |---|---|---|---|
 | LIB-280 | The library MUST read and check classical signatures as well: it has to understand what others make. It MUST say of every algorithm, key and key line whether it is post-quantum. | Own (D19) | Each algorithm of section 3.5, each type of section 6.1 |
-| LIB-281 | One type MUST answer for everything at once: given a checked statement and, if there are, its checked receipt and checked checkpoint, it says that all their signatures are post-quantum, or names the parts that are not: `statement`, `receipt`, `checkpoint`, `witnesses`. The checkpoint is named unless a line of type `h'06'` by a given key of the log verified. The witnesses are named if cosignatures of type `h'06'` alone do not satisfy the quorum; with `quorum none` they never are. A receipt for another entry than the statement's MUST be an error, `proof`, and not an answer. | Own (D19) | Every mix of statement, receipt and checkpoint; a quorum met only together with type `h'04'`; a receipt of another entry |
+| LIB-281 | One type MUST answer for everything at once: given a checked statement and, if there are, its checked receipt and checked checkpoint, it says that all their signatures are post-quantum, or names the parts that are not: `statement`, `receipt`, `checkpoint`, `witnesses`. The checkpoint is named unless a line of type `h'06'` by a given key of the log verified. The witnesses are named if cosignatures of type `h'06'` alone do not satisfy the quorum; with `quorum none` they never are. A receipt for another entry than the statement's MUST be an error, `proof`, and not an answer. | Own (D19) | Every mix of statement, receipt and checkpoint; a quorum met only together with type `h'04'`; a receipt of another entry, if the types let one be given at all |
 | LIB-283 | The documentation of LIB-281 MUST say that the answer is about signatures only. It does not say that the checkpoint covers the entry: that takes LIB-431 or a proof file (LIB-532). Nor does it hold for extension lines of a checkpoint, which type `h'06'` does not sign. | Own (D19) | Review |
 | LIB-282 | The documentation MUST use the word "post-quantum" together with FIPS 203 or FIPS 204, and MUST NOT promise more: no "quantum-proof", no "quantum-safe". | Own (D19) | A search in CI |
 
@@ -616,7 +616,7 @@ n starts again at 0 when polling begins.
 | `statement.json`, `reject` | Refuse each with the given category, under `key` if the case names one, else under `reject_key` |
 | `tree.json` | Compute every root and path; accept every path; refuse each after any one bit is changed |
 | `receipt.json` | As above, each `accept` case with its own `entry`. For `accept`, also return the root, and size and index as unproven |
-| `service.json` | For a server: accept or refuse each policy and `keys` statement, with the reason. `<name>` stands for the COSE key of that name in `keys.json`, in base64url |
+| `service.json` | For a server: accept or refuse each policy and `keys` statement, and each `transitions` case: the statement `after`, where `before` is in force and is the entry `before_entry`. `<name>` stands for the COSE key of that name in `keys.json`, in base64url |
 | `checkpoint.json` | Read and write as given; `accept_ml_dsa` with the key line `log_vkey_ml_dsa` alone; the witnesses and times listed; the quorum as listed; the same categories |
 | `keys.json` | Read `keys` and `rsa_keys`, with these thumbprints; refuse each of `reject` with its category |
 | `rsa.json` | As `statement.json` |
@@ -745,20 +745,24 @@ An issuer row:
 | Member | Meaning |
 |---|---|
 | `name`, `origin` | Those of the policy, so that `sign` can write `iss` and `sub` without the log (SRV-209) |
-| `receipt_keys` | Every receipt key the log ever had, in order. The first active one signs |
+| `receipt_keys` | Every receipt key the log ever had, in the order of preference, which can change. The first active one signs unless a client asks for another (SRV-510) |
 | `alg` | The algorithm the key signs with, section 3.5 |
 | `state` | `active`, `retired` (signs no more; its receipts stay good) or `withdrawn` (stolen or in doubt) |
-| `at`, `reason` | Only with `withdrawn`: seconds since 1970, and a text of at most 256 characters |
+| `at`, `reason` | Only with `withdrawn`: since when the key is in doubt, in seconds since 1970, and a text of at most 256 characters |
 | `checkpoint_keys` | Key lines of section 6.1, all with the log's origin as the name |
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
 | SRV-230 | The statement MUST be complete each time. One that leaves out a receipt key of the statement before, or makes a withdrawn key active again, MUST be refused. | SRV-505; Own | Own test |
-| SRV-231 | At least one receipt key MUST be active. `checkpoint_keys` MUST be present, and may be empty only until the first checkpoint is published. | SRV-504, SRV-601 | Own test |
-| SRV-232 | The service MUST NOT start if it does not have the private key of the first active receipt key. | Own | Refused start |
+| SRV-231 | At least one receipt key MUST be active. | SRV-504 | `keys-none-active` |
+| SRV-232 | The service MUST have the private key of every active receipt key and of every checkpoint key, and MUST NOT start without one of them. `keys apply` MUST check that before it writes. | Own | Refused start; refused `apply` |
 | SRV-233 | The first active receipt key MUST be ML-DSA-65 or ML-DSA-87, so that a plain request gets a post-quantum receipt. Classical receipt keys MAY follow it, for clients that do not know ML-DSA (SRV-510). | Own (D19) | `keys-first-classical`, `keys-classical-second` |
 | SRV-234 | `checkpoint_keys` MUST hold a key line of type `h'06'`, and MAY hold one of type `h'01'` beside it. | Own (D19); tlog-checkpoint | `checkpoint-key-classical-only` |
 | SRV-235 | `init` without options MUST make ML-DSA-65 keys for receipts and for the operator, and an ML-DSA-44 key for checkpoints. ML-DSA-87 MAY be chosen for the first two. | Own (D19) | Own test |
+| SRV-236 | From one `keys` statement to the next a receipt key MUST only go from `active` to `retired` or `withdrawn`, and from `retired` to `withdrawn`. Its `alg` MUST NOT change. `at` and `reason` of a withdrawn key stay as they are. | Own | `transitions` in `service.json` |
+| SRV-237 | The checkpoint key of type `h'06'` MUST be the same in every `keys` statement of a log: witnesses and clients know the log by it. A line of type `h'01'` MAY be added or dropped. If the key is stolen, the log ends and a successor begins (SRV-707). | tlog-cosignature; the witness network's rule that a known log is not reconfigured | `transitions` in `service.json` |
+| SRV-238 | `init` MUST be able to take several operator keys. With only one it MUST say that nobody can change the policy or the keys any more if that key is lost. | Own (D12) | Own test |
+| SRV-239 | `init --classical-receipt-key` MUST add an ES256 receipt key after the ML-DSA one, and `keys next` MUST be able to add one later. Both MUST say what it is for: clients that know no ML-DSA. | Own (D18, D19) | Both receipts of one entry |
 
 ### 11.4 Changing the policy or the keys
 
@@ -768,7 +772,18 @@ An issuer row:
 | `policy sign --key FILE`, `keys sign --key FILE` | On the operator's machine | Checks the JSON, shows it, writes the signed statement |
 | `policy apply`, `keys apply` | On the server, with the service stopped | Checks the statement against the log and writes it (SRV-207). The one that is in force already is a success; an older one that is in the log is an error, because applying it changes nothing |
 
-`remove`, `override` and `successor` have the same three steps. The statement
+A receipt key is replaced like this:
+
+1. `keys make --algorithm ml-dsa-65 --out FILE`, on the server: makes a private
+   key and a file with the public one.
+2. `keys next --add FILE.pub --retire KID`: prints the next statement. The new
+   key comes first.
+3. `keys sign` with the operator key, elsewhere.
+4. Stop the service, `keys apply`, start it.
+5. Delete the old private key. The programs do not do that.
+
+`remove`, `override` and `successor` have the steps `next`, `sign` and `apply` as
+well. The statement
 `override` is:
 
 ```json
@@ -873,6 +888,7 @@ the interface and do not change.
 | SRV-421 | A partial tile MUST be served for every published size, and MAY be given up when the full tile exists. | tlog-tiles | Own test |
 | SRV-422 | Hash tiles MUST never be deleted. | Own (D7) | Review |
 | SRV-423 | Published checkpoints MUST be kept with their cosignatures and served at `/tlog/{n}/checkpoint/{size}`; 404 for a size never published. Those without cosignature MAY be deleted after 30 days if a newer one covers them, which must be a cosigned one if the policy has witnesses. A fresh receipt is always to be had, and the root of every size can be computed. | Own | Own test |
+| SRV-424 | `/tlog/{n}/policy` and `/tlog/{n}/keys` MUST answer with the service statement in force, as COSE. Its entry is in the log like any other, so a client can prove with a receipt that it is one. | Own; 9943 5.1.1.1 (available to all relying parties) | Own test before and after a change |
 
 ### 13.4 Bodies and proofs
 
@@ -889,9 +905,9 @@ the interface and do not change.
 | SRV-501 | A receipt MUST have the form of section 5.1: `iss` the policy's `name`, `sub` the statement's, `iat` the time of registration, also when issued again later. | 9943 6, 7 | Conformance program |
 | SRV-502 | Its size MUST be that of a published checkpoint: the newest with a satisfied quorum that covers the entry; if there is none, the newest that covers it. | Own (D13) | LIB-431 succeeds for every receipt |
 | SRV-503 | The receipt key, the checkpoint key and each operator key MUST be different keys. | 9943 9.4 | Refused start |
-| SRV-504 | The receipt key in use MUST be the first active one of the newest `keys` statement. A new key signs from the entry after that statement. | 9943 9.4 | Own test |
+| SRV-504 | From the `keys` statement on, every receipt MUST be signed as that statement says, also one for an older entry. Nothing else about the entry changes: index, time and `sub` stay. | 9943 9.4; SCRAPI 2.1 (a fresh receipt under a current key) | One entry before and after a rotation |
 | SRV-505 | All receipt keys ever listed MUST be served for ever, also withdrawn ones. | SCRAPI 2.1 | Own test after a rotation |
-| SRV-506 | A `keys` statement can mark a key as withdrawn. From then on no receipt MUST be signed with it. | 9943 9.4.2 | Own test |
+| SRV-506 | A `keys` statement can mark a key as withdrawn. From then on no receipt MUST be signed with it, and the service MUST say at every start which keys are withdrawn and why. | 9943 9.4.2 | Own test |
 | SRV-507 | If the policy says `receipt_after_quorum`, no receipt MUST be given before the quorum. `POST` waits up to 2 seconds, then answers 202 with `Location` and `Retry-After`. | SCRAPI 2.3.2; Own (D13) | Conformance program with a slow witness |
 | SRV-508 | Private keys MUST be read from files that only the service's user can read, or from a file descriptor. A file others can read MUST stop the start. | Own | Own test |
 | SRV-510 | With more than one active receipt key, `GET /entries/{id}?alg=N` MUST answer with a receipt under the first active key whose `alg` is N, the COSE number in decimal. Without `alg` it MUST be the first active key, as SCRAPI expects. | Own (D18) | Both receipts of one entry; the plain answer has the same `alg` before and after |
@@ -960,7 +976,6 @@ the interface and do not change.
 | O-2 | SCRAPI as an RFC: read again and compare with section 7 and 13 | Stage 2 |
 | O-3 | Extended key usage of issuer certificates: ignored, or named in the policy row | SRV-211 |
 | O-5 | Media types of service statements: `application/json`, or registered ones | First public log |
-| O-6 | How a client learns of a withdrawn key; SCRAPI has no field for it | Stage 3 |
 | O-7 | One `GET /entries/{id}` over several logs of one service: the newest log first is assumed | Stage 3 |
 | O-8 | Whether `sub` may be missing from a receipt after a removal (SRV-804): 9943 section 6 requires it | SRV-804 |
 | O-10 | Form of access tokens | Stage 2, if they are kept |
@@ -968,7 +983,7 @@ the interface and do not change.
 
 ## Part 3: the program scitt-client
 
-## 20. Post-quantum in the client
+## 20. Post-quantum and keys in the client
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
@@ -979,6 +994,8 @@ the interface and do not change.
 | CLI-105 | `register` MUST ask for a post-quantum receipt by default, and so MUST `register --resume`. If none of the service keys given is ML-DSA, it MUST refuse **before** it sends the statement: an entry cannot be taken back. If the first receipt is classical, it MUST ask for one under a given ML-DSA key (LIB-616) before it judges the first, which can be under a key that was not given. Both requests share one deadline (LIB-622). | Own (D19) | A service with a classical key only; one with both |
 | CLI-106 | If no post-quantum receipt comes after the statement was sent, and the classical one that came verifies under a given key, the program MUST say that the statement is registered, keep that receipt, and end with exit code 12. If no receipt could be checked, it MUST NOT say that the statement is registered: it says that nothing is proven and that an entry may exist, keeps no receipt, and ends as for a receipt that does not verify. | Own (D19) | A service that ignores `alg`, with and without its classical key given |
 | CLI-107 | `--allow-classical-receipt` turns CLI-105 off for one call. Asking for a classical algorithm by name needs it too. | Own (D19) | Own test |
+| CLI-108 | `fetch-keys` MUST also read `/tlog/{n}/keys` if the service has it, check its signature if an operator key is given, and store the state of each key beside it. Without an operator key it MUST say that the states are the service's word only. | Own: SCRAPI's key set has no place for a state | A service with a retired and a withdrawn key |
+| CLI-109 | `verify` MUST NOT call an entry registered on the word of a withdrawn key alone. It MUST say since when the key is in doubt, and that a cosigned checkpoint which covers the entry and has witness times before that moment, or a fresh receipt, settles it. A retired key is as good as an active one. | 9943 9.4.2; Own | A receipt under a withdrawn key, with and without a cosigned checkpoint |
 
 [sc]: https://github.com/action-state-group/scitt-cose/tree/9131dcfa2f730938478a2604248dd1fe17c59d75/test-vectors
 [ccf]: https://datatracker.ietf.org/doc/html/draft-ietf-scitt-receipts-ccf-profile-08
