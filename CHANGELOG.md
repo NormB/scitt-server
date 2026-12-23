@@ -9,6 +9,47 @@ an older, shorter form.
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [scitt-server 0.1.0-alpha.3] - 2026-12-23
+
+### Changed
+
+- **`scitt-server`: TLS needs a post-quantum key exchange.**
+  - Effect: TLS 1.3 with ML-KEM (FIPS 203) only. A client without it is refused,
+    and standard error says why.
+  - Do: update such clients, or start with `--allow-classical-tls`. Each start
+    and the metrics then show it.
+  - Limit: behind a proxy, the proxy has to require it. The certificate stays
+    classical.
+- **`scitt-server`: the service signs with ML-DSA (FIPS 204).**
+  - Was: ES256 receipts were the default.
+  - Effect: receipts and operator statements have ML-DSA-65, or ML-DSA-87 with
+    `init --algorithm`. Checkpoints have ML-DSA-44.
+  - Limit: many verifiers do not know ML-DSA yet. For checkpoints, `init
+    --classical-checkpoint-key` adds Ed25519.
+- **`scitt-server`: issuers need a key for ML-DSA.**
+  - Do: name an issuer that has none with `--classical-issuer`, in `init` and in
+    `policy next`.
+  - Effect: the signed policy and each start name classical issuers. The metrics
+    count classical entries, and `verify` names the issuers that have some.
+- **`scitt-server`: the log has a new format.**
+  - Effect: a log made by 0.1.0-alpha.2 is refused.
+  - Do: make a new log.
+- **`scitt-server`: the library has new functions for the setup and the policy.**
+  - Effect: `Setup::new` takes only the address, and `next_policy` takes
+    `PolicyChanges`.
+
+### Fixed
+
+- **`scitt-server`: the time of an entry never goes back.**
+  - Effect: with a clock that is behind, new entries get the time of the newest
+    one. The start and the metrics say so.
+- **`scitt-server`: a policy can be longer than 65,536 bytes.**
+  - Was: about 20 issuers with ML-DSA keys were the most.
+
+## [scitt-client 0.1.0-alpha.3] - 2026-12-23
+
 ### Added
 
 - **`scitt-client verify`: each signature is named, and whether it is post-quantum.**
@@ -41,30 +82,6 @@ an older, shorter form.
 - **`scitt-client`: the library takes `Settings`.**
   - Effect: `Client::new` takes `&Settings` in place of `&Roots`, and `register` and `resume` take `&Options`.
   - Do: Put `Roots` into `Settings::roots`.
-- **`scitt-server`: TLS needs a post-quantum key exchange.**
-  - Effect: TLS 1.3 with ML-KEM (FIPS 203) only. A client without it is refused,
-    and standard error says why.
-  - Do: update such clients, or start with `--allow-classical-tls`. Each start
-    and the metrics then show it.
-  - Limit: behind a proxy, the proxy has to require it. The certificate stays
-    classical.
-- **`scitt-server`: the service signs with ML-DSA (FIPS 204).**
-  - Was: ES256 receipts were the default.
-  - Effect: receipts and operator statements have ML-DSA-65, or ML-DSA-87 with
-    `init --algorithm`. Checkpoints have ML-DSA-44.
-  - Limit: many verifiers do not know ML-DSA yet. For checkpoints, `init
-    --classical-checkpoint-key` adds Ed25519.
-- **`scitt-server`: issuers need a key for ML-DSA.**
-  - Do: name an issuer that has none with `--classical-issuer`, in `init` and in
-    `policy next`.
-  - Effect: the signed policy and each start name classical issuers. The metrics
-    count classical entries, and `verify` names the issuers that have some.
-- **`scitt-server`: the log has a new format.**
-  - Effect: a log made by 0.1.0-alpha.2 is refused.
-  - Do: make a new log.
-- **`scitt-server`: the library has new functions for the setup and the policy.**
-  - Effect: `Setup::new` takes only the address, and `next_policy` takes
-    `PolicyChanges`.
 
 ### Fixed
 
@@ -73,11 +90,6 @@ an older, shorter form.
   - Effect: The status is 8 and `error` is `no-answer`. `location` is for the next try.
 - **`scitt-client register`: a receipt that cannot be saved leaves its location.**
   - Effect: The output has `location`, `entry` and the warnings, so that `--resume` can fetch the receipt again.
-- **`scitt-server`: the time of an entry never goes back.**
-  - Effect: with a clock that is behind, new entries get the time of the newest
-    one. The start and the metrics say so.
-- **`scitt-server`: a policy can be longer than 65,536 bytes.**
-  - Was: about 20 issuers with ML-DSA keys were the most.
 
 ## [scitt 0.1.0-alpha.4] - 2026-12-23
 

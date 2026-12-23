@@ -12,24 +12,24 @@ anybody can check offline.
 
 It is one program with one SQLite file.
 
-**Post-quantum first.** Algorithms that are meant to resist quantum computers are
-there today, and required by default from 0.1.0-alpha.3:
+**Post-quantum by default.** Algorithms that are meant to resist quantum computers
+are required:
 
-| Where | Today, 0.1.0-alpha.2 | From 0.1.0-alpha.3 |
-|---|---|---|
-| Connections | X25519MLKEM768 first; a classical exchange with a peer that does not have it | TLS 1.3 with ML-KEM only |
-| Receipts | ML-DSA-65 with `--algorithm ml-dsa-65`, else ES256 | ML-DSA always |
-| Checkpoints | ML-DSA-44 beside Ed25519, in a log with ML-DSA receipts | ML-DSA-44 always |
-| Issuers | ML-DSA-65 and ML-DSA-87 are accepted, and classical algorithms too | ML-DSA only, unless the signed policy admits a classical algorithm for an issuer |
+| Where | Default |
+|---|---|
+| Connections | TLS 1.3 with ML-KEM only |
+| Receipts | ML-DSA-65, or ML-DSA-87 with `init --algorithm ml-dsa-87` |
+| Checkpoints | ML-DSA-44 |
+| Issuers | ML-DSA only, unless the signed policy admits a classical algorithm for an issuer |
 
 ML-KEM ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)) protects traffic
 that is recorded today. ML-DSA ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final))
 protects signatures for the years a log lives. The price: larger statements, and
 peers that do not know the algorithms yet.
-[Post-quantum](https://scitt-server.com/docs/post-quantum/) says how to use them
-now and how to serve older peers.
+[Post-quantum](https://scitt-server.com/docs/post-quantum/) says how to serve older
+peers.
 
-From 0.1.0-alpha.3 every exception is an option that says so:
+Every exception is an option that says so:
 
 | Option | What it lets in | Where it is seen |
 |---|---|---|
@@ -50,10 +50,10 @@ It needs Linux or another Unix, and a C compiler to build it. The command
 `scitt-client`, from the same project, makes keys and statements.
 
 ```sh
-cargo install --locked scitt-server@0.1.0-alpha.2 scitt-client@0.1.0-alpha.2
+cargo install --locked scitt-server@0.1.0-alpha.3 scitt-client@0.1.0-alpha.3
 
-scitt-client keygen --algorithm ml-dsa-65 --out issuer.pem
-scitt-server init --algorithm ml-dsa-65 --data ./log --url http://127.0.0.1:8080 \
+scitt-client keygen --out issuer.pem
+scitt-server init --data ./log --url http://127.0.0.1:8080 \
   --issuer https://issuer.example issuer.pem.pub
 scitt-server serve --data ./log
 
@@ -65,6 +65,7 @@ scitt-client register --url http://127.0.0.1:8080 \
 ```
 
 [Getting started](https://scitt-server.com/docs/getting-started/) goes through this step by step.
+A log made with 0.1.0-alpha.2 is refused: make a new one.
 
 ## What it does
 
