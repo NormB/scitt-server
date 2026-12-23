@@ -150,6 +150,8 @@ text. It refuses:
   loopback
 - names of people, paths on a private machine, private keys and access tokens
 - credit to an AI tool
+- "quantum-proof" and "quantum-safe" outside quotation marks: say
+  "post-quantum", with FIPS 203 or FIPS 204
 - a Rust, Python, shell, JavaScript or SCSS file without the license header:
 
   ```text
