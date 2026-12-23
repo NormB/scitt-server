@@ -834,7 +834,7 @@ dependencies = [
 
 [[package]]
 name = "scitt-client"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 dependencies = [
  "base64",
  "clap",
@@ -851,7 +851,7 @@ dependencies = [
 
 [[package]]
 name = "scitt-server"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 dependencies = [
  "base64",
  "ciborium",

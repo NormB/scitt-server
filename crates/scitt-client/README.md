@@ -10,24 +10,22 @@ digest is in the statement.
 > and nobody outside the project has reviewed it. Do not trust anything of
 > value to it.
 
-**Post-quantum first.** Algorithms that are meant to resist quantum computers are
-there today, and required by default from 0.1.0-alpha.3:
+**Post-quantum by default.** Algorithms that are meant to resist quantum computers
+are required, unless you allow less:
 
-| Where | Today, 0.1.0-alpha.2 | From 0.1.0-alpha.3 |
-|---|---|---|
-| Keys that `keygen` makes | ML-DSA-65 or ES256, as you say | ML-DSA-65, if you say nothing |
-| Connections | X25519MLKEM768 first; a classical exchange with a service that does not have it | TLS 1.3 with ML-KEM only, unless you allow less |
-| Receipts | Any algorithm of the service | ML-DSA, unless you allow less |
+| Where | Default |
+|---|---|
+| Keys that `keygen` makes | ML-DSA-65 |
+| Connections | TLS 1.3 with ML-KEM only |
+| Receipts | ML-DSA |
 
 ML-KEM (FIPS 203) protects traffic that is recorded today, and ML-DSA (FIPS 204)
-signatures for years. Many services do not know ML-DSA yet.
+signatures for years. Many services do not know ML-DSA yet:
+[below](#post-quantum) is how to allow less.
 [Post-quantum](https://scitt-server.com/docs/post-quantum/) has more.
 
-The rest of this page describes what will be 0.1.0-alpha.3, which is not
-released yet. [Below](#post-quantum) is how to allow less.
-
 ```sh
-cargo install --locked scitt-client@0.1.0-alpha.2
+cargo install --locked scitt-client@0.1.0-alpha.3
 ```
 
 The command is for Unix. Building it needs a C compiler, for the cryptographic
@@ -180,7 +178,7 @@ have the same defaults as the command.
 
 ```toml
 [dependencies]
-scitt-client = { version = "=0.1.0-alpha.2", default-features = false, features = ["aws-lc"] }
+scitt-client = { version = "=0.1.0-alpha.3", default-features = false, features = ["aws-lc"] }
 ```
 
 Without the default feature `cli` the command and its dependencies are left
@@ -203,7 +201,7 @@ A build has one cryptographic library, for the signatures and for TLS:
   the feature `openssl`:
 
   ```sh
-  cargo install --locked scitt-client@0.1.0-alpha.2 \
+  cargo install --locked scitt-client@0.1.0-alpha.3 \
     --no-default-features --features cli,openssl
   ```
 
