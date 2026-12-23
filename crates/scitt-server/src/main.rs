@@ -10,9 +10,11 @@ use std::fs::File;
 use std::io::Write as _;
 use std::net::{SocketAddr, TcpListener};
 use std::num::NonZeroU32;
+use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -24,6 +26,11 @@ use scitt_server::{
     Service, Setup, Tls, WitnessAccess,
 };
 use signer_command::KeyOptions;
+use tokio::signal::unix::{SignalKind, signal};
+
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 const MISSING: &str = "\
 A log has no witnesses unless its policy names them (--witnesses): without \
@@ -584,8 +591,59 @@ enum NewKeyAlgorithm {
 const ENTRIES_LOST: u8 = 3;
 const FORK: u8 = 4;
 
+/// Whether [`scitt_server::serve`] handles the signals now.
+static IS_READY: AtomicBool = AtomicBool::new(false);
+
+/// Ends the program at SIGINT and SIGTERM until the service is ready, which can take
+/// long: each start checks the whole log. The first process of a container gets
+/// neither signal without a handler. If a service is started, a SIGHUP does nothing
+/// meanwhile: the certificate is read after the check.
+fn watch_signals(starts_service: bool) -> std::io::Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_io().build()?;
+    let entered = runtime.enter();
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    if starts_service {
+        // The handler stays for as long as the process runs.
+        drop(signal(SignalKind::hangup())?);
+    }
+    drop(entered);
+    std::thread::spawn(move || {
+        let code = runtime.block_on(async {
+            tokio::select! {
+                _ = interrupt.recv() => 130,
+                _ = terminate.recv() => 143,
+            }
+        });
+        if IS_READY.load(Ordering::SeqCst) {
+            return;
+        }
+        if starts_service {
+            eprintln!("scitt-server: ended by a signal before it had started");
+        }
+        std::process::exit(if starts_service { 0 } else { code });
+    });
+    Ok(())
+}
+
+/// The service is ready. A unit of systemd with `Type=notify` is told so.
+fn say_ready() {
+    IS_READY.store(true, Ordering::SeqCst);
+    let Some(socket) = std::env::var_os("NOTIFY_SOCKET") else { return };
+    let sent = UnixDatagram::unbound().and_then(|from| from.send_to(b"READY=1", &socket));
+    if let Err(error) = sent {
+        eprintln!("scitt-server: systemd does not know that the service is ready: {error}");
+    }
+}
+
 fn main() -> ExitCode {
     let arguments = Arguments::parse();
+    let starts_service =
+        matches!(arguments.command, Command::Serve(_) | Command::Witness(WitnessCommand::Serve(_)));
+    if let Err(error) = watch_signals(starts_service) {
+        eprintln!("scitt-server: signals: {error}");
+        return ExitCode::FAILURE;
+    }
     let done = match arguments.command {
         Command::Init {
             data,
@@ -987,7 +1045,7 @@ fn run(
     tls: Option<Tls>,
     serve: impl FnOnce(TcpListener, scitt_server::Options) -> Result<(), scitt_server::Error>,
 ) -> Outcome {
-    let mut more = scitt_server::Options::default();
+    let mut more = scitt_server::Options::default().ready(say_ready);
     let scheme = if tls.is_some() { "https" } else { "http" };
     if let Some(tls) = tls {
         more = more.tls(tls);

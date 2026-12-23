@@ -54,6 +54,7 @@ check "tests of the text scan and the sign-off check" python3 -I scripts/test_sc
 check "tests of the website builder" python3 -I scripts/test_website.py --quiet
 check "tests of the runner of the pages' commands" python3 -I scripts/test_try_it.py --quiet
 check "tests of the release script" python3 -I scripts/test_release.py --quiet
+check "tests of the build of the programs" python3 -I scripts/test_programs.py --quiet
 check "tests of the changelog check" python3 -I scripts/test_changelog.py --quiet
 check "form of the changelog" python3 -I scripts/check_changelog.py
 # The history of the commit that is checked out, and no other branch: what

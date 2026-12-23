@@ -1,0 +1,71 @@
+# A log. https://scitt-server.com/docs/systemd/ makes the user, the directories,
+# the certificate and the log that this unit needs.
+[Unit]
+Description=scitt-server, a SCITT transparency service
+Documentation=https://scitt-server.com/docs/
+After=network-online.target
+Wants=network-online.target
+RequiresMountsFor=/var/lib/scitt-server
+# The disk of the anchor file is mounted first if it can be. Without it the service
+# gives receipts and registers nothing.
+After=srv-scitt\x2danchor.mount
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+# It has started when it answers. Each start checks the whole log first, however long
+# that takes.
+Type=notify
+TimeoutStartSec=infinity
+User=scitt
+Group=scitt
+ExecStart=/usr/local/bin/scitt-server serve --data /var/lib/scitt-server/log \
+  --listen 0.0.0.0:443 --metrics 127.0.0.1:9090 \
+  --tls-cert /etc/scitt-server/cert.pem --tls-key /etc/scitt-server/tls-key.pem
+ExecReload=/bin/kill -HUP $MAINPID
+# After a failed write the service stops, because nobody knows then what is on
+# the disk.
+Restart=on-failure
+RestartSec=5
+# Wrong options, lost entries, a fork: another start finds the same.
+RestartPreventExitStatus=2 3 4
+
+# What it may write, and nothing else.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/scitt-server /srv/scitt-anchor
+UMask=0077
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+
+# Port 443, and no other privilege.
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+
+KeyringMode=private
+LimitCORE=0
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+PrivateIPC=yes
+ProcSubset=pid
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+RemoveIPC=yes
+# AF_UNIX tells systemd that the service has started.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

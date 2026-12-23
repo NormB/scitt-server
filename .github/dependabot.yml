@@ -38,3 +38,12 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: ci
+  # The base of the container image. The image that the programs are built in is
+  # named in scripts/programs.py and changes with rust-toolchain.toml, by hand.
+  - package-ecosystem: docker
+    directory: "/packaging"
+    schedule:
+      interval: weekly
+    rebase-strategy: "disabled"
+    commit-message:
+      prefix: deps

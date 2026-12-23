@@ -111,6 +111,7 @@ pub struct Options {
     tls: Option<Tls>,
     metrics: Option<TcpListener>,
     client_limits: ClientLimits,
+    ready: Option<fn()>,
 }
 
 impl Options {
@@ -143,6 +144,14 @@ impl Options {
     #[must_use]
     pub fn connections_per_address(&self) -> Option<NonZeroU32> {
         self.client_limits.connections_of(LIMITS.connections)
+    }
+
+    /// Calls `ready` once, when requests are answered and SIGINT, SIGTERM and SIGHUP
+    /// are handled.
+    #[must_use]
+    pub fn ready(mut self, ready: fn()) -> Self {
+        self.ready = Some(ready);
+        self
     }
 }
 
@@ -208,8 +217,7 @@ pub(crate) trait Site: Send + Sync + Sized + 'static {
 }
 
 fn serve_site(site: impl Site, listener: TcpListener, options: Options) -> Result<(), Error> {
-    let Options { tls, metrics, client_limits } = options;
-    let config = tls.as_ref().map(Tls::load).transpose()?;
+    let Options { tls, metrics, client_limits, ready } = options;
     let classical_tls_allowed = tls.as_ref().is_some_and(Tls::allows_classical);
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build();
     let runtime = runtime.map_err(|error| Error::new(format!("threads: {error}")))?;
@@ -218,6 +226,8 @@ fn serve_site(site: impl Site, listener: TcpListener, options: Options) -> Resul
         let mut interrupt = signal(SignalKind::interrupt())?;
         let mut terminate = signal(SignalKind::terminate())?;
         let mut hangup = signal(SignalKind::hangup())?;
+        // After that, so that no SIGHUP for a newer certificate is lost.
+        let config = tls.as_ref().map(Tls::load).transpose()?;
         let (new_config, config) = watch::channel(config);
         let stop = async {
             loop {
@@ -235,6 +245,9 @@ fn serve_site(site: impl Site, listener: TcpListener, options: Options) -> Resul
             }
         };
         let doors = Doors { listener, metrics, tls: config, classical_tls_allowed, client_limits };
+        if let Some(ready) = ready {
+            ready();
+        }
         run(site, doors, LIMITS, stop).await
     });
     // What still uses the storage gets time to end. A question to a name server

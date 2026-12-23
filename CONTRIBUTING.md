@@ -41,6 +41,11 @@ all of them. The check of the test vectors needs the Python package
    too, on a system with OpenSSL 3.5 or later. CI runs it for every change to
    the Rust code.
 
+   For a change to `packaging/`, or to how the programs are built, run
+   `scripts/programs.py build scitt-server`, the same with `scitt-client`, and
+   `scripts/try-programs.sh archives`. They need Docker. The workflow "Programs"
+   also tests the container image and the systemd units.
+
    Code that reads input from outside also has a target in `fuzz/`.
    `scripts/fuzz.sh` runs them all, with a nightly Rust and cargo-fuzz; CI does
    so every night.
@@ -166,7 +171,8 @@ they are released: Dependabot proposes them once a week, and CI has to pass.
 
 Actions in workflows are pinned by commit. The tools in `scripts/tools.sh` are
 pinned by SHA-256 and updated by hand, and so is the container image that the
-jobs on OpenSSL run in (`ci.yml` and `interop.yml`). OSV-Scanner looks for known
+jobs on OpenSSL run in (`ci.yml` and `interop.yml`), and the images that
+`scripts/programs.py` and `scripts/try-programs.sh` name. OSV-Scanner looks for known
 vulnerabilities in every lock file, and CodeQL reads the code, on each pull
 request and once a week.
 

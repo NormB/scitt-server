@@ -115,7 +115,12 @@ Linux or another Unix, Rust 1.99 and a C compiler:
 cargo install --locked scitt-server@0.1.0 scitt-client@0.1.0
 ```
 
-There are no ready-made programs to download. Then:
+From 0.2.0 on, each [release](https://github.com/NormB/scitt-server/releases) also has
+programs that need no compiler, static ones for Linux on x86_64 and aarch64. The service
+is a container image too, `ghcr.io/normb/scitt-server`.
+[Without a compiler](crates/scitt-server/README.md#without-a-compiler) has the steps.
+
+Then:
 
 1. [Start a service](https://scitt-server.com/docs/getting-started/) on your machine.
 2. [Register your first statement](https://scitt-server.com/docs/first-statement/) and check its receipt.

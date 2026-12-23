@@ -11,6 +11,18 @@ an older, shorter form.
 
 ### Added
 
+- **`scitt-server` and `scitt-client`: each release has programs that need no compiler.**
+  - Effect: Static ones for Linux on x86_64 and aarch64, with checksums, an attestation and an SBOM.
+  - Limit: On other systems, such as macOS, `cargo install` stays the way.
+  - Docs: [Without a compiler](crates/scitt-server/README.md#without-a-compiler)
+- **`scitt-server`: a container image, `ghcr.io/normb/scitt-server`.**
+  - Effect: For amd64 and arm64, without a shell, not as root, and with a health check. It works with a read-only file system and no capabilities.
+  - Do: Give `serve` the option `--metrics 127.0.0.1:9090`, which the health check asks.
+  - Limit: There is no tag `latest`.
+  - Docs: [Without a compiler](crates/scitt-server/README.md#without-a-compiler)
+- **`scitt-server`: hardened systemd units for a log and for a witness.**
+  - Effect: They are in the archive and in `packaging/systemd`. systemd is told when the service answers (`Type=notify`).
+  - Docs: [Without a compiler](crates/scitt-server/README.md#without-a-compiler)
 - **`scitt-server`: witnesses sign the checkpoints of a log.**
   - Effect: `--witnesses` of `init` and `policy next` names them. `serve` sends them each new checkpoint and stores the signatures it has checked.
   - Limit: No receipt waits for them. `scitt-client` does not check their signatures.
@@ -73,6 +85,9 @@ an older, shorter form.
 
 ### Changed
 
+- **`scitt-server`: signals work while a service starts, which can take long.**
+  - Was: A SIGHUP during the check of the log ended the program. As the first process of a container it ignored SIGTERM.
+  - Effect: A SIGHUP no longer ends it, and SIGTERM and SIGINT end it with status 0. The library has `Options::ready`.
 - **`scitt-server`: the database has a new format, and 0.1.0 cannot open it.**
   - Effect: The first `serve`, or the first command that changes the log, converts a log of 0.1.0 at once. Commands that read take both formats.
   - Do: Run `scitt-server backup` before, if you may want to go back to 0.1.0.

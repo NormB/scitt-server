@@ -6,6 +6,13 @@ name: Release
 # The crate file is built once more by `cargo publish`, so the jobs compare:
 # the file that was tested and attested, the file about to be uploaded, and the
 # checksum crates.io holds afterwards are the same, or the run fails.
+#
+# For scitt-server and scitt-client it also builds the programs, and for
+# scitt-server the container image. All that can fail in that comes before the
+# upload to crates.io, which nobody can undo: the programs are built, tested and
+# attested, and the image is in the registry, but without a tag. After the upload
+# there are two steps left, the tag of the image and the GitHub release. A crate
+# without programs skips those jobs, so each later job says in `if` what it needs.
 on:
   push:
     tags: ['*-v[0-9]*']
@@ -19,6 +26,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: never
+  IMAGE: ghcr.io/normb/scitt-server
 
 jobs:
   package:
@@ -99,9 +107,22 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  programs:
+    name: programs
+    needs: package
+    if: needs.package.outputs.crate == 'scitt-server' || needs.package.outputs.crate == 'scitt-client'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/programs.yml # zizmor: ignore[self-repository] actionlint 1.7.12 refuses $/
+    with:
+      crate: ${{ needs.package.outputs.crate }}
+
   attest:
     name: attest
-    needs: package
+    needs: [package, programs]
+    if: >-
+      !cancelled() && needs.package.result == 'success'
+      && (needs.programs.result == 'success' || needs.programs.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -118,27 +139,38 @@ jobs:
         with:
           name: package
           path: dist
-      - name: Attest where the crate file and the checksums came from
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.programs.result == 'success'
+        with:
+          pattern: programs-${{ needs.package.outputs.crate }}-*
+          path: dist
+          merge-multiple: true
+      - name: Add the programs to the checksums
+        if: needs.programs.result == 'success'
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum -- *.tar.gz *.cdx.json >> SHA256SUMS
+          cat SHA256SUMS
+      - name: Attest where the files of the release came from
         id: provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: |
-            dist/*.crate
-            dist/SHA256SUMS
+          subject-path: dist/*
       - name: Verify it the way RELEASING.md tells a user to
         env:
           GH_TOKEN: ${{ github.token }}
           BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
         run: |
           set -euo pipefail
+          files=(dist/*)
           cp "$BUNDLE" "dist/$CRATE-$VERSION.intoto.jsonl"
           verify() {
             gh attestation verify "$1" --repo "$GITHUB_REPOSITORY" \
               --bundle "dist/$CRATE-$VERSION.intoto.jsonl" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
           }
-          verify "dist/$CRATE-$VERSION.crate"
-          verify dist/SHA256SUMS
+          for file in "${files[@]}"; do verify "$file"; done
           # And a changed file must not pass.
           cp "dist/$CRATE-$VERSION.crate" changed
           printf x >> changed
@@ -150,9 +182,59 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  image:
+    name: image without a tag
+    needs: [package, attest]
+    if: "!cancelled() && needs.attest.result == 'success' && needs.package.outputs.crate == 'scitt-server'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      # As in the job `attest`.
+      id-token: write
+      attestations: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+          path: ${{ runner.temp }}
+      - name: Upload the image that was tested
+        id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+          digest="$(scripts/publish-image.sh push "$RUNNER_TEMP/image.tar" "$IMAGE")"
+          echo "digest=$digest" | tee -a "$GITHUB_OUTPUT"
+      - name: Attest where it came from
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+          # A record for organizations; it needs one more permission.
+          create-storage-record: false
+      - name: Verify it the way RELEASING.md tells a user to
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+
   crates-io:
     name: crates.io
-    needs: [package, attest]
+    needs: [package, attest, image]
+    if: >-
+      !cancelled() && needs.attest.result == 'success'
+      && (needs.image.result == 'success' || needs.package.outputs.crate != 'scitt-server')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # The trusted publisher on crates.io names this workflow and this
@@ -203,9 +285,35 @@ jobs:
           echo "crates.io: ${theirs:-nothing}, attested: $ours"
           [ "$theirs" = "$ours" ]
 
+  image-tag:
+    name: tag of the image
+    needs: [package, image, crates-io]
+    if: "!cancelled() && needs.crates-io.result == 'success' && needs.package.outputs.crate == 'scitt-server'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Name the image by its version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.image.outputs.digest }}
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          set -euo pipefail
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+          scripts/publish-image.sh tag "$IMAGE" "$DIGEST" "$VERSION"
+
   github:
     name: GitHub release
-    needs: [package, crates-io]
+    needs: [package, crates-io, image-tag]
+    if: >-
+      !cancelled() && needs.crates-io.result == 'success'
+      && (needs.image-tag.result == 'success' || needs.package.outputs.crate != 'scitt-server')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
