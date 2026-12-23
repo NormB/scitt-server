@@ -7,6 +7,7 @@ use std::io;
 use std::path::Path;
 use std::time::Duration;
 
+use rusqlite::ErrorCode;
 use scitt::Category;
 use scitt::statement::ProfileError;
 
@@ -27,6 +28,8 @@ pub enum ErrorKind {
     Fork,
     /// The log signed a checkpoint with more entries than it has.
     EntriesLost,
+    /// A file cannot be read or written now. This says nothing about what is in it.
+    Unreadable,
 }
 
 impl Error {
@@ -46,7 +49,7 @@ impl Error {
 
     /// An error of the file system at `path`.
     pub(crate) fn file(path: &Path) -> impl FnOnce(io::Error) -> Self {
-        move |error| Self::new(format!("{}: {error}", path.display()))
+        move |error| Self::of(ErrorKind::Unreadable, format!("{}: {error}", path.display()))
     }
 
     /// Says where the error was.
@@ -65,7 +68,22 @@ impl std::error::Error for Error {}
 
 impl From<rusqlite::Error> for Error {
     fn from(error: rusqlite::Error) -> Self {
-        Self::new(format!("database: {error}"))
+        let kind = match error.sqlite_error_code() {
+            Some(
+                ErrorCode::CannotOpen
+                | ErrorCode::DatabaseBusy
+                | ErrorCode::DatabaseLocked
+                | ErrorCode::DiskFull
+                | ErrorCode::FileLockingProtocolFailed
+                | ErrorCode::OperationInterrupted
+                | ErrorCode::OutOfMemory
+                | ErrorCode::PermissionDenied
+                | ErrorCode::ReadOnly
+                | ErrorCode::SystemIoFailure,
+            ) => ErrorKind::Unreadable,
+            _ => ErrorKind::Other,
+        };
+        Self::of(kind, format!("database: {error}"))
     }
 }
 

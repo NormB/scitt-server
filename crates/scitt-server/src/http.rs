@@ -340,6 +340,9 @@ pub(crate) struct Shared<S> {
     pub(crate) read_time: Duration,
     queue: Arc<Semaphore>,
     waiting: usize,
+    /// The places in the queue that registrations can have, so that they never
+    /// keep others from reading.
+    registrations: Arc<Semaphore>,
     long_answers: Arc<Semaphore>,
     counts: Counts,
     /// When clients without a key exchange that fits were last written about.
@@ -377,6 +380,7 @@ async fn run<S: Site>(
         read_time: limits.read_time,
         queue: Arc::new(Semaphore::new(limits.waiting as usize)),
         waiting: limits.waiting as usize,
+        registrations: Arc::new(Semaphore::new((limits.waiting as usize * 3 / 4).max(1))),
         long_answers: Arc::new(Semaphore::new(MAX_LONG_ANSWERS_KIB)),
         counts: Counts { seats, classical_tls_allowed, ..Counts::default() },
         last_notice: Mutex::new(None),
@@ -1000,7 +1004,8 @@ impl Shared<Service> {
             Ok(statement) => statement,
             Err(refusal) => return refusal.into(),
         };
-        let Some(place) = self.place() else { return Self::busy() };
+        let registration = Arc::clone(&self.registrations).try_acquire_owned();
+        let Some(place) = registration.ok().zip(self.place()) else { return Self::busy() };
         // A task of its own, so that it goes on if the client goes away.
         let task = tokio::spawn(async move {
             let _place = place;
@@ -1028,7 +1033,7 @@ impl Shared<Service> {
             };
             match written.try_recv() {
                 // This thread has written it.
-                Ok(place) => finish(&shared.site, &ticket, place).map(Step::Done),
+                Ok(place) => finish(&shared.site, ticket, place).map(Step::Done),
                 Err(_) => Ok(Step::Waits(ticket, written)),
             }
         });
@@ -1036,7 +1041,7 @@ impl Shared<Service> {
             Step::Done(answer) => Ok(answer),
             Step::Waits(ticket, written) => {
                 let place = written.await.map_err(|_| store::poisoned())?;
-                blocking(move || finish(&self.site, &ticket, place)).await
+                blocking(move || finish(&self.site, ticket, place)).await
             }
         }
     }
@@ -1052,7 +1057,7 @@ enum Step {
 /// The answer to a statement that the writer took.
 fn finish(
     service: &Service,
-    ticket: &Ticket,
+    ticket: Ticket,
     place: Result<Place, RegisterError>,
 ) -> Result<Answer, Error> {
     match place {

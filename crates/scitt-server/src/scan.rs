@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use memchr::memmem::Finder;
 use rusqlite::{Connection, OptionalExtension as _, Statement};
@@ -24,12 +24,24 @@ use scitt::tree::{Hash, leaf_hash};
 
 use crate::metrics::LogNumbers;
 use crate::reader::Published;
+use crate::service::now;
+use crate::state::Progress;
+use crate::store::SharedStore;
 use crate::tiles::{self, HASHES, root_of};
-use crate::{Error, anchor, files, store};
+use crate::{Error, ErrorKind, anchor, files, store};
 
 /// The entries that a start reads before anything else happens. They have about
 /// 270 MB with ML-DSA-65.
 pub(crate) const RECENT: u64 = 65_536;
+/// The tiles, with 65,536 entries, after which the check beside the service writes
+/// down how far it is.
+pub(crate) const PART: u64 = 256;
+/// How long that check may take before it is said that it does not end.
+const LONG: u64 = 7 * 24 * 3600;
+/// How often the log may be opened until then.
+const MANY_STARTS: u32 = 3;
+/// After an error of the disk it waits this long.
+const PAUSE: Duration = Duration::from_secs(60);
 
 /// Checks a log of one size, tile by tile. The log can grow meanwhile.
 pub(crate) struct Scan<'a> {
@@ -158,42 +170,80 @@ pub(crate) struct Rest {
     pub(crate) tiles: u64,
     /// The size of the log at the start.
     pub(crate) size: u64,
+    /// The tiles above level 0 are not checked.
+    pub(crate) is_above_left: bool,
+    /// It was said that this takes too long.
+    pub(crate) is_late: bool,
     /// The anchor files, each with the length of the part that is not read.
     pub(crate) anchors: Vec<(PathBuf, u64)>,
 }
 
 impl Rest {
-    pub(crate) const fn entries(&self) -> u64 {
-        self.tiles * HASHES
+    pub(crate) const fn is_empty(&self) -> bool {
+        self.tiles == 0 && !self.is_above_left && self.anchors.is_empty()
     }
 
     /// Checks everything that is left. `go_on` is asked after each small part.
     fn check(
-        &self,
-        database: &Path,
-        name: &str,
+        &mut self,
+        log: &Checked,
         numbers: &LogNumbers,
         go_on: impl Fn() -> bool,
     ) -> Result<(), Error> {
-        let db = store::open_to_read(database)?;
-        let mut scan = Scan::new(&db, name, self.size)?;
-        for number in (0..self.tiles).rev() {
-            let start = Instant::now();
-            let classical = scan.classical();
-            scan.entries(number)?;
-            numbers.add_checked(HASHES, scan.classical() - classical);
-            // Half of the time is left to the others.
-            std::thread::sleep(start.elapsed());
-            if !go_on() {
-                return Ok(());
+        let db = store::open_to_read(&log.directory.join(files::DATABASE))?;
+        let mut scan = Scan::new(&db, &log.name, self.size)?;
+        while self.tiles > 0 {
+            {
+                let (mut store, now) = (log.store.lock()?, now()?);
+                store.set_checked(Some(self.tiles), now)?;
+                self.is_late = self.is_late || warn(store.progress(), now);
             }
+            let part = self.tiles.saturating_sub(PART);
+            for number in (part..self.tiles).rev() {
+                let start = Instant::now();
+                scan.entries(number)?;
+                numbers.set_unchecked(number * HASHES);
+                // Half of the time is left to the others.
+                std::thread::sleep(start.elapsed());
+                if !go_on() {
+                    return Ok(());
+                }
+            }
+            self.tiles = part;
         }
-        scan.above()?;
+        log.store.lock()?.set_checked(Some(0), now()?)?;
+        if self.is_above_left {
+            scan.above()?;
+            self.is_above_left = false;
+        }
         for (path, end) in &self.anchors {
             anchor::compare_older(path, *end, store::roots(&db)?, self.size)?;
         }
-        Ok(())
+        log.store.lock()?.set_checked(None, now()?)
     }
+}
+
+/// Says that the check does not come to its end, if that is so.
+fn warn(progress: Progress, now: u64) -> bool {
+    let is_late = progress.starts > MANY_STARTS || now.saturating_sub(progress.since) > LONG;
+    if is_late {
+        eprintln!(
+            "CHECK UNFINISHED: the service compares old entries while it runs. After {} days and \
+             {} starts it has still to compare {}. Let it run longer, or start it once with \
+             --check-all.",
+            now.saturating_sub(progress.since) / (24 * 3600),
+            progress.starts,
+            progress.left.unwrap_or(0) * HASHES
+        );
+    }
+    is_late
+}
+
+/// The log whose older part is checked.
+pub(crate) struct Checked {
+    pub(crate) directory: PathBuf,
+    pub(crate) name: String,
+    pub(crate) store: Arc<SharedStore>,
 }
 
 /// The check of the older part while the service runs. If something is wrong the
@@ -206,27 +256,48 @@ pub(crate) struct Background {
 
 impl Background {
     pub(crate) fn start(
-        rest: Rest,
-        directory: &Path,
-        name: &str,
+        mut rest: Rest,
+        log: Checked,
         numbers: Arc<LogNumbers>,
         published: Arc<Published>,
     ) -> Result<Self, Error> {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
-        let (directory, name) = (directory.to_owned(), name.to_owned());
         let work = move || {
             let go_on = || !stopped.load(Ordering::Relaxed) && published.failure().is_none();
-            let database = directory.join(files::DATABASE);
-            if let Err(error) = rest.check(&database, &name, &numbers, go_on) {
-                // Without the file the next start finds the same, only later.
-                let _ = files::replace(&directory.join(files::DAMAGE), &format!("{error}\n"));
-                published.fail(error);
+            while let Err(error) = rest.check(&log, &numbers, go_on) {
+                if error.kind() != ErrorKind::Unreadable {
+                    note_damage(&log.directory, &error);
+                    return published.fail(error);
+                }
+                eprintln!(
+                    "CHECK: {error}. The check of the older entries goes on in a minute; this \
+                     says nothing about them."
+                );
+                let start = Instant::now();
+                while start.elapsed() < PAUSE {
+                    std::thread::sleep(Duration::from_millis(100));
+                    if !go_on() {
+                        return;
+                    }
+                }
             }
         };
         let thread = std::thread::Builder::new().name("log-check".to_owned()).spawn(work);
         let thread = thread.map_err(|error| Error::new(format!("threads: {error}")))?;
         Ok(Self { stop, thread: Some(thread) })
+    }
+}
+
+/// Lets the next start read everything first.
+fn note_damage(directory: &Path, error: &Error) {
+    let path = directory.join(files::DAMAGE);
+    if let Err(why) = files::replace(&path, &format!("{error}\n")) {
+        // It is in the part that the check was in, and a start reads that part.
+        eprintln!(
+            "DAMAGE: {error}. This cannot be written down: {why}. The next start reads that part \
+             of the log first."
+        );
     }
 }
 
