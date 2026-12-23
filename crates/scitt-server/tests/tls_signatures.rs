@@ -373,7 +373,7 @@ fn certificates_are_not_made_where_others_can_write() {
     for (permissions, is_good) in [(0o777, false), (0o775, false), (0o755, true)] {
         mode(&files, permissions);
         let made = make_certificate(&files, &names, 90, MadeCertificates::Both);
-        assert_eq!(made.is_ok(), is_good, "{permissions:o}: {made:?}");
+        assert_eq!(made.is_ok(), is_good, "{permissions:o}");
         let count = std::fs::read_dir(&files).expect("the directory").count();
         assert_eq!(count, if is_good { 5 } else { 0 });
     }
