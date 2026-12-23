@@ -400,6 +400,17 @@ impl Service {
         }
     }
 
+    /// How many seconds the newest entry is ahead of the clock. The time of an
+    /// entry never goes back, so new entries get the time of the newest until
+    /// the clock has passed it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] if the clock is before 1970.
+    pub fn clock_behind(&self) -> Result<u64, Error> {
+        Ok(self.numbers.ahead_of(now()?))
+    }
+
     /// The issuers that may sign with a classical algorithm, without ML-DSA.
     pub fn classical_issuers(&self) -> impl Iterator<Item = &str> {
         self.rules.policy.classical_issuers()
@@ -461,7 +472,7 @@ impl Service {
     pub(crate) fn metrics(&self, counts: &Counts, queue: usize) -> String {
         let disks = self.disks();
         metrics::text(&self.numbers, counts, {
-            Now { queue, disks, unconfirmed: self.read_only().is_some() }
+            Now { time: now().unwrap_or(0), queue, disks, unconfirmed: self.read_only().is_some() }
         })
     }
 

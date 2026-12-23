@@ -443,6 +443,13 @@ fn serve(options: ServeOptions) -> Outcome {
         eprintln!("READ-ONLY: {why}. Receipts are given, and nothing is registered.");
     }
     warn(&service);
+    let behind = service.clock_behind()?;
+    if behind > 300 {
+        eprintln!(
+            "CLOCK: the newest entry is {behind} seconds ahead of the clock of this machine. New \
+             entries get its time until the clock has passed it."
+        );
+    }
     let service = service.min_free_disk(u64::from(options.min_free_disk) << 20);
     println!("log:         {}, {} entries", service.name(), service.size()?);
     println!("receipt key: {}", hex(&service.receipt_key().thumbprint()));

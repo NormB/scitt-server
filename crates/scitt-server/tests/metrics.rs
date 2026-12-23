@@ -15,7 +15,7 @@ fn start(log: &Log, options: &[&str]) -> Server {
 }
 
 /// The metrics as text, and a function for the value of a line.
-fn metrics(server: &Server) -> (String, impl Fn(&str) -> Option<f64>) {
+fn metrics(server: &Server) -> (String, impl Fn(&str) -> Option<f64> + use<>) {
     let address = server.metrics.expect("an address");
     let reply = send(address, "GET", "/metrics", &[], b"").expect("the metrics");
     assert_eq!(reply.status, 200, "{}", reply.head);
@@ -74,6 +74,37 @@ fn the_metrics_have_an_address_of_their_own() {
     command.args(["serve", "--listen", "127.0.0.1:0", "--metrics", "0.0.0.0:0", "--data"]);
     let output = command.arg(log.path()).output().expect("it ends");
     assert!(!output.status.success(), "on a loopback address only");
+}
+
+/// The time in checkpoints never goes back, also if the clock was wrong once.
+#[test]
+fn a_clock_behind_the_log_is_reported() {
+    let log = Log::new(Algorithm::MlDsa65);
+    let ahead = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let ahead = ahead.expect("a time").as_secs() + 4000;
+    let db = rusqlite::Connection::open(log.database()).expect("the database");
+    db.execute("UPDATE entry SET time = ?1 WHERE number = 1", [ahead]).expect("another time");
+    drop(db);
+    let place = common::Directory::new();
+    let errors = place.path().join("errors");
+    let mut command = program();
+    command.args(["serve", "--listen", "127.0.0.1:0", "--metrics", "127.0.0.1:0", "--data"]);
+    command.arg(log.path());
+    let file = std::fs::File::create(&errors).expect("a file");
+    let server = Server::run_with(command, file.into()).expect("it starts");
+    let reply = server.post(&log.statement("urn:example:1"));
+    let receipt = scitt::receipt::Receipt::read(&reply.body).expect("a receipt");
+    let key = scitt_server::read_private_key(&log.path().join("receipt-key.pem")).expect("a key");
+    let trusted = scitt::receipt::TrustedLog::with_key(key.public_key().clone());
+    let id = hex::decode(log.entry(2)).expect("an identifier");
+    let time = receipt.verify(&id, &trusted).expect("a valid receipt").registered_at();
+    assert_eq!(time, Some(ahead), "not before the newest entry");
+    let (text, value) = metrics(&server);
+    let behind = value("scitt_clock_behind_seconds").expect("a number");
+    assert!((3900.0..=4000.0).contains(&behind), "{text}");
+    drop(server);
+    let errors = std::fs::read_to_string(&errors).expect("the output");
+    assert!(errors.contains("CLOCK: the newest entry"), "{errors}");
 }
 
 /// SRV-307.

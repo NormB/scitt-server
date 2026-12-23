@@ -178,6 +178,7 @@ impl Store {
         let numbers = Arc::new(LogNumbers::default());
         let sql = "SELECT count(*) FROM entry WHERE classical";
         numbers.add_entries(size, db.query_row(sql, [], |row| row.get(0))?);
+        numbers.set_newest_time(last_time);
         Ok(Self {
             db,
             size,
@@ -409,6 +410,7 @@ impl Store {
         }
         self.size = size;
         self.last_time = new.last().map_or(self.last_time, |entry| entry.time);
+        self.numbers.set_newest_time(self.last_time);
         self.failed = false;
         Ok(())
     }

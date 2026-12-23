@@ -58,6 +58,9 @@ where to read more; sections up to 23 December 2026 have an older, shorter form.
 
 ### Fixed
 
+- **`scitt-server`: the time of an entry never goes back.**
+  - Effect: with a clock that is behind, new entries get the time of the newest
+    one. The start and the metrics say so.
 - **`scitt-server`: a policy can be longer than 65,536 bytes.**
   - Was: about 20 issuers with ML-DSA keys were the most.
 

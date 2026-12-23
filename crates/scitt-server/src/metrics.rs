@@ -29,6 +29,8 @@ pub(crate) struct LogNumbers {
     entries: AtomicU64,
     /// Those that their issuers signed without ML-DSA.
     classical: AtomicU64,
+    /// The time of the newest entry, in seconds since 1970.
+    newest_time: AtomicU64,
     commits: AtomicU64,
     commit_micros: AtomicU64,
     /// Commits that took at most the time of each bucket.
@@ -36,6 +38,15 @@ pub(crate) struct LogNumbers {
 }
 
 impl LogNumbers {
+    pub(crate) fn set_newest_time(&self, time: u64) {
+        self.newest_time.store(time, Relaxed);
+    }
+
+    /// How many seconds the newest entry is ahead of `now`.
+    pub(crate) fn ahead_of(&self, now: u64) -> u64 {
+        self.newest_time.load(Relaxed).saturating_sub(now)
+    }
+
     pub(crate) fn add_entries(&self, entries: u64, classical: u64) {
         self.entries.fetch_add(entries, Relaxed);
         self.classical.fetch_add(classical, Relaxed);
@@ -91,6 +102,8 @@ pub(crate) struct Disks {
 /// What is true at the moment of the question.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Now {
+    /// The time, in seconds since 1970.
+    pub(crate) time: u64,
     /// Requests that use the log or wait for it.
     pub(crate) queue: usize,
     pub(crate) disks: Disks,
@@ -165,6 +178,8 @@ pub(crate) fn text(log: &LogNumbers, counts: &Counts, now: Now) -> String {
         let help = "Requests refused, by the first word of the detail.";
         metric("refusals_total", "counter", help, &lines);
     }
+    let help = "Seconds that the newest entry is ahead of the clock. New entries get its time.";
+    metric("clock_behind_seconds", "gauge", help, &one(log.ahead_of(now.time).to_string()));
     let help = "Requests that use the log or wait for it.";
     metric("queue", "gauge", help, &one(now.queue.to_string()));
     let free = [("log", now.disks.log), ("anchor", now.disks.anchor)];
