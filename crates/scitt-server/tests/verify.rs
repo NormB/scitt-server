@@ -111,7 +111,7 @@ fn a_log_of_an_earlier_alpha_is_refused_and_not_changed() {
         let error = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success(), "{names:?}: it is refused");
         assert!(error.contains("the log has format 5"), "{names:?}: {error}");
-        assert!(error.contains("made by an earlier alpha"), "{names:?}: why: {error}");
+        assert!(error.contains("0.1.0-alpha.2 or before made it"), "{names:?}: why: {error}");
         assert!(error.contains("make a new log"), "{names:?}: what to do: {error}");
     }
     assert!(!copy.exists(), "nothing is copied");

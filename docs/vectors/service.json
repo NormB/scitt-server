@@ -4,97 +4,199 @@
    "name": "policy",
    "accept": true,
    "note": "every member",
-   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
   },
   {
    "name": "algorithms-default",
    "accept": true,
    "note": "no algorithms in the row: -49 and -50",
-   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
   },
   {
    "name": "algorithms-classical",
    "accept": true,
    "note": "a classical issuer, visible in the log",
-   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-7], \"keys\": [\"<issuer-p256>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-7], \"keys\": [\"<issuer-p256>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
   },
   {
    "name": "algorithms-both",
    "accept": true,
    "note": "an issuer on the way from ES256 to ML-DSA",
-   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-7, -49], \"keys\": [\"<issuer-p256>\", \"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-7, -49], \"keys\": [\"<issuer-p256>\", \"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
   },
   {
    "name": "algorithms-empty",
    "accept": false,
    "note": "an empty list",
-   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
   },
   {
    "name": "algorithms-twice",
    "accept": false,
    "note": "a number twice",
-   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -49], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -49], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
   },
   {
    "name": "algorithms-eddsa",
    "accept": false,
    "note": "-8 is not for writing",
-   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-8], \"keys\": [\"<issuer-ed25519>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-8], \"keys\": [\"<issuer-ed25519>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
   },
   {
    "name": "algorithms-unknown",
    "accept": false,
    "note": "a number outside section 3.5",
-   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -999], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -999], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
   },
   {
    "name": "key-without-algorithm",
    "accept": false,
    "note": "an ES256 key in a row without a classical number",
-   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-p256>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-p256>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
   },
   {
    "name": "operator-key-classical",
    "accept": false,
    "note": "an ES256 operator key",
-   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<issuer-p256>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<issuer-p256>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
   },
   {
    "name": "operator-key-mixed",
    "accept": false,
    "note": "one of two operator keys is classical",
-   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\", \"<issuer-p256>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\", \"<issuer-p256>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
   },
   {
    "name": "operator-key-none",
    "accept": false,
    "note": "no operator key",
-   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
   },
   {
    "name": "global-algorithms",
    "accept": false,
    "note": "the member of version 1",
-   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null, \"algorithms\": [-49]}"
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null, \"algorithms\": [-49]}"
   },
   {
    "name": "version-1",
    "accept": false,
    "note": "version 1",
-   "json": "{\"type\": \"policy\", \"version\": 1, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+   "json": "{\"type\": \"policy\", \"version\": 1, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "version-2",
+   "accept": true,
+   "note": "version 2, of 0.1.0-alpha.3: without entry_rule and receipt_profile",
+   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "version-2-with-rules",
+   "accept": false,
+   "note": "version 2 does not have these members",
+   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "version-4",
+   "accept": false,
+   "note": "a version that is not known",
+   "json": "{\"type\": \"policy\", \"version\": 4, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "entry-rule-missing",
+   "accept": false,
+   "note": "no entry_rule",
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "entry-rule-unknown",
+   "accept": false,
+   "note": "another entry_rule",
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "receipt-profile-missing",
+   "accept": false,
+   "note": "no receipt_profile",
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "receipt-profile-unknown",
+   "accept": false,
+   "note": "another receipt_profile",
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"CCF_LEDGER_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "removal",
+   "accept": true,
+   "note": "removal announced in the first policy",
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": true, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "runs-until",
+   "accept": true,
+   "note": "a date",
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": \"2028-02-29\"}"
+  },
+  {
+   "name": "runs-until-words",
+   "accept": false,
+   "note": "no day in the form YYYY-MM-DD",
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": \"next year\"}"
+  },
+  {
+   "name": "runs-until-empty",
+   "accept": false,
+   "note": "no day in the form YYYY-MM-DD",
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": \"\"}"
+  },
+  {
+   "name": "runs-until-time",
+   "accept": false,
+   "note": "no day in the form YYYY-MM-DD",
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": \"2028-02-29T00:00:00Z\"}"
+  },
+  {
+   "name": "runs-until-short",
+   "accept": false,
+   "note": "no day in the form YYYY-MM-DD",
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": \"2028-2-29\"}"
+  },
+  {
+   "name": "runs-until-other-order",
+   "accept": false,
+   "note": "no day in the form YYYY-MM-DD",
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": \"29-02-2028\"}"
+  },
+  {
+   "name": "runs-until-no-leap-year",
+   "accept": false,
+   "note": "no day in the form YYYY-MM-DD",
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": \"2027-02-29\"}"
+  },
+  {
+   "name": "runs-until-month-13",
+   "accept": false,
+   "note": "no day in the form YYYY-MM-DD",
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": \"2028-13-01\"}"
+  },
+  {
+   "name": "runs-until-day-0",
+   "accept": false,
+   "note": "no day in the form YYYY-MM-DD",
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": \"2028-01-00\"}"
   },
   {
    "name": "own-name",
    "accept": false,
    "note": "an issuer with the name of the log",
-   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://log.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://log.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
   },
   {
    "name": "issuer-twice",
    "accept": false,
    "note": "two rows for one issuer",
-   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}, {\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}, {\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
   },
   {
    "name": "keys",
@@ -166,19 +268,19 @@
    "name": "member-twice",
    "accept": false,
    "note": "a member twice",
-   "json": "{\"type\": \"policy\", \"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+   "json": "{\"type\": \"policy\", \"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
   },
   {
    "name": "member-unknown",
    "accept": false,
    "note": "a member that is not in the table",
-   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null, \"colour\": \"blue\"}"
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null, \"colour\": \"blue\"}"
   },
   {
    "name": "member-missing",
    "accept": false,
    "note": "no origin",
-   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+   "json": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
   }
  ],
  "transitions": [
@@ -317,6 +419,56 @@
    "before": "{\"type\": \"keys\", \"version\": 1, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"receipt_keys\": [{\"alg\": -49, \"key\": \"<receipt-pq65>\", \"state\": \"active\"}], \"checkpoint_keys\": [\"log.example/tlog/1+99be476f+BtdlVjpYXHKfVqQOPoVYBU54HcSP1LArlyxzOozTYcygW6F9tPPDIl+jYTcKxTrlah8DGq5Y/R0/9RwrCUPt+vbEHC6n5L435pu3P9sUqGzthJL2WtcUCx+rgqR9EOVnyzjbIiZUAKa7a85RQqAn2BvQMtVOyacBbJegVDYr/csvw8ewl+pkwDBWMVpI0gkuO86DU0l5QPXagHBvyulPm0DJJIpSw8uIyIIMP8+Q/gy92WHy13XMLNpzZvF2Wx5z1pkAimTb3cg3iF1ePqAdWQi8Zco4dAPc221a0/lGZkuCx90qVgGAGH7BtkTD7DIAemALpLXB/dZxYVlj3eZZIMWD7F5MkfwZ24S5KiDQkvvwfdj2Xx7ActentxIz+oVRuj1Jg4axjFDXvRgmdBgyWNdwAyamLPjwgqaQBSwBB1sGzoYfs0FuxbIiCVtD+hHLAS+w+Mby4jU+RFK5UPQKHnXSD5P8w2DahDDrQsiI2FDAC4pIWdTCBW0UtHbPxws/aU8QYAyK00Na0uMSAUfscqfansNhkOix0T/oGMcES1O2KMFuAQU9HmU67sWw+7nhPyahf3scNaGY3WECUktLjSYr69mjHrSA2QyoiSYh8j9BCWATOplleJ69B94wutYq8akhRmvglie/AvI0skNtIwv6TVF/rsnyszG8oQpkAZAdcnOxbIPRm4So1C4o7kxCQYyrDZLwTQhSD9XtsRZcpzietByYbfhbp/Op/KIT/AxubHTezEON25gX2zoEyvk4UfruBl+e/GRC7OHXwKwj4WXrL3L+GDMc10OUptoBwrseHavYTRWF/e+RTSlhcKkSenyLNA8dUvyn2+f3e962F294wLIW3iU7HHgMHJceXS2KCEREQjoHEDlGkvfrXwDSxXonmG1VJD65O6xc3kFeVJjNPRooSNGmKSs8Hf3lqLatoOgOTQp9TB2NwVaNQu3xQNkyzIVh+SvWP8WCAfNg1FIOvAHvXQJRXmJ58sVbgxv7pp8AST8kZnO+nykz5cCDYUKFEdOtDHumOu1qPIeUUYrN5O5qt0mMLjUUmcn3VWwilEVxPf0GIy7aPSS0UcLuvHvcBlV1DQ6q47pnRSobe/LaXz9vQsl0MdqN9BmA2kCp0tj1OCnooOIyOS3HrNFdikZ+5vu99aJJJz5Ha8Gz8MmF8oj18lGSXHusIVSFtfjb0G7dxIlAvqpZEiJ4rR0nJ8nmduALMfA3003D5fUXnTinzcmz+S4Rqkduo0i2f8orT3+JIssg0Qjnvk29Ph5MjTPENRLCZHkkloFpmChtTMiRgO5WcCrPrEhJrho4R72KLQWLRNhjYDQ/7p2m+qd1aTVrx8Cn6nQfJsXZHPn9ev138wFEcDqWy4XqT7CSxLRAH0htGOBQ5hl9QBQxKYnJCcWCCmcYxMfTBP1iTci5OTbA19XpVybAn/y7FS7P6nhuhjykt54sl/85V/GVehVwzRtaiFDRKuV5qHCQxVyN4he5e3yjTL+Dh8+skzeNa6lYuGd2Hrk4t6mzSyibYyEFRuhQWofk49IjyBnGS6evcU/chmL1hjiiPs1gJEqwNBK0eUp8c6SxM0cFt+JGgEB+tkYzlPlwQtAdYS0TaU9bH7K3SujTPFANw5sqHAquXopm/47ph42ZSdHahDAdHYVmnlwnjgRFxEgJ8t57sSxY3G0QDVAK5rjWIhamd0SLAO7nAwv4ChKfEb9zwtgNwGX4K7fT1RY7hn1hLIZP7EgCyBs=\"]}",
    "before_entry": "5fcb2cf8e8ddcaba93feabfc79bab6f64205d081b59296647b65f63cecc603fc",
    "after": "{\"type\": \"keys\", \"version\": 1, \"number\": 2, \"previous\": \"2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881\", \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"receipt_keys\": [{\"alg\": -50, \"key\": \"<receipt-pq87>\", \"state\": \"active\"}, {\"alg\": -49, \"key\": \"<receipt-pq65>\", \"state\": \"retired\"}], \"checkpoint_keys\": [\"log.example/tlog/1+99be476f+BtdlVjpYXHKfVqQOPoVYBU54HcSP1LArlyxzOozTYcygW6F9tPPDIl+jYTcKxTrlah8DGq5Y/R0/9RwrCUPt+vbEHC6n5L435pu3P9sUqGzthJL2WtcUCx+rgqR9EOVnyzjbIiZUAKa7a85RQqAn2BvQMtVOyacBbJegVDYr/csvw8ewl+pkwDBWMVpI0gkuO86DU0l5QPXagHBvyulPm0DJJIpSw8uIyIIMP8+Q/gy92WHy13XMLNpzZvF2Wx5z1pkAimTb3cg3iF1ePqAdWQi8Zco4dAPc221a0/lGZkuCx90qVgGAGH7BtkTD7DIAemALpLXB/dZxYVlj3eZZIMWD7F5MkfwZ24S5KiDQkvvwfdj2Xx7ActentxIz+oVRuj1Jg4axjFDXvRgmdBgyWNdwAyamLPjwgqaQBSwBB1sGzoYfs0FuxbIiCVtD+hHLAS+w+Mby4jU+RFK5UPQKHnXSD5P8w2DahDDrQsiI2FDAC4pIWdTCBW0UtHbPxws/aU8QYAyK00Na0uMSAUfscqfansNhkOix0T/oGMcES1O2KMFuAQU9HmU67sWw+7nhPyahf3scNaGY3WECUktLjSYr69mjHrSA2QyoiSYh8j9BCWATOplleJ69B94wutYq8akhRmvglie/AvI0skNtIwv6TVF/rsnyszG8oQpkAZAdcnOxbIPRm4So1C4o7kxCQYyrDZLwTQhSD9XtsRZcpzietByYbfhbp/Op/KIT/AxubHTezEON25gX2zoEyvk4UfruBl+e/GRC7OHXwKwj4WXrL3L+GDMc10OUptoBwrseHavYTRWF/e+RTSlhcKkSenyLNA8dUvyn2+f3e962F294wLIW3iU7HHgMHJceXS2KCEREQjoHEDlGkvfrXwDSxXonmG1VJD65O6xc3kFeVJjNPRooSNGmKSs8Hf3lqLatoOgOTQp9TB2NwVaNQu3xQNkyzIVh+SvWP8WCAfNg1FIOvAHvXQJRXmJ58sVbgxv7pp8AST8kZnO+nykz5cCDYUKFEdOtDHumOu1qPIeUUYrN5O5qt0mMLjUUmcn3VWwilEVxPf0GIy7aPSS0UcLuvHvcBlV1DQ6q47pnRSobe/LaXz9vQsl0MdqN9BmA2kCp0tj1OCnooOIyOS3HrNFdikZ+5vu99aJJJz5Ha8Gz8MmF8oj18lGSXHusIVSFtfjb0G7dxIlAvqpZEiJ4rR0nJ8nmduALMfA3003D5fUXnTinzcmz+S4Rqkduo0i2f8orT3+JIssg0Qjnvk29Ph5MjTPENRLCZHkkloFpmChtTMiRgO5WcCrPrEhJrho4R72KLQWLRNhjYDQ/7p2m+qd1aTVrx8Cn6nQfJsXZHPn9ev138wFEcDqWy4XqT7CSxLRAH0htGOBQ5hl9QBQxKYnJCcWCCmcYxMfTBP1iTci5OTbA19XpVybAn/y7FS7P6nhuhjykt54sl/85V/GVehVwzRtaiFDRKuV5qHCQxVyN4he5e3yjTL+Dh8+skzeNa6lYuGd2Hrk4t6mzSyibYyEFRuhQWofk49IjyBnGS6evcU/chmL1hjiiPs1gJEqwNBK0eUp8c6SxM0cFt+JGgEB+tkYzlPlwQtAdYS0TaU9bH7K3SujTPFANw5sqHAquXopm/47ph42ZSdHahDAdHYVmnlwnjgRFxEgJ8t57sSxY3G0QDVAK5rjWIhamd0SLAO7nAwv4ChKfEb9zwtgNwGX4K7fT1RY7hn1hLIZP7EgCyBs=\"]}"
+  }
+ ],
+ "policy_transitions": [
+  {
+   "name": "same",
+   "accept": true,
+   "note": "nothing changed",
+   "before": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}",
+   "before_entry": "5fcb2cf8e8ddcaba93feabfc79bab6f64205d081b59296647b65f63cecc603fc",
+   "after": "{\"type\": \"policy\", \"version\": 3, \"number\": 2, \"previous\": \"5fcb2cf8e8ddcaba93feabfc79bab6f64205d081b59296647b65f63cecc603fc\", \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "removal-stays",
+   "accept": true,
+   "note": "announced in both",
+   "before": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": true, \"order\": \"none\", \"runs_until\": null}",
+   "before_entry": "5fcb2cf8e8ddcaba93feabfc79bab6f64205d081b59296647b65f63cecc603fc",
+   "after": "{\"type\": \"policy\", \"version\": 3, \"number\": 2, \"previous\": \"5fcb2cf8e8ddcaba93feabfc79bab6f64205d081b59296647b65f63cecc603fc\", \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": true, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "removal-off",
+   "accept": true,
+   "note": "turned off for good",
+   "before": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": true, \"order\": \"none\", \"runs_until\": null}",
+   "before_entry": "5fcb2cf8e8ddcaba93feabfc79bab6f64205d081b59296647b65f63cecc603fc",
+   "after": "{\"type\": \"policy\", \"version\": 3, \"number\": 2, \"previous\": \"5fcb2cf8e8ddcaba93feabfc79bab6f64205d081b59296647b65f63cecc603fc\", \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "removal-on-later",
+   "accept": false,
+   "note": "not announced from entry 0 on",
+   "before": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}",
+   "before_entry": "5fcb2cf8e8ddcaba93feabfc79bab6f64205d081b59296647b65f63cecc603fc",
+   "after": "{\"type\": \"policy\", \"version\": 3, \"number\": 2, \"previous\": \"5fcb2cf8e8ddcaba93feabfc79bab6f64205d081b59296647b65f63cecc603fc\", \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": true, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "version-2-to-3",
+   "accept": true,
+   "note": "the rules are named from now on",
+   "before": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}",
+   "before_entry": "5fcb2cf8e8ddcaba93feabfc79bab6f64205d081b59296647b65f63cecc603fc",
+   "after": "{\"type\": \"policy\", \"version\": 3, \"number\": 2, \"previous\": \"5fcb2cf8e8ddcaba93feabfc79bab6f64205d081b59296647b65f63cecc603fc\", \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "version-3-to-2",
+   "accept": false,
+   "note": "the rules are no longer named",
+   "before": "{\"type\": \"policy\", \"version\": 3, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"entry_rule\": \"sha-256-of-cose-sign1-empty-unprotected\", \"receipt_profile\": \"RFC9162_SHA256\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}",
+   "before_entry": "5fcb2cf8e8ddcaba93feabfc79bab6f64205d081b59296647b65f63cecc603fc",
+   "after": "{\"type\": \"policy\", \"version\": 2, \"number\": 2, \"previous\": \"5fcb2cf8e8ddcaba93feabfc79bab6f64205d081b59296647b65f63cecc603fc\", \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
   }
  ]
 }

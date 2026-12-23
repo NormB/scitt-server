@@ -8,6 +8,7 @@ extend-exclude = [
   "Cargo.lock",
   # Test vectors are data.
   "**/vectors/",
+  "**/tests/log*/",
   "fuzz/corpus/",
 ]
 

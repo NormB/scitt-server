@@ -3,7 +3,7 @@
 //! Receipts of scitt-ccf-ledger against docs/vectors/ccf.json, and the rules of
 //! docs/spec.md, section 5.4, that no vector covers. Receipts that the service
 //! itself made are in interop/.
-#![cfg(feature = "experimental-ccf")]
+#![cfg(feature = "ccf")]
 
 mod common;
 

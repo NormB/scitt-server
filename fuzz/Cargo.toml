@@ -26,7 +26,7 @@ allow_attributes_without_reason = "deny"
 [dependencies]
 base64 = "0.23.1"
 libfuzzer-sys = "0.4.10"
-scitt = { path = "../crates/scitt", features = ["experimental-ccf", "signer"] }
+scitt = { path = "../crates/scitt", features = ["ccf", "signer"] }
 scitt-server = { path = "../crates/scitt-server" }
 
 [[bin]]

@@ -107,11 +107,15 @@ const MAX_PROBLEM_LEN: usize = 16_384;
 /// The most characters of an answer that is not a problem.
 const MAX_QUOTED_CHARS: usize = 200;
 
-/// The longest key set read, in bytes.
-const MAX_KEY_SET_LEN: usize = 65_536;
+/// The longest key set read, in bytes. A log serves its old keys for ever, and
+/// one for ML-DSA-65 has 2 KB.
+const MAX_KEY_SET_LEN: usize = 4_194_304;
 
 /// The most keys in a key set.
-const MAX_KEYS: usize = 256;
+const MAX_KEYS: usize = 2_048;
+
+/// The longest answer with one key that is read, in bytes.
+const MAX_KEY_LEN: usize = 65_536;
 
 const POST_HEADERS: &[(&str, &str)] =
     &[("Content-Type", "application/cose"), ("Accept", "application/cose")];
@@ -169,23 +173,24 @@ impl ServiceUrl {
     /// [`FetchedKeys::read`].
     #[must_use]
     pub fn keys_request(&self) -> Request<'static> {
-        self.key_request_at("/.well-known/scitt-keys")
+        self.key_request_at("/.well-known/scitt-keys", MAX_KEY_SET_LEN)
     }
 
     /// The request for the key with the `kid` of a receipt. Read the answer,
     /// if it has the status 200, with [`FetchedKeys::read_one`].
     #[must_use]
     pub fn key_request(&self, id: &[u8]) -> Request<'static> {
-        self.key_request_at(&format!("/.well-known/scitt-keys/{}", URL_SAFE_NO_PAD.encode(id)))
+        let path = format!("/.well-known/scitt-keys/{}", URL_SAFE_NO_PAD.encode(id));
+        self.key_request_at(&path, MAX_KEY_LEN)
     }
 
-    fn key_request_at(&self, path: &str) -> Request<'static> {
+    fn key_request_at(&self, path: &str, max_len: usize) -> Request<'static> {
         Request {
             method: Method::Get,
             url: self.0.with_path(path).to_string(),
             headers: KEY_HEADERS,
             body: &[],
-            max_answer_len: MAX_KEY_SET_LEN + 1,
+            max_answer_len: max_len + 1,
             time_left: None,
         }
     }
@@ -908,12 +913,14 @@ impl FetchedKeys {
     ///
     /// # Errors
     ///
-    /// [`Category::Limit`] for more than 65,536 bytes or 256 keys,
+    /// [`Category::Limit`] for more than 4,194,304 bytes or 2,048 keys,
     /// [`Category::Encoding`], and [`Category::Key`] if it is not an array of
     /// maps, or if a key is a wrong one of its type or has its private part
     /// with it.
     pub fn read(body: &[u8]) -> Result<Self, Error> {
-        check_key_set_len(body.len())?;
+        if body.len() > MAX_KEY_SET_LEN {
+            return Err(Error::new(Category::Limit, "the key set is too long"));
+        }
         let error = Error::new(Category::Key, "a COSE key set is an array of maps");
         let Value::Array(set) = cbor::read(body)? else {
             return Err(error);
@@ -938,9 +945,12 @@ impl FetchedKeys {
     ///
     /// # Errors
     ///
-    /// Those of [`PublicKey::from_cose_key`], and [`Category::Limit`].
+    /// Those of [`PublicKey::from_cose_key`], and [`Category::Limit`] for more
+    /// than 65,536 bytes.
     pub fn read_one(body: &[u8]) -> Result<Self, Error> {
-        check_key_set_len(body.len())?;
+        if body.len() > MAX_KEY_LEN {
+            return Err(Error::new(Category::Limit, "the key is too long"));
+        }
         Ok(Self { keys: vec![PublicKey::from_cose_key(body)?], skipped: 0 })
     }
 
@@ -963,11 +973,4 @@ impl FetchedKeys {
     pub fn into_trusted(self) -> Vec<PublicKey> {
         self.keys
     }
-}
-
-fn check_key_set_len(len: usize) -> Result<(), Error> {
-    if len > MAX_KEY_SET_LEN {
-        return Err(Error::new(Category::Limit, "the key set is too long"));
-    }
-    Ok(())
 }

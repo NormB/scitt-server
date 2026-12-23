@@ -47,6 +47,11 @@ impl TestLog {
         Self { key: Arc::new(key), line, leaves }
     }
 
+    /// A log that is somewhere else, of which the key and the entries are known.
+    pub fn of(key: SigningKey, line: KeyLine, leaves: Vec<Hash>) -> Self {
+        Self { key: Arc::new(key), line, leaves }
+    }
+
     /// Another version of the log, with other entries from `first` on.
     pub fn other_from(&self, first: usize) -> Self {
         let mut other = self.clone();

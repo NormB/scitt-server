@@ -10,10 +10,12 @@
 [![crates.io](https://img.shields.io/crates/v/scitt-server)](https://crates.io/crates/scitt-server)
 [![docs.rs](https://img.shields.io/docsrs/scitt-server)](https://docs.rs/scitt-server)
 
-A small transparency service that anyone can host, for
+A tamper-evident log for signed statements, with receipts anyone can check offline.
+
+scitt-server is a transparency service for
 [SCITT](https://www.rfc-editor.org/rfc/rfc9943.html): Supply Chain Integrity,
-Transparency and Trust. It records signed statements in a log that can only
-grow, and answers with receipts that anyone can check offline.
+Transparency and Trust. Tamper-evident means that a change or a removal shows to
+whoever kept a receipt or a checkpoint of the log.
 
 **Post-quantum by default.** Algorithms that are meant to resist quantum computers
 are required. Whatever is weaker is an option that says so:
@@ -46,7 +48,7 @@ peers.
 
 | Crate | What it is | Version | Documentation |
 |---|---|---|---|
-| `scitt-server` | The service: one program and one SQLite file | [![crates.io](https://img.shields.io/crates/v/scitt-server)](https://crates.io/crates/scitt-server) | [Server](https://scitt-server.com/docs/server/) |
+| `scitt-server` | The service: one program, today with one SQLite file | [![crates.io](https://img.shields.io/crates/v/scitt-server)](https://crates.io/crates/scitt-server) | [Server](https://scitt-server.com/docs/server/) |
 | `scitt-client` | A command that signs, registers and checks | [![crates.io](https://img.shields.io/crates/v/scitt-client)](https://crates.io/crates/scitt-client) | [Client](https://scitt-server.com/docs/client/) |
 | `scitt` | The library under both | [![crates.io](https://img.shields.io/crates/v/scitt)](https://crates.io/crates/scitt) | [Library](https://scitt-server.com/docs/library/) |
 
@@ -84,7 +86,8 @@ It is meant for any project that signs statements.
 
 - **Not a place for content or personal data.** It takes hashes only.
 - **Not a proof that a statement is true.** A receipt shows that the statement
-  was recorded, and that it has not changed since.
+  was recorded, and that it has not changed since. When it was recorded is the
+  word of the operator.
 
 ## What is built
 
@@ -94,7 +97,7 @@ It is meant for any project that signs statements.
 |---|---|
 | Interface | `POST /entries`, `GET /entries/{id}` and the keys, after [draft-ietf-scitt-scrapi-11](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11) |
 | Receipts | COSE receipts ([RFC 9942](https://www.rfc-editor.org/rfc/rfc9942.html)) with ML-DSA-65 or ML-DSA-87 |
-| Log | A Merkle tree ([RFC 9162](https://www.rfc-editor.org/rfc/rfc9162.html)) in one SQLite file, with a signed checkpoint for each commit |
+| Log | A Merkle tree ([RFC 9162](https://www.rfc-editor.org/rfc/rfc9162.html)), today in one SQLite file, with a signed checkpoint for each commit |
 | Reading it | Everybody can read the whole log: tiles and checkpoints in the formats of [C2SP](https://c2sp.org/), statements with their times |
 | Policy | Who may register is an entry of the log, signed by an operator key that is not on the server |
 | Old copies | An anchor file outside the log shows a start from an old backup; the service then registers nothing |

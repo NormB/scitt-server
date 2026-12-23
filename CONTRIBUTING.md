@@ -1,7 +1,6 @@
 # Contributing to scitt-server
 
-The project is young: only alphas are published, and the design can still
-change.
+The project is young, and the design can still change where no log depends on it.
 The most useful contribution today is a flaw found in the design. Code is
 welcome too; for anything larger than a small fix, open an issue first, so
 that the discussion comes before the work.

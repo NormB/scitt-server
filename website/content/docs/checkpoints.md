@@ -57,6 +57,13 @@ The log continues each of the 1 checkpoints given.
 
 The exit status is 3 if entries are lost, and 4 if the log has another version.
 
+**Old checkpoints.** Each commit stores a checkpoint of about 3.4 KB, signed with
+ML-DSA-44. This version keeps all of them. A later one may delete those that are older
+than 30 days and have no cosignature of a witness. Receipts stay good, and the root of
+every size can still be computed from the tiles. What is lost is the operator's signature
+under that root: whoever may need it one day, to show what the operator signed, has to
+keep a copy of the checkpoint.
+
 ## The whole log
 
 | Address | Content |

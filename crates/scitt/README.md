@@ -1,9 +1,5 @@
 # scitt
 
-> **Experimental.** This is an early version for trying out. Nobody outside the
-> project has reviewed it, and its interface will change without notice until
-> 0.1.0. Do not trust anything of value to it yet.
-
 A library for [SCITT](https://www.rfc-editor.org/rfc/rfc9943.html): records of
 signed statements in a log that can only grow. It opens no socket and no file
 and needs no asynchronous runtime.
@@ -27,7 +23,7 @@ checkpoints, beside the classical ones that others use.
 | `tile` | The files in which a log serves its tree |
 | `key` | Public keys and the signature algorithms |
 | `signer` | Private keys: made, read, written and used. Only with the feature `signer`, which is off by default |
-| `ccf` | Checks the receipts of Microsoft's [scitt-ccf-ledger](https://github.com/microsoft/scitt-ccf-ledger), whose tree is another one. Only with the feature `experimental-ccf`, which is off by default |
+| `ccf` | Checks the receipts of Microsoft's [scitt-ccf-ledger](https://github.com/microsoft/scitt-ccf-ledger), whose tree is another one. Only with the feature `ccf`, which is off by default. A draft without an assigned number defines the format, so a later version can read other receipts |
 
 Statements, receipts and keys are read in one strict form of CBOR, and
 everything from outside within limits. The functions that read are fuzzed.
@@ -144,14 +140,15 @@ No type of either library is in the interface of this one.
 
 ## Standing
 
-Before 0.1.0 every version can change the interface, so depend on one exactly:
-
 ```toml
 [dependencies]
-scitt = "=0.1.0-alpha.4"
+scitt = "0.1.0"
 ```
 
-No outside audit has been made. The library is tested against its own vectors
+The interface follows Cargo's rules for 0.x: a change that breaks a caller needs 0.2.0.
+The feature `ccf` is the exception.
+
+No independent audit has been made. The library is tested against its own vectors
 and against those of other projects: see the folder `interop` of the
 [repository](https://github.com/NormB/scitt-server).
 

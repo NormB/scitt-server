@@ -500,7 +500,7 @@ fn the_requests_for_keys_are_at_the_root_of_the_host() {
     let all = service.keys_request();
     assert_eq!(all.url, "https://log.example:8443/.well-known/scitt-keys", "all keys");
     assert_eq!(all.headers, [("Accept", "application/cbor")], "the header");
-    assert_eq!(all.max_answer_len, 65_537, "one byte more than a key set can have");
+    assert_eq!(all.max_answer_len, (4 << 20) + 1, "one byte more than a key set can have");
     let one = service.key_request(&[0xfb, 0xff]);
     assert_eq!(one.url, "https://log.example:8443/.well-known/scitt-keys/-_8", "one key");
     assert_eq!(one.method, Method::Get, "the method");
@@ -547,18 +547,20 @@ fn a_key_set_is_read_and_unknown_keys_are_counted() {
         set.extend(b"\xa1\x01\x04".repeat(count.into()));
         refused(&set)
     };
-    assert_eq!(many(256), None, "256 keys");
-    assert_eq!(many(257), Some(Category::Limit), "257 keys");
+    assert_eq!(many(2_048), None, "2,048 keys");
+    assert_eq!(many(2_049), Some(Category::Limit), "2,049 keys");
     // [{1: 4, -1: h'00..'}]
     let long = |len: usize| {
-        let rest = u16::try_from(len - 8).expect("a length").to_be_bytes();
-        refused(&[&b"\x81\xa2\x01\x04\x20\x59"[..], &rest, &vec![0; len - 8]].concat())
+        let rest = u32::try_from(len - 10).expect("a length").to_be_bytes();
+        refused(&[&b"\x81\xa2\x01\x04\x20\x5a"[..], &rest, &vec![0; len - 10]].concat())
     };
-    assert_eq!(long(65_536), None, "65,536 bytes");
-    assert_eq!(long(65_537), Some(Category::Limit), "65,537 bytes");
+    assert_eq!(long(4 << 20), None, "4 MiB");
+    assert_eq!(long((4 << 20) + 1), Some(Category::Limit), "one byte more");
     let one = FetchedKeys::read_one(&keys[0]).expect("one key");
     assert_eq!(one.untrusted().len(), 1, "one key");
     assert!(FetchedKeys::read_one(b"\xa1\x01\x04").is_err(), "one of an unknown type");
+    let error = FetchedKeys::read_one(&vec![0; 65_537]).expect_err("too long");
+    assert_eq!(error.category(), Category::Limit, "one long key");
 }
 
 /// An event for the random runs.

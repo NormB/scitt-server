@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 "${OPENSSL_DIR:+$OPENSSL_DIR/bin/}openssl" version
 # Gives the tests of scitt-client a scitt-server on OpenSSL.
 export RUSTFLAGS="${RUSTFLAGS:-} --cfg scitt_openssl"
-library=(-p scitt --no-default-features --features "openssl experimental-ccf signer" --locked)
+library=(-p scitt --no-default-features --features "openssl ccf signer" --locked)
 client=(-p scitt-client --no-default-features --features "openssl cli" --locked)
 server=(-p scitt-server --no-default-features --features openssl --locked)
 cargo clippy "${library[@]}" --all-targets -- -D warnings

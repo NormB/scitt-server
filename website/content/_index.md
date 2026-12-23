@@ -1,10 +1,10 @@
 +++
-title = "A small transparency service that anyone can host"
+title = "A tamper-evident log for signed statements"
 template = "index.html"
 
 [extra]
 eyebrow = "Open source · Written in Rust · One program, one SQLite file"
-lead = "scitt-server records signed statements in a log that can only grow, and answers each with a receipt that anyone can check offline. It follows SCITT, the IETF architecture for the transparency of supply chains."
+lead = "scitt-server answers each statement with a receipt that anyone can check offline. A change or a removal in the log shows to whoever kept a receipt or a checkpoint. It follows SCITT, the IETF architecture for the transparency of supply chains."
 pq_line = "**Post-quantum by default:** key exchange with ML-KEM and signatures with ML-DSA (FIPS 203 and 204) are required. Whatever is weaker is an option that says so. See [post-quantum](@/docs/post-quantum.md)."
 
 # The section on post-quantum.

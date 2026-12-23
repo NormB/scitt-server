@@ -56,13 +56,12 @@ Post-quantum is ML-KEM (FIPS 203) for the connection and ML-DSA (FIPS 204) for
 signatures. Both are needed unless an option that starts with --allow-classical
 says otherwise. Many services have neither yet.
 
-Experimental: options, output and files can change with every version, and nobody
-independent has reviewed the program. Not in this version: certificates, proxies,
-access tokens, checkpoints and witnesses, statements with receipts inside.";
+Not in this version: certificates, proxies, access tokens, checkpoints and
+witnesses, statements with receipts inside.";
 
 /// Signs statements about files, registers them with a SCITT transparency
 /// service, and checks the receipts. Post-quantum by default: ML-KEM (FIPS 203)
-/// and ML-DSA (FIPS 204). Experimental
+/// and ML-DSA (FIPS 204).
 #[derive(Parser)]
 #[command(version, after_help = AFTER_HELP)]
 pub(crate) struct Cli {

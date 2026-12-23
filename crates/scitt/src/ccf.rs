@@ -3,8 +3,7 @@
 //! Receipts of [scitt-ccf-ledger](https://github.com/microsoft/scitt-ccf-ledger),
 //! the service of Microsoft: read and checked without a network.
 //!
-//! **Experimental**, and only with the feature `experimental-ccf`. The tree is
-//! the one of a
+//! Only with the feature `ccf`. The tree is the one of a
 //! [draft](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-receipts-ccf-profile-08).
 //! Its number, 2, is requested and not assigned, so a later version of this
 //! crate can read other receipts here.

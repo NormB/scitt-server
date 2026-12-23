@@ -17,22 +17,19 @@ use scitt_server::{
     Change, ErrorKind, KeyChanges, KeyState, PolicyChanges, ReceiptKey, Service, Setup, Tls,
 };
 
-const WARNING: &str = "EXPERIMENTAL: do not rely on it. Nobody independent has reviewed this \
-    program, its log format will change, and users have to trust the operator.";
-
 const MISSING: &str = "\
-This version sends no checkpoints of its log to witnesses, and has no \
-certificates of issuers and no rate limits.";
+This version sends no checkpoints of its log to witnesses, cannot remove a \
+statement, and has no certificates of issuers and no rate limits.";
 
 const WITNESS_LIMITS: &str = "\
 A witness that the operator of the log runs adds nothing. A witness does not \
 judge what is in a log. Never start one from a backup of its directory: it \
 could sign a second version of a log.";
 
-/// A SCITT transparency service: records signed statements in a log that can
-/// only grow, and answers with receipts that can be checked offline.
+/// A SCITT transparency service: a tamper-evident log for signed statements,
+/// with receipts anyone can check offline.
 #[derive(Debug, Parser)]
-#[command(version, before_help = WARNING, after_help = MISSING)]
+#[command(version, after_help = MISSING)]
 struct Arguments {
     #[command(subcommand)]
     command: Command,
@@ -41,7 +38,6 @@ struct Arguments {
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Make a new log: database, keys, and a policy that names the issuers.
-    #[command(before_help = WARNING)]
     Init {
         /// The directory of the log. It must be empty or not exist.
         #[arg(long)]
@@ -77,16 +73,20 @@ enum Command {
         /// signature.
         #[arg(long)]
         classical_checkpoint_key: bool,
+        /// Announce in the policy that statements may be removed one day, which
+        /// a law or a court can ask for. Without this no statement of the log
+        /// can ever be removed: a later policy cannot turn it on, only off.
+        /// This version cannot remove any: the option keeps the way open.
+        #[arg(long)]
+        allow_removal: bool,
         #[command(flatten)]
         issuers: Issuers,
     },
     /// Run the service.
-    #[command(before_help = WARNING)]
     Serve(ServeOptions),
     /// Check every entry of a log and its tree, without a network. The exit
     /// code is 0 for a good log, 3 if a checkpoint shows that entries are
     /// lost, 4 if it shows a fork, and 1 for any other fault.
-    #[command(before_help = WARNING)]
     Verify {
         /// The directory of the log.
         #[arg(long)]
@@ -98,7 +98,6 @@ enum Command {
     },
     /// Copy the log to a new directory while the service runs. The private
     /// keys are not in the copy.
-    #[command(before_help = WARNING)]
     Backup {
         /// The directory of the log.
         #[arg(long)]
@@ -108,20 +107,20 @@ enum Command {
         out: PathBuf,
     },
     /// Change who may register, in three steps: next, sign, apply.
-    #[command(before_help = WARNING, subcommand)]
+    #[command(subcommand)]
     Policy(PolicyCommand),
     /// Change the keys that sign receipts and checkpoints, in the steps make,
     /// next, sign, apply.
-    #[command(before_help = WARNING, subcommand)]
+    #[command(subcommand)]
     Keys(KeysCommand),
     /// Let a log go on although no anchor file confirms that it is the newest
     /// state, in three steps: next, sign, apply. If the log ever had more
     /// entries, it then contradicts receipts that are out.
-    #[command(before_help = WARNING, subcommand)]
+    #[command(subcommand)]
     Override(OverrideCommand),
     /// Be a witness for the logs of other operators: sign a checkpoint only if
     /// it extends the last one signed for the same log.
-    #[command(before_help = WARNING, after_help = WITNESS_LIMITS, subcommand)]
+    #[command(after_help = WITNESS_LIMITS, subcommand)]
     Witness(WitnessCommand),
 }
 
@@ -420,6 +419,7 @@ fn main() -> ExitCode {
             operator_key,
             classical_receipt_key,
             classical_checkpoint_key,
+            allow_removal,
             issuers,
         } => {
             let mut setup = Setup::new(&url).algorithm(algorithm.into());
@@ -428,6 +428,9 @@ fn main() -> ExitCode {
             }
             if classical_checkpoint_key {
                 setup = setup.classical_checkpoint_key();
+            }
+            if allow_removal {
+                setup = setup.allow_removal();
             }
             if let Some(name) = name {
                 setup = setup.name(&name);
@@ -504,7 +507,6 @@ fn init(data: &Path, mut setup: Setup, operators: &[PathBuf], issuers: &Issuers)
     scitt_server::init(data, &setup)?;
     let service = Service::open(data)?;
     let data = data.display();
-    eprintln!("{WARNING}");
     warn(&service);
     if operators.is_empty() {
         eprintln!(
@@ -782,7 +784,6 @@ fn run(
 }
 
 fn serve(options: &ServeOptions) -> Outcome {
-    eprintln!("{WARNING}");
     let tls = check_network(&options.network)?;
     let service = Service::open_with_anchor(&options.data, options.anchor.as_deref())?;
     if let Some(why) = service.read_only() {
@@ -804,7 +805,6 @@ fn serve(options: &ServeOptions) -> Outcome {
 
 fn init_witness(data: &Path, name: &str, with_classical: bool) -> Outcome {
     let keys = witness::init(data, name, with_classical)?;
-    eprintln!("{WARNING}");
     if with_classical {
         eprintln!(
             "CLASSICAL WITNESS KEY: this witness signs with Ed25519 too. Whoever trusts that key \
@@ -824,7 +824,6 @@ fn init_witness(data: &Path, name: &str, with_classical: bool) -> Outcome {
 }
 
 fn serve_witness(options: &WitnessServeOptions) -> Outcome {
-    eprintln!("{WARNING}");
     let tls = check_network(&options.network)?;
     let mut more = WitnessOptions::default();
     if options.confirm_clock {

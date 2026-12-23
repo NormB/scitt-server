@@ -1,14 +1,10 @@
 # scitt-client
 
-A command, and a small library, for users of a
+A command, and a library, for users of a
 [SCITT](https://www.rfc-editor.org/rfc/rfc9943.html) transparency service. It
 signs a statement about a file, registers the statement, and checks the
 receipt that comes back. The file itself never leaves the machine: only its
 digest is in the statement.
-
-> **Experimental.** Options, output and files can change with every version,
-> and nobody outside the project has reviewed it. Do not trust anything of
-> value to it.
 
 **Post-quantum by default.** Algorithms that are meant to resist quantum computers
 are required, unless you allow less:
@@ -25,7 +21,7 @@ signatures for years. Many services do not know ML-DSA yet:
 [Post-quantum](https://scitt-server.com/docs/post-quantum/) has more.
 
 ```sh
-cargo install --locked scitt-client@0.1.0-alpha.3
+cargo install --locked scitt-client@0.1.0
 ```
 
 The command is for Unix. Building it needs a C compiler, for the cryptographic
@@ -221,8 +217,8 @@ scitt-server does, can be asked with `--resume /entries/<entry>`. The word
   on the same machine, at an address such as `http://127.0.0.1:8080`.
 - The certificate of the service is checked against the authorities of the
   system, or against those in the file of `--ca` only.
-- No redirect is followed. An answer is read up to 65,537 bytes, and a keys
-  statement up to 4,194,305. All requests of `register` together take 60 seconds
+- No redirect is followed. An answer is read up to 65,537 bytes, a key set and a
+  keys statement up to 4,194,305. All requests of `register` together take 60 seconds
   at most, or what `--timeout` says; `fetch-keys` sends two, of at most 30 each.
 - One request at a time; at most 4 that send the statement and 16 that ask for
   the receipt.
@@ -245,7 +241,7 @@ keys. Only the command reads what the statement says.
 
 ```toml
 [dependencies]
-scitt-client = { version = "=0.1.0-alpha.3", default-features = false, features = ["aws-lc"] }
+scitt-client = { version = "0.1.0", default-features = false, features = ["aws-lc"] }
 ```
 
 Without the default feature `cli` the command and its dependencies are left
@@ -268,7 +264,7 @@ A build has one cryptographic library, for the signatures and for TLS:
   the feature `openssl`:
 
   ```sh
-  cargo install --locked scitt-client@0.1.0-alpha.3 \
+  cargo install --locked scitt-client@0.1.0 \
     --no-default-features --features cli,openssl
   ```
 
@@ -279,6 +275,10 @@ a library that also exists in a validated form does not make this program
 validated: it is not, under FIPS 140-3 or anything else.
 
 ## Standing
+
+The library, the options, the exit statuses and the JSON output follow Cargo's rules for
+0.x: a change that breaks a caller needs 0.2.0. New members of the output and new
+statuses can come before that. No independent audit has been made.
 
 Independent open-source software, not a product of the IETF. The rules that it
 follows are in the

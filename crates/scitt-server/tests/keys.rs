@@ -739,7 +739,7 @@ fn a_key_that_cannot_be_written_leaves_nothing() {
 fn a_keys_statement_can_be_longer_than_the_statement_of_an_issuer() {
     let log = Log::new(Algorithm::MlDsa65);
     let old = receipt_key(&log);
-    let new: Vec<PublicKey> = (0..30)
+    let new: Vec<PublicKey> = (0..40)
         .map(|number| new_key(&log, &format!("receipt-key-{number}.pem"), KeyType::MlDsa65))
         .collect();
     let changes = new.iter().fold(KeyChanges::default(), |all, key| all.receipt_key(key.clone()));
@@ -759,6 +759,8 @@ fn a_keys_statement_can_be_longer_than_the_statement_of_an_issuer() {
     assert_eq!(reply.status, 200, "the keys in force");
     let statement = Statement::read_within(&reply.body, 4 << 20).expect("a statement");
     assert_eq!(hex::encode(statement.cose().entry()), log.entry(2), "the long statement");
+    let set = server.get("/.well-known/scitt-keys").body.len();
+    assert!(set > 65_536, "{set} bytes: a client reads the whole set");
     let keys = served_keys(&server);
     assert_eq!(keys, [&new[..], &[old]].concat(), "in the order in which they were given");
     let (posted, path) = register(&log, &server, "urn:example:1");

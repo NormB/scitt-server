@@ -73,9 +73,8 @@ pub(crate) const NOTE: &str = "text/plain; charset=utf-8";
 const START_PAGE: &str = "\
 scitt-server: a SCITT transparency service
 
-EXPERIMENTAL. Do not rely on it. Nobody independent has reviewed the program,
-and you have to trust its operator: the checkpoints have no witnesses yet, so
-nothing here shows that everybody sees the same log.
+Its checkpoints have no witnesses yet, so nothing here shows that everybody sees
+the same log: for that you rely on the operator.
 
 POST /entries                       register a signed statement
 GET  /entries/{id}                  a new receipt for an entry

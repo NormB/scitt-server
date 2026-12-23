@@ -1,6 +1,6 @@
 base_url = "https://scitt-server.com"
 title = "scitt-server"
-description = "A small SCITT transparency service that anyone can host: signed statements in a log that can only grow, and receipts that anyone can check offline. An experimental alpha."
+description = "A SCITT transparency service: a tamper-evident log for signed statements, with receipts anyone can check offline."
 default_language = "en"
 compile_sass = true
 build_search_index = true

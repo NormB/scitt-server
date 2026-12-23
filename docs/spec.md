@@ -1,13 +1,12 @@
 # Specification of scitt and scitt-server
 
-State: draft of 22 December 2026. It says exactly what the library `scitt`
+State: 23 December 2026, with 0.1.0. It says exactly what the library `scitt`
 and the program `scitt-server` do. The reasons are in [design.md](design.md),
 the choices in [decisions.md](decisions.md).
 
 **Part 1, the library, is complete.** Part 2, the server, is complete enough
 to start building it; what is open is listed in section 19. Part 4, the
-witness, says what `scitt-server witness` will do. No version of the program has
-it yet.
+witness, says what `scitt-server witness` does.
 
 ## 1. Conventions
 
@@ -365,9 +364,10 @@ a collision, `a = p`. A path in which this never happens has one index only.
 
 ### 5.4 Receipts of scitt-ccf-ledger
 
-Optional, behind the build feature `experimental-ccf`: tree type 2 of
+Optional, behind the build feature `ccf`: tree type 2 of
 [draft-ietf-scitt-receipts-ccf-profile-08][ccf]. The number is requested from
-IANA and not assigned, so the feature stays marked experimental.
+IANA and not assigned, so a later version can read other
+receipts with this feature.
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
@@ -599,7 +599,8 @@ n starts again at 0 when polling begins.
 | Statement for the hash-only profile | 49,152 bytes |
 | Receipt read | 65,536 bytes |
 | Problem read | 16,384 bytes |
-| Key set read | 65,536 bytes, 256 keys |
+| Key set read | 4,194,304 bytes, 2,048 keys: a log serves its old keys for ever (SRV-230) |
+| One key read | 65,536 bytes |
 | Proofs in a receipt | 16 |
 | Note read | 262,144 bytes, 64 signatures |
 | Request to a witness read | 131,072 bytes, 63 hashes |
@@ -623,7 +624,7 @@ n starts again at 0 when polling begins.
 | `statement.json`, `reject` | Refuse each with the given category, under `key` if the case names one, else under `reject_key` |
 | `tree.json` | Compute every root and path; accept every path; refuse each after any one bit is changed |
 | `receipt.json` | As above, each `accept` case with its own `entry`. For `accept`, also return the root, and size and index as unproven |
-| `service.json` | For a server: accept or refuse each policy and `keys` statement, and each `transitions` case: the statement `after`, where `before` is in force and is the entry `before_entry`. `<name>` stands for the COSE key of that name in `keys.json`, in base64url |
+| `service.json` | For a server: accept or refuse each policy and `keys` statement, and each case of `transitions` (`keys` statements) and `policy_transitions` (policies): the statement `after`, where `before` is in force and is the entry `before_entry`. `<name>` stands for the COSE key of that name in `keys.json`, in base64url |
 | `witness.json` | For a witness with the key line `witness`: begin each of `runs` without a state, with the key lines `logs`, and give each answer in turn. `time` is the clock at that request. For 200 the answer is a cosignature by `witness` with this `time` that verifies; ML-DSA signatures can differ, so `body` is one example. With `again` the answer is byte for byte the last one given with 200. For 409 it is `body`. `evidence` says what the refusal holds: `fork`, `suspect` (LIB-536), or nothing if it is missing |
 | `checkpoint.json` | Read and write as given; `accept_ml_dsa` with the key line `log_vkey_ml_dsa` alone; the witnesses and times listed; the quorum as listed; the same categories |
 | `keys.json` | Read `keys` and `rsa_keys`, with these thumbprints; refuse each of `reject` with its category |
@@ -697,10 +698,12 @@ They are signed with an **operator key**, which is not needed on the server.
 
 | Member | Type | Meaning |
 |---|---|---|
-| `type`, `version` | `"policy"`, 2 | Version of this format |
+| `type`, `version` | `"policy"`, 3 | Version of this format |
 | `number`, `previous` | integer, text or null | SRV-206 |
 | `name` | URI | `iss` of receipts |
 | `origin` | text | Origin of checkpoints |
+| `entry_rule` | `"sha-256-of-cose-sign1-empty-unprotected"` | How an entry is made from a statement: the SHA-256 of the tagged COSE_Sign1 with an empty unprotected header, as in section 4.1 (SRV-241) |
+| `receipt_profile` | `"RFC9162_SHA256"` | The tree and the proofs of the receipts: the verifiable data structure 1 of RFC 9942, with the entry as the leaf's input |
 | `operator_keys` | array | COSE keys, base64url, ML-DSA-65 or -87. Who may sign the next service statement |
 | `hash_algorithms` | array of integers | Default -16, -43, -44 |
 | `extra_headers` | array of integers | Labels allowed beyond LIB-243. Default none |
@@ -708,9 +711,9 @@ They are signed with an **operator key**, which is not needed on the server.
 | `issuers` | array | Rows, below |
 | `witnesses` | text | A tlog-policy file, `quorum none` if there are none |
 | `receipt_after_quorum` | boolean | Section 14. Default false |
-| `removal` | boolean | Section 17. Default false |
+| `removal` | boolean | Section 17. Default false; true only with `init --allow-removal` |
 | `order` | `"none"` | The log promises no order but its own (9943 9.1) |
-| `runs_until` | date or null | How long the operator means to run the log |
+| `runs_until` | date or null | How long the operator means to run the log: a day of the calendar as `YYYY-MM-DD`, and no other form |
 
 An issuer row:
 
@@ -772,6 +775,7 @@ An issuer row:
 | SRV-238 | `init` MUST be able to take several operator keys. With only one it MUST say that nobody can change the policy or the keys any more if that key is lost. | Own (D12) | Own test |
 | SRV-239 | `init --classical-receipt-key` MUST add an ES256 receipt key after the ML-DSA one, and `keys next` MUST be able to add one later. Both MUST say what it is for: clients that know no ML-DSA. | Own (D18, D19) | Both receipts of one entry |
 | SRV-240 | A `policy` or `keys` statement MAY have up to 4,194,304 bytes: one ML-DSA key takes about 2.6 KB in a policy. For every other statement the limit of section 8 stays, also at `POST /entries`. Whoever reads the log needs the larger limit for these two (LIB-701). | Own (D19) | A policy over 65,536 bytes through signing, applying, `verify` and its receipt |
+| SRV-241 | From version 3 on, a policy MUST have `entry_rule` and `receipt_profile`, so that somebody who checks receipts of several operators finds the rules in a signed text of each log. Another value MUST be refused. A policy of version 2 (0.1.0-alpha.3) MUST NOT have them; the same rules hold for its log. The next policy of such a log MUST have version 3, and none after that an older one. | Own (D2) | `entry-rule-*`, `receipt-profile-*`, `version-*` in `service.json`; a log of 0.1.0-alpha.3 |
 
 ### 11.4 Changing the policy or the keys
 
@@ -820,7 +824,7 @@ well. The statement
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
-| SRV-301 | All state of a log MUST be in one SQLite file, except private keys and the anchor file. Write-ahead log, `synchronous = FULL`, `secure_delete` on. | Own (D4) | Own test reads the settings |
+| SRV-301 | In this version all state of a log is in one SQLite file, except private keys and the anchor file. That is not a promise: another version MAY store it in another way, under SRV-906. Write-ahead log, `synchronous = FULL`, `secure_delete` on. | Own (D4) | Own test reads the settings |
 | SRV-302 | One batch MUST be one transaction: bodies, times, index of entries, tiles, tree state, checkpoint. A batch is what arrived while the batch before was written, at most 1,000 entries; the service never waits on purpose. | Own (D4) | Own test |
 | SRV-303 | Indexes MUST be consecutive from 0. | 9162 2.1 | SRV-220 |
 | SRV-304 | A receipt, a checkpoint or a 2xx answer MUST NOT leave the process before the transaction is committed and the anchor file is synced. | 9943 6.3; anchor: Own | SRV-309 |
@@ -903,7 +907,7 @@ the interface and do not change.
 | SRV-420 | `/tlog/{n}/checkpoint`, `/tlog/{n}/tile/...` MUST be served as tlog-tiles says; `{n}` is the number of the log, 1 for the first. The origin is the public URL without scheme, then `/tlog/{n}`. | [tlog-tiles][tiles] | An outside tile reader |
 | SRV-421 | A partial tile MUST be served for every published size, and MAY be given up when the full tile exists. | tlog-tiles | Own test |
 | SRV-422 | Hash tiles MUST never be deleted. | Own (D7) | Review |
-| SRV-423 | Published checkpoints MUST be kept with their cosignatures and served at `/tlog/{n}/checkpoint/{size}`; 404 for a size never published. Those without cosignature MAY be deleted after 30 days if a newer one covers them, which must be a cosigned one if the policy has witnesses. A fresh receipt is always to be had, and the root of every size can be computed. | Own | Own test |
+| SRV-423 | Published checkpoints MUST be kept with their cosignatures and served at `/tlog/{n}/checkpoint/{size}`; 404 for a size never published. Those without cosignature MAY be deleted after 30 days if a newer one covers them, which must be a cosigned one if the policy has witnesses. A fresh receipt is always to be had, and the root of every size can be computed. What is lost is the operator's signature under the root of that size. The documentation MUST say this, and that each commit takes about 3.4 KB for its checkpoint. This version deletes none. | Own | Own test |
 | SRV-424 | `/tlog/{n}/policy` and `/tlog/{n}/keys` MUST answer with the service statement in force, as COSE. `/policy` and `/keys` MUST answer the same for the log that takes new entries, so that a client need not know its number. The entry of such a statement is in the log like any other: a receipt proves that it is one. | Own; 9943 5.1.1.1 (available to all relying parties) | Own test before and after a change |
 
 ### 13.4 Bodies and proofs
@@ -967,7 +971,7 @@ the interface and do not change.
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
-| SRV-801 | Only if the policy says `removal`, and has said so in every policy since entry 0. | Own (D7) | Own test |
+| SRV-801 | Only if the policy says `removal`, and has said so in every policy since entry 0. `init --allow-removal` announces it in the first policy. A later policy that turns it on MUST be refused, when it is applied, at every start and by `verify`; one that turns it off holds for good. As long as a version has no command `remove`, its help and its documentation MUST say so. | Own (D7) | `policy_transitions` in `service.json`; a log with such a policy in it |
 | SRV-802 | Only by a `removal` statement signed by an operator key, naming entry and a reason of a fixed list: `law`, `court`, `mistake`. It MUST NOT describe the content. | Own (D7) | Own test |
 | SRV-803 | The body MUST be deleted from the database, its journal included. The entry, the tree, the time and all receipts stay. | Own (D7) | The bytes are not in the files afterwards |
 | SRV-804 | `/entries/{id}/statement` then answers 410; `GET /entries/{id}` still gives a receipt, without `sub`. | Own | Own test |
@@ -983,18 +987,18 @@ the interface and do not change.
 | SRV-903 | `iss`, `sub`, certificates, tokens and addresses MUST NOT be in metrics. Logs MUST NOT hold statements or tokens. | Own | Own test searches the output |
 | SRV-904 | Metrics MUST include: entries; refusals by first word; queue; commit time; age of the newest cosignature of each witness; free disk; read-only and why. | Own | Own test |
 | SRV-905 | The database MUST hold a format number. A newer program changes it only on command and after a backup; an older program refuses it. | Own | Own test |
-| SRV-906 | The entry rule, the tree and the form of service statements MUST NOT change within a log. | Own (D2) | Files of every released version in CI |
+| SRV-906 | The entry rule, the tree and the form of service statements MUST NOT change within a log. From 0.1.0 on, a program MUST open every log, anchor file, key file and state of a witness that a released version made, or MUST have a command that converts it (SRV-905). What an entry was accepted for stays a reason to accept it: a stricter rule holds for new entries only. A later version MAY add types and versions of service statements. Each statement is read by the form that it names, and what is logged MUST NOT be read in another way. A program MUST refuse a log with a type or a version that it does not know, and MUST say so. | Own (D2) | A log and a witness of every released version from 0.1.0 on, in CI |
 | SRV-907 | `unsafe` MUST be forbidden in the crate. | Own | Compile-time |
-| SRV-908 | Until stage 3 is done, the start page, `--help` and the documentation MUST say "experimental" and that the operator has to be trusted. | Own | Own test |
+| SRV-908 | While the log sends its checkpoints to no witnesses, the start page, `--help` and the documentation MUST say so. The documentation MUST say what users have to trust the operator for, and whether an independent audit has been made. | Own (D16) | Own test |
 
 ## 19. Open points
 
 | No. | Point | Needed before |
 |---|---|---|
-| O-1 | The entry rule (LIB-302) after the working group has been asked | Release 1.0 of the library; the first log meant to last |
+| O-1 | The entry rule (LIB-302) after the working group has been asked. Logs made with 0.1.0 or later keep the rule of LIB-302 for good, whatever the answer is. Another answer would mean new logs, and verifiers that know both rules | Release 1.0 of the library |
 | O-2 | SCRAPI as an RFC: read again and compare with section 7 and 13 | Stage 2 |
 | O-3 | Extended key usage of issuer certificates: ignored, or named in the policy row | SRV-211 |
-| O-5 | Media types of service statements: `application/json`, or registered ones | First public log |
+| O-5 | Media types of service statements in new logs: `application/json`, or registered ones. A log made with 0.1.0 or later keeps `application/json` for good for the types that 0.1.0 has. It is a registered type and true of the payload, whose `type` and `version` say what it is; other types of statements can have another one | First public log |
 | O-7 | One `GET /entries/{id}` over several logs of one service: the newest log first is assumed | Stage 3 |
 | O-8 | Whether `sub` may be missing from a receipt after a removal (SRV-804): 9943 section 6 requires it | SRV-804 |
 | O-10 | Form of access tokens | Stage 2, if they are kept |

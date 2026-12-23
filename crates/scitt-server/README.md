@@ -1,16 +1,16 @@
 # scitt-server
 
-> **Experimental. Do not rely on it.** Nobody independent has reviewed this
-> program, its interface and the format of its log will change without a way to
-> convert, and its users have to trust the operator.
+A tamper-evident log for signed statements, with receipts anyone can check offline.
 
-A small transparency service for
+scitt-server is a transparency service for
 [SCITT](https://www.rfc-editor.org/rfc/rfc9943.html). Issuers send it signed
 statements about the hash of something. It checks them against its policy,
-records them in a log that can only grow, and answers with a receipt that
-anybody can check offline.
+records them, and answers with a receipt. Tamper-evident means that a change or a
+removal shows to whoever kept a receipt or a checkpoint. A receipt proves that the
+log recorded the statement, not that the statement is true, and its time is the
+word of the operator.
 
-It is one program with one SQLite file.
+It is one program, today with one SQLite file.
 
 **Post-quantum by default.** Algorithms that are meant to resist quantum computers
 are required:
@@ -56,7 +56,7 @@ It needs Linux or another Unix, and a C compiler to build it. The command
 `scitt-client`, from the same project, makes keys and statements.
 
 ```sh
-cargo install --locked scitt-server@0.1.0-alpha.3 scitt-client@0.1.0-alpha.3
+cargo install --locked scitt-server@0.1.0 scitt-client@0.1.0
 
 scitt-client keygen --out issuer.pem
 scitt-server init --data ./log --url http://127.0.0.1:8080 \
@@ -71,7 +71,7 @@ scitt-client register --url http://127.0.0.1:8080 \
 ```
 
 [Getting started](https://scitt-server.com/docs/getting-started/) goes through this step by step.
-A log made with 0.1.0-alpha.2 is refused: make a new one.
+[Versions](#versions) says which logs open with it.
 
 ## What it does
 
@@ -81,7 +81,7 @@ A log made with 0.1.0-alpha.2 is refused: make a new one.
 | Hashes only | A statement with content, or with a header that could hold some, is refused | [Policy and issuers](https://scitt-server.com/docs/policy/) |
 | Policy | Who may register is an entry of the log. The operator signs each change with a key that the service does not have | [Policy and issuers](https://scitt-server.com/docs/policy/) |
 | Keys | Which keys sign is an entry of the log too, and is changed in the same way | [Keys](#keys) |
-| Log | One SQLite file. An answer with a receipt is sent only after the entry is on the disk | [Checkpoints and tiles](https://scitt-server.com/docs/checkpoints/) |
+| Log | In this version one SQLite file. An answer with a receipt is sent only after the entry is on the disk | [Checkpoints and tiles](https://scitt-server.com/docs/checkpoints/) |
 | Reading it | A signed checkpoint for each commit, the tree as tiles, and every statement, for everybody | [Checkpoints and tiles](https://scitt-server.com/docs/checkpoints/) |
 | Old copies | Each start compares the log with an anchor file on another disk. If that knows a newer state, nothing is registered | [Backup](https://scitt-server.com/docs/backup/) |
 | Network | TLS, with a renewal at a SIGHUP | [TLS](https://scitt-server.com/docs/tls/) |
@@ -94,6 +94,13 @@ A log made with 0.1.0-alpha.2 is refused: make a new one.
 **An older copy must never go on as the log.** It would give places to other
 statements, and contradict receipts that are out. Keep the anchor file on another
 disk, and out of what you restore.
+
+**Old checkpoints.** Each commit stores a checkpoint of about 3.4 KB, signed with
+ML-DSA-44. This version keeps all of them. A later one may delete those that are older
+than 30 days and have no cosignature of a witness. Receipts stay good, and the root of
+every size can still be computed from the tiles. What is lost is the operator's signature
+under that root: whoever may need it one day, to show what the operator signed, has to
+keep a copy of the checkpoint.
 
 ## Keys
 
@@ -141,6 +148,19 @@ Then start the service, and delete the old private key.
 
 `/policy` and `/keys` answer with the signed statements in force. After a change
 of keys, take new copies of the private keys: they are not in a backup.
+
+## Removal
+
+Nothing can be removed from a log in this version. If a law or a court could one day ask
+for the removal of a statement, make the log with `init --allow-removal`. The first policy
+then announces it to everybody who registers something, and the proofs of all entries
+would stay good, because the tree has only hashes.
+
+- The option only keeps the way open. The command that removes a statement does not exist
+  yet.
+- **A log made without it can never remove a statement**, with any later version: a policy
+  that turns `removal` on later is refused, by the service and by `verify`.
+- A later policy can turn it off, and that is for good.
 
 ## Witness
 
@@ -212,11 +232,31 @@ the start is refused. A log that is taken out of the file and put back keeps its
 - **A changed time of registration is not found.** The time is in the signed
   receipt and in the database, but not in the tree. Whoever can write the
   database can change it, and new receipts then have the changed time.
+- No statement can be [removed](#removal).
 - No rate limits, only limits on size, time, connections and waiting requests.
 - No certificates of issuers (`x5chain`, `x5t`): such statements are refused.
 
 The [specification](https://github.com/NormB/scitt-server/blob/main/docs/spec.md)
 says what the finished service will do.
+
+## Versions
+
+- **A log made with 0.1.0 opens in every later version 0.x, or that version has a command
+  that converts it.** The same is true for its key files, its anchor file and the state of
+  a witness. An older program can refuse a log to which a newer one has written.
+- The entry of a statement is the SHA-256 of its bytes with an empty unprotected header.
+  How others read RFC 9942 here is still open; a log made with 0.1.0 keeps this rule for
+  good. Its signed policy names the rule, as `entry_rule`, and `receipt_profile`.
+- One SQLite file is how this version stores a log, and not a promise.
+- The library, the options and the exit statuses follow Cargo's rules for 0.x: a change
+  that breaks a caller needs 0.2.0. Text for people can change.
+
+A log made with 0.1.0-alpha.3 opens as it is. Once its keys or its policy were changed,
+0.1.0-alpha.3 refuses it. There is one exception: that version took any text for `runs_until` in a
+policy, and this one refuses the log if it is not a date such as `2030-12-31`. `init` and
+`policy next` never wrote one. A log made with 0.1.0-alpha.2 or before is refused.
+
+No independent audit of the program has been made.
 
 ## Cryptography
 

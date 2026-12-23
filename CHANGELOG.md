@@ -9,17 +9,30 @@ an older, shorter form.
 
 ## [Unreleased]
 
+## [scitt-server 0.1.0] - 2026-12-23
+
+### Changed
+
+- **`scitt-server`: a log made with 0.1.0 opens in every later 0.x version.**
+  - Effect: Or that version has a command that converts it. The library and the command line follow Cargo's rules for 0.x.
+  - Limit: No independent audit has been made.
+  - Docs: [Versions](crates/scitt-server/README.md#versions)
+- **`scitt-server`: a log made with 0.1.0-alpha.3 opens as it is.**
+  - Effect: Once its keys or its policy were changed, 0.1.0-alpha.3 refuses it.
+  - Limit: It is refused if somebody wrote a text that is no date into `runs_until` of its policy.
+  - Docs: [Versions](crates/scitt-server/README.md#versions)
+- **`scitt-server`: `runs_until` in a policy has to be a date.**
+  - Was: Any text was taken.
+  - Do: Write a day such as `2030-12-31`, or `null`.
+- **`scitt-server`: in the library, `apply` is a function of its own.**
+  - Was: `Service::apply` changed a service that was open.
+  - Effect: `apply` takes the directory of the log. `receipt_keys` of `Service` replaces `algorithm`.
+  - Do: Close the `Service` before, and open it again after.
+- **`scitt-server`: no line about an early version at each start.**
+  - Effect: `--help` and the start page have none either. Warnings about weaker options stay.
+
 ### Added
 
-- **`scitt-server witness`: be a witness for the logs of other operators.**
-  - Effect: It signs a checkpoint with ML-DSA-44 (FIPS 204) only if that extends the last one. `init` makes it, `serve` runs it, `evidence` prints forks.
-  - Do: Never start it from a backup of its directory. Make a new witness instead.
-  - Limit: `scitt-server` does not send the checkpoints of its own log to witnesses yet.
-  - Docs: [Witness](crates/scitt-server/README.md#witness)
-- **`scitt`: the module `witness` decides whether a witness signs a checkpoint.**
-  - Effect: It answers an `add-checkpoint` request of C2SP tlog-witness, and hands over two checkpoints of one size with different roots.
-  - Limit: The library stores and sends nothing.
-  - Docs: [Library](crates/scitt/README.md)
 - **`scitt-server keys`: a receipt key can be replaced, or withdrawn if it was stolen.**
   - Effect: `make`, `next`, `sign` and `apply` log keys that the operator signed. The next start signs with them, also for older entries.
   - Do: Stop the service for `apply`. Delete the old private key afterwards.
@@ -29,18 +42,42 @@ an older, shorter form.
   - Effect: With `init --classical-receipt-key`, or a key added later, `GET /entries/{id}?alg=-7` answers with an ES256 receipt.
   - Limit: An answer without `alg` stays a receipt with ML-DSA.
   - Docs: [Keys](crates/scitt-server/README.md#keys)
-- **`scitt-server`: the signed policy and keys in force can be fetched.**
-  - Effect: `/policy` and `/keys` answer with them as COSE, and so do `/tlog/1/policy` and `/tlog/1/keys`.
 - **`scitt-server init --operator-key`: a log can have several operators.**
   - Effect: Each can sign the next policy and the next keys. With one key only, `init` warns.
+- **`scitt-server init --allow-removal`: keeps the way open to remove statements one day.**
+  - Effect: The first policy announces it. A later one can turn it off, and never on.
+  - Do: Decide before `init`. A log made without it can never remove a statement.
+  - Limit: The command that removes a statement does not exist yet.
+  - Docs: [Removal](crates/scitt-server/README.md#removal)
+- **`scitt-server`: the signed policy says how to check a receipt of the log.**
+  - Effect: `entry_rule` names how an entry is made from a statement, and `receipt_profile` the tree. In an older log, the next policy has them.
+  - Docs: [Versions](crates/scitt-server/README.md#versions)
+- **`scitt-server`: the signed policy and keys in force can be fetched.**
+  - Effect: `/policy` and `/keys` answer with them as COSE, and so do `/tlog/1/policy` and `/tlog/1/keys`.
+- **`scitt-server witness`: be a witness for the logs of other operators.**
+  - Effect: It signs a checkpoint with ML-DSA-44 (FIPS 204) only if that extends the last one. `init` makes it, `serve` runs it, `evidence` prints forks.
+  - Do: Never start it from a backup of its directory. Make a new witness instead.
+  - Limit: `scitt-server` does not send the checkpoints of its own log to witnesses yet.
+  - Docs: [Witness](crates/scitt-server/README.md#witness)
+
+## [scitt-client 0.1.0] - 2026-12-23
+
+### Changed
+
+- **`scitt-client`: options, exit statuses and output follow Cargo's rules for 0.x.**
+  - Effect: A change that breaks a caller needs 0.2.0. New members of the output can come before that. The library follows them too.
+  - Limit: No independent audit has been made.
+
+### Added
+
+- **`scitt-client`: a receipt under a withdrawn key no longer proves a registration.**
+  - Effect: With `--keys-statement`, `verify` ends with status 13, and so does `register` if no better receipt comes. Nothing is sent if every usable key is withdrawn.
+  - Limit: A checkpoint with cosignatures from before the withdrawal is not read yet. A fresh receipt settles it.
+  - Docs: [Withdrawn keys](crates/scitt-client/README.md#withdrawn-keys)
 - **`scitt-client fetch-keys`: the signed statement about the keys is saved, too.**
   - Effect: `service.pem.keys-statement` has it byte for byte. Withdrawn keys are left out of `service.pem`, with a warning.
   - Do: Give it to `verify` and `register` as `--keys-statement`, with the operator's key as `--operator-key`.
   - Limit: Without the operator's key, "active" is only the word of the service. A service without such a statement gets a warning.
-  - Docs: [Withdrawn keys](crates/scitt-client/README.md#withdrawn-keys)
-- **`scitt-client`: a receipt under a withdrawn key no longer proves a registration.**
-  - Effect: With `--keys-statement`, `verify` ends with status 13, and so does `register` if no better receipt comes. Nothing is sent if every usable key is withdrawn.
-  - Limit: A checkpoint with cosignatures from before the withdrawal is not read yet. A fresh receipt settles it.
   - Docs: [Withdrawn keys](crates/scitt-client/README.md#withdrawn-keys)
 - **`scitt-client`: an old or contradicting statement about the keys is refused.**
   - Effect: `--known-statement` compares it with one that you have. An old one would hide a withdrawal. The same one again gives a warning.
@@ -48,12 +85,27 @@ an older, shorter form.
 - **`scitt-client`: the library fetches the keys statement and knows withdrawn keys.**
   - Effect: `Client::fetch_keys_statement` gives the bytes. `Settings::withdrawn_keys` takes the withdrawn keys, and `Error` has four more variants.
 
+## [scitt 0.1.0] - 2026-12-23
+
 ### Changed
 
-- **`scitt-server`: in the library, `apply` is a function of its own.**
-  - Was: `Service::apply` changed a service that was open.
-  - Effect: `apply` takes the directory of the log. `receipt_keys` of `Service` replaces `algorithm`.
-  - Do: Close the `Service` before, and open it again after.
+- **`scitt`: the feature `experimental-ccf` is now `ccf`.**
+  - Effect: A build that names the old feature fails.
+  - Do: Change the name in `Cargo.toml`.
+  - Limit: The format is a draft without an assigned number, so a later version can read other receipts with it.
+- **`scitt`: a key set can have 2,048 keys and 4,194,304 bytes.**
+  - Was: 256 keys and 65,536 bytes, which is 32 keys for ML-DSA-65 (FIPS 204).
+  - Effect: The keys of a log that has changed them often can still be fetched. `scitt-client` reads files of keys up to 8 MiB.
+- **`scitt`: the interface follows Cargo's rules for 0.x.**
+  - Effect: A change that breaks a caller needs 0.2.0. The feature `ccf` is the exception.
+  - Limit: No independent audit has been made.
+
+### Added
+
+- **`scitt`: the module `witness` decides whether a witness signs a checkpoint.**
+  - Effect: It answers an `add-checkpoint` request of C2SP tlog-witness, and hands over two checkpoints of one size with different roots.
+  - Limit: The library stores and sends nothing.
+  - Docs: [Library](crates/scitt/README.md)
 
 ## [scitt-server 0.1.0-alpha.3] - 2026-12-23
 

@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {# SPDX-License-Identifier: MIT OR Apache-2.0 #}
 {# SPDX-FileCopyrightText: The scitt-server contributors #}
-{% block title %}{{ config.title }}: {{ section.title | lower }}{% endblock title %}
-{% block og_title %}{{ config.title }}: {{ section.title | lower }}{% endblock og_title %}
+{% block title %}{{ config.title }}: {{ section.title }}{% endblock title %}
+{% block og_title %}{{ config.title }}: {{ section.title }}{% endblock og_title %}
 {% block content %}
 {% set x = section.extra %}
 {# What each crate is today; website/data/crates.toml explains the states. #}

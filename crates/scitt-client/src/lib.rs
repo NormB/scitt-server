@@ -3,9 +3,6 @@
 //! HTTP for the client of the crate [`scitt`]: registers a statement with a
 //! transparency service and gives back its receipt, which is checked.
 //!
-//! **Experimental.** The interface can still change, and nobody independent
-//! has reviewed it.
-//!
 //! The rules of a registration, such as when to try again, are those of
 //! [`scitt::client`]. This crate sends the requests, one after the other, and
 //! waits in the calling thread. The command `scitt-client` is built on it.
