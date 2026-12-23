@@ -170,6 +170,28 @@ fn files_of_another_form_are_refused() {
     assert_eq!(read(&wrong), Err(Category::Key), "a key line with a wrong id");
 }
 
+/// A signature line has the name and the first four bytes of a hash. These two
+/// keys were searched for: they have the same.
+#[test]
+fn two_keys_with_one_name_and_key_id_are_refused() {
+    let line = |name: &str, number: u32| {
+        let mut raw = [0; 1312];
+        raw[..4].copy_from_slice(&number.to_be_bytes());
+        let key = PublicKey::from_raw(KeyType::MlDsa44, &raw).expect("a key");
+        let line = KeyLine::new(name, SignatureType::MlDsa44Cosignature, key).expect("a name");
+        line.to_string()
+    };
+    let (one, two) = (line("w.example", 99_382), line("w.example", 104_616));
+    assert_eq!(one[..18], two[..18], "the same name and key id");
+    let read = |other: &str| {
+        let text = format!("witness a {one}\nwitness b {other}\nquorum a\n");
+        Policy::read(text.as_bytes()).map(|_| ()).map_err(|error| error.category())
+    };
+    assert_eq!(read(&two), Err(Category::Note));
+    assert_eq!(read(&line("w.example", 1)), Ok(()), "another key id");
+    assert_eq!(read(&line("v.example", 104_616)), Ok(()), "another name");
+}
+
 #[test]
 fn a_policy_has_at_most_262_144_bytes() {
     let long = |len: usize| {

@@ -20,7 +20,6 @@
 //! With 2 of 3, one is enough. With 3 of 4, two are needed.
 
 use crate::checkpoint::{KeyLine, SignatureType, SignedCheckpoint, VerifiedCheckpoint, note};
-use crate::key::PublicKey;
 use crate::{Category, Error};
 
 /// The most logs, witnesses and groups, each.
@@ -52,12 +51,10 @@ pub struct Witness {
 /// What a name in the file stands for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Member {
-    Witness(PublicKey),
+    /// The one with this number in the list of witnesses.
+    Witness(usize),
     /// At least `needed` of the members, which come earlier in the list.
-    Group {
-        needed: usize,
-        members: Vec<usize>,
-    },
+    Group { needed: usize, members: Vec<usize> },
 }
 
 /// Trusted logs and witnesses, and which witnesses are enough.
@@ -169,14 +166,23 @@ impl Policy {
         checkpoint: &VerifiedCheckpoint,
         counts: impl Fn(SignatureType) -> bool,
     ) -> bool {
-        let signed = |key: &PublicKey| {
+        self.is_enough(|known| {
             let mut witnesses = checkpoint.cosignatures().iter().map(|found| &found.witness);
-            witnesses.any(|witness| witness.key() == key && counts(witness.signature_type()))
-        };
+            witnesses
+                .any(|witness| witness.key() == known.key.key() && counts(witness.signature_type()))
+        })
+    }
+
+    /// Whether the quorum is satisfied if those witnesses have signed for which
+    /// `signed` is true, and no other. This checks no signature: it tells what a
+    /// quorum needs, for example whether the witnesses with ML-DSA keys are
+    /// enough by themselves. [`witnessed`](Self::witnessed) is for a checkpoint.
+    #[must_use]
+    pub fn is_enough(&self, signed: impl Fn(&Witness) -> bool) -> bool {
         let mut satisfied: Vec<bool> = Vec::with_capacity(self.members.len());
         for member in &self.members {
             let enough = match member {
-                Member::Witness(key) => signed(key),
+                Member::Witness(number) => signed(&self.witnesses[*number]),
                 Member::Group { needed, members } => {
                     members.iter().filter(|member| satisfied[**member]).count() >= *needed
                 }
@@ -206,7 +212,7 @@ impl<'a> Reader<'a> {
         match words {
             [b"log", key, url @ ..] => {
                 let key = key_line(key)?;
-                self.check_new(key.key())?;
+                self.check_new(&key)?;
                 self.logs.push(Log { key, url: read_url(url)? });
                 check_count(self.logs.len())
             }
@@ -215,8 +221,8 @@ impl<'a> Reader<'a> {
                 if key.signature_type() == SignatureType::Ed25519 {
                     return Err(note("the key of a witness is one for logs"));
                 }
-                self.check_new(key.key())?;
-                self.define(name, Member::Witness(key.key().clone()))?;
+                self.check_new(&key)?;
+                self.define(name, Member::Witness(self.witnesses.len()))?;
                 self.witnesses.push(Witness { key, url: read_url(url)? });
                 check_count(self.witnesses.len())
             }
@@ -254,12 +260,17 @@ impl<'a> Reader<'a> {
     }
 
     /// Refuses a public key that is there already, also one that a log and a
-    /// witness share: the log would be its own witness.
-    fn check_new(&self, key: &PublicKey) -> Result<(), Error> {
-        let logs = self.logs.iter().map(|log| log.key.key());
-        let mut known = logs.chain(self.witnesses.iter().map(|witness| witness.key.key()));
-        if known.any(|known| known == key) {
-            return Err(note("the policy has a public key twice"));
+    /// witness share: the log would be its own witness. Refuses one too that a
+    /// signature line cannot tell from another one.
+    fn check_new(&self, key: &KeyLine) -> Result<(), Error> {
+        let logs = self.logs.iter().map(|log| &log.key);
+        for known in logs.chain(self.witnesses.iter().map(|witness| &witness.key)) {
+            if known.key() == key.key() {
+                return Err(note("the policy has a public key twice"));
+            }
+            if known.name() == key.name() && known.has_id_of(key) {
+                return Err(note("two keys of the policy have the same name and key id"));
+            }
         }
         Ok(())
     }

@@ -22,7 +22,6 @@ use std::time::{Duration, Instant};
 
 use hyper::body::{Bytes, Incoming};
 use hyper::{Request, StatusCode};
-use rustls::ClientConfig;
 use scitt::checkpoint::{KeyLine, SignedCheckpoint};
 use scitt::policy::{self, Policy};
 use scitt::tree::Hash;
@@ -36,8 +35,9 @@ use crate::checkpoint::{Role, Signer};
 use crate::files::{self, WriteLock};
 use crate::http::{self, Answer, NOTE, Shared, Site, Unread};
 use crate::metrics::{self, Counts, WitnessNumbers};
-use crate::{Error, Refusal, service, tls};
-use ask::{Address, Shown};
+use crate::outgoing::{Address, Caller};
+use crate::{Error, Refusal, service};
+use ask::Shown;
 use store::{MAX_SUSPECTS, Store};
 
 /// The wait before a log that did not answer is asked again. It doubles each
@@ -193,7 +193,7 @@ pub struct Witness {
     /// path at which they are served.
     kept: HashMap<String, Bytes>,
     state: Mutex<State>,
-    tls: Option<Arc<ClientConfig>>,
+    caller: Caller,
     clock: Clock,
     start_page: Bytes,
     warnings: Vec<String>,
@@ -385,16 +385,16 @@ impl Witness {
                 Err(Error::new(format!("the stored checkpoint of {origin} is damaged")))
             }
         });
-        let mut addresses = found.iter().filter_map(|log| log.address.as_ref());
-        let tls = if addresses.any(Address::is_https) {
-            Some(tls::client(options.authorities.as_deref(), options.allow_classical_tls)?)
-        } else {
-            None
-        };
+        let caller = Caller::new(
+            found.iter().filter_map(|log| log.address.as_ref()),
+            options.authorities.as_deref(),
+            options.allow_classical_tls,
+            "--allow-classical-tls-to-logs",
+        )?;
         let mut witness = Self {
             start_page: (START_PAGE.to_owned() + &text_of(&signer.lines())).into(),
             kept: kept.collect::<Result<_, _>>()?,
-            tls,
+            caller,
             rules,
             signer,
             logs: found,
@@ -615,7 +615,7 @@ impl Witness {
         loop {
             let witness = &shared.site;
             let Some(address) = &witness.logs[number].address else { return };
-            let shown = ask::ask(address, witness.tls.as_ref()).await;
+            let shown = ask::ask(address, &witness.caller).await;
             let settling = Arc::clone(&shared);
             let settled =
                 tokio::task::spawn_blocking(move || settling.site.settle(number, shown)).await;

@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 use std::num::NonZeroU32;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::rates::Seats;
 
@@ -39,9 +39,37 @@ pub(crate) struct LogNumbers {
     commit_micros: AtomicU64,
     /// Commits that took at most the time of each bucket.
     within: [AtomicU64; BUCKETS.len()],
+    /// The size of the newest checkpoint that enough witnesses have signed.
+    quorum_size: AtomicU64,
+    /// If the log has newer entries: since it has them, or since that checkpoint
+    /// got its last signature, whichever is later.
+    uncovered_since: Mutex<Option<Instant>>,
 }
 
 impl LogNumbers {
+    pub(crate) fn entries(&self) -> u64 {
+        self.entries.load(Relaxed)
+    }
+
+    /// The newest checkpoint with a quorum has `quorum` entries, and the log
+    /// `size`.
+    pub(crate) fn set_quorum(&self, quorum: u64, size: u64) {
+        let advances = self.quorum_size.swap(quorum, Relaxed) != quorum;
+        if let Ok(mut since) = self.uncovered_since.lock() {
+            if quorum >= size {
+                *since = None;
+            } else if advances || since.is_none() {
+                *since = Some(Instant::now());
+            }
+        }
+    }
+
+    /// For how long no new checkpoint got a quorum although the log has newer
+    /// entries than the last one that did.
+    pub(crate) fn uncovered(&self) -> Option<Duration> {
+        self.uncovered_since.lock().ok()?.map(|since| since.elapsed())
+    }
+
     pub(crate) fn set_newest_time(&self, time: u64) {
         self.newest_time.store(time, Relaxed);
     }
@@ -135,6 +163,27 @@ pub(crate) struct RateNumbers {
     pub(crate) forgotten: AtomicU64,
 }
 
+/// What a key of a witness has signed for this log.
+#[derive(Debug, Default)]
+pub(crate) struct CosignerNumbers {
+    /// The size of the last checkpoint that it signed.
+    pub(crate) size: AtomicU64,
+    /// The time in that signature, 0 if there is none.
+    pub(crate) time: AtomicU64,
+}
+
+/// What the log knows of its witnesses.
+#[derive(Debug)]
+pub(crate) struct WitnessState<'a> {
+    /// The name and the id of each key, its numbers, and how often its witness
+    /// gave no signature that can be used.
+    pub(crate) keys: Vec<(&'a str, String, &'a CosignerNumbers, u64)>,
+    /// They are being asked for what they know, after a start.
+    pub(crate) are_asked: bool,
+    /// One has shown a state that the log does not have.
+    pub(crate) contradict: bool,
+}
+
 /// What the HTTP side counts.
 #[derive(Debug, Default)]
 pub(crate) struct Counts {
@@ -167,6 +216,11 @@ pub(crate) struct WitnessNumbers {
 
 /// One metric after the other.
 struct Text(String);
+
+/// A name as the value of a label.
+fn label(name: &str) -> String {
+    name.replace('\\', "\\\\").replace('"', "\\\"")
+}
 
 fn one(value: &impl ToString) -> [(String, String); 1] {
     [(String::new(), value.to_string())]
@@ -246,6 +300,30 @@ impl Text {
         self.metric("rate_forgotten_addresses_total", "counter", help, &one(&forgotten));
     }
 
+    fn cosigners(&mut self, log: &LogNumbers, state: &WitnessState<'_>) {
+        let of_each = |value: fn(&CosignerNumbers, u64) -> u64| -> Vec<(String, String)> {
+            let line = |(name, id, numbers, failures): &(&str, String, &CosignerNumbers, u64)| {
+                let name = label(name);
+                let labels = format!("{{witness=\"{name}\",key=\"{id}\"}}");
+                (labels, value(numbers, *failures).to_string())
+            };
+            state.keys.iter().map(line).collect()
+        };
+        let help = "Entries of the last checkpoint that each witness signed.";
+        let lines = of_each(|key, _| key.size.load(Relaxed));
+        self.metric("cosignature_size", "gauge", help, &lines);
+        let help = "Time of its last signature, in seconds since 1970, or 0.";
+        let lines = of_each(|key, _| key.time.load(Relaxed));
+        self.metric("cosignature_seconds", "gauge", help, &lines);
+        let help = "Attempts that gave no signature of the witness that can be used.";
+        self.metric("cosignature_failures_total", "counter", help, &of_each(|_, count| count));
+        let help = "Entries of the newest checkpoint that enough witnesses signed.";
+        self.metric("quorum_size", "gauge", help, &one(&log.quorum_size.load(Relaxed)));
+        let help = "For how long no new one came although the log has newer entries.";
+        let seconds = log.uncovered().map_or(0, |time| time.as_secs());
+        self.metric("quorum_missing_seconds", "gauge", help, &one(&seconds));
+    }
+
     fn queue(&mut self, queue: usize) {
         self.metric("queue", "gauge", "Requests that use the log or wait for it.", &one(&queue));
     }
@@ -257,7 +335,6 @@ pub(crate) fn witness_text<'a>(
     counts: &Counts,
     queue: usize,
 ) -> String {
-    let label = |origin: &str| origin.replace('\\', "\\\\").replace('"', "\\\"");
     let logs: Vec<_> = logs.map(|(origin, numbers)| (label(origin), numbers)).collect();
     let of_each = |value: fn(&WitnessNumbers) -> u64| -> Vec<(String, String)> {
         let line = |(log, numbers): &(String, &WitnessNumbers)| {
@@ -306,6 +383,7 @@ pub(crate) fn text(
     counts: &Counts,
     rates: Option<&RateNumbers>,
     now: Now,
+    witnesses: Option<&WitnessState<'_>>,
 ) -> String {
     let mut out = Text::new();
     let entries = log.entries.load(Relaxed);
@@ -345,9 +423,17 @@ pub(crate) fn text(
     };
     let free: Vec<_> = free.into_iter().filter_map(line).collect();
     out.metric("disk_free_bytes", "gauge", "Free space for the log and its anchor file.", &free);
-    let reasons = [("disk", now.disks.too_low), ("anchor", now.unconfirmed)];
-    let reasons = reasons
-        .map(|(reason, holds)| (format!("{{reason=\"{reason}\"}}"), u8::from(holds).to_string()));
+    let mut reasons = vec![("disk", now.disks.too_low), ("anchor", now.unconfirmed)];
+    if let Some(state) = witnesses {
+        reasons.extend([("witness", state.contradict), ("witnesses-unasked", state.are_asked)]);
+    }
+    let line = |(reason, holds): (&str, bool)| {
+        (format!("{{reason=\"{reason}\"}}"), u8::from(holds).to_string())
+    };
+    let reasons: Vec<_> = reasons.into_iter().map(line).collect();
     out.metric("read_only", "gauge", "1 if nothing is registered, and why.", &reasons);
+    if let Some(state) = witnesses {
+        out.cosigners(log, state);
+    }
     out.0
 }

@@ -21,7 +21,9 @@ use scitt::key::{Algorithm, KeyType, PublicKey};
 use scitt::receipt::{Receipt, SubjectMatch, TrustedLog};
 use scitt::signer::SigningKey;
 use scitt::statement::{Draft, Statement};
-use scitt_server::{Change, PolicyChanges, next_policy, read_private_key, sign_change};
+use scitt_server::{
+    Change, PolicyChanges, WitnessAccess, next_policy, read_private_key, sign_change,
+};
 
 /// Runs a registration of the library's client against `server`.
 fn run(mut registration: Registration, server: &Server) -> Outcome {
@@ -128,7 +130,14 @@ fn limit_subjects(log: &Log, prefix: &str) {
     let key = read_private_key(&log.path().join("operator-key.pem")).expect("the operator key");
     let signed = sign_change(Change::Policy, policy.to_string().as_bytes(), &key);
     let signed = signed.expect("a policy");
-    scitt_server::apply(log.path(), None, Change::Policy, signed.statement()).expect("an entry");
+    scitt_server::apply(
+        log.path(),
+        None,
+        &WitnessAccess::default(),
+        Change::Policy,
+        signed.statement(),
+    )
+    .expect("an entry");
 }
 
 /// SRV-101: each request breaks one rule and, as far as that is possible, all
@@ -661,7 +670,7 @@ fn a_failed_write_ends_the_service() {
 #[test]
 fn the_program_says_what_it_is() {
     for (arguments, words) in [
-        (&["--help"][..], "sends no checkpoints of its log to witnesses"),
+        (&["--help"][..], "has no witnesses unless its policy names them"),
         (&["init", "--help"], "This version cannot remove any"),
     ] {
         let help = program().args(arguments).output().expect("help").stdout;

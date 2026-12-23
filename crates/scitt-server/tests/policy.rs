@@ -16,8 +16,8 @@ use scitt::receipt::{Receipt, TrustedLog};
 use scitt::signer::SigningKey;
 use scitt::statement::{Draft, Statement};
 use scitt_server::{
-    Change, PolicyChanges, RegisterError, Service, Setup, next_policy, read_private_key,
-    sign_change, verify,
+    Change, PolicyChanges, RegisterError, Service, Setup, WitnessAccess, next_policy,
+    read_private_key, sign_change, verify,
 };
 
 const NEW: &str = "https://new.example";
@@ -38,7 +38,13 @@ fn change(
 ) -> Result<u64, scitt_server::Error> {
     let json = edit(next_policy(log.path(), changes)?);
     let signed = sign_change(Change::Policy, json.as_bytes(), key)?;
-    let applied = scitt_server::apply(log.path(), None, Change::Policy, signed.statement())?;
+    let applied = scitt_server::apply(
+        log.path(),
+        None,
+        &WitnessAccess::default(),
+        Change::Policy,
+        signed.statement(),
+    )?;
     Ok(applied.entry())
 }
 
@@ -208,7 +214,13 @@ fn an_older_policy_does_not_come_back() {
         sign_change(Change::Policy, json.as_bytes(), &key).expect("a signature")
     };
     let apply = |signed: &scitt_server::Signed| {
-        let applied = scitt_server::apply(log.path(), None, Change::Policy, signed.statement());
+        let applied = scitt_server::apply(
+            log.path(),
+            None,
+            &WitnessAccess::default(),
+            Change::Policy,
+            signed.statement(),
+        );
         applied.map(|applied| applied.entry())
     };
     let second = policy();

@@ -23,7 +23,7 @@ use scitt::signer::SigningKey;
 use scitt::statement::Statement;
 use scitt_server::{
     Change, Error, ErrorKind, KeyChanges, KeyState, PolicyChanges, ReceiptKey, Service, Setup,
-    Signed, make_key, next_policy, read_private_key, sign_change, verify,
+    Signed, WitnessAccess, make_key, next_policy, read_private_key, sign_change, verify,
 };
 
 const WITHOUT_ML_DSA: &str = "It is for clients that do not know ML-DSA";
@@ -57,7 +57,13 @@ fn sign_keys(json: &str, key: &SigningKey) -> Signed {
 }
 
 fn apply(log: &Log, change: Change, signed: &Signed) -> Result<u64, Error> {
-    let applied = scitt_server::apply(log.path(), None, change, signed.statement())?;
+    let applied = scitt_server::apply(
+        log.path(),
+        None,
+        &WitnessAccess::default(),
+        change,
+        signed.statement(),
+    )?;
     Ok(applied.entry())
 }
 
@@ -318,10 +324,17 @@ fn init_takes_more_operators_and_a_classical_receipt_key() {
     std::fs::remove_file(data.join("operator-key.pem")).expect("the first key is lost");
     let json = next_policy(&data, &PolicyChanges::default()).expect("a policy");
     let policy = sign_change(Change::Policy, json.as_bytes(), &second).expect("a signature");
-    let applied = scitt_server::apply(&data, None, Change::Policy, policy.statement());
+    let applied = scitt_server::apply(
+        &data,
+        None,
+        &WitnessAccess::default(),
+        Change::Policy,
+        policy.statement(),
+    );
     assert_eq!(applied.expect("the second operator").entry(), 2, "a policy");
     let keys = sign_keys(&next_keys(&data, &KeyChanges::default()).expect("keys"), &second);
-    let applied = scitt_server::apply(&data, None, Change::Keys, keys.statement());
+    let applied =
+        scitt_server::apply(&data, None, &WitnessAccess::default(), Change::Keys, keys.statement());
     assert_eq!(applied.expect("the second operator").entry(), 3, "keys");
 }
 
@@ -531,7 +544,13 @@ fn a_classical_checkpoint_key_can_be_added_replaced_and_dropped() {
     let change = |changes: &KeyChanges| {
         let signed = sign_keys(&next_keys(log.path(), changes).expect("keys"), &operator(&log));
         let [first, again] = [0, 1].map(|_| {
-            let applied = scitt_server::apply(log.path(), None, Change::Keys, signed.statement());
+            let applied = scitt_server::apply(
+                log.path(),
+                None,
+                &WitnessAccess::default(),
+                Change::Keys,
+                signed.statement(),
+            );
             let applied = applied.expect("applied");
             applied.dropped_checkpoint_key().map(|(key, signed)| (key.key().clone(), signed))
         });
@@ -680,7 +699,13 @@ fn other_files_with_the_name_of_a_key_do_not_stop_the_service() {
     let (sender, receiver) = std::sync::mpsc::channel();
     let data = log.path().to_owned();
     std::thread::spawn(move || {
-        let applied = scitt_server::apply(&data, None, Change::Keys, signed.statement());
+        let applied = scitt_server::apply(
+            &data,
+            None,
+            &WitnessAccess::default(),
+            Change::Keys,
+            signed.statement(),
+        );
         sender.send(applied.map(|applied| applied.entry()))
     });
     let applied = receiver.recv_timeout(Duration::from_secs(60)).expect("no wait for the pipe");
@@ -911,11 +936,24 @@ fn the_public_keys_of_the_operators_are_handed_out() {
     policy["operator_keys"].as_array_mut().expect("the keys").remove(0);
     let signed = scitt_server::sign_change(Change::Policy, policy.to_string().as_bytes(), &second);
     let signed = signed.expect("a signature");
-    scitt_server::apply(log.path(), None, Change::Policy, signed.statement()).expect("applied");
+    scitt_server::apply(
+        log.path(),
+        None,
+        &WitnessAccess::default(),
+        Change::Policy,
+        signed.statement(),
+    )
+    .expect("applied");
     assert_eq!(handed_out(), second.public_key().to_pem(), "a change writes it");
     let keys = next_keys(log.path(), &KeyChanges::default()).expect("the same keys");
     let signed = sign_keys(&keys, &second);
-    let applied = scitt_server::apply(log.path(), None, Change::Keys, signed.statement());
+    let applied = scitt_server::apply(
+        log.path(),
+        None,
+        &WitnessAccess::default(),
+        Change::Keys,
+        signed.statement(),
+    );
     assert_eq!(applied.expect("applied").entry(), 3, "the same keys, signed again");
 }
 

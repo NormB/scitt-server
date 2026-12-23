@@ -11,11 +11,13 @@ use scitt::Category;
 use scitt::cbor::Value;
 use scitt::checkpoint::{KeyLine, SignatureType};
 use scitt::key::{Algorithm, KeyType, PublicKey};
+use scitt::policy::Policy as WitnessPolicy;
 use scitt::signer::Signer;
 use scitt::statement::{self, ContentType, Draft, HashAlgorithm, HashOnlyProfile, Statement};
 use scitt::tree::Hash;
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::outgoing::Address;
 use crate::store::read_stored;
 use crate::{Error, Refusal};
 
@@ -171,6 +173,67 @@ pub(crate) struct Policy {
     /// The keys of each row of `text.issuers`.
     issuer_keys: Vec<Vec<PublicKey>>,
     profile: HashOnlyProfile,
+    /// What `text.witnesses` says.
+    witnesses: WitnessPolicy,
+    /// The keys of all its witnesses.
+    witness_keys: Vec<KeyLine>,
+}
+
+/// Reads the witnesses of the log `origin`, in the format of
+/// [tlog-policy](https://c2sp.org/tlog-policy).
+fn read_witnesses(text: &str, origin: &str) -> Result<WitnessPolicy, Error> {
+    let error = |why: &str| Error::new(format!("policy: witnesses: {why}"));
+    let policy = WitnessPolicy::read(text.as_bytes()).map_err(|found| error(&found.to_string()))?;
+    if !policy.logs().is_empty() {
+        return Err(error("leave out the `log` lines: the log is the one of this policy"));
+    }
+    for witness in policy.witnesses() {
+        let name = witness.key.name();
+        // A signature in the name of the log is one of the log.
+        if name == origin {
+            return Err(error("a witness has the name of the log"));
+        }
+        if let Some(Err(why)) = witness.url.as_deref().map(Address::read) {
+            return Err(error(&format!("the URL of {name}: {why}")));
+        }
+    }
+    Ok(policy)
+}
+
+/// What the operator has to know about the quorum of a policy, before it is
+/// signed and at each start.
+pub(crate) fn quorum_warnings(policy: &WitnessPolicy) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut names: Vec<&str> = Vec::new();
+    let mut addresses: Vec<Address> = Vec::new();
+    for witness in policy.witnesses() {
+        let name = witness.key.name();
+        let address = witness.url.as_deref().and_then(|url| Address::read(url).ok());
+        let has_address = address.as_ref().is_some_and(|address| addresses.contains(address));
+        if has_address || names.contains(&name) {
+            found.push(format!(
+                "ONE WITNESS TWICE: {name} has the name or the address of another witness, and the \
+                 quorum counts both. Whoever runs them can give both signatures."
+            ));
+        }
+        names.push(name);
+        addresses.extend(address);
+    }
+    if !policy.is_enough(|witness| witness.url.is_some()) {
+        found.push(
+            "NO QUORUM POSSIBLE: the log sends its checkpoints only to witnesses with a URL, and \
+             those are too few for the quorum."
+                .to_owned(),
+        );
+    }
+    if !policy.is_enough(|witness| witness.key.signature_type().is_post_quantum()) {
+        found.push(
+            "CLASSICAL QUORUM: the witnesses with a key for ML-DSA are too few for the quorum. It \
+             needs signatures with Ed25519, which are not post-quantum."
+                .to_owned(),
+        );
+    }
+    found
 }
 
 fn write_key(key: &PublicKey) -> String {
@@ -266,6 +329,7 @@ impl Policy {
         operators: &[PublicKey],
         issuers: &[NewIssuer],
         removal: bool,
+        witnesses: Option<&str>,
     ) -> Result<Vec<u8>, Error> {
         let default = HashOnlyProfile::default();
         let mut text = PolicyText {
@@ -287,7 +351,7 @@ impl Policy {
                 certificates: default.max_certificates,
             },
             issuers: Vec::new(),
-            witnesses: NO_WITNESSES.to_owned(),
+            witnesses: witnesses.unwrap_or(NO_WITNESSES).to_owned(),
             receipt_after_quorum: false,
             removal,
             order: Order::None,
@@ -313,7 +377,6 @@ impl Policy {
         }
         supported(text.extra_headers.is_empty(), "extra_headers")?;
         supported(text.issuers.iter().all(|row| row.roots.is_empty()), "roots")?;
-        supported(text.witnesses == NO_WITNESSES, "witnesses")?;
         supported(!text.receipt_after_quorum, "receipt_after_quorum")?;
         let known = |number: &i64| {
             Algorithm::from_number(*number).is_some_and(|known| known != Algorithm::EdDsa)
@@ -337,6 +400,7 @@ impl Policy {
         if text.runs_until.as_ref().is_some_and(|date| !is_date(date)) {
             return Err(Error::new("policy: `runs_until` is not a date such as 2030-12-31"));
         }
+        let witnesses = read_witnesses(&text.witnesses, &text.origin)?;
         for (index, row) in text.issuers.iter().enumerate() {
             if row.iss.is_empty() || row.keys.is_empty() {
                 return Err(Error::new("policy: an issuer has no name or no key"));
@@ -380,6 +444,8 @@ impl Policy {
             issuer_keys: issuer_keys.collect::<Result<_, _>>()?,
             operator_keys,
             profile,
+            witness_keys: witnesses.witnesses().iter().map(|one| one.key.clone()).collect(),
+            witnesses,
             text,
         })
     }
@@ -471,12 +537,33 @@ impl Policy {
         if let Some(date) = &text.runs_until {
             lines.push(format!("  runs until {date:?}"));
         }
+        lines.push("  witnesses:".to_owned());
+        for line in text.witnesses.lines().map(str::trim).filter(|line| !line.is_empty()) {
+            // A key for ML-DSA has 1,800 characters, and its id tells it too.
+            let short = |word: &str| match word.splitn(3, '+').collect::<Vec<_>>()[..] {
+                [name, id, key] if key.len() > 60 => format!("{name}+{id}+..."),
+                _ => word.to_owned(),
+            };
+            let words: Vec<String> = line.split_whitespace().map(short).collect();
+            lines.push(format!("    {:?}", words.join(" ")));
+        }
+        lines.extend(quorum_warnings(&self.witnesses).into_iter().map(|line| format!("  {line}")));
         lines.join("\n")
     }
 
     /// Who may sign the next policy and the next keys.
     pub(crate) fn operator_keys(&self) -> &[PublicKey] {
         &self.operator_keys
+    }
+
+    /// The witnesses, and which of them are enough.
+    pub(crate) const fn witnesses(&self) -> &WitnessPolicy {
+        &self.witnesses
+    }
+
+    /// The keys of all witnesses.
+    pub(crate) fn witness_keys(&self) -> &[KeyLine] {
+        &self.witness_keys
     }
 
     /// The name of the log: `iss` in its receipts.
@@ -897,15 +984,20 @@ impl Keys {
     /// Refuses keys of another log, and a key that the operator has too.
     fn check_policy(&self, policy: &Policy) -> Result<(), Error> {
         policy.check_name(&self.name, &self.origin)?;
-        self.check_operator_keys(policy)
+        self.check_other_keys(policy)
     }
 
-    /// Refuses a policy that gives a key of the service to the operator.
-    fn check_operator_keys(&self, policy: &Policy) -> Result<(), Error> {
+    /// Refuses a policy that gives a key of the service to the operator, or to a
+    /// witness: the log would be its own.
+    fn check_other_keys(&self, policy: &Policy) -> Result<(), Error> {
         let receipt = self.receipt.iter().map(ReceiptKey::key);
         let mut all = self.checkpoint.iter().map(KeyLine::key).chain(receipt);
         if all.any(|key| policy.operator_keys.contains(key)) {
             return Err(Error::new("a key of the service is an operator key"));
+        }
+        let mut witnesses = policy.witness_keys.iter().map(KeyLine::key);
+        if witnesses.any(|key| self.checkpoint.iter().any(|line| line.key() == key)) {
+            return Err(Error::new("a key of the service is the key of a witness"));
         }
         Ok(())
     }
@@ -1082,7 +1174,7 @@ impl Rules {
         match Change::of(payload)? {
             Change::Policy => {
                 let policy = self.policy.next(&self.policy_id, statement)?;
-                self.keys.check_operator_keys(&policy)?;
+                self.keys.check_other_keys(&policy)?;
                 Ok(Next::Policy(Box::new(policy)))
             }
             Change::Keys => {
@@ -1222,6 +1314,14 @@ impl PolicyText {
         Ok(())
     }
 
+    /// Has checkpoints signed by the witnesses in `text`, a file in the format
+    /// of tlog-policy.
+    pub(crate) fn set_witnesses(&mut self, text: &str) -> Result<(), Error> {
+        read_witnesses(text, &self.origin)?;
+        text.clone_into(&mut self.witnesses);
+        Ok(())
+    }
+
     /// Takes an issuer out with all its keys.
     pub(crate) fn remove_issuer(&mut self, name: &str) -> Result<(), Error> {
         let row = self.issuers.iter().position(|row| row.iss == name);
@@ -1314,8 +1414,14 @@ mod tests {
         let key = key(KeyType::MlDsa65);
         let issuers = [issuer(key.clone(), false)];
         let operators = std::slice::from_ref(&key);
-        let json =
-            Policy::first("https://log.example", "log.example/tlog/1", operators, &issuers, false);
+        let json = Policy::first(
+            "https://log.example",
+            "log.example/tlog/1",
+            operators,
+            &issuers,
+            false,
+            None,
+        );
         String::from_utf8(json.expect("a policy")).expect("a text")
     }
 
@@ -1325,7 +1431,7 @@ mod tests {
         let (name, origin) = ("https://log.example", "log.example/tlog/1");
         let (new, old) = (key(KeyType::MlDsa87), key(KeyType::P256));
         let first = |operator: &PublicKey, issuers: &[NewIssuer]| {
-            Policy::first(name, origin, std::slice::from_ref(operator), issuers, false)
+            Policy::first(name, origin, std::slice::from_ref(operator), issuers, false, None)
         };
         assert!(first(&old, &[issuer(new.clone(), false)]).is_err(), "a classical operator key");
         for (key, classical) in [(&old, false), (&new, true)] {
@@ -1405,6 +1511,73 @@ mod tests {
         let end = start + good[start..].find(']').expect("their end");
         let without = [&good[..start], &good[end..]].concat();
         assert!(Policy::read(without.as_bytes()).is_err(), "no operator key");
+    }
+
+    /// SRV-602, SRV-610: what the text about the witnesses can say.
+    #[test]
+    fn witnesses_that_cannot_be_used_are_refused_or_seen() {
+        let line = |name: &str, with: KeyType, kind| {
+            KeyLine::new(name, kind, key(with)).expect("a key line").to_string()
+        };
+        let (ml_dsa, ed25519) =
+            (SignatureType::MlDsa44Cosignature, SignatureType::Ed25519Cosignature);
+        let one = line("w.example", KeyType::MlDsa44, ml_dsa);
+        let two = line("v.example", KeyType::Ed25519, ed25519);
+        let three = line("u.example", KeyType::MlDsa44, ml_dsa);
+        let same_name = line("w.example", KeyType::MlDsa44, ml_dsa);
+        let read = |witnesses: &str| {
+            let mut json: serde_json::Value = serde_json::from_str(&policy()).expect("JSON");
+            json["witnesses"] = witnesses.into();
+            Policy::read(json.to_string().as_bytes())
+        };
+        let url = "https://w.example/w1";
+        for (what, text, warnings) in [
+            ("one", format!("witness w {one} {url}\nquorum w\n"), 0),
+            ("no quorum", format!("witness w {one}\nquorum none\n"), 0),
+            ("no URL", format!("witness w {one}\nquorum w\n"), 1),
+            ("a classical one", format!("witness w {two} {url}\nquorum w\n"), 1),
+            (
+                "one of two",
+                format!(
+                    "witness w {one} {url}\nwitness v {two} {url}/v\ngroup g 1 w v\nquorum g\n"
+                ),
+                0,
+            ),
+            (
+                "both of two",
+                format!(
+                    "witness w {one} {url}\nwitness v {two} {url}/v\ngroup g 2 w v\nquorum g\n"
+                ),
+                1,
+            ),
+            (
+                "one address twice",
+                format!("witness w {one} {url}\nwitness v {three} {url}/\nquorum w\n"),
+                1,
+            ),
+            (
+                "one name twice",
+                format!("witness w {one} {url}\nwitness v {same_name}\nquorum w\n"),
+                1,
+            ),
+        ] {
+            let read = read(&text).expect(what);
+            assert_eq!(quorum_warnings(read.witnesses()).len(), warnings, "{what}");
+            let summary = read.summary();
+            assert!(summary.contains("\"quorum "), "{summary}");
+            assert_eq!(summary.contains("+..."), text.contains(&one), "a short key: {summary}");
+        }
+        let own = line("log.example/tlog/1", KeyType::MlDsa44, ml_dsa);
+        for (what, text) in [
+            ("no quorum line", format!("witness w {one} {url}\n")),
+            ("http on a network", format!("witness w {one} http://w.example\nquorum w\n")),
+            ("no URL", format!("witness w {one} w.example\nquorum w\n")),
+            ("a log line", format!("log {own}\nquorum none\n")),
+            ("the name of the log", format!("witness w {own} {url}\nquorum w\n")),
+            ("nothing", String::new()),
+        ] {
+            assert!(read(&text).is_err(), "{what}");
+        }
     }
 
     /// The cases of docs/vectors/service.json.
@@ -1545,7 +1718,7 @@ mod tests {
         let (name, origin) = ("https://log.example", "log.example/tlog/1");
         let issuers = [issuer(operator.public_key().clone(), false)];
         let operators = std::slice::from_ref(operator.public_key());
-        let policy = Policy::first(name, origin, operators, &issuers, false);
+        let policy = Policy::first(name, origin, operators, &issuers, false, None);
         let policy = Policy::read(&policy.expect("a policy")).expect("a policy");
         let receipt = key(KeyType::MlDsa87);
         let read = |receipt: &PublicKey, stated_name: &str, stated_origin: &str| {

@@ -12,7 +12,7 @@ use std::thread::JoinHandle;
 
 use common::{Ended, Place, hex, words};
 use scitt::key::{KeyType, PublicKey};
-use scitt_server::{Change, KeyChanges, Service, Setup};
+use scitt_server::{Change, KeyChanges, Service, Setup, WitnessAccess};
 
 const NAME: &str = "https://log.example";
 
@@ -42,7 +42,8 @@ fn change(
     let next = scitt_server::next_keys(&data, changes).expect("the next keys");
     let signed = scitt_server::sign_change(Change::Keys, next.json().as_bytes(), &operator);
     let signed = signed.expect("a signature");
-    scitt_server::apply(&data, None, Change::Keys, signed.statement()).expect("new keys");
+    scitt_server::apply(&data, None, &WitnessAccess::default(), Change::Keys, signed.statement())
+        .expect("new keys");
     start(place, address)
 }
 
