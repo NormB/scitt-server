@@ -9,7 +9,8 @@ use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
 use common::{
-    Ended, Log, NAME, Place, Request, Server, answer, command, silent, tls, tls_of, words,
+    Ended, Log, NAME, Place, Request, Server, answer, closed_port, command, silent, tls, tls_of,
+    words,
 };
 use rustls::crypto::SupportedKxGroup;
 use rustls::crypto::aws_lc_rs::kx_group;
@@ -290,8 +291,8 @@ fn it_is_said_whether_the_statement_can_be_registered() {
     ends_with(8, "unknown", |_, _| Vec::new());
 
     let place = place(&Log::new(KeyType::MlDsa65));
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").and_then(|found| found.local_addr());
-    let url = format!("http://{}", closed.expect("a port that was free"));
+    let (address, _held) = closed_port();
+    let url = format!("http://{address}");
     let ended = register(&place, &url, &[]);
     assert_eq!((ended.status, ended.json["error"].as_str()), (7, Some("no-connection")));
 
@@ -549,8 +550,8 @@ fn a_resume_and_the_keys_need_ml_kem_too_and_are_refused_at_once() {
 #[test]
 fn a_resume_without_an_answer_says_that_the_state_is_unknown() {
     let place = place(&Log::new(KeyType::MlDsa65));
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").and_then(|found| found.local_addr());
-    let closed = format!("http://{}", closed.expect("a port that was free"));
+    let (closed, _held) = closed_port();
+    let closed = format!("http://{closed}");
     let (address, _connection) = silent();
     let cut = Server::start(|_, _| Vec::new());
     // An answer that does not say whether there is an entry.

@@ -7,8 +7,9 @@ use std::convert::Infallible;
 use std::fmt::Write as _;
 use std::net::{IpAddr, TcpListener};
 use std::num::NonZeroU32;
+
 use std::pin::pin;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -29,13 +30,14 @@ use scitt::tree::{Hash, MAX_SIZE};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, oneshot, watch};
+use tokio::time::interval_at;
 
 use crate::batch::Place;
 use crate::metrics::Counts;
 use crate::rates::{ClientLimits, Seat, Seats};
 use crate::service::{Admitted, Ticket};
 use crate::store::EntryProof;
-use crate::tls::{self, Handshake};
+use crate::tls::{self, CertificateNumbers, Handshake, Kind};
 use crate::witness::Witness;
 use crate::{
     Change, Error, ReceiptKey, Refusal, RegisterError, Registered, Service, Tls, certificate,
@@ -319,6 +321,28 @@ pub(crate) trait Site: Send + Sync + Sized + 'static {
     }
 }
 
+/// The time between two warnings about a certificate that ends: a day. A build for
+/// tests has another one if `SCITT_SERVER_TEST_WARN_MS` says so. A release does not
+/// read it.
+fn time_between_warnings() -> Duration {
+    let day = Duration::from_hours(24);
+    if !cfg!(debug_assertions) {
+        return day;
+    }
+    let time = std::env::var("SCITT_SERVER_TEST_WARN_MS").ok().and_then(|text| text.parse().ok());
+    time.map_or(day, |time: u64| Duration::from_millis(time.max(1)))
+}
+
+fn warn_of_ends(loaded: &[tls::Loaded]) {
+    // Without a clock that is after 1970 nothing is known.
+    let Ok(now) = service::now() else { return };
+    for one in loaded {
+        if let Some(warning) = one.end.and_then(|end| certificate::warning(&one.file, end, now)) {
+            eprintln!("{warning}");
+        }
+    }
+}
+
 fn serve_site(site: impl Site, listener: TcpListener, options: Options) -> Result<(), Error> {
     options.check(&listener)?;
     let limits = Limits {
@@ -327,17 +351,20 @@ fn serve_site(site: impl Site, listener: TcpListener, options: Options) -> Resul
         ..LIMITS
     };
     let Options { tls, metrics, client_limits, ready, .. } = options;
-    let certificate_end = Arc::new(AtomicU64::new(0));
-    let load = || -> Result<Option<Arc<ServerConfig>>, Error> {
-        let Some(tls) = &tls else { return Ok(None) };
-        let (config, end) = tls.load()?;
-        certificate_end.store(end.unwrap_or(0), Relaxed);
-        if let Some(warning) = end.and_then(|end| certificate::warning(end, service::now().ok()?)) {
+    let certificates = Arc::new(CertificateNumbers::default());
+    let load = || -> Result<(Option<Arc<ServerConfig>>, Vec<tls::Loaded>), Error> {
+        let Some(tls) = &tls else { return Ok((None, Vec::new())) };
+        let (config, loaded) = tls.load(&certificates)?;
+        for one in &loaded {
+            eprintln!("{}", one.describe());
+        }
+        if let Some(warning) = tls::two_authorities(&loaded) {
             eprintln!("{warning}");
         }
-        Ok(Some(config))
+        warn_of_ends(&loaded);
+        Ok((Some(config), loaded))
     };
-    let config = load()?;
+    let (config, mut loaded) = load()?;
     let classical_tls_allowed = tls.as_ref().is_some_and(Tls::allows_classical);
     // The threads that use the storage. Most of their work is for a processor,
     // and the rest is a wait for the disk.
@@ -355,15 +382,23 @@ fn serve_site(site: impl Site, listener: TcpListener, options: Options) -> Resul
         // After that, so that no SIGHUP for a newer certificate is lost.
         let (new_config, config) = watch::channel(config);
         let stop = async {
+            let time = time_between_warnings();
+            let mut again = interval_at(tokio::time::Instant::now() + time, time);
             loop {
                 tokio::select! {
                     _ = interrupt.recv() => return,
                     _ = terminate.recv() => return,
                     _ = hangup.recv() => {}
+                    _ = again.tick() => {
+                        warn_of_ends(&loaded);
+                        continue;
+                    }
                 }
                 match load() {
-                    Ok(config) => {
+                    Ok((config, new)) => {
                         new_config.send_replace(config);
+                        loaded = new;
+                        again.reset();
                     }
                     Err(error) => eprintln!("scitt-server: the old certificate stays: {error}"),
                 }
@@ -374,7 +409,7 @@ fn serve_site(site: impl Site, listener: TcpListener, options: Options) -> Resul
         }
         let counts = Counts {
             classical_tls_allowed,
-            certificate_end: Arc::clone(&certificate_end),
+            certificates: Arc::clone(&certificates),
             ..Counts::default()
         };
         let doors = Doors { listener, metrics, tls: config, counts, client_limits };
@@ -912,25 +947,60 @@ impl<S: Site> Shared<S> {
             Handshake::PostQuantum => &tls.post_quantum,
             Handshake::Classical => &tls.classical,
             Handshake::NoKeyExchange { .. } => &tls.without_ml_kem,
+            Handshake::NoSignature => &tls.without_signature,
+            Handshake::UnknownAuthority => &tls.unknown_authority,
             Handshake::Failed => &tls.failed,
         };
         let refused = count.fetch_add(1, Relaxed) + 1;
-        let Handshake::NoKeyExchange { has_classical } = handshake else { return };
+        let allowed = self.counts.classical_tls_allowed;
+        let reason = match handshake {
+            Handshake::NoKeyExchange { has_classical } => {
+                let kind = if allowed { "" } else { "post-quantum " };
+                let option = if has_classical && !allowed {
+                    " As it is, --allow-classical-tls can let it in."
+                } else {
+                    ""
+                };
+                format!(
+                    "refused a TLS client that offers none of the {kind}key exchanges this service \
+                     takes ({}), {refused} so far. It has to offer one of them.{option}",
+                    tls::key_exchanges(allowed)
+                )
+            }
+            Handshake::NoSignature => {
+                let has = |kind| self.counts.certificates.is_there(kind);
+                let help = if has(Kind::MlDsa) && !has(Kind::Classical) {
+                    "It has only one with ML-DSA (FIPS 204), which TLS 1.2 cannot use. A classical one beside it lets older \
+                     clients in"
+                } else if has(Kind::Classical) && !has(Kind::MlDsa) {
+                    "It has only a classical one, and a client can demand one with ML-DSA (FIPS 204)"
+                } else {
+                    "The client knows none of their kinds of signatures, or offers ML-DSA with TLS \
+                     1.2, which has none"
+                };
+                format!(
+                    "refused a TLS client that can check no certificate of this service, {refused} \
+                     so far. {help}."
+                )
+            }
+            Handshake::UnknownAuthority => {
+                let help = if self.counts.certificates.is_there(Kind::MlDsa) {
+                    "A client that offers ML-DSA gets the certificate with a key for ML-DSA, and \
+                     has to trust its authority"
+                } else {
+                    "Give it the authority of the certificate"
+                };
+                format!(
+                    "a TLS client does not trust the authority of the certificate that it got, \
+                     {refused} so far. {help}."
+                )
+            }
+            Handshake::PostQuantum | Handshake::Classical | Handshake::Failed => return,
+        };
         let Ok(mut last) = self.last_notice.lock() else { return };
         if last.is_none_or(|last| last.elapsed() >= NOTICE_TIME) {
             *last = Some(Instant::now());
-            let allowed = self.counts.classical_tls_allowed;
-            let kind = if allowed { "" } else { "post-quantum " };
-            let option = if has_classical && !allowed {
-                " As it is, --allow-classical-tls can let it in."
-            } else {
-                ""
-            };
-            eprintln!(
-                "scitt-server: refused a TLS client that offers none of the {kind}key exchanges \
-                 this service takes ({}), {refused} so far. It has to offer one of them.{option}",
-                tls::key_exchanges(allowed)
-            );
+            eprintln!("scitt-server: {reason}");
         }
     }
 

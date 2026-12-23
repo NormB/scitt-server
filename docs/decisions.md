@@ -31,6 +31,7 @@ the sources are in [design.md](design.md); the exact rules in
 | D21 | Certificates of issuers | rustls-webpki for the paths; code signing or a purpose that the policy names; nothing in a statement that is not part of the path | Working assumption, 2026-12-23 | Loosening: low. Tightening: high |
 | D22 | Plain HTTP on the same machine | Off without an option that names it, for the service and the client; `cert create` for a first try | Decided, 2026-12-23 | Loosening: low. Tightening: breaking |
 | D23 | Size | Many clients, issuers, logs and entries, before one file and one program. More logs with one writer each; finished parts of a log as files | The aim: decided, 2026-12-23. The way: working assumption | Low until the first log has such files |
+| D24 | Certificates with ML-DSA in TLS | A second certificate beside the classical one, chosen by what the client offers; an option for clients that demands it | Working assumption, 2026-12-23 | Low: options |
 
 ## D1. Build, or join an existing project
 
@@ -375,9 +376,9 @@ others need it, but it has a name that says what it is, and it can be seen.
 
 **What it does not protect**
 
-- Who the server is: TLS certificates stay classical until public authorities
-  issue ML-DSA ones. That matters only against an attacker who has a quantum
-  computer at the time of the connection.
+- Who the server is, unless the client demands a certificate with ML-DSA
+  ([D24](#d24-certificates-with-ml-dsa-in-tls)). That matters only against an
+  attacker who has a quantum computer at the time of the connection.
 - Statements of issuers with a classical signature. A post-quantum receipt shows
   that such a statement was in the log at a time; that keeps its value if the
   time is before the classical signature could be forged.
@@ -510,9 +511,8 @@ describes both faults together.
 | c. The service makes one at its first start, as some servers do | No step | A service with a wrong path to its certificate would start all the same, with one that nobody trusts. It would write a private key without being asked. The client needs a copy anyway |
 | d. A small certificate authority with a key that is kept | New certificates without a new copy for the clients | One more key to guard, which can make a certificate for every name |
 
-The certificate is classical (ECDSA with P-256): neither public authorities nor the
-usual TLS clients have ML-DSA certificates today. The key exchange is post-quantum
-all the same (ML-KEM, FIPS 203).
+It makes a classical certificate and one with ML-DSA, each with an authority of its
+own ([D24](#d24-certificates-with-ml-dsa-in-tls)).
 
 **The metrics stay plain HTTP**, on a loopback address of their own. They have no
 statement and no key in them, and the programs that read them are on the same
@@ -541,3 +541,56 @@ acknowledged is lost.
 needs a second machine to take over a log at once.
 **Cost later:** low for more logs. The files have to be readable for ever once a log has
 them. More in [the design](design.md#growing-further).
+
+## D24. Certificates with ML-DSA in TLS
+
+*Working assumption, 23 December 2026.*
+
+A certificate with a key for ML-DSA
+([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final),
+[RFC 9881](https://www.rfc-editor.org/rfc/rfc9881.html)) shows who the server is to
+clients that do not want to rely on a classical signature. The numbers of these
+signatures in TLS are in
+[draft-ietf-tls-mldsa](https://datatracker.ietf.org/doc/draft-ietf-tls-mldsa/). That is
+no RFC yet: if a number changes before it is one, a new version of this project
+follows. It is for TLS 1.3 only.
+
+| Option | For | Against |
+|---|---|---|
+| **a. Two certificates; the server chooses by what the client offers** | Every client gets the best that it can check, and those without ML-DSA see no change | Two files to renew. A client that offers ML-DSA has to trust the authority of the new certificate, or it cannot connect |
+| b. Only one with ML-DSA | Nothing classical | Most TLS clients of today cannot connect. It is possible by giving one certificate only |
+| c. One classical certificate until public authorities issue others | Nothing to do | A client in a private network cannot have more, though both sides could |
+
+**The order of steps matters.** A client says which signatures it can check, not which
+authorities it trusts, so the server cannot see that a client would refuse the new
+certificate. For a running service: first give the new authority to every client, then
+add the certificate. The start warns if the two certificates are from two authorities,
+and the metrics count the clients that end the connection because they do not know the
+authority. `cert create` gives both of its authorities one name and puts them in one
+`ca.pem`.
+
+**Two certificates are no protection by themselves.** A client that trusts a classical
+authority too, as with the `ca.pem` that has both, takes a classical certificate from
+whoever answers. Somebody who can break ECDSA can then take the place of the service.
+Only `--require-post-quantum-certificate` stops that: the client offers nothing but
+ML-DSA and sends nothing to a server without it. It is off by default because, as far
+as we know, no public authority issues such certificates.
+
+**What stays classical, and why**
+
+| What | Why | What you can do |
+|---|---|---|
+| Certificates of public authorities | As far as we know none issues ML-DSA | A certificate of your own authority and the option above |
+| X25519, P-256 and P-384 inside the key exchange | They are joined with ML-KEM: an attacker has to break both | Nothing is needed |
+| A key exchange without ML-KEM | Peers without it | Refused unless an option allows it: `--allow-classical-tls`, `-to-log`, `-to-logs` or `-to-witnesses`. Then the traffic can be recorded now and read later |
+| The second line of a checkpoint, with Ed25519 | Some witnesses know nothing else | It is there only with `--classical-checkpoint-key`. Trust the line with ML-DSA-44 |
+| Witnesses with an Ed25519 key | Their operators chose it | A quorum that needs witnesses with ML-DSA-44 |
+| A second receipt key, with ES256 | Clients that know no ML-DSA | It is there only with `--classical-receipt-key` |
+| Statements and certificates of issuers with a classical key | Their tools, devices or authorities know nothing else | They are refused unless the policy names the issuer, with `--classical-issuer` or `--classical-issuer-root` |
+| Classical receipts and signatures that `scitt-client` takes | Other services, and entries from before | Only with `--allow-classical-receipt` or `--allow-classical-signatures`, for one call |
+| The signed statements of the releases and of the container image | GitHub and Sigstore make them, with ECDSA | Build from the source |
+| Signatures of the commits | As far as we know GitHub checks none with ML-DSA | Nothing yet |
+| The connection between a proxy and its clients | The service does not see it | Set the proxy up for ML-KEM |
+
+**Cost later:** these are options. If public authorities issue such certificates, the
+demand can become the default of the client.

@@ -216,6 +216,11 @@ pub(crate) struct Connection {
     /// may read it one day with a quantum computer
     #[arg(long)]
     allow_classical_tls: bool,
+    /// Take only certificates with ML-DSA (FIPS 204): the service's own and those
+    /// that vouch for it. Nothing is sent to a service with a classical one. As
+    /// far as we know no public authority issues them, so this goes with --ca
+    #[arg(long)]
+    require_post_quantum_certificate: bool,
     /// Allow an http URL, for a service on this machine only: localhost or a
     /// loopback address. While the service is down, any local program can take
     /// its port and answer in its place
@@ -249,6 +254,7 @@ impl Connection {
             settings.roots = Roots::Pem(files::read_text(path)?);
         }
         settings.allow_classical_tls = self.allow_classical_tls;
+        settings.require_post_quantum_certificate = self.require_post_quantum_certificate;
         settings.allow_http = self.allow_http;
         settings.allow_classical_receipts = allow_classical_receipts;
         settings.withdrawn_keys = withdrawn_keys;
@@ -509,19 +515,9 @@ fn sign(options: &Sign) -> Result<Members, Failure> {
     draft = match &options.certificates {
         None => draft.key(key.public_key()),
         Some(path) => {
-            let certificates = files::read_certificates(path)?;
-            let name = path.display().to_string();
-            let own = certificate::key(&certificates[0]).map_err(|e| Failure::input(&name, e))?;
-            if own != *key.public_key() {
-                let message = format!("the first certificate in {name} is not one for your key");
-                return Err(Failure::new(Exit::Input, "key", message));
-            }
-            if !certificate::names(&certificates[0], &options.issuer) {
-                warnings.push(NOT_IN_CERTIFICATE);
-            }
-            if !certificates.iter().all(|found| certificate::is_post_quantum(found)) {
-                warnings.push(CLASSICAL_CERTIFICATE);
-            }
+            let (certificates, more) =
+                read_own_certificates(path, &options.issuer, key.public_key())?;
+            warnings.extend(more);
             draft.certificates(certificates)
         }
     };
@@ -536,6 +532,29 @@ fn sign(options: &Sign) -> Result<Members, Failure> {
     out.insert("key".to_owned(), key_to_json(key.public_key()));
     out.insert("warnings".to_owned(), json!(warnings));
     Ok(out)
+}
+
+/// The certificates of the user, for `key`, and what there is to say about them.
+pub(crate) fn read_own_certificates(
+    path: &Path,
+    issuer: &str,
+    key: &PublicKey,
+) -> Result<(Vec<Vec<u8>>, Vec<&'static str>), Failure> {
+    let certificates = files::read_certificates(path)?;
+    let name = path.display().to_string();
+    let own = certificate::key(&certificates[0]).map_err(|error| Failure::input(&name, error))?;
+    if own != *key {
+        let message = format!("the first certificate in {name} is not one for your key");
+        return Err(Failure::new(Exit::Input, "key", message));
+    }
+    let mut warnings = Vec::new();
+    if !certificate::names(&certificates[0], issuer) {
+        warnings.push(NOT_IN_CERTIFICATE);
+    }
+    if !certificates.iter().all(|found| certificate::is_post_quantum(found)) {
+        warnings.push(CLASSICAL_CERTIFICATE);
+    }
+    Ok((certificates, warnings))
 }
 
 /// The algorithm by which a key of this type signs statements.
@@ -579,13 +598,33 @@ pub(crate) fn signed_statement(
     let wrong = |error| Failure::input("the statement", error);
     let unsigned = draft.prepare(algorithm).map_err(wrong)?;
     let bytes = unsigned.sign_with(key)?;
-    let statement = Statement::read(&bytes).map_err(wrong)?;
+    let statement = check_own(&bytes)?;
+    Ok((bytes, statement))
+}
+
+/// Checks that `draft` can be registered once it is signed, without the key.
+#[cfg(feature = "mcp")]
+pub(crate) fn check_draft(draft: Draft, algorithm: Algorithm) -> Result<(), Failure> {
+    /// Of all algorithms of [`signing_algorithm`]. `finish` takes no other length
+    /// than that of its own.
+    const SIGNATURE_LENS: [usize; 4] = [64, 96, 3309, 4627];
+    let wrong = |error| Failure::input("the statement", error);
+    let unsigned = draft.prepare(algorithm).map_err(wrong)?;
+    let mut made = SIGNATURE_LENS.iter().map(|len| unsigned.finish(&vec![0; *len]));
+    let bytes = made.find(Result::is_ok).unwrap_or_else(|| unsigned.finish(&[]));
+    check_own(&bytes.map_err(wrong)?).map(drop)
+}
+
+/// Reads a statement of the user again.
+fn check_own(bytes: &[u8]) -> Result<Statement, Failure> {
+    let statement =
+        Statement::read(bytes).map_err(|error| Failure::input("the statement", error))?;
     // The rules by which `register` will send it.
     HashOnlyProfile::default().check(&statement).map_err(|error| {
         let message = format!("the statement was not written: it breaks the rule {error}");
         Failure::new(Exit::Input, error.as_str(), message)
     })?;
-    Ok((bytes, statement))
+    Ok(statement)
 }
 
 fn fetch_keys(options: &FetchKeys) -> Result<Members, Failure> {

@@ -9,16 +9,20 @@ use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
-use common::{Log, NAME, Place, Request, Server, answer, command, keys_json, signed, withdrawn};
+use common::certificates::{self, ISSUER};
+use common::{
+    Log, NAME, Place, Request, Server, answer, certificate_until, command, keys_json, signed,
+    withdrawn,
+};
+use scitt::certificate::{self, TrustAnchor};
 use scitt::key::{Algorithm, KeyType, PublicKey};
 use scitt::signer::SigningKey;
 use scitt::statement::{CoseStatement, Draft};
 use scitt_server::{Service, Setup};
 use serde_json::{Value, json};
 
-const ISSUER: &str = "https://issuer.example";
 const VERSION: &str = "2026-07-28";
 
 /// The command `mcp`, and a client that talks to it.
@@ -48,6 +52,14 @@ impl Session {
         let input = child.stdin.take();
         let output = BufReader::new(child.stdout.take().expect("an output"));
         Self { child, input, output, seen: String::new(), number: 0 }
+    }
+
+    /// Whether it took its options: it answers.
+    fn is_running(&mut self) -> bool {
+        let ping = json!({ "jsonrpc": "2.0", "id": 0, "method": "ping" });
+        let input = self.input.as_mut().expect("the input");
+        // It can have ended before the message comes.
+        writeln!(input, "{ping}").is_ok() && self.next().is_some()
     }
 
     fn send(&mut self, message: &Value) {
@@ -256,7 +268,10 @@ fn verified_needs_the_issuer_and_the_service() {
         out
     };
     is(&session.verdict(tool, with("file", "other".into())), "not-verified", "file-digest");
-    is(&session.verdict(tool, with("receipts", json!([]))), "could-not-check", "no-receipt");
+    let found = session.good(tool, with("receipts", json!([])));
+    is(&words(&found), "could-not-check", "no-receipt");
+    let hint = "in a file of its own, name it in \"receipts\"";
+    assert!(found["explanation"].as_str().is_some_and(|text| text.contains(hint)), "{found}");
     is(&session.verdict(tool, with("statement", "file".into())), "not-verified", "malformed");
     let digest =
         json!({ "statement": "statement", "digest": format!("sha-256:{}", "0".repeat(64)) });
@@ -476,9 +491,13 @@ fn writer<'a>(url: &'a str, more: &[&'a str]) -> Vec<&'a str> {
 fn real_service(place: &Place) -> String {
     let issuer = String::from_utf8(place.read("key.pub")).expect("a text");
     let issuer = PublicKey::from_pem(&issuer).expect("a public key");
+    real_service_with(place, |setup| setup.issuer(ISSUER, issuer))
+}
+
+fn real_service_with(place: &Place, issuers: impl FnOnce(Setup) -> Setup) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
     let url = format!("http://{}", listener.local_addr().expect("an address"));
-    let setup = Setup::new(&url).allow_http().name(NAME).issuer(ISSUER, issuer);
+    let setup = issuers(Setup::new(&url).allow_http().name(NAME));
     scitt_server::init(&place.path("log"), &setup).expect("a log");
     let service = Service::open(&place.path("log")).expect("a service");
     place.write("log.pem", service.receipt_key().to_pem().as_bytes());
@@ -488,6 +507,206 @@ fn real_service(place: &Place) -> String {
     });
     std::fs::create_dir(place.path("kept")).expect("a directory");
     url
+}
+
+/// MCP-136: by the authority that the user named for this issuer, and by no other.
+#[test]
+fn an_issuer_is_known_by_a_certificate() {
+    let vectors = certificates::vectors();
+    let place = Place::new();
+    let log = Log::new(KeyType::MlDsa65);
+    place.write("log.pem", log.0.public_key().to_pem().as_bytes());
+    for (file, name) in [
+        ("root", "root-long"),
+        ("other-root", "other-root"),
+        ("classical", "root-p256-long"),
+        ("root-2026", "root"),
+    ] {
+        place.write(file, &certificates::certificate(&vectors, name));
+    }
+    for (case, time) in [
+        ("long", 1_600_000_000),
+        ("past", 1_600_000_000),
+        ("es256-long", 1_600_000_000),
+        ("wrong-name", 1_798_000_000),
+    ] {
+        let statement = certificates::statement(&vectors, case);
+        place.write(case, &statement);
+        place.write(&format!("{case}.receipt"), &certificates::receipt(&log, &statement, time));
+    }
+    let past = place.read("past");
+    place.write("late", &certificates::receipt(&log, &past, 1_650_000_000));
+    let foreign = Log::new(KeyType::MlDsa65);
+    place.write("foreign", &certificates::receipt(&foreign, &past, 1_600_000_000));
+    let mut changed = place.read("long");
+    let last = changed.len() - 1;
+    changed[last] ^= 1;
+    place.write("changed", &changed);
+    let ask = |options: &[&str], statement: &str, receipts: Value| {
+        let start = [&["--dir", "."], &LOG[..], options].concat();
+        let mut session = Session::start(&place, &start);
+        session
+            .good("scitt_verify_statement", json!({ "statement": statement, "receipts": receipts }))
+    };
+    let root = ["--issuer-root", ISSUER, "root"];
+
+    let found = ask(&root, "long", json!(["long.receipt"]));
+    is(&words(&found), "verified", "all-checks-passed");
+    assert_eq!(found["certificates"]["time_from"], "receipt");
+    assert_eq!(found["proven"], json!(["issuer-signature", "issuer-certificate", "registered"]));
+    assert!(found["not_proven"].as_array().is_some_and(|all| all.contains(&json!("revocation"))));
+    assert!(found["explanation"].as_str().is_some_and(|text| text.contains("revoked")));
+
+    // It expired, and the receipt shows that it was valid. Without one that counts
+    // nobody knows (MCP-131), but a wrong receipt stays wrong.
+    let found = ask(&root, "past", json!(["past.receipt"]));
+    is(&words(&found), "verified", "all-checks-passed");
+    is(&words(&ask(&root, "past", json!([]))), "could-not-check", "certificate-time");
+    is(&words(&ask(&root, "past", json!(["foreign"]))), "could-not-check", "certificate-time");
+    is(&words(&ask(&root, "past", json!(["late"]))), "not-verified", "certificate-time");
+    is(&words(&ask(&root, "past", json!(["long.receipt"]))), "not-verified", "invalid-receipt");
+
+    let receipt = || json!(["long.receipt"]);
+    // The same authority for another name says nothing about this one.
+    let other_name = ["--issuer-root", "https://other.example", "root"];
+    is(&words(&ask(&other_name, "long", receipt())), "could-not-check", "unknown-issuer");
+    let other = ["--issuer-root", ISSUER, "other-root"];
+    is(&words(&ask(&other, "long", receipt())), "not-verified", "chain");
+    let by_name = ["--issuer-root", ISSUER, "root-2026"];
+    let found = ask(&by_name, "wrong-name", json!(["wrong-name.receipt"]));
+    is(&words(&found), "not-verified", "certificate-name");
+    // Both count for the name, in each order.
+    for both in [[other, root], [root, other]] {
+        is(&words(&ask(&both.concat(), "long", receipt())), "verified", "all-checks-passed");
+    }
+    for (purpose, verdict, reason) in [
+        ("1.3.6.1.5.5.7.3.3", "verified", "all-checks-passed"),
+        ("1.3.6.1", "not-verified", "chain"),
+    ] {
+        let options = [&root[..], &["--issuer-purpose", purpose]].concat();
+        is(&words(&ask(&options, "long", receipt())), verdict, reason);
+    }
+    is(&words(&ask(&root, "changed", json!([]))), "not-verified", "signature");
+
+    let classical = ["--issuer-root", ISSUER, "classical"];
+    let es256 = || json!(["es256-long.receipt"]);
+    let found = ask(&classical, "es256-long", es256());
+    is(&words(&found), "not-verified", "classical-signature");
+    let allowed = [&classical[..], &["--allow-classical-signatures"]].concat();
+    is(&words(&ask(&allowed, "es256-long", es256())), "verified", "all-checks-passed");
+
+    // A statement with no certificates, by a root alone and beside a key.
+    let (keyed, _) = checked_place();
+    keyed.write("root", &place.read("root"));
+    let arguments = || json!({ "statement": "statement", "receipts": ["receipt"] });
+    let mut session = Session::start(&keyed, &[&["--dir", "."], &LOG[..], &root].concat());
+    is(&session.verdict("scitt_verify_statement", arguments()), "not-verified", "chain");
+    let mut session = trusting(&keyed, &[&LOG[..], &root].concat());
+    let found = session.good("scitt_verify_statement", arguments());
+    is(&words(&found), "verified", "all-checks-passed");
+    assert_eq!(found["certificates"], Value::Null);
+    let about = session.good("scitt_about_service", json!({}));
+    let by = |by: &str| json!({ "name": ISSUER, "by": by, "purpose": null });
+    let known = &about["started_with"]["trusted_issuers"];
+    assert_eq!(known, &json!([by("key"), by("certificate")]));
+    let purpose = [&LOG[..], &root, &["--issuer-purpose", "1.3.6.1"]].concat();
+    let about = trusting(&keyed, &purpose).good("scitt_about_service", json!({}));
+    let known = &about["started_with"]["trusted_issuers"];
+    assert_eq!((&known[0]["purpose"], &known[1]["purpose"]), (&Value::Null, &json!(["1.3.6.1"])));
+}
+
+/// MCP-148: a service that knows the issuer by an authority.
+#[test]
+fn an_agent_registers_with_a_certificate() {
+    let vectors = certificates::vectors();
+    let place = Place::new();
+    place.write("file", b"a report");
+    certificates::write_leaf_key(&place, "key");
+    place.write("own", &certificates::certificate(&vectors, "leaf-long"));
+    place.write("other", &certificates::certificate(&vectors, "leaf"));
+    place.write("root", &certificates::certificate(&vectors, "root-long"));
+    let anchor = certificate::read_pem(std::str::from_utf8(&place.read("root")).expect("a text"));
+    let anchor = TrustAnchor::from_der(&anchor.expect("PEM")[0]).expect("a certificate");
+    let url = real_service_with(&place, |setup| setup.issuer_root(ISSUER, anchor));
+    let tool = "scitt_register_statement";
+    let arguments = json!({ "subject": "urn:agent:1", "file": "file" });
+
+    // The service does not know the key by itself.
+    let mut session = Session::start(&place, &writer(&url, &[]));
+    assert_eq!(session.good(tool, arguments.clone())["registered"], "no");
+    let mut session = Session::start(&place, &writer(&url, &["--certificates", "own"]));
+    let found = session.good(tool, arguments);
+    is(&words(&found), "verified", "registered");
+
+    let reader = ["--dir", ".", "--service-key", "log.pem", "--url", &url];
+    let root = ["--issuer-root", ISSUER, "root"];
+    let mut session = Session::start(&place, &[&reader[..], &root].concat());
+    let found = session.good("scitt_get_entry", json!({ "entry": found["entry"], "file": "file" }));
+    is(&words(&found), "verified", "all-checks-passed");
+    assert_eq!(found["certificates"]["time_from"], "receipt");
+
+    // What is wrong with them is said before anything is for ever.
+    let key = SigningKey::from_pkcs8_pem(&String::from_utf8(place.read("key")).expect("a text"))
+        .expect("a key");
+    let write = |file: &str, certificates: &[Vec<u8>]| {
+        let text = certificates.iter().flat_map(|der| certificates::pem("CERTIFICATE", der));
+        place.write(file, &text.collect::<Vec<u8>>());
+    };
+    let far = 4_000_000_000;
+    let long = "x".repeat(15_000);
+    let own = certificate_until(&key, &[ISSUER], far);
+    let padded = certificate_until(&key, &[&long], far);
+    write("other-name", &[certificate_until(&key, &["https://other.example"], far)]);
+    write("ended", &[certificate_until(&key, &[ISSUER], 1_798_000_000)]);
+    write("ended-above", &[own.clone(), certificate_until(&key, &["x"], 1_798_000_000)]);
+    write("too-long", &[vec![own], vec![padded; 5]].concat());
+    // A signer that must not be asked at the start.
+    let public = key.public_key().to_pem();
+    place.write("public", public.as_bytes());
+    let by_program = ["--signer-command", "/bin/false", "--public-key", "public"];
+    for (file, says) in [
+        ("other", "is not one for your key"),
+        ("other-name", "does not have --issuer"),
+        ("ended", "is not valid now"),
+        ("ended-above", "is not valid now"),
+        ("too-long", "the statement: limit: "),
+    ] {
+        let more = [&["--certificates", file], &by_program[..]].concat();
+        let refused = place.output(&[&["mcp"], &writer(&url, &more)[..]].concat());
+        let errors = String::from_utf8_lossy(&refused.stderr);
+        assert_eq!(refused.status.code(), Some(3), "{file}: {errors}");
+        assert!(errors.contains(says), "{file}: {errors}");
+    }
+}
+
+/// MCP-148: the certificate ends while the server runs.
+#[test]
+fn nothing_is_signed_with_a_certificate_that_ended() {
+    let place = Place::with_statement();
+    let url = real_service(&place);
+    let key = String::from_utf8(place.read("key")).expect("a text");
+    let key = SigningKey::from_pkcs8_pem(&key).expect("a key");
+    let now = || SystemTime::UNIX_EPOCH.elapsed().expect("a clock").as_secs();
+    let options = writer(&url, &["--certificates", "own"]);
+    // On a busy machine the first start can come too late.
+    let started = (1..8).find_map(|power| {
+        let end = now() + (1 << power);
+        let own = certificate_until(&key, &[ISSUER], end);
+        place.write("own", &certificates::pem("CERTIFICATE", &own));
+        let mut session = Session::start(&place, &options);
+        session.is_running().then_some((session, end))
+    });
+    let (mut session, end) = started.expect("a server that starts");
+    while now() <= end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let tool = "scitt_register_statement";
+    let word = session.error(tool, json!({ "subject": "urn:agent:1", "file": "file" }));
+    assert_eq!(word, "certificate-time");
+    let kept = std::fs::read_dir(place.path("kept")).expect("a directory");
+    assert_eq!(kept.count(), 0);
+    let about = session.good("scitt_about_service", json!({}));
+    assert_eq!(about["started_with"]["registration"]["left_in_this_run"], 10);
 }
 
 /// MCP-140, MCP-141, MCP-143, MCP-150, MCP-151, MCP-152.
@@ -590,6 +809,8 @@ fn an_agent_registers_finds_and_checks_an_entry() {
     let line = private.lines().nth(1).expect("a line of the key");
     assert!(!seen.contains(line) && !seen.contains("PRIVATE") && !errors.contains(line));
     let path = place.path("key").display().to_string();
+    // How an issuer is known, which is no name of a file.
+    let seen = seen.replace("\"by\":\"key\"", "");
     assert!(!seen.contains(&path) && !seen.contains("\"key\""), "{seen}");
 }
 

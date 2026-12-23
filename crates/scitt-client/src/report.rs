@@ -114,7 +114,10 @@ impl From<Error> for Failure {
     fn from(error: Error) -> Self {
         let mut message = error.to_string();
         if matches!(error, Error::PlainHttp) {
-            message += " (--allow-http)";
+            message += " (--allow-http, which does not go with --require-post-quantum-certificate)";
+        }
+        if matches!(error, Error::NoPostQuantumCertificate { .. }) {
+            message += " (--require-post-quantum-certificate demands it)";
         }
         let (exit, word, location) = match error {
             Error::Url(_) | Error::PlainHttp => (Exit::Input, Category::Url.as_str(), None),
@@ -125,6 +128,12 @@ impl From<Error> for Failure {
             }
             Error::NoPostQuantumTls { location, .. } => {
                 (Exit::Unknown, "no-post-quantum-tls", location)
+            }
+            Error::NoPostQuantumCertificate { location: None, .. } => {
+                (Exit::NotRegistered, "no-post-quantum-certificate", None)
+            }
+            Error::NoPostQuantumCertificate { location, .. } => {
+                (Exit::Unknown, "no-post-quantum-certificate", location)
             }
             Error::Unanswered { location, .. } => (Exit::Unknown, "no-answer", Some(location)),
             Error::NoPostQuantumKey => (Exit::Input, "no-post-quantum-key", None),

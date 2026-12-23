@@ -12,7 +12,7 @@ use common::{Ended, ISSUER, run, write_key};
 use scitt::key::{Algorithm, KeyType};
 use scitt::signer::SigningKey;
 use scitt_server::witness::{self, Witness, WitnessOptions};
-use scitt_server::{Options, Service, Setup, WitnessAccess};
+use scitt_server::{MadeCertificates, Options, Service, Setup, Tls, WitnessAccess};
 
 const NAME: &str = "https://log.example";
 
@@ -125,5 +125,37 @@ fn it_passes_too_if_receipts_wait_for_a_slow_witness() {
     let untested = ended.checks("not-tested");
     for name in ["register-same-location", "resolve-no-store", "retry-after"] {
         assert!(!untested.contains(&name), "{name}: {ended:#?}");
+    }
+}
+
+/// CNF-111.
+#[test]
+fn a_certificate_with_ml_dsa_can_be_demanded() {
+    for (which, files, status) in [
+        (MadeCertificates::MlDsa, ["ml-dsa-cert.pem", "ml-dsa-key.pem"], 0),
+        (MadeCertificates::Classical, ["cert.pem", "key.pem"], 4),
+    ] {
+        let place = tempfile::tempdir().expect("a directory");
+        let tls = place.path().join("tls");
+        scitt_server::make_certificate(&tls, &["127.0.0.1".to_owned()], 90, which)
+            .expect("a certificate");
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let url = format!("https://{}", listener.local_addr().expect("an address"));
+        let issuer = SigningKey::generate(KeyType::MlDsa65).expect("a key");
+        let setup = Setup::new(&url).issuer(ISSUER, issuer.public_key().clone());
+        let log = place.path().join("log");
+        scitt_server::init(&log, &setup).expect("a log");
+        let service = Service::open(&log).expect("a service");
+        let options = Options::default().tls(Tls::new(&tls.join(files[0]), &tls.join(files[1])));
+        // It ends with the process.
+        std::thread::spawn(move || scitt_server::serve(service, listener, options));
+        let ca = tls.join("ca.pem");
+        let usual = ["--url", &url, "--ca", ca.to_str().expect("a path")];
+        assert_eq!(run(&usual).status, 0, "each will do");
+        let ended = run(&[&usual[..], &["--require-post-quantum-certificate"]].concat());
+        assert_eq!(ended.status, status, "{ended:#?}");
+        let url = url.replace("https:", "http:");
+        let ended = run(&["--url", &url, "--require-post-quantum-certificate"]);
+        assert!(ended.stderr.contains("http has no certificate"), "{ended:#?}");
     }
 }

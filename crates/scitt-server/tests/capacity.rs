@@ -86,6 +86,8 @@ impl Data {
         if let Some(files) = tls {
             command.arg("--tls-cert").arg(files.join("cert.pem"));
             command.arg("--tls-key").arg(files.join("key.pem"));
+        } else {
+            command.arg("--plain-http");
         }
         command.args(setting("OPTIONS", "").split_whitespace());
         Server::run_with(command, Stdio::inherit()).expect("it starts")

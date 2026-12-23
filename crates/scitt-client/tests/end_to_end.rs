@@ -6,15 +6,23 @@
 mod common;
 
 use std::net::TcpListener;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
-use common::{Log, Place, Server, answer, forged_tls, words};
+use common::{Log, Place, Server, answer, forged_tls, tls, words};
 use scitt::checkpoint::{KeyLine, SignatureType, SignedCheckpoint};
 use scitt::key::{Algorithm, KeyType, PublicKey};
-use scitt_server::{Service, Setup, WitnessAccess};
+use scitt_server::{MadeCertificates, Service, Setup, WitnessAccess};
 
 const ISSUER: &str = "https://issuer.example";
 const NAME: &str = "https://log.example";
+
+/// Files with a certificate of each kind for a host of this name.
+fn make_certificates(directory: &Path, name: &str) {
+    let made =
+        scitt_server::make_certificate(directory, &[name.to_owned()], 90, MadeCertificates::Both);
+    made.expect("the certificates");
+}
 
 #[test]
 fn a_statement_goes_to_the_service_and_its_receipt_comes_back() {
@@ -26,8 +34,7 @@ fn a_statement_goes_to_the_service_and_its_receipt_comes_back() {
         let port = listener.local_addr().expect("an address").port();
         let url = format!("https://localhost:{port}");
         let tls = place.path("tls");
-        let names = ["localhost".to_owned()];
-        scitt_server::make_certificate(&tls, &names, 90).expect("a certificate");
+        make_certificates(&tls, "localhost");
         let setup = Setup::new(&url).algorithm(algorithm).name(NAME).issuer(ISSUER, issuer);
         scitt_server::init(&place.path("log"), &setup).expect("a log");
         let service = Service::open(&place.path("log")).expect("a service");
@@ -44,8 +51,7 @@ fn a_statement_goes_to_the_service_and_its_receipt_comes_back() {
         // The certificate is for no other name, and not one of a known authority.
         let fetch = ["fetch-keys", "--out", "service.pem", "--url"];
         let other = place.path("tls-of-other");
-        let names = ["log.example".to_owned()];
-        scitt_server::make_certificate(&other, &names, 90).expect("a certificate");
+        make_certificates(&other, "log.example");
         for (url, ca) in [
             (format!("https://127.0.0.2:{port}"), "tls/ca.pem"),
             (url.clone(), "tls-of-other/ca.pem"),
@@ -229,4 +235,81 @@ fn a_registered_statement_gets_a_proof_that_a_witness_signed() {
     ]);
     assert_eq!(words(&json, "proven"), ["issuer-signature", "file", "registered", "in-log"]);
     assert_eq!(json["proof"]["checkpoint"]["witnesses"][0]["name"], "w.example");
+}
+
+/// CLI-119: a service with a classical certificate alone gets no request.
+#[test]
+fn a_certificate_with_ml_dsa_can_be_demanded() {
+    const REQUIRE: &str = "--require-post-quantum-certificate";
+    let place = Place::with_statement();
+    let issuer = String::from_utf8(place.read("key.pub")).expect("a text");
+    let issuer = PublicKey::from_pem(&issuer).expect("a public key");
+    let setup = Setup::new("https://localhost").name(NAME).issuer(ISSUER, issuer);
+    scitt_server::init(&place.path("log"), &setup).expect("a log");
+    let files = place.path("tls");
+    make_certificates(&files, "localhost");
+    let classical = [files.join("cert.pem"), files.join("key.pem")];
+    let ml_dsa = [files.join("ml-dsa-cert.pem"), files.join("ml-dsa-key.pem")];
+    for (number, (first, second)) in
+        [(&classical, Some(&ml_dsa)), (&ml_dsa, None), (&classical, None)].into_iter().enumerate()
+    {
+        // Each has a log of its own, since one process at a time writes to one.
+        let log = place.path(&format!("log-{number}"));
+        scitt_server::init(&log, &setup).expect("a log");
+        let service = Service::open(&log).expect("a service");
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        let mut pairs = scitt_server::Tls::new(&first[0], &first[1]);
+        if let Some([certificate, key]) = second {
+            pairs = pairs.and(certificate, key);
+        }
+        // It ends with the process.
+        std::thread::spawn(move || {
+            scitt_server::serve(service, listener, scitt_server::Options::default().tls(pairs))
+        });
+        let out = format!("service-{number}.pem");
+        let url = format!("https://localhost:{port}");
+        let fetch = ["fetch-keys", "--url", &url, "--ca", "tls/ca.pem", "--out", &out];
+        let strict = place.run(&[&fetch[..], &[REQUIRE]].concat());
+        if number < 2 {
+            assert_eq!(strict.status, 0, "{strict:?}");
+            continue;
+        }
+        let found = (strict.status, strict.json["error"].as_str());
+        assert_eq!(found, (7, Some("no-post-quantum-certificate")), "{strict:?}");
+        assert!(strict.stderr.contains("ML-DSA (FIPS 204)"), "{}", strict.stderr);
+        assert!(!place.has(&out));
+        place.ok(&fetch);
+    }
+
+    // It looks like the service, and has a certificate that --ca trusts.
+    let (certificate, config) = tls(&[]);
+    place.write("ca.pem", certificate.as_bytes());
+    let server = Server::start_tls(config, |_, _| answer("404 Not Found", &[], b""));
+    let url = format!("https://{}", server.address);
+    let resume = [
+        "register",
+        "--url",
+        &url,
+        "--ca",
+        "ca.pem",
+        "--service-key",
+        "service-0.pem",
+        "statement",
+        "--resume",
+        "/entries/7",
+        "--out",
+        "out",
+    ];
+    let ended = place.run(&[&resume[..], &[REQUIRE]].concat());
+    let found = (ended.status, ended.json["error"].as_str());
+    assert_eq!(found, (8, Some("no-post-quantum-certificate")), "{ended:?}");
+    assert!(ended.stderr.contains("the state of the entry is unknown"), "{}", ended.stderr);
+    assert_eq!(server.connections(), 1, "one try and no more");
+    assert!(server.requests().is_empty(), "nothing was sent");
+    let url = url.replace("https:", "http:");
+    let fetch = ["fetch-keys", "--url", &url, "--out", "keys", REQUIRE];
+    let ended = place.run(&fetch);
+    assert_eq!(ended.json["error"], "url", "http has no certificate: {ended:?}");
+    assert_eq!(server.connections(), 1, "nobody connected");
 }

@@ -125,7 +125,17 @@ none comes, there are two ends:
 - It does not. Then nothing is proven, though there may be an entry. Nothing is
   saved, and the status is 4.
 
-The certificate of the service, and so the proof of who it is, stays classical.
+The certificate of the service shows who it is. The client asks for one with ML-DSA
+(FIPS 204) first, and takes a classical one too, because as far as we know no public
+authority issues others. So somebody who can break classical signatures can still take
+the place of the service, also if it has both and `--ca` trusts both. With
+`--require-post-quantum-certificate` every signature of the certificates and of the
+connection has to be one with ML-DSA, and nothing is sent to a service that has none:
+the word in the JSON is then `no-post-quantum-certificate`. A service with two
+certificates shows this client the one with ML-DSA, so the file of `--ca` needs the
+authority of that one. `scitt-server cert create`
+makes such a certificate. ML-DSA in TLS has no RFC yet: the numbers are those of
+[draft-ietf-tls-mldsa](https://datatracker.ietf.org/doc/draft-ietf-tls-mldsa/).
 
 ## Keys in a KMS, an HSM or a smart card
 

@@ -18,14 +18,16 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use clap::{ArgGroup, Args};
+use scitt::certificate::KeyPurpose;
 use scitt::signer::Signer as _;
 use serde_json::Value;
 
 use self::places::Places;
 use self::tools::{Server, Trusted, Writer};
 use self::wire::{Call, Protocol, Step};
-use crate::commands::{Connection, signing_algorithm};
+use crate::commands::{Connection, read_own_certificates, signing_algorithm};
 use crate::files;
+use crate::issuer::Issuer;
 use crate::keys::KeyStates;
 use crate::receipts::TrustOptions;
 use crate::report::{Exit, Failure, Members};
@@ -48,6 +50,17 @@ pub(crate) struct Mcp {
     /// a way you trust. The option can be there several times
     #[arg(long = "trust-issuer", num_args = 2, value_names = ["NAME", "PEM"])]
     issuers: Vec<String>,
+    /// An issuer that you trust by certificate: its name, as statements have it, and
+    /// the certificate, or several in one file, under which the one in a statement has
+    /// to be. They must have come to you in a way you trust. The option can be there
+    /// several times
+    #[arg(long = "issuer-root", num_args = 2, value_names = ["NAME", "PEM"])]
+    issuer_roots: Vec<String>,
+    /// Require a certificate for this purpose, an object identifier such as
+    /// 1.3.6.1.5.5.7.3.36. Can be repeated: one of them is enough
+    #[arg(long, value_name = "OID", requires = "issuer_roots",
+          value_parser = |text: &str| text.parse::<KeyPurpose>().map(|_| text.to_owned()))]
+    issuer_purpose: Vec<String>,
     #[command(flatten)]
     trust: TrustOptions,
     /// Let signatures count that are not post-quantum (ML-DSA, FIPS 204), of issuers
@@ -93,6 +106,10 @@ pub(crate) struct Mcp {
     #[arg(long, value_name = "PROGRAM", conflicts_with = "key",
           requires_all = ["public_key", "allow_register"])]
     signer_command: Option<PathBuf>,
+    /// Your certificate, for a service that knows you by it, and those between it and
+    /// the root, in this order in one file. All are public for ever
+    #[arg(long, value_name = "PEM", requires = "allow_register")]
+    certificates: Option<PathBuf>,
     /// The public key of --signer-command
     #[arg(long, value_name = "PEM", requires = "signer_command")]
     public_key: Option<PathBuf>,
@@ -137,8 +154,26 @@ impl Mcp {
     fn open(&self) -> Result<Server, Failure> {
         let mut issuers = Vec::new();
         for pair in self.issuers.chunks_exact(2) {
-            let keys = files::read_public_keys(pair[1].as_ref())?;
-            issuers.push(Trusted { name: pair[0].clone(), keys });
+            for key in files::read_public_keys(pair[1].as_ref())? {
+                issuers.push(Trusted { name: pair[0].clone(), known_by: Issuer::Key(key) });
+            }
+        }
+        let purposes = self.issuer_purpose.iter().map(|text| text.parse());
+        let purposes = purposes.collect::<Result<Vec<KeyPurpose>, _>>();
+        let purposes = purposes.map_err(|error| Failure::input("--issuer-purpose", error))?;
+        for pair in self.issuer_roots.chunks_exact(2) {
+            let known_by = Issuer::read(None, Some(pair[1].as_ref()), &purposes)?;
+            // Any certificate for a name is enough, as with several in one file.
+            let same = issuers.iter_mut().filter(|issuer| issuer.name == pair[0]);
+            let same = same.map(|issuer| &mut issuer.known_by);
+            let known = same.filter_map(|issuer| match issuer {
+                Issuer::Roots(roots, _) => Some(roots),
+                Issuer::Key(_) => None,
+            });
+            match (known.last(), known_by) {
+                (Some(known), Issuer::Roots(more, _)) => known.extend(more),
+                (_, known_by) => issuers.push(Trusted { name: pair[0].clone(), known_by }),
+            }
         }
         let services = self.trust.services()?;
         let client = match (&self.url, services.first()) {
@@ -152,12 +187,13 @@ impl Mcp {
         };
         let writer = if self.allow_register { Some(self.writer()?) } else { None };
         if let Some(writer) = &writer {
-            let keys = vec![writer.key.public_key().clone()];
-            issuers.push(Trusted { name: writer.issuer.clone(), keys });
+            let known_by = Issuer::Key(writer.key.public_key().clone());
+            issuers.push(Trusted { name: writer.issuer.clone(), known_by });
         }
         Ok(Server {
             places: Places::open(&self.directories)?,
             issuers,
+            purposes: self.issuer_purpose.clone(),
             services,
             // Without a service that is trusted nothing can be proven.
             required: self.trust.required().max(1),
@@ -186,16 +222,28 @@ impl Mcp {
                 format!("--statements-dir {}: there is no directory", directory.display());
             Failure::new(Exit::File, "file", message)
         })?;
-        Ok(Writer {
+        let issuer = self.issuer.clone().ok_or_else(missing)?;
+        let (certificates, warnings) = match &self.certificates {
+            Some(path) => {
+                let (found, warnings) = read_own_certificates(path, &issuer, key.public_key())?;
+                (Some(found), warnings)
+            }
+            None => (None, Vec::new()),
+        };
+        let writer = Writer {
             algorithm: signing_algorithm(key.public_key())?,
             key,
-            issuer: self.issuer.clone().ok_or_else(missing)?,
+            certificates,
+            warnings,
+            issuer,
             subjects: self.subjects.clone(),
             directory,
             left: self.max_entries.into(),
             sent: Vec::new(),
             timeout: Duration::from_secs(self.timeout),
-        })
+        };
+        writer.check_certificates()?;
+        Ok(writer)
     }
 
     fn warnings(&self, server: &Server) -> Vec<String> {
@@ -209,10 +257,12 @@ impl Mcp {
                          (ML-DSA, FIPS 204).";
         out.extend(self.allow_classical_signatures.then(|| classical.to_owned()));
         if server.issuers.is_empty() || server.services.is_empty() {
-            let text = "Without --trust-issuer and --service-key no statement can be verified.";
+            let text = "Without --service-key, and --trust-issuer or --issuer-root, no statement can \
+                        be verified.";
             out.push(text.to_owned());
         }
         if let Some(writer) = &server.writer {
+            out.extend(writer.warnings.iter().map(|&warning| warning.to_owned()));
             out.push(format!(
                 "--allow-register: the agent can register up to {} statements in the name of {}, \
                  for ever.",

@@ -18,13 +18,14 @@ use hyper::header::HOST;
 use hyper::{Method, Request, StatusCode, Uri};
 use hyper_util::rt::TokioIo;
 use rustls::pki_types::ServerName;
-use rustls::{AlertDescription, ClientConfig};
+use rustls::{AlertDescription, CertificateError, ClientConfig};
 use scitt::checkpoint;
 use scitt::client::ServiceUrl;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
+use crate::tls::Demands;
 use crate::{Error, tls};
 
 /// The time for one answer, from the name of the host to the last byte.
@@ -94,22 +95,39 @@ impl fmt::Display for Address {
 pub(crate) struct Caller {
     /// Only there if an address is `https`.
     tls: Option<Arc<ClientConfig>>,
-    /// The option that allows a key exchange without ML-KEM.
-    option: &'static str,
+    options: Options,
+}
+
+/// The names of the options that change what is asked of the other side.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Options {
+    /// Allows a key exchange without ML-KEM.
+    pub(crate) allow: &'static str,
+    /// Demands a certificate with ML-DSA.
+    pub(crate) require: &'static str,
 }
 
 impl Caller {
     /// For these addresses. `authorities` is a PEM file with the certificate
     /// authorities to trust in place of those of the system.
     pub(crate) fn new<'a>(
-        mut addresses: impl Iterator<Item = &'a Address>,
+        addresses: impl Iterator<Item = &'a Address>,
         authorities: Option<&Path>,
-        allow_classical: bool,
-        option: &'static str,
+        demands: Demands,
+        options: Options,
     ) -> Result<Self, Error> {
-        let has_https = addresses.any(|address| address.https);
-        let tls = has_https.then(|| tls::client(authorities, allow_classical)).transpose()?;
-        Ok(Self { tls, option })
+        let mut has_https = false;
+        for address in addresses {
+            has_https |= address.https;
+            if demands.post_quantum_certificate && !address.https {
+                return Err(Error::new(format!(
+                    "{address} is http, so nobody vouches for it, and {} demands a certificate",
+                    options.require
+                )));
+            }
+        }
+        let tls = has_https.then(|| tls::client(authorities, demands)).transpose()?;
+        Ok(Self { tls, options })
     }
 
     pub(crate) async fn get(
@@ -176,7 +194,7 @@ impl Caller {
         let config = self.tls.as_ref().ok_or("TLS is not set up")?;
         let name = ServerName::try_from(to.host.clone()).map_err(|error| error.to_string())?;
         let stream = TlsConnector::from(Arc::clone(config)).connect(name, stream).await;
-        Ok(Box::new(stream.map_err(|error| no_tls(&error, config, self.option))?))
+        Ok(Box::new(stream.map_err(|error| no_tls(&error, config, self.options))?))
     }
 }
 
@@ -187,7 +205,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
 
 /// Says why there is no TLS connection, and names the option if it can help. A
 /// server tells no more than that the two sides have nothing in common.
-fn no_tls(error: &std::io::Error, config: &ClientConfig, option: &str) -> String {
+fn no_tls(error: &std::io::Error, config: &ClientConfig, options: Options) -> String {
     let found = error.get_ref().and_then(|error| error.downcast_ref());
     let nothing_in_common = matches!(
         found,
@@ -200,10 +218,31 @@ fn no_tls(error: &std::io::Error, config: &ClientConfig, option: &str) -> String
                 )
         )
     );
+    let Options { allow, require } = options;
+    let wrong_certificate = matches!(
+        found,
+        Some(rustls::Error::InvalidCertificate(
+            CertificateError::UnsupportedSignatureAlgorithmContext { .. }
+                | CertificateError::UnsupportedSignatureAlgorithmForPublicKeyContext { .. }
+        ))
+    );
+    if tls::client_needs_ml_dsa(config) && (nothing_in_common || wrong_certificate) {
+        return format!(
+            "no TLS connection: {error}. {require} demands a certificate with ML-DSA (FIPS 204), \
+             and probably the other side has none, or no ML-KEM (FIPS 203)"
+        );
+    }
+    if let Some(rustls::Error::InvalidCertificate(CertificateError::UnknownIssuer)) = found {
+        return format!(
+            "no TLS connection: {error}. The authority that signed the certificate is not one that this program trusts. If the \
+             other side has two certificates, it shows the one with ML-DSA (FIPS 204): the file of \
+             authorities needs the authority of that one too"
+        );
+    }
     if nothing_in_common && !tls::client_allows_classical(config) {
         return format!(
             "no TLS connection: {error}. TLS 1.3 with ML-KEM could not be agreed on. \
-             {option} allows a connection without it"
+             {allow} allows a connection without it"
         );
     }
     format!("no TLS connection: {error}")

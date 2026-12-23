@@ -85,8 +85,13 @@ pub(crate) fn sync_directory(path: &Path) -> Result<(), Error> {
 
 /// Writes a new file that only this user can read.
 pub(crate) fn write_new(path: &Path, text: &str) -> Result<(), Error> {
+    write_new_with(path, text, 0o600)
+}
+
+/// Writes a new file with these permissions, less those of the umask.
+pub(crate) fn write_new_with(path: &Path, text: &str, mode: u32) -> Result<(), Error> {
     let mut options = OpenOptions::new();
-    let options = options.write(true).create_new(true).mode(0o600);
+    let options = options.write(true).create_new(true).mode(mode);
     let mut file = options.open(path).map_err(Error::file(path))?;
     let written = file.write_all(text.as_bytes()).and_then(|()| file.sync_all());
     written.map_err(|error| {
