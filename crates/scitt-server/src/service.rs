@@ -218,11 +218,7 @@ pub fn init(directory: &Path, setup: &Setup) -> Result<(), Error> {
     let second = Entry { index: 1, ..own(keys.to_json()?)? };
     Rules::first(&first.statement, &second.statement)?;
 
-    let absolute = |path: &Path| std::path::absolute(path).map_err(Error::file(path));
-    let anchor = match &setup.anchor {
-        Some(path) => absolute(path)?,
-        None => absolute(directory)?.with_added_extension("anchor"),
-    };
+    let anchor = anchor_path(directory, setup.anchor.as_deref())?;
     if anchor.exists() {
         return Err(Error::new(format!("{}: the anchor file exists already", anchor.display())));
     }
@@ -237,6 +233,15 @@ pub fn init(directory: &Path, setup: &Setup) -> Result<(), Error> {
     write_public_keys(directory, &operators, &keys)?;
     Store::create(&directory.join(files::DATABASE), &url, &anchor, &[first, second], &signer)?;
     files::sync_directory(directory)
+}
+
+/// Where the anchor file of the log in `directory` is, if it is not at `chosen`.
+pub(crate) fn anchor_path(directory: &Path, chosen: Option<&Path>) -> Result<PathBuf, Error> {
+    let absolute = |path: &Path| std::path::absolute(path).map_err(Error::file(path));
+    match chosen {
+        Some(path) => absolute(path),
+        None => Ok(absolute(directory)?.with_added_extension("anchor")),
+    }
 }
 
 /// Writes the files with public keys that the operator hands out: those whose

@@ -46,6 +46,7 @@ compile_error!("scitt-server needs Unix: it checks who can read a private key");
 mod anchor;
 mod batch;
 mod checkpoint;
+mod copies;
 mod cosigners;
 mod error;
 mod files;
@@ -61,6 +62,12 @@ mod tls;
 mod verify;
 pub mod witness;
 
+#[doc(hidden)]
+pub use copies::limit_parts;
+pub use copies::{
+    Filter, Followed, Found, PublicLog, Restored, SearchedCopy, Watch, export, follow, restore,
+    search, verify_public,
+};
 pub use cosigners::WitnessAccess;
 pub use error::{Error, ErrorKind, Refusal, RegisterError};
 pub use files::{make_key, read_private_key};
@@ -74,4 +81,4 @@ pub use service::{
     backup, classical_issuers, init, next_keys, next_policy, operator_keys, sign_change,
 };
 pub use tls::Tls;
-pub use verify::{Verified, verify};
+pub use verify::{NewestCheckpoint, Verified, verify};

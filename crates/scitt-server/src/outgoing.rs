@@ -4,6 +4,7 @@
 //! `https` or to this machine, for a limited time, and for an answer of limited
 //! length.
 
+use std::fmt;
 use std::net::IpAddr;
 use std::path::Path;
 use std::pin::pin;
@@ -11,7 +12,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use http_body_util::{BodyExt as _, Full, Limited};
-use hyper::body::Bytes;
+use hyper::body::{Body, Bytes};
+use hyper::client::conn::http1::SendRequest;
 use hyper::header::HOST;
 use hyper::{Method, Request, StatusCode, Uri};
 use hyper_util::rt::TokioIo;
@@ -65,6 +67,24 @@ impl Address {
 
     pub(crate) const fn is_https(&self) -> bool {
         self.https
+    }
+
+    /// The host and the port, as a request names them.
+    pub(crate) fn authority(&self) -> &str {
+        &self.authority
+    }
+
+    /// The path without a slash at its end.
+    pub(crate) fn path(&self) -> &str {
+        &self.path
+    }
+}
+
+/// The URL.
+impl fmt::Display for Address {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let scheme = if self.https { "https" } else { "http" };
+        write!(f, "{scheme}://{}{}", self.authority, self.path)
     }
 }
 
@@ -131,17 +151,39 @@ impl Caller {
         to: &Address,
         request: Request<Full<Bytes>>,
     ) -> Result<(StatusCode, Bytes), String> {
+        exchange(self.stream(to).await?, request).await
+    }
+
+    /// A connection for several requests, one after the other. It ends when it
+    /// is dropped.
+    pub(crate) async fn open<B>(&self, to: &Address) -> Result<SendRequest<B>, String>
+    where
+        B: Body<Data: Send, Error: Into<Box<dyn std::error::Error + Send + Sync>>> + Send + 'static,
+    {
+        let stream = TokioIo::new(self.stream(to).await?);
+        let connected = hyper::client::conn::http1::handshake(stream).await;
+        let (sender, connection) = connected.map_err(|error| error.to_string())?;
+        tokio::spawn(connection);
+        Ok(sender)
+    }
+
+    async fn stream(&self, to: &Address) -> Result<Box<dyn Stream>, String> {
         let stream = TcpStream::connect((to.host.as_str(), to.port)).await;
         let stream = stream.map_err(|error| format!("no connection: {error}"))?;
         if !to.https {
-            return exchange(stream, request).await;
+            return Ok(Box::new(stream));
         }
         let config = self.tls.as_ref().ok_or("TLS is not set up")?;
         let name = ServerName::try_from(to.host.clone()).map_err(|error| error.to_string())?;
         let stream = TlsConnector::from(Arc::clone(config)).connect(name, stream).await;
-        exchange(stream.map_err(|error| no_tls(&error, config, self.option))?, request).await
+        Ok(Box::new(stream.map_err(|error| no_tls(&error, config, self.option))?))
     }
 }
+
+/// A connection, with TLS or without.
+trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
+
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
 
 /// Says why there is no TLS connection, and names the option if it can help. A
 /// server tells no more than that the two sides have nothing in common.

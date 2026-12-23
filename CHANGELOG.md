@@ -11,6 +11,23 @@ an older, shorter form.
 
 ### Added
 
+- **`scitt-server follow` keeps a copy of a log and checks every entry.**
+  - Effect: It ends with status 4 if the log shows two versions of itself, and keeps both checkpoints. A run that was killed goes on.
+  - Limit: The time of an entry is what the operator says.
+  - Docs: [Copies of a log](crates/scitt-server/README.md#copies-of-a-log)
+- **`scitt-server follow --watch-issuer` reports what is logged in the name of an issuer.**
+  - Effect: One line of JSON for each new entry, and exit status 5. `--watch-subject` does the same for subjects.
+- **`scitt-server search` finds entries of a copy by issuer, subject or identifier.**
+  - Effect: It needs no network, and says how new the copy is.
+- **`scitt-server export` writes a log as files that any web server can serve.**
+  - Effect: The paths are those of the service. A second run writes only what is new.
+- **`scitt-server verify --from` checks a log from public data only.**
+  - Effect: It takes the address of a service, an export or a copy.
+  - Do: Give `--checkpoint-key`. Without it the result shows only that the log agrees with itself.
+- **`scitt-server restore` gives a log its lost entries back.**
+  - Effect: They come from a copy, an export or a service, and each is checked. It can also make a lost database again.
+  - Limit: The log goes on only if its anchor file or a witness knows no newer state.
+  - Docs: [Get lost entries back](crates/scitt-server/README.md#get-lost-entries-back)
 - **`scitt-server`: witnesses sign the checkpoints of a log.**
   - Effect: `--witnesses` of `init` and `policy next` names them. `serve` sends them each new checkpoint and stores the signatures it has checked.
   - Limit: No receipt waits for them. `scitt-client` does not check their signatures.

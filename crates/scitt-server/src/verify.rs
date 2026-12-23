@@ -16,11 +16,26 @@ use crate::{Error, ErrorKind, checkpoint, files, store};
 /// A log in which every check passed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Verified {
-    size: u64,
-    root: Hash,
-    name: String,
-    checkpoints: u64,
-    classical: BTreeMap<String, u64>,
+    pub(crate) size: u64,
+    pub(crate) root: Hash,
+    pub(crate) name: String,
+    pub(crate) checkpoints: u64,
+    pub(crate) classical: BTreeMap<String, u64>,
+    pub(crate) newest: Option<NewestCheckpoint>,
+}
+
+/// What the newest checkpoint of a log says beside its size and its root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct NewestCheckpoint {
+    /// When the log signed it, in seconds since 1970. What came later is not known.
+    pub time: u64,
+    /// The witnesses of the policy that signed it, each with its time.
+    pub witnesses: Vec<(String, u64)>,
+    /// Whether they are enough for the quorum of the policy, `None` if it asks for
+    /// none. Witnesses sign after the log: the newest checkpoint can be without
+    /// their signatures for a while.
+    pub has_quorum: Option<bool>,
 }
 
 impl Verified {
@@ -46,6 +61,12 @@ impl Verified {
     /// ML-DSA, each with the number of these entries.
     pub fn classical(&self) -> impl Iterator<Item = (&str, u64)> {
         self.classical.iter().map(|(issuer, entries)| (issuer.as_str(), *entries))
+    }
+
+    /// The newest checkpoint, from [`verify_public`](crate::verify_public) only.
+    #[must_use]
+    pub const fn newest(&self) -> Option<&NewestCheckpoint> {
+        self.newest.as_ref()
     }
 
     /// The number of checkpoints that the log has, each signed and of the
@@ -148,6 +169,7 @@ pub fn verify(directory: &Path, known: &[Vec<u8>]) -> Result<Verified, Error> {
         name: rules.policy.name().to_owned(),
         checkpoints: roots.checkpoints,
         classical,
+        newest: None,
     })
 }
 

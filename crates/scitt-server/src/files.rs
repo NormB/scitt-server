@@ -16,6 +16,10 @@ use crate::Error;
 use crate::policy::hex;
 
 pub(crate) const DATABASE: &str = "log.sqlite";
+/// The copy of a log that `follow` keeps.
+pub(crate) const COPY: &str = "copy.sqlite";
+/// A log that `restore` has not finished.
+pub(crate) const RESTORING: &str = "restore.sqlite";
 pub(crate) const RECEIPT_KEY: &str = "receipt-key.pem";
 pub(crate) const CLASSICAL_RECEIPT_KEY: &str = "receipt-key-es256.pem";
 /// The keys whose receipts are good, those with ML-DSA only.
@@ -42,6 +46,11 @@ const LOCK: &str = "lock";
 
 /// The most bytes of a key file. One with an ML-DSA-87 key has under 7,000.
 const MAX_KEY_FILE_LEN: usize = 16_384;
+
+/// Whether a file with this name is the one that keeps others out.
+pub(crate) fn is_lock(name: &std::ffi::OsStr) -> bool {
+    name == LOCK
+}
 
 /// Makes a directory that only this user can enter. One that is there must be
 /// empty, and is made private too.

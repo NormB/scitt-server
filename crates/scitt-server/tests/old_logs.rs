@@ -220,6 +220,38 @@ fn a_log_of_0_1_0_is_converted_by_the_first_start() {
     assert_eq!(format(&place).0, 7);
 }
 
+/// SRV-905, SRV-743: `restore` converts the log with the step that brings the
+/// entries, and an export of it does not.
+#[test]
+fn a_log_of_0_1_0_gets_its_lost_entries_back() {
+    let version = logs().join("0.1.0");
+    let ((_one, place), (_other, longer)) = (copy(&version), copy(&version));
+    let old = format(&place);
+    longer.register(ISSUER, &longer.key("issuer.pem"), "urn:example:new");
+    let files = place.at("files");
+    let export = |place: &Place| scitt_server::export(&place.at("log"), &files).expect("a log");
+    assert_eq!(export(&place), SIZE);
+    assert_eq!(format(&place), old, "an export only reads");
+    assert_eq!(export(&longer), SIZE + 1);
+
+    let log = scitt_server::PublicLog::new(files.to_str().expect("a text"));
+    let anchor = longer.at("log.anchor");
+    let restore =
+        || scitt_server::restore(&place.at("log"), &log, None, Some(anchor.as_path()), &[]);
+    let checkpoint = files.join("tlog/1/checkpoint");
+    let good = fs::read_to_string(&checkpoint).expect("the checkpoint");
+    let forged = format!("{good}\u{2014} log.example/tlog/1 AAAAAAAAAAAAAAAA\n");
+    fs::write(&checkpoint, forged).expect("the checkpoint");
+    restore().expect_err("a checkpoint that no start takes");
+    assert_eq!(format(&place), old, "nothing is changed");
+    fs::write(&checkpoint, good).expect("the checkpoint");
+    let done = restore().expect("the entry is back");
+    assert_eq!((done.before(), done.size(), done.is_known_to_anchor()), (SIZE, SIZE + 1, true));
+    assert_eq!(format(&place).0, 7);
+    let size = scitt_server::verify(&place.at("log"), &[]).expect("a good log").size();
+    assert_eq!(size, SIZE + 1);
+}
+
 /// SRV-905: the change is whole or not there, whenever the process ends.
 #[test]
 fn a_kill_leaves_one_format_or_the_other() {
@@ -254,7 +286,7 @@ fn a_kill_leaves_one_format_or_the_other() {
         child.wait().expect("ended");
         let found = format(&place);
         if found != old {
-            assert_eq!(found, (7, old.1 + 2), "round {round}: all or nothing");
+            assert_eq!(found, (7, old.1 + 3), "round {round}: all or nothing");
             new = Some(found);
         }
         let verified = scitt_server::verify(&place.at("log"), &[]).expect("a good log");
