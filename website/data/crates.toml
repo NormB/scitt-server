@@ -30,5 +30,5 @@ text = "The transparency service: one program and one SQLite file. It has no TLS
 name = "scitt-client"
 what = "Client"
 state = "alpha"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 text = "A command that signs a statement about a file, registers it and checks the receipt. The file stays where it is."
