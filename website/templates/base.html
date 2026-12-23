@@ -68,10 +68,14 @@
     <!--/email_off-->
     </div>
   </main>
+  {# The three sites (scitt-server, vcon-server, sipnab) have the same parts here, in
+     the same order. #}
+  {% set crates = load_data(path="data/crates.toml") %}
   <footer class="foot">
     <div class="foot-inner">
       <div class="foot-brand">
         <a class="name" href="{{ get_url(path='/') }}"><img src="{{ get_url(path='favicon.svg') }}" alt="" width="24" height="24"> scitt-server</a>
+        {% for c in crates.crates %}{% if c.name == "scitt-server" and c.version is defined %}<a class="foot-version" href="{{ config.extra.repo | safe }}/releases/tag/scitt-server-v{{ c.version }}">v{{ c.version }}</a>{% endif %}{% endfor %}
         <p>A tamper-evident log for signed statements, with receipts anyone can check offline. Open source under MIT or Apache 2.0, at your option. Independent, not a product of the IETF.</p>
       </div>
       <nav class="foot-group" aria-label="Project">
@@ -93,6 +97,7 @@
           <li><a href="{{ config.extra.repo | safe }}/releases">Releases</a></li>
           <li><a href="{{ config.extra.repo | safe }}/security/policy">Security policy</a></li>
           <li><a href="{{ config.extra.repo | safe }}/blob/main/AI_POLICY.md">AI policy</a></li>
+          <li><a href="{{ config.extra.repo | safe }}#license">License</a></li>
           <li><a href="{{ config.extra.sponsors_url | safe }}">Sponsor</a></li>
         </ul>
       </nav>
