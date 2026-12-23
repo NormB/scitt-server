@@ -57,6 +57,13 @@ fn a_statement_goes_to_the_service_and_its_receipt_comes_back() {
         let location = format!("/entries/{entry}");
         let again = register("again", &["--resume", &location, "statement"]);
         assert_eq!(again.status, 0, "{again:?}");
+        // A service with one key has receipts under one algorithm.
+        for asked in ["es256", "ml-dsa-65"] {
+            let more = ["--resume", &location, "--algorithm", asked, "statement"];
+            let ended = register(asked, &more);
+            let has_it = (asked == "es256") == (algorithm == Algorithm::Es256);
+            assert_eq!(ended.status, if has_it { 0 } else { 10 }, "{ended:?}");
+        }
         // And the same statement twice is one entry.
         let twice = register("twice", &["statement"]);
         assert_eq!(twice.json["location"], first.json["location"]);

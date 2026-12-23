@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use scitt::client::{Outcome, StatementError};
+use scitt::client::{Outcome, StatementError, Unavailable};
 
 /// Why there is no checked receipt, or no key.
 ///
@@ -106,6 +106,19 @@ fn write_outcome(f: &mut fmt::Formatter<'_>, outcome: &Outcome) -> fmt::Result {
         }
         Outcome::Protocol { reason, .. } => {
             write!(f, "the service does not keep to the protocol: {reason}")
+        }
+        Outcome::NotAvailable { reason, .. } => {
+            f.write_str(
+                "the service gave no receipt under this algorithm, which says nothing about \
+                 whether the statement is registered",
+            )?;
+            match reason {
+                Unavailable::OtherAlgorithm { algorithm, .. } => {
+                    write!(f, "; it sent one under the algorithm {algorithm}")
+                }
+                Unavailable::Problem(problem) => write!(f, "; it said: {problem}"),
+                _ => Ok(()),
+            }
         }
         _ => f.write_str("the registration ended without a receipt"),
     }
