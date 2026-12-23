@@ -720,7 +720,7 @@ says when, over what, and who may ask.
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
-| SRV-101 | The checks MUST be made in this order, and the first that fails gives the answer: length; rate limit (SRV-408); media type; SCITT level of section 3.3; profile of section 3.4 with the values of the policy; a policy row for `iss`; its `sub_prefixes`; the certificates; the algorithm; the issuer's key; the signature. | Own; signature and policy checks: 9943 6.3 | One statement for each check that fails it and, as far as possible, all later ones. The rate limit: with SRV-408 |
+| SRV-101 | The checks MUST be made in this order, and the first that fails gives the answer: length, as far as the head of the request says it; rate limit of the address (SRV-408); media type; SCITT level of section 3.3; profile of section 3.4 with the values of the policy; a policy row for `iss`; its `sub_prefixes`; the certificates; the algorithm; the issuer's key; the signature; rate limit of the issuer. The last one comes after the signature because everybody can send a statement in the name of an issuer. | Own; signature and policy checks: 9943 6.3 | One statement for each check that fails it and, as far as possible, all later ones. The rate limit: with SRV-408 |
 | SRV-102 | Accepted media types: `application/cose` and `application/scitt-statement+cose`, with or without parameters. | SCRAPI 2.3, 9943 10.1 | Own test |
 | SRV-103 | What is stored and hashed MUST be the registered form of section 4.1. Attached receipts (394) are dropped. | 9943 6.3 | `transparent-form` gives the entry of `ed25519-kid` |
 | SRV-104 | Nothing outside the statement, the policy and the time MUST decide whether a statement is registered. Addresses and headers may only cause a refusal for that request. Access tokens are not planned (O-10). | SCRAPI 4.4.2.3 | Own test: a good and a refused statement, each with and without headers such as `Authorization` |
@@ -924,7 +924,8 @@ crash: it is ignored, and removed before the next line is written.
 | SRV-405 | `GET /entries/{id}` MUST answer 200 with a fresh receipt; 204 with `Retry-After` and `Cache-Control: no-store` while SRV-507 holds it back; 404 otherwise. | SCRAPI 2.4 | Conformance program (section 22): `resolve-*`, `entry-unknown` |
 | SRV-406 | A key MUST be found by its `kid` in base64url without padding. Our `kid` values are 32 bytes and have no other form in a URL. | SCRAPI 2.2 | Conformance program (section 22): `key-base64url`, `key-unknown` |
 | SRV-407 | Every 4xx and 5xx MUST have a body of RFC 9290 with title and detail, as in the table below. | SCRAPI 2 | Every refusal |
-| SRV-408 | Requests MUST be limited by address and by issuer. Over the limit the answer is 429 with `Retry-After`. | SCRAPI 4.3, 5.3 | Conformance program |
+| SRV-408 | Requests MUST be limited by address, and new entries by issuer, as section 13.1.1 says, unless the operator chose `none`. Over the limit the answer is 429 with `Retry-After`: the whole seconds, rounded up, after which one more is taken. For an issuer this holds if none of its statements that are under way becomes an entry first. | SCRAPI 4.3, 5.3 | Own test; conformance program |
+| SRV-409 | A header of a request MUST NOT decide for which address it counts, unless the request comes from a proxy that the operator named (`--trusted-proxy`). | Own | A false `X-Forwarded-For`, with and without a proxy |
 
 | Cause | Status | Title | First word of `detail` |
 |---|---|---|---|
@@ -955,6 +956,69 @@ after a failed write nobody knows.
 After the first word comes `: ` and a sentence. The first words are part of
 the interface and do not change.
 
+#### 13.1.1 Limits for each client
+
+Source of all: Own. SCRAPI 5.3 leaves the limits to the service.
+
+| What | Option | Default | Why this default |
+|---|---|---|---|
+| Requests a minute from one address | `--requests-per-minute` | 12,000, which is 200 a second | A registration and a receipt take the most time of the processor, about 0.5 ms each. An address that uses all of this keeps a tenth of one core busy |
+| New entries a minute of one issuer | `--entries-per-minute` | 6,000, which is 100 a second | Entries stay for ever, and one takes about 4.8 KB. An issuer that uses all of this adds about 40 GB a day |
+| Connections of one address at a time | `--connections-per-address` | A quarter of all | One address cannot hold them all, and one with many programs behind it still has many |
+
+The numbers were measured with ML-DSA-65 ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final))
+on a 14-core arm64 at 2.6 GHz.
+
+- **Every limit is the operator's choice:** a number up to 4,294,967,295, or `none`. 0 is
+  refused. The start MUST print the limits that hold, and the metrics MUST show them; `none`
+  is no reason for a warning. `--requests-per-minute NETWORK=NUMBER` is for each address of
+  a network, where the smallest network counts, and `--entries-per-minute ISSUER=NUMBER` is
+  for one issuer. Two limits for the same one stop the start, also if a network is written
+  in two ways. A limit without effect gives a warning: for an issuer that the policy does
+  not have, or for this machine.
+- **A number a minute.** Who used nothing for a minute can use the whole number at once;
+  after that it comes back evenly. So at most twice the number is taken in any minute. A
+  refused request is not counted, so asking too early does not make the wait longer.
+- **By address.** Every request at the public address counts, whatever it asks for
+  and whatever the answer is. An IPv6 address counts together with all of its /64,
+  because one machine can have all of them. An IPv4 address in IPv6 form is the IPv4
+  address. A /48 or a /56 is many clients, also for connections, because some providers give
+  each household its own part of one. So one who has a whole /56 can hold all connections.
+  IPv4 clients that come through NAT64 (`64:ff9b::/96`) are in one /64 and count as one.
+- **By issuer.** Only a statement that becomes a new entry counts, once its signature
+  is checked and it is on the disk. The names and the statements of issuers are
+  public: a forged statement, or one that is in the log already, MUST NOT take
+  anything from the issuer. One that is in the log gets its receipt also when the
+  issuer is over its limit. Statements that are under way at the same time can go
+  over the limit, by fewer than the queue has places; the issuer then waits longer.
+- **Connections.** One over the limit is closed at once, without an answer: nothing is read
+  and no key is exchanged. It counts from its start, before TLS.
+- **A proxy in front.** The operator names it by its address, or a pool of them by the
+  network. A request from it counts for the last address in `X-Forwarded-For` that is not
+  one of such a proxy. The proxy has to add the address of its client itself. If there is
+  no address, or one that cannot be read, such as one with a zone, the request counts for
+  the last proxy. Its connections are not limited by address. The documentation MUST say
+  that no client may be in a network that is named so: it could give any other address as
+  its own.
+- **This machine.** A loopback address MUST NOT be limited by address if it is not named as
+  a proxy: behind a proxy on the same machine that nobody named, one client could use up
+  what is there for all. The limit by issuer holds. Without a named proxy the start MUST
+  say so if there is a limit by address, also with TLS, because a proxy can speak TLS too.
+- **Memory.** What addresses asked for is in a table of 65,536 places (2 MiB) that never
+  grows. When there is no free place for a new address, it gets that of the one that used
+  the least among 8, and that one starts again with its whole number. So too many addresses
+  weaken the limit and shut nobody out. The metrics count this. For connections there is
+  one number for each address that has one open, and for issuers never more than the policy
+  has. A restart forgets all.
+- **What the client reads.** The body is that of SRV-407 with the word `rate`. The
+  sentence gives the limit and says whether it is that of an address or of an issuer.
+- **What this does not stop:** a client with many addresses or a large IPv6 network, and a flood that fills the
+  network.
+- **A witness** (section 21) has the limit of connections and the named proxies too, with
+  the same options and default, because one address could else keep all logs from it. Logs
+  at one address, or behind a proxy that nobody named, share the limit. It has no limit of
+  requests: WIT-109 says when it answers 429.
+
 ### 13.2 Serving
 
 | No. | Requirement | Source | Test |
@@ -964,7 +1028,7 @@ the interface and do not change.
 | SRV-415 | The option `--allow-classical-tls` adds secp256r1, secp384r1 and TLS 1.2. It MUST be logged as a warning at every start and MUST show in the metrics. The metrics MUST count connections as post-quantum, classical, and refused for want of ML-KEM. | Own (D19): a weaker choice is named and visible | Own test of each count |
 | SRV-416 | On plain HTTP the start MUST say that the service cannot see whether the proxy in front of it uses ML-KEM, and the documentation MUST say that this is then the operator's task. The service MUST NOT take a header of the proxy as proof. | Own (D19) | Own test; the documentation: review |
 | SRV-417 | The documentation MUST say that the certificate, and with it the proof of who the server is, stays classical: public authorities do not issue ML-DSA certificates yet. | Own (D19) | Review |
-| SRV-411 | Time to read a request, number of connections and length of the queue MUST be limited. | SCRAPI 4.4.1.1 | Own tests: a slow sender; a client that does not read, while another waits for its place; one request more than the queue has room for |
+| SRV-411 | Time to read a request, number of connections and length of the queue MUST be limited. So MUST the connections of each address, as section 13.1.1 says, unless the operator chose `none`. A connection on which no request comes for 10 seconds MUST be closed, also after an answer. | SCRAPI 4.4.1.1; Own | Own tests: a slow sender; a client that does not read, while another waits for its place; one request more than the queue has room for; an idle connection; one address with too many |
 | SRV-412 | Browsers MAY read from any origin; `POST` from another origin MUST NOT be enabled. | Own | Own test: no `Access-Control-` header in the answer to a preflight or a `POST` |
 | SRV-413 | No request, whatever its path, query, headers or body, MUST lead to an error of the log: SRV-306 stops the service, so such a request would stop it for everybody. A size, index or tile number over 2^63-1 is 404. | Own | Each number in a path at 2^63-1, 2^63 and 2^64; fuzzing of paths |
 
@@ -1053,7 +1117,7 @@ the interface and do not change.
 | SRV-901 | Commands: `init`, `serve`, `policy`, `keys`, `backup`, `restore`, `verify`, `follow`, `export`, `successor`, `remove`, `override`, `witness`. | Own | Help text |
 | SRV-902 | An unknown setting, or one of the wrong type, MUST stop the start. | Own | Own test |
 | SRV-903 | `iss`, `sub`, certificates, tokens and addresses MUST NOT be in metrics. Logs MUST NOT hold statements or tokens. | Own | Own test searches the output |
-| SRV-904 | Metrics MUST include: entries; refusals by first word; queue; commit time; age of the newest cosignature of each witness; free disk; read-only and why. | Own | Own test |
+| SRV-904 | Metrics MUST include: entries; refusals by first word, and those of each limit for clients; these limits; addresses forgotten too early (section 13.1.1); queue; commit time; age of the newest cosignature of each witness; free disk; read-only and why. | Own | Own test |
 | SRV-905 | The database MUST hold a format number. A newer program changes it only on command and after a backup; an older program refuses it. | Own | Own test: `serve`, `verify`, `backup`, `policy` and other commands refuse a log with a higher or a lower number, and change nothing. No version converts a log yet |
 | SRV-906 | The entry rule, the tree and the form of service statements MUST NOT change within a log. From 0.1.0 on, a program MUST open every log, anchor file, key file and state of a witness that a released version made, or MUST have a command that converts it (SRV-905). What an entry was accepted for stays a reason to accept it: a stricter rule holds for new entries only. A later version MAY add types and versions of service statements. Each statement is read by the form that it names, and what is logged MUST NOT be read in another way. A program MUST refuse a log with a type or a version that it does not know, and MUST say so. | Own (D2) | A log and a witness of every released version from 0.1.0 on, in CI |
 | SRV-907 | `unsafe` MUST be forbidden in the crate. | Own | Compile-time |

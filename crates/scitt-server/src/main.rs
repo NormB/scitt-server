@@ -4,25 +4,29 @@
 
 mod signer_command;
 
-use std::fmt::Write as _;
+use std::collections::HashSet;
+use std::fmt::{Display, Formatter, Write as _};
 use std::fs::File;
 use std::io::Write as _;
 use std::net::{SocketAddr, TcpListener};
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::str::FromStr;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use scitt::checkpoint::KeyLine;
 use scitt::key::{Algorithm, KeyType, PublicKey};
 use scitt_server::witness::{self, EvidenceKind, Witness, WitnessOptions};
 use scitt_server::{
-    Change, ErrorKind, KeyChanges, KeyState, PolicyChanges, ReceiptKey, Service, Setup, Tls,
+    Change, ClientLimits, ErrorKind, KeyChanges, KeyState, Network, PolicyChanges, ReceiptKey,
+    Service, Setup, Tls,
 };
 use signer_command::KeyOptions;
 
 const MISSING: &str = "\
 This version sends no checkpoints of its log to witnesses, cannot remove a \
-statement, and has no certificates of issuers and no rate limits.";
+statement, and has no certificates of issuers.";
 
 const WITNESS_LIMITS: &str = "\
 A witness that the operator of the log runs adds nothing. A witness does not \
@@ -134,6 +138,10 @@ struct ServeOptions {
     data: PathBuf,
     #[command(flatten)]
     network: Doors,
+    #[command(flatten)]
+    limits: Limits,
+    #[command(flatten)]
+    connections: Connections,
     /// The anchor file, if it is not where it was at `init`.
     #[arg(long, value_name = "FILE")]
     anchor: Option<PathBuf>,
@@ -141,6 +149,83 @@ struct ServeOptions {
     /// the log, in MiB. Receipts are given all the same.
     #[arg(long, value_name = "MIB", default_value_t = 256)]
     min_free_disk: u32,
+}
+
+/// What one client can take from the others.
+#[derive(Debug, Args)]
+struct Limits {
+    /// Answer this many requests from one address, or `none` for no limit. The
+    /// others get 429. All can come at once. An IPv6 address counts together with
+    /// its /64. Programs on this machine have no limit. With a network, such as
+    /// 192.0.2.0/24=none, it is for each address of that. Can be repeated.
+    /// [default: 12000]
+    #[arg(long, value_name = "[NETWORK=]NUMBER")]
+    requests_per_minute: Vec<LimitOf>,
+    /// Register this many new entries of one issuer, or `none` for no limit. With
+    /// a name, such as `https://ci.example=none`, it is for that issuer.
+    /// Can be repeated. [default: 6000]
+    #[arg(long, value_name = "[ISSUER=]NUMBER")]
+    entries_per_minute: Vec<LimitOf>,
+}
+
+/// How many connections a client of a log or a witness can have.
+#[derive(Debug, Args)]
+struct Connections {
+    /// Let one address have this many connections at a time, or `none` for no
+    /// limit. [default: a quarter of all]
+    #[arg(long, value_name = "NUMBER")]
+    connections_per_address: Option<Limit>,
+    /// The address of a proxy in front of this program, or a network in which only
+    /// proxies are. Their connections are not limited. For a log, their requests
+    /// count for the client that they add at the end of X-Forwarded-For. Can be
+    /// repeated.
+    #[arg(long, value_name = "ADDRESS[/PREFIX]")]
+    trusted_proxy: Vec<Network>,
+}
+
+/// A number that is not 0, or `none`.
+#[derive(Debug, Clone, Copy)]
+struct Limit(Option<NonZeroU32>);
+
+impl FromStr for Limit {
+    type Err = &'static str;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        if text == "none" {
+            return Ok(Self(None));
+        }
+        let number =
+            text.parse().map_err(|_| "a limit is a number from 1 to 4294967295, or none")?;
+        Ok(Self(Some(number)))
+    }
+}
+
+impl Display for Limit {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        match self.0 {
+            Some(number) => number.fmt(f),
+            None => f.write_str("none"),
+        }
+    }
+}
+
+/// A limit for all, or for those that are named before the last `=`.
+#[derive(Debug, Clone)]
+struct LimitOf {
+    whom: Option<String>,
+    limit: Limit,
+}
+
+impl FromStr for LimitOf {
+    type Err = &'static str;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let (whom, limit) = match text.rsplit_once('=') {
+            Some((whom, limit)) => (Some(whom.to_owned()), limit),
+            None => (None, text),
+        };
+        Ok(Self { whom, limit: limit.parse()? })
+    }
 }
 
 /// Where a log or a witness listens, and how.
@@ -218,6 +303,8 @@ struct WitnessServeOptions {
     logs: PathBuf,
     #[command(flatten)]
     network: Doors,
+    #[command(flatten)]
+    connections: Connections,
     /// Trust only the certificate authorities in this PEM file when a log is
     /// asked, and not those of the system.
     #[arg(long, value_name = "PEM")]
@@ -804,6 +891,93 @@ fn run(
     Ok(serve(listener, more)?)
 }
 
+/// The limit for all, and those for some.
+type Split<'a> = (Limit, Vec<(&'a str, Limit)>);
+
+/// Nobody can have two limits.
+fn split<'a>(option: &str, limits: &'a [LimitOf], usual: NonZeroU32) -> Result<Split<'a>, String> {
+    let mut seen = HashSet::new();
+    let (mut all, mut some) = (Limit(Some(usual)), Vec::new());
+    for LimitOf { whom, limit } in limits {
+        if !seen.insert(whom) {
+            let whom = whom.as_deref().unwrap_or("all");
+            return Err(format!("{option}: there are two limits for {}", printable(whom)));
+        }
+        match whom {
+            Some(whom) => some.push((whom.as_str(), *limit)),
+            None => all = *limit,
+        }
+    }
+    Ok((all, some))
+}
+
+impl Connections {
+    /// Puts them into `limits`, and says which limit holds. Warns if there may be
+    /// a proxy that nobody named, and it matters.
+    fn add_to(
+        &self,
+        mut limits: ClientLimits,
+        has_rates: bool,
+    ) -> Result<ClientLimits, std::io::Error> {
+        if let Some(limit) = self.connections_per_address {
+            limits = limits.connections_per_address(limit.0);
+        }
+        for proxies in &self.trusted_proxy {
+            limits = limits.trusted_proxy(*proxies);
+        }
+        let options = scitt_server::Options::default().client_limits(limits.clone());
+        let number = Limit(options.connections_per_address());
+        say!("limit:       {number} connections of one address at a time");
+        if (has_rates || number.0.is_some()) && self.trusted_proxy.is_empty() {
+            eprintln!(
+                "CLIENT LIMITS: no proxy is named with --trusted-proxy. If there is one, its \
+                 clients are not told apart: on this machine, none of them is limited by its \
+                 address, and elsewhere they all share one limit."
+            );
+        }
+        Ok(limits)
+    }
+}
+
+/// Reads the limits for the clients of a log, and says which they are. Warns about
+/// those that have no effect.
+fn client_limits(
+    options: &ServeOptions,
+    service: &Service,
+) -> Result<ClientLimits, Box<dyn std::error::Error>> {
+    let Limits { requests_per_minute, entries_per_minute } = &options.limits;
+    let option = "--requests-per-minute";
+    let (requests, networks) =
+        split(option, requests_per_minute, ClientLimits::REQUESTS_PER_MINUTE)?;
+    let (entries, issuers) =
+        split("--entries-per-minute", entries_per_minute, ClientLimits::ENTRIES_PER_MINUTE)?;
+    let mut limits =
+        ClientLimits::default().requests_per_minute(requests.0).entries_per_minute(entries.0);
+    say!("limit:       {requests} requests a minute from one address");
+    say!("limit:       {entries} new entries a minute of one issuer");
+    for (text, limit) in &networks {
+        let wrong = |error| format!("{option} {}: {error}", printable(text));
+        let network: Network = text.parse().map_err(wrong)?;
+        limits = limits.requests_per_minute_from(network, limit.0).map_err(wrong)?;
+        // That of a proxy holds for requests without the address of a client.
+        let proxies = &options.connections.trusted_proxy;
+        if network.is_loopback() && !proxies.iter().any(Network::is_loopback) {
+            eprintln!("NO EFFECT: {option} {network}: programs on this machine have no limit.");
+        }
+        say!("limit:       {limit} requests a minute from each address of {network}");
+    }
+    for (name, limit) in issuers {
+        let name_shown = printable(name);
+        if !service.has_issuer(name) {
+            eprintln!("NO EFFECT: --entries-per-minute: the policy has no issuer {name_shown}.");
+        }
+        limits = limits.entries_per_minute_of(name, limit.0);
+        say!("limit:       {limit} new entries a minute of {name_shown}");
+    }
+    let has_rates = requests.0.is_some() || networks.iter().any(|(_, limit)| limit.0.is_some());
+    Ok(options.connections.add_to(limits, has_rates)?)
+}
+
 fn serve(options: &ServeOptions) -> Outcome {
     let tls = check_network(&options.network)?;
     let service = Service::open_with_anchor(&options.data, options.anchor.as_deref())?;
@@ -821,7 +995,10 @@ fn serve(options: &ServeOptions) -> Outcome {
     let service = service.min_free_disk(u64::from(options.min_free_disk) << 20);
     say!("log:         {}, {} entries", service.name(), service.size()?);
     say!("receipt key: {}", hex(&service.receipt_key().thumbprint()));
-    run(&options.network, tls, |listener, more| scitt_server::serve(service, listener, more))
+    let limits = client_limits(options, &service)?;
+    run(&options.network, tls, |listener, more| {
+        scitt_server::serve(service, listener, more.client_limits(limits))
+    })
 }
 
 fn init_witness(data: &Path, name: &str, with_classical: bool) -> Outcome {
@@ -870,8 +1047,9 @@ fn serve_witness(options: &WitnessServeOptions) -> Outcome {
             None => say!("log: {origin}, not signed yet"),
         }
     }
+    let limits = options.connections.add_to(ClientLimits::default(), false)?;
     run(&options.network, tls, |listener, more| {
-        scitt_server::serve_witness(witness, listener, more)
+        scitt_server::serve_witness(witness, listener, more.client_limits(limits))
     })
 }
 

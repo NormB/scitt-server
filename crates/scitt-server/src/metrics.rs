@@ -7,9 +7,12 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::num::NonZeroU32;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
+
+use crate::rates::Seats;
 
 /// The upper ends of the ranges in which commit times are counted.
 const BUCKETS: [(&str, Duration); 9] = [
@@ -112,11 +115,32 @@ pub(crate) struct Now {
     pub(crate) unconfirmed: bool,
 }
 
+/// The rate limits, and what they did.
+#[derive(Debug, Default)]
+pub(crate) struct RateNumbers {
+    /// Requests a minute from one address, `None` for no limit.
+    pub(crate) address: Option<NonZeroU32>,
+    /// Networks with another number.
+    pub(crate) networks: usize,
+    /// New entries a minute of one issuer.
+    pub(crate) issuer: Option<NonZeroU32>,
+    /// Issuers with another number.
+    pub(crate) issuers: usize,
+    /// Requests refused because of their address.
+    pub(crate) by_address: AtomicU64,
+    /// Statements refused because of their issuer.
+    pub(crate) by_issuer: AtomicU64,
+    /// Addresses that lost their place to others before the time was over for
+    /// which they have to be known.
+    pub(crate) forgotten: AtomicU64,
+}
+
 /// What the HTTP side counts.
 #[derive(Debug, Default)]
 pub(crate) struct Counts {
     pub(crate) refusals: Refusals,
     pub(crate) tls: TlsNumbers,
+    pub(crate) seats: Seats,
     /// The operator allows TLS without ML-KEM.
     pub(crate) classical_tls_allowed: bool,
 }
@@ -146,6 +170,11 @@ struct Text(String);
 
 fn one(value: &impl ToString) -> [(String, String); 1] {
     [(String::new(), value.to_string())]
+}
+
+/// A limit, in the form of Prometheus.
+fn number(limit: Option<NonZeroU32>) -> String {
+    limit.map_or_else(|| "+Inf".to_owned(), |limit| limit.to_string())
 }
 
 impl Text {
@@ -188,6 +217,33 @@ impl Text {
             |(word, count): (&String, &u64)| (format!("{{reason=\"{word}\"}}"), count.to_string());
         let lines: Vec<_> = refusals.iter().map(line).collect();
         self.metric("refusals_total", "counter", help, &lines);
+    }
+
+    fn connections(&mut self, seats: &Seats) {
+        let help = "Connections that one address can have, +Inf if there is no limit.";
+        self.metric("connections_per_address", "gauge", help, &one(&number(seats.most)));
+        let help = "Connections refused because their address had too many.";
+        let refused = seats.refused.load(Relaxed);
+        self.metric("connections_refused_total", "counter", help, &one(&refused));
+    }
+
+    fn rates(&mut self, rates: &RateNumbers) {
+        let by = |by: &str| format!("{{by=\"{by}\"}}");
+        let limits = [("address", rates.address), ("issuer", rates.issuer)];
+        let limits = limits.map(|(name, limit)| (by(name), number(limit)));
+        let help = "What one client can use in a minute, +Inf if there is no limit.";
+        self.metric("rate_limit_per_minute", "gauge", help, &limits);
+        let own = [("address", rates.networks), ("issuer", rates.issuers)];
+        let own = own.map(|(name, count)| (by(name), count.to_string()));
+        let help = "Networks and issuers with a limit of their own.";
+        self.metric("rate_limit_exceptions", "gauge", help, &own);
+        let kinds = [("address", &rates.by_address), ("issuer", &rates.by_issuer)];
+        let line = |(name, count): (&str, &AtomicU64)| (by(name), count.load(Relaxed).to_string());
+        let help = "Requests refused because of a rate limit, by the limit.";
+        self.metric("rate_limited_total", "counter", help, &kinds.map(line));
+        let help = "Addresses forgotten too early, because there were too many to limit each.";
+        let forgotten = rates.forgotten.load(Relaxed);
+        self.metric("rate_forgotten_addresses_total", "counter", help, &one(&forgotten));
     }
 
     fn queue(&mut self, queue: usize) {
@@ -239,12 +295,18 @@ pub(crate) fn witness_text<'a>(
     out.metric("witness_not_signing", "gauge", help, &lines);
     out.tls(counts);
     out.refusals(counts, "Requests refused, by the reason.");
+    out.connections(&counts.seats);
     out.queue(queue);
     out.0
 }
 
 /// The whole text of a log.
-pub(crate) fn text(log: &LogNumbers, counts: &Counts, now: Now) -> String {
+pub(crate) fn text(
+    log: &LogNumbers,
+    counts: &Counts,
+    rates: Option<&RateNumbers>,
+    now: Now,
+) -> String {
     let mut out = Text::new();
     let entries = log.entries.load(Relaxed);
     out.metric("entries", "gauge", "Entries in the log.", &one(&entries));
@@ -270,6 +332,10 @@ pub(crate) fn text(log: &LogNumbers, counts: &Counts, now: Now) -> String {
     out.metric("commit_seconds", "histogram", help, &lines);
 
     out.refusals(counts, "Requests refused, by the first word of the detail.");
+    out.connections(&counts.seats);
+    if let Some(rates) = rates {
+        out.rates(rates);
+    }
     let help = "Seconds that the newest entry is ahead of the clock. New entries get its time.";
     out.metric("clock_behind_seconds", "gauge", help, &one(&log.ahead_of(now.time)));
     out.queue(now.queue);

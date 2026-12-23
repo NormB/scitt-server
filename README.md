@@ -53,7 +53,8 @@ Three crates are on crates.io:
   different logs to different people, and nobody notices unless users compare
   checkpoints.
 - No certificates of issuers: the policy lists each issuer with its public keys.
-- No rate limits, only limits on size, time, connections and waiting requests.
+- The limits for clients are for each address and each issuer. They do not stop a flood from
+  many addresses.
 - No way to repair a log that lost entries, to start a successor, or to remove a
   statement.
 - One process for each log.

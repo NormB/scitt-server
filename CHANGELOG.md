@@ -45,6 +45,16 @@ an older, shorter form.
   - Limit: The library does not sign with them, and refuses them in receipts.
 - **`scitt`: `CoseStatement` gives the claims and the digest of a statement.**
   - Effect: `claims`, `hash_envelope` and `has_tagged_time` are new, and `VerifiedCose` has `hash_envelope`. Both kinds of receipt have `stated_key_id` and `stated_log_name`.
+- **`scitt-server serve`: requests are limited by address, and new entries by issuer.**
+  - Effect: Over 12000 requests a minute from an address, or 6000 new entries of an issuer, the answer is 429 with `Retry-After`.
+  - Do: Set your own with `--requests-per-minute` and `--entries-per-minute`, also for one network or issuer, or `none`. Name your proxies with `--trusted-proxy`.
+  - Limit: Without a named proxy, requests from the same machine are not limited by address. A flood from many addresses is not stopped.
+  - Docs: [Limits for clients](crates/scitt-server/README.md#limits-for-clients)
+- **`scitt-server`: one address can no longer hold all connections of a log or a witness.**
+  - Effect: It can have a quarter of them. One more is closed without an answer. `serve` and `witness serve` have the same options.
+  - Do: Set another number with `--connections-per-address`, or `none`. Name your proxies with `--trusted-proxy`.
+  - Limit: An IPv6 /64 counts as one address, a larger network as many.
+  - Docs: [Limits for clients](crates/scitt-server/README.md#limits-for-clients)
 
 ### Changed
 

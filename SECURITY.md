@@ -59,7 +59,8 @@ Out of scope, because they are known and documented:
   does not send its checkpoints to witnesses yet.
 - A changed time of registration in the database. The time is not in the tree.
 - A copy of the log that runs elsewhere with a copy of its anchor file.
-- A flood of requests. There are no rate limits yet.
+- A flood of requests or connections from many addresses. The limits are for each
+  address and each issuer.
 - Whatever needs the private keys, or root on the host.
 - Reports of scanners without a demonstrated effect.
 

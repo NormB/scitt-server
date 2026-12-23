@@ -51,6 +51,7 @@ mod files;
 mod http;
 mod metrics;
 mod policy;
+mod rates;
 mod service;
 mod store;
 mod tiles;
@@ -64,6 +65,7 @@ pub use files::{make_key, read_private_key};
 pub use http::status_of_get;
 pub use http::{Options, serve, serve_witness};
 pub use policy::{Change, KeyState, ReceiptKey};
+pub use rates::{ClientLimits, Network};
 pub use service::{
     Applied, DraftKeys, KeyChanges, PolicyChanges, Registered, Service, Setup, Signed, apply,
     backup, classical_issuers, init, next_keys, next_policy, operator_keys, sign_change,
