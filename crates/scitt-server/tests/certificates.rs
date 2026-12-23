@@ -12,12 +12,15 @@ use std::process::Output;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use common::signed_again::{entries, sign_again};
 use common::{Directory, ISSUER, LOG, Log, program};
 use rusqlite::Connection;
 use scitt::certificate::PathRules;
 use scitt::receipt::{Receipt, TrustedLog};
 use scitt::statement::Statement;
-use scitt_server::{Service, verify};
+use scitt_server::{
+    PublicLog, Service, Verified, Watch, export, follow, restore, verify, verify_public,
+};
 use vectors::Vectors;
 
 fn pem(certificate: &[u8]) -> String {
@@ -92,6 +95,61 @@ fn a_registered_statement_keeps_its_receipt() {
     let service = Service::open(empty.path()).expect("the log");
     let error = service.register(&vectors.statement("past")).map(|_| ()).expect_err("expired");
     assert!(error.to_string().contains("certificate-time"), "{error}");
+}
+
+/// SRV-725, SRV-226: `follow`, `export`, `verify --from` and `restore` judge an
+/// entry at its own time, long after a certificate has ended.
+#[test]
+fn a_copy_judges_certificates_at_the_time_of_the_entry() {
+    const THEN: u64 = 1_600_000_000;
+    const LATER: u64 = 1_798_000_000;
+    let vectors = Vectors::load();
+    let log = Log::with(|setup| {
+        let setup = setup.issuer_root(ISSUER, vectors.root("root-long"));
+        setup.classical_issuer_root(ISSUER, vectors.root("root-p256"))
+    });
+    let files = log.beside("export");
+    export(log.path(), &files).expect("an export");
+    let mut all = entries(&files);
+    for (time, _) in &mut all {
+        *time = THEN;
+    }
+    // The certificate of the first ended in 2020. The second is signed with ML-DSA,
+    // and only its root is classical.
+    all.push((THEN, vectors.statement("past")));
+    all.push((LATER, vectors.statement("classical-root")));
+    sign_again(&log, &files, &all, LATER);
+
+    let from = |place: &Path| PublicLog::new(place.to_str().expect("a text"));
+    let check = |what: &str, found: Result<Verified, scitt_server::Error>| {
+        let found = found.expect(what);
+        assert_eq!(found.size(), 4, "{what}");
+        assert_eq!(found.classical().collect::<Vec<_>>(), [(ISSUER, 1)], "{what}");
+    };
+    check("the log", verify_public(&from(&files), &[]));
+    let (copy, again) = (log.beside("copy"), log.beside("again"));
+    let copied = follow(&from(&files), &copy, &Watch::default(), |_| Ok(()));
+    assert_eq!(copied.expect("a copy").size(), 4);
+    check("the copy", verify_public(&from(&copy), &[]));
+    assert_eq!(export(&copy, &again), Ok(4));
+    check("its export", verify_public(&from(&again), &[]));
+    for end in ["", "-wal", "-shm"] {
+        std::fs::remove_file(log.path().join(format!("log.sqlite{end}"))).ok();
+    }
+    restore(log.path(), &from(&again), Some(LOG), None, &[]).expect("the log again");
+    check("the restored log", verify(log.path(), &[]));
+
+    // A log that let it in after its end broke its own policy.
+    all[2].0 = LATER;
+    sign_again(&log, &files, &all, LATER);
+    let other = log.beside("other");
+    for found in [
+        verify_public(&from(&files), &[]).map(|_| ()),
+        follow(&from(&files), &other, &Watch::default(), |_| Ok(())).map(|_| ()),
+    ] {
+        let error = found.expect_err("it had ended").to_string();
+        assert!(error.contains("entry 2") && error.contains("certificate-time"), "{error}");
+    }
 }
 
 fn run(arguments: &[&str]) -> Output {

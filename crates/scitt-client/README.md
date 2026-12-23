@@ -27,6 +27,11 @@ cargo install --locked scitt-client@0.1.0
 The command is for Unix. Building it needs a C compiler, for the cryptographic
 library.
 
+From 0.2.0 on, each [release on GitHub](https://github.com/NormB/scitt-server/releases)
+has the program ready to run on any Linux on x86_64 and aarch64: it is static.
+[Without a compiler](https://github.com/NormB/scitt-server/blob/main/crates/scitt-server/README.md#without-a-compiler)
+has the commands, for `scitt-server`: put `scitt-client` in its place.
+
 ## An example
 
 It needs a service and a file, here `release.tar.gz`.

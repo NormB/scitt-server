@@ -10,9 +10,11 @@ use std::fs::File;
 use std::io::Write as _;
 use std::net::{SocketAddr, TcpListener};
 use std::num::NonZeroU32;
+use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -21,10 +23,15 @@ use scitt::checkpoint::KeyLine;
 use scitt::key::{Algorithm, KeyType, PublicKey};
 use scitt_server::witness::{self, EvidenceKind, Witness, WitnessOptions};
 use scitt_server::{
-    Change, ClientLimits, ErrorKind, KeyChanges, KeyState, Network, PolicyChanges, ReceiptKey,
-    Service, Setup, Tls, WitnessAccess,
+    Change, ClientLimits, ErrorKind, Filter, Found, KeyChanges, KeyState, Network, PolicyChanges,
+    PublicLog, ReceiptKey, Service, Setup, Tls, Watch, WitnessAccess,
 };
 use signer_command::KeyOptions;
+use tokio::signal::unix::{SignalKind, signal};
+
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 const MISSING: &str = "\
 A log has no witnesses unless its policy names them (--witnesses): without \
@@ -96,13 +103,16 @@ enum Command {
     },
     /// Run the service.
     Serve(ServeOptions),
-    /// Check every entry of a log and its tree, without a network. The exit
-    /// code is 0 for a good log, 3 if a checkpoint shows that entries are
-    /// lost, 4 if it shows a fork, and 1 for any other fault.
+    /// Check every entry of a log and its tree: the log in a directory without
+    /// a network, or one that others run. The exit code is 0 for a good log, 3
+    /// if a checkpoint shows that entries are lost, 4 if it shows a fork, and 1
+    /// for any other fault.
     Verify {
         /// The directory of the log.
-        #[arg(long)]
-        data: PathBuf,
+        #[arg(long, required_unless_present = "from", conflicts_with = "from")]
+        data: Option<PathBuf>,
+        #[command(flatten)]
+        from: VerifyFrom,
         /// A file with a checkpoint that you kept or got from somebody else.
         /// The log must continue it. Can be repeated.
         #[arg(long, value_name = "FILE")]
@@ -118,6 +128,33 @@ enum Command {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Keep a copy of a log, and check every entry on the way. Run it again
+    /// for the entries that came since, for example with a timer. The exit code
+    /// is 0 if all is well, 3 if the log shows an older state than the copy, 4
+    /// if it shows a fork, 5 if there are entries that --watch-issuer or
+    /// --watch-subject name, and 1 for any other fault.
+    Follow(FollowOptions),
+    /// Look in a copy that `follow` keeps, without a network. Prints one line
+    /// of JSON for each entry that fits all options.
+    Search(SearchOptions),
+    /// Write a log, or a copy that `follow` keeps, as files that any web server
+    /// can serve. The service can run meanwhile. Run it again for the entries
+    /// that came since.
+    Export {
+        /// The directory of the log or of the copy.
+        #[arg(long)]
+        data: PathBuf,
+        /// The directory of the export: a new one, or one with an older export
+        /// of the same log.
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Give a log the entries back that it lacks, from a copy, an export or
+    /// another service that has them. The service must be stopped. The exit
+    /// code is 3 if the anchor file or a checkpoint shows that entries are still
+    /// missing, and 4 if it shows a fork.
+    #[command(after_help = RESTORE_LIMITS)]
+    Restore(RestoreOptions),
     /// Change who may register, in three steps: next, sign, apply.
     #[command(subcommand)]
     Policy(PolicyCommand),
@@ -134,6 +171,102 @@ enum Command {
     /// it extends the last one signed for the same log.
     #[command(after_help = WITNESS_LIMITS, subcommand)]
     Witness(WitnessCommand),
+}
+
+const RESTORE_LIMITS: &str = "\
+This does not make a log the newest one. Its next start compares it with the \
+anchor file as always, and refuses to write if entries are still missing.";
+
+/// The log that is read, for a command that needs one.
+#[derive(Debug, Args)]
+struct LogSource {
+    /// The log: the address of a service, a directory that `export` wrote, or
+    /// one that `follow` keeps.
+    #[arg(long, value_name = "URL_OR_DIRECTORY")]
+    from: String,
+    #[command(flatten)]
+    trust: Trust,
+}
+
+#[derive(Debug, Args)]
+struct VerifyFrom {
+    /// Check a log from what everybody can read: the address of a service, a
+    /// directory that `export` wrote, or one that `follow` keeps.
+    #[arg(long, value_name = "URL_OR_DIRECTORY")]
+    from: Option<String>,
+    #[command(flatten)]
+    trust: Trust,
+}
+
+/// Whom to believe that it is this log.
+#[derive(Debug, Args)]
+struct Trust {
+    /// The file checkpoint-public-keys.txt of the log, got from its operator
+    /// another way than through the service. Without it the key in the log is
+    /// taken: that shows only that the log agrees with itself.
+    #[arg(long, value_name = "FILE")]
+    checkpoint_key: Option<PathBuf>,
+    /// Trust only the certificate authorities in this PEM file, and not those
+    /// of the system.
+    #[arg(long, value_name = "PEM")]
+    ca: Option<PathBuf>,
+    /// Ask the log over TLS without ML-KEM too, and over TLS 1.2.
+    #[arg(long)]
+    allow_classical_tls_to_log: bool,
+}
+
+#[derive(Debug, Args)]
+struct FollowOptions {
+    #[command(flatten)]
+    from: LogSource,
+    /// The directory of the copy. The first run makes it.
+    #[arg(long)]
+    data: PathBuf,
+    /// Print a line of JSON for each new entry of this issuer. Can be repeated.
+    #[arg(long, value_name = "NAME")]
+    watch_issuer: Vec<String>,
+    /// The same for each new entry about this subject. With * at its end it
+    /// stands for all subjects that begin so. Can be repeated.
+    #[arg(long, value_name = "SUBJECT")]
+    watch_subject: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+struct SearchOptions {
+    /// The directory of the copy.
+    #[arg(long)]
+    data: PathBuf,
+    /// Entries of this issuer.
+    #[arg(long, value_name = "NAME")]
+    issuer: Option<String>,
+    /// Entries about this subject. With * at its end it stands for all
+    /// subjects that begin so.
+    #[arg(long)]
+    subject: Option<String>,
+    /// The entry with this identifier, 64 hexadecimal digits.
+    #[arg(long, value_name = "ID")]
+    entry: Option<String>,
+}
+
+#[derive(Debug, Args)]
+struct RestoreOptions {
+    /// The directory of the log, with its keys.
+    #[arg(long)]
+    data: PathBuf,
+    #[command(flatten)]
+    from: LogSource,
+    /// The address at which clients reach the service, if the database is gone
+    /// and has to be made again.
+    #[arg(long)]
+    url: Option<String>,
+    /// The anchor file, if it is not beside the directory of the log or not
+    /// where it was at `init`.
+    #[arg(long, value_name = "FILE")]
+    anchor: Option<PathBuf>,
+    /// A file with a checkpoint that you kept or got from somebody else. The
+    /// log must have its entries. Can be repeated.
+    #[arg(long, value_name = "FILE")]
+    checkpoint: Vec<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -595,9 +728,61 @@ enum NewKeyAlgorithm {
 /// Exit codes besides 0, 1 for an error, and 2 for wrong options.
 const ENTRIES_LOST: u8 = 3;
 const FORK: u8 = 4;
+const WATCHED: u8 = 5;
+
+/// Whether [`scitt_server::serve`] handles the signals now.
+static IS_READY: AtomicBool = AtomicBool::new(false);
+
+/// Ends the program at SIGINT and SIGTERM until the service is ready, which can take
+/// long: each start checks the whole log. The first process of a container gets
+/// neither signal without a handler. If a service is started, a SIGHUP does nothing
+/// meanwhile: the certificate is read after the check.
+fn watch_signals(starts_service: bool) -> std::io::Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_io().build()?;
+    let entered = runtime.enter();
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    if starts_service {
+        // The handler stays for as long as the process runs.
+        drop(signal(SignalKind::hangup())?);
+    }
+    drop(entered);
+    std::thread::spawn(move || {
+        let code = runtime.block_on(async {
+            tokio::select! {
+                _ = interrupt.recv() => 130,
+                _ = terminate.recv() => 143,
+            }
+        });
+        if IS_READY.load(Ordering::SeqCst) {
+            return;
+        }
+        if starts_service {
+            eprintln!("scitt-server: ended by a signal before it had started");
+        }
+        std::process::exit(if starts_service { 0 } else { code });
+    });
+    Ok(())
+}
+
+/// The service is ready. A unit of systemd with `Type=notify` is told so.
+fn say_ready() {
+    IS_READY.store(true, Ordering::SeqCst);
+    let Some(socket) = std::env::var_os("NOTIFY_SOCKET") else { return };
+    let sent = UnixDatagram::unbound().and_then(|from| from.send_to(b"READY=1", &socket));
+    if let Err(error) = sent {
+        eprintln!("scitt-server: systemd does not know that the service is ready: {error}");
+    }
+}
 
 fn main() -> ExitCode {
     let arguments = Arguments::parse();
+    let starts_service =
+        matches!(arguments.command, Command::Serve(_) | Command::Witness(WitnessCommand::Serve(_)));
+    if let Err(error) = watch_signals(starts_service) {
+        eprintln!("scitt-server: signals: {error}");
+        return ExitCode::FAILURE;
+    }
     let done = match arguments.command {
         Command::Init {
             data,
@@ -631,7 +816,14 @@ fn main() -> ExitCode {
             init(&data, setup, &operator_key, &issuers, &witnesses)
         }
         Command::Serve(options) => serve(&options),
-        Command::Verify { data, checkpoint } => verify(&data, &checkpoint),
+        Command::Verify { data, from, checkpoint } => verify(data.as_deref(), &from, &checkpoint),
+        Command::Follow(options) => match follow(&options) {
+            Ok(true) => return WATCHED.into(),
+            done => done.map(|_| ()),
+        },
+        Command::Search(options) => search(&options),
+        Command::Export { data, out } => export(&data, &out),
+        Command::Restore(options) => restore(&options),
         Command::Backup { data, out } => backup(&data, &out),
         Command::Policy(PolicyCommand::Next { data, issuers, remove_issuer, witnesses }) => {
             next_policy(&data, &issuers, &remove_issuer, &witnesses)
@@ -1025,7 +1217,7 @@ fn run(
     tls: Option<Tls>,
     serve: impl FnOnce(TcpListener, scitt_server::Options) -> Result<(), scitt_server::Error>,
 ) -> Outcome {
-    let mut more = scitt_server::Options::default();
+    let mut more = scitt_server::Options::default().ready(say_ready);
     let scheme = if tls.is_some() { "https" } else { "http" };
     if let Some(tls) = tls {
         more = more.tls(tls);
@@ -1241,12 +1433,170 @@ fn print_evidence(data: &Path, log: Option<&str>) -> Outcome {
     Ok(())
 }
 
-fn verify(data: &Path, checkpoints: &[PathBuf]) -> Outcome {
-    let known = checkpoints.iter().map(|path| read(path));
-    let known: Vec<Vec<u8>> = known.collect::<Result<_, _>>()?;
-    let verified = scitt_server::verify(data, &known)?;
+fn read_all(files: &[PathBuf]) -> Result<Vec<Vec<u8>>, String> {
+    files.iter().map(|path| read(path)).collect()
+}
+
+fn public_log(from: &str, trust: &Trust) -> Result<PublicLog, Box<dyn std::error::Error>> {
+    let mut log = PublicLog::new(from);
+    if let Some(file) = &trust.checkpoint_key {
+        let lines = String::from_utf8(read(file)?);
+        let log_with_key = log.checkpoint_keys(&lines?);
+        log = log_with_key.map_err(|error| format!("{}: {error}", file.display()))?;
+    }
+    if let Some(file) = &trust.ca {
+        log = log.authorities(file);
+    }
+    if trust.allow_classical_tls_to_log {
+        log = log.allow_classical_tls();
+    }
+    Ok(log)
+}
+
+fn warn_about_key(log: &PublicLog) {
+    if !log.has_key() {
+        eprintln!(
+            "NO CHECKPOINT KEY: the key comes from the log itself. That shows only that the log \
+             agrees with itself: whoever answers in its place can show another log. Give the \
+             operator's file checkpoint-public-keys.txt (--checkpoint-key)."
+        );
+    }
+}
+
+/// Returns whether there were entries to report.
+fn follow(options: &FollowOptions) -> Result<bool, Box<dyn std::error::Error>> {
+    let log = public_log(&options.from.from, &options.from.trust)?;
+    let watch =
+        options.watch_issuer.iter().fold(Watch::default(), |watch, name| watch.issuer(name));
+    let watch = options.watch_subject.iter().fold(watch, |watch, subject| watch.subject(subject));
+    let mut out = std::io::stdout().lock();
+    let done = scitt_server::follow(&log, &options.data, &watch, |found| {
+        // An error here is one: the line would be lost.
+        writeln!(out, "{}", line_of(found))?;
+        out.flush()
+    })?;
+    eprintln!("the copy has {} entries, {} of them new", done.size(), done.size() - done.before());
+    if !done.key_is_given() {
+        warn_about_key(&log);
+    }
+    Ok(done.reported() != 0)
+}
+
+fn search(options: &SearchOptions) -> Outcome {
+    let mut filter = Filter::default();
+    if let Some(name) = &options.issuer {
+        filter = filter.issuer(name);
+    }
+    if let Some(subject) = &options.subject {
+        filter = filter.subject(subject);
+    }
+    if let Some(id) = &options.entry {
+        filter = filter.id(read_id(id).ok_or("--entry: an identifier is 64 hexadecimal digits")?);
+    }
+    let copy = scitt_server::search(&options.data, &filter, |found| {
+        print_line(format_args!("{}", line_of(found)))
+    })?;
+    eprintln!(
+        "searched {} entries, up to the checkpoint of {} (seconds since 1970). What came later is \
+         not in the copy",
+        copy.size(),
+        copy.time()
+    );
+    Ok(())
+}
+
+fn read_id(text: &str) -> Option<[u8; 32]> {
+    let (digits, []) = text.as_bytes().as_chunks::<2>() else { return None };
+    let byte = |digits: &[u8; 2]| {
+        let digit = |digit: u8| char::from(digit).to_digit(16);
+        u8::try_from(digit(digits[0])? * 16 + digit(digits[1])?).ok()
+    };
+    digits.iter().map(byte).collect::<Option<Vec<u8>>>()?.try_into().ok()
+}
+
+/// An entry as one line of JSON.
+fn line_of(found: &Found) -> String {
+    let line = serde_json::json!({
+        "number": found.number,
+        "entry": hex(&found.id),
+        "time": found.time,
+        "issuer": found.issuer,
+        "subject": found.subject,
+    });
+    // JSON lets characters through that change how a terminal shows a line.
+    line.to_string().chars().fold(String::new(), |mut out, c| {
+        if (c.is_ascii() && !c.is_ascii_control()) || c.escape_debug().len() == 1 {
+            out.push(c);
+        } else {
+            let mut units = [0; 2];
+            for unit in c.encode_utf16(&mut units) {
+                // Writing to a string does not fail.
+                let _ = write!(out, "\\u{unit:04x}");
+            }
+        }
+        out
+    })
+}
+
+fn export(data: &Path, out: &Path) -> Outcome {
+    let size = scitt_server::export(data, out)?;
+    say!(
+        "{} has {size} entries. It holds nothing secret: any web server can serve it",
+        out.display()
+    );
+    Ok(())
+}
+
+fn restore(options: &RestoreOptions) -> Outcome {
+    let log = public_log(&options.from.from, &options.from.trust)?;
+    if options.url.is_some() {
+        warn_about_key(&log);
+    }
+    let known = read_all(&options.checkpoint)?;
+    let (url, anchor) = (options.url.as_deref(), options.anchor.as_deref());
+    let done = scitt_server::restore(&options.data, &log, url, anchor, &known)?;
+    say!("the log has {} entries, {} of them restored", done.size(), done.size() - done.before());
+    if done.is_known_to_anchor() {
+        say!("The anchor file ends with the same state: the log can go on.");
+    } else {
+        eprintln!(
+            "NOT CONFIRMED: no anchor file ends with this state, so somebody can hold a newer one. \
+             The service starts read-only. Ask the witnesses and followers of the log for their \
+             newest checkpoint before you let it go on (scitt-server override)."
+        );
+    }
+    Ok(())
+}
+
+fn verify(data: Option<&Path>, from: &VerifyFrom, checkpoints: &[PathBuf]) -> Outcome {
+    let known = read_all(checkpoints)?;
+    let verified = match (data, &from.from) {
+        (Some(data), _) => scitt_server::verify(data, &known)?,
+        (None, from_log) => {
+            let log = public_log(from_log.as_deref().unwrap_or_default(), &from.trust)?;
+            warn_about_key(&log);
+            scitt_server::verify_public(&log, &known)?
+        }
+    };
     say!("ok: {}, {} entries", verified.name(), verified.size());
     say!("checkpoints: {}, all signed by the log", verified.checkpoints());
+    if let Some(newest) = verified.newest() {
+        say!(
+            "newest checkpoint: {} (seconds since 1970). What came later is not checked",
+            newest.time
+        );
+        for (name, time) in &newest.witnesses {
+            say!("witness: {} signed it at {time}", printable(name));
+        }
+        match newest.has_quorum {
+            Some(true) => say!("quorum: the witnesses that the policy asks for have signed it"),
+            Some(false) => say!(
+                "NO QUORUM: the witnesses that the policy asks for have not all signed it. They \
+                 sign after the log: try again in a minute"
+            ),
+            None => say!("quorum: the policy asks for none"),
+        }
+    }
     let mut all = true;
     for (issuer, entries) in verified.classical() {
         all = false;

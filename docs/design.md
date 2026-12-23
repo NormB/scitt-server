@@ -385,7 +385,7 @@ receipts from both verify. The defence is that others see the log too.
 | Witness | [C2SP tlog-witness][witness] v1.1.0: it cosigns only if the new log extends the one it saw. Reused, not reinvented |
 | Cosignatures | [Ed25519 and ML-DSA-44][cosignature]; the C2SP documents prefer the second for new use |
 | Witness rule | [C2SP tlog-policy][tlogpolicy] file in the registration policy, for example 3 of 4 |
-| Monitor | `scitt-server follow`: copies another log, checks every step, applies its policy, reports a fork |
+| Monitor | `scitt-server follow`: copies another log, checks every step, applies its policy, reports a fork, and what is logged in the name of an issuer. `search` looks in that copy |
 | Gossip | No protocol. A client can hand its checkpoint to any follower to compare |
 
 The [witness network][wn] offers shared configuration, but calls itself
@@ -434,7 +434,7 @@ old. That needs a query to the log, a witness or a follower.
 ## 9. Operation
 
 One program: `init`, `serve`, `policy`, `backup`, `restore`, `verify`,
-`follow`, `export`, `witness`. One TOML file for what is local:
+`follow`, `search`, `export`, `witness`. One TOML file for what is local:
 
 ```toml
 [server]
@@ -472,7 +472,7 @@ good faith.
 | Check 1: anchor file | Newer than the database: refuse to write |
 | Check 2: witnesses | Each is asked for its latest checkpoint. Larger than ours, or different: refuse, now and at every later start. One that does not answer within 10 seconds is reported and asked again. A witness refuses the older size itself, with 409 and the size it knows |
 | Check 3: nobody answers | Stay read-only. An operator command can override; the override is logged as a statement |
-| Repair | `restore` fetches the missing entries from a follower or a tile export, and checks them against the newest checkpoint |
+| Repair | `restore` fetches the missing entries from a follower or an export, checks each, and ends at a checkpoint that the log signed. It signs nothing, and checks 1 to 3 decide afterwards as at every start: a copy can be older than what somebody else holds |
 | Entries are lost for good | **The log is closed.** A successor log with a new name and new keys starts, and says so. Holders of lost receipts can register again |
 
 What remains: if the newest entries were seen by no anchor, witness or

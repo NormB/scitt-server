@@ -1,0 +1,146 @@
+name: Programs
+
+# Builds the programs and the container image of a release and tests them:
+# init, serve, register and verify, from the archives, in the image and under
+# systemd. It publishes nothing. release.yml calls it and publishes what it
+# made; for a pull request it shows that a release would work.
+on:
+  workflow_call:
+    inputs:
+      crate:
+        description: The crate that is released. A pull request has none and tests everything
+        type: string
+        required: true
+  pull_request:
+    paths: ['crates/**', 'packaging/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'scripts/programs.py', 'scripts/publish-image.sh', 'scripts/try-programs.sh', '.github/workflows/programs.yml']
+  workflow_dispatch:
+
+# The build runs the code of every dependency, so no job here may write
+# anything or gets a secret.
+permissions:
+  contents: read
+
+concurrency:
+  group: programs-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: x86_64-unknown-linux-musl, runner: ubuntu-24.04, arch: amd64}
+          - {target: aarch64-unknown-linux-musl, runner: ubuntu-24.04-arm, arch: arm64}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the toolchain
+        run: rustup toolchain install
+      # No build cache: nothing another run wrote goes into a release.
+      - name: Build scitt-server
+        run: python3 -I scripts/programs.py build scitt-server
+      - name: Build scitt-client
+        run: python3 -I scripts/programs.py build scitt-client
+      - name: Unpack the archives and use the programs
+        run: scripts/try-programs.sh archives
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: programs-scitt-server-${{ matrix.target }}
+          path: target/programs/release/scitt-server-*
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: programs-scitt-client-${{ matrix.target }}
+          path: target/programs/release/scitt-client-*
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-parts-${{ matrix.arch }}
+          path: target/programs/image/
+          if-no-files-found: error
+          retention-days: 1
+
+  image:
+    name: image
+    needs: build
+    if: inputs.crate != 'scitt-client'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-parts-*
+          path: target/programs/image
+          merge-multiple: true
+      - name: Put the image for both platforms together
+        run: python3 -I scripts/programs.py image
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image
+          path: target/programs/image.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  try-image:
+    name: use the image (${{ matrix.arch }})
+    needs: image
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: programs-*
+          path: target/programs/release
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+          path: target/programs
+      - name: Run it as the README says, confined
+        run: scripts/try-programs.sh image
+
+  systemd:
+    name: use the systemd units (${{ matrix.arch }})
+    needs: build
+    if: inputs.crate != 'scitt-client'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: programs-*
+          path: target/programs/release
+          merge-multiple: true
+      - name: Start a log and a witness that signs for it
+        run: scripts/try-programs.sh systemd

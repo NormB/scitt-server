@@ -698,6 +698,15 @@ impl Policy {
         let _verified = statement.verify(key).map_err(|error| roots::refusal(&error))?;
         Ok(None)
     }
+
+    /// Makes the decision about an entry again that is said to be of `time`, for
+    /// everybody who checks a log. Returns whether its mark for a classical
+    /// signature has to be set.
+    pub(crate) fn judge(&self, statement: &Statement, time: u64) -> Result<bool, Error> {
+        let path = self.check(statement, time);
+        let path = path.map_err(|refusal| Error::new(refusal.to_string()))?;
+        Ok(is_classical(statement, path.as_ref()))
+    }
 }
 
 impl IssuerText {

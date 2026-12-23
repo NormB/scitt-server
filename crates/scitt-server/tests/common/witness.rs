@@ -62,11 +62,16 @@ impl TestLog {
     }
 
     pub fn note(&self, size: u64) -> SignedCheckpoint {
+        self.note_at(size, 7)
+    }
+
+    /// With this time in the signature.
+    pub fn note_at(&self, size: u64, time: u64) -> SignedCheckpoint {
         let root = tree::root(size, tree::from_leaves(&self.leaves)).expect("a root");
         let checkpoint = Checkpoint::new(self.line.name(), size, root).expect("a checkpoint");
-        let signature = self.key.sign(&checkpoint.to_be_signed(&self.line, 7));
+        let signature = self.key.sign(&checkpoint.to_be_signed(&self.line, time));
         let mut note = SignedCheckpoint::new(checkpoint);
-        note.add_signature(&self.line, 7, &signature.expect("a signature")).expect("its own");
+        note.add_signature(&self.line, time, &signature.expect("a signature")).expect("its own");
         note
     }
 

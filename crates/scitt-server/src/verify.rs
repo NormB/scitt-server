@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use scitt::certificate::CertificatePath;
 use scitt::checkpoint::{KeyLine, SignedCheckpoint};
 use scitt::statement::Statement;
 use scitt::tree::{Hash, leaf_hash};
@@ -17,11 +16,26 @@ use crate::{Error, ErrorKind, checkpoint, files, store};
 /// A log in which every check passed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Verified {
-    size: u64,
-    root: Hash,
-    name: String,
-    checkpoints: u64,
-    classical: BTreeMap<String, u64>,
+    pub(crate) size: u64,
+    pub(crate) root: Hash,
+    pub(crate) name: String,
+    pub(crate) checkpoints: u64,
+    pub(crate) classical: BTreeMap<String, u64>,
+    pub(crate) newest: Option<NewestCheckpoint>,
+}
+
+/// What the newest checkpoint of a log says beside its size and its root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct NewestCheckpoint {
+    /// When the log signed it, in seconds since 1970. What came later is not known.
+    pub time: u64,
+    /// The witnesses of the policy that signed it, each with its time.
+    pub witnesses: Vec<(String, u64)>,
+    /// Whether they are enough for the quorum of the policy, `None` if it asks for
+    /// none. Witnesses sign after the log: the newest checkpoint can be without
+    /// their signatures for a while.
+    pub has_quorum: Option<bool>,
 }
 
 impl Verified {
@@ -47,6 +61,12 @@ impl Verified {
     /// ML-DSA, each with the number of these entries.
     pub fn classical(&self) -> impl Iterator<Item = (&str, u64)> {
         self.classical.iter().map(|(issuer, entries)| (issuer.as_str(), *entries))
+    }
+
+    /// The newest checkpoint, from [`verify_public`](crate::verify_public) only.
+    #[must_use]
+    pub const fn newest(&self) -> Option<&NewestCheckpoint> {
+        self.newest.as_ref()
     }
 
     /// The number of checkpoints that the log has, each signed and of the
@@ -98,7 +118,7 @@ pub fn verify(directory: &Path, known: &[Vec<u8>]) -> Result<Verified, Error> {
         if entry.classical {
             *classical.entry(statement.issuer().to_owned()).or_default() += 1;
         }
-        let mut mark = check_mark(entry.classical, &statement, None);
+        let mut mark = policy::is_classical(&statement, None);
         if let Some(rules) = &mut rules {
             if rules.policy.is_own(&statement) {
                 rules
@@ -106,12 +126,14 @@ pub fn verify(directory: &Path, known: &[Vec<u8>]) -> Result<Verified, Error> {
                     .map_err(|error| error.within(&place))?;
                 own.push(index);
             } else {
-                let path = rules.policy.check(&statement, entry.time);
-                let path = path.map_err(|e| Error::new(e.to_string()).within(&place))?;
-                mark = check_mark(entry.classical, &statement, path.as_ref());
+                let judged = rules.policy.judge(&statement, entry.time);
+                mark = judged.map_err(|error| error.within(&place))?;
             }
         }
-        mark.map_err(|error| error.within(&place))?;
+        if entry.classical != mark {
+            let error = Error::new("the mark for a classical signature is wrong");
+            return Err(error.within(&place));
+        }
         roots.check.push(&leaf_hash(&id))?;
         match (&rules, &first) {
             (Some(rules), _) => {
@@ -152,19 +174,8 @@ pub fn verify(directory: &Path, known: &[Vec<u8>]) -> Result<Verified, Error> {
         name: rules.policy.name().to_owned(),
         checkpoints: roots.checkpoints,
         classical,
+        newest: None,
     })
-}
-
-/// Checks the mark of an entry that was let in with these certificates.
-fn check_mark(
-    marked: bool,
-    statement: &Statement,
-    path: Option<&CertificatePath>,
-) -> Result<(), Error> {
-    if marked == policy::is_classical(statement, path) {
-        return Ok(());
-    }
-    Err(Error::new("the mark for a classical signature is wrong"))
 }
 
 /// Checks the form of one entry. Returns its identifier and its statement.

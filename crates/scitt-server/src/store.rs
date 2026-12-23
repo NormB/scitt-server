@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use memchr::memmem;
 use rusqlite::{Connection, OpenFlags, OptionalExtension as _, TransactionBehavior, params};
 use scitt::certificate::CertificatePath;
@@ -46,7 +48,7 @@ pub(crate) fn read_stored(statement: &[u8]) -> Result<Statement, Error> {
     Ok(Statement::read_within(statement, MAX_STORED_LEN)?)
 }
 
-const TABLES: &str = "
+pub(crate) const TABLES: &str = "
     CREATE TABLE entry (
         number INTEGER PRIMARY KEY,
         id BLOB NOT NULL UNIQUE,
@@ -74,6 +76,10 @@ const TABLES: &str = "
 /// its key line, and `quorum` that of the last one that enough of them signed.
 /// The signatures are in the checkpoints. The tables say where they are, so that
 /// a start does not search for them.
+///
+/// `restored` has the size of each checkpoint up to which `restore` brought the
+/// entries. A crash leaves an anchor file one commit behind, and that is not so for
+/// one that ends before such a checkpoint.
 const NEW_IN_7: &str = "
     CREATE TABLE cosigned (
         key TEXT PRIMARY KEY,
@@ -82,6 +88,9 @@ const NEW_IN_7: &str = "
     CREATE TABLE quorum (
         only INTEGER PRIMARY KEY CHECK (only = 1),
         size INTEGER NOT NULL REFERENCES checkpoint (size)
+    ) STRICT;
+    CREATE TABLE restored (
+        size INTEGER PRIMARY KEY REFERENCES checkpoint (size)
     ) STRICT;
 ";
 
@@ -171,7 +180,7 @@ pub(crate) enum Maker {
     Own,
 }
 
-fn entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
+pub(crate) fn entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
     Ok(Entry {
         index: row.get(0)?,
         id: row.get(1)?,
@@ -223,16 +232,8 @@ impl Store {
         let mut db = Connection::open_with_flags(path, flags)?;
         configure(&db)?;
         let transaction = db.transaction()?;
-        transaction.execute_batch(TABLES)?;
-        transaction.execute_batch(NEW_IN_7)?;
-        transaction.execute_batch(tiles::TABLE)?;
-        let anchor_text =
-            anchor.to_str().ok_or_else(|| Error::new("the anchor path is no text"))?;
-        let sql = "INSERT INTO log (only, url, anchor) VALUES (1, ?1, ?2)";
-        transaction.execute(sql, [url, anchor_text])?;
+        create_tables(&transaction, url, anchor)?;
         let (size, root) = add(&transaction, 0, entries, Maker::Own, signer)?;
-        transaction.pragma_update(None, "application_id", APPLICATION_ID)?;
-        transaction.pragma_update(None, "user_version", FORMAT)?;
         transaction.commit()?;
         Anchor::create(anchor)?.add(size, &root, entries.last().map_or(0, |entry| entry.time))?;
         db.close().map_err(|(_, error)| error.into())
@@ -782,12 +783,10 @@ impl Store {
         let sql = "UPDATE checkpoint SET note = ?2 WHERE size = ?1";
         transaction.execute(sql, params![size, signed.to_string().into_bytes()])?;
         for (key, size) in &last {
-            let sql = "INSERT OR REPLACE INTO cosigned (key, size) VALUES (?1, ?2)";
-            transaction.execute(sql, params![key, size])?;
+            set_cosigned(&transaction, key, *size)?;
         }
         if let Some(size) = newest {
-            let sql = "INSERT OR REPLACE INTO quorum (only, size) VALUES (1, ?1)";
-            transaction.execute(sql, [size])?;
+            set_quorum(&transaction, size)?;
         }
         transaction.commit()?;
         self.count_writes(1)?;
@@ -848,11 +847,76 @@ fn compare(db: &Connection, size: u64, anchor: &mut Anchor) -> Result<Finding, E
     let root_of = |size| {
         let note = checkpoint_of(db, Some(size))?;
         let line = |note: Vec<u8>| note.split(|byte| *byte == b'\n').nth(2).map(<[u8]>::to_vec);
-        Ok(note.and_then(line))
+        if let Some(root) = note.and_then(line) {
+            return Ok(Some(root));
+        }
+        // `restore` cannot get back every checkpoint, but the tree says the same.
+        Ok(Some(STANDARD.encode(Tree::new(db, size).root()?).into_bytes()))
     };
+    // The checkpoint before one that `restore` brought is not the one that the
+    // log signed before it, so the file is more than a crash behind.
     let sql = "SELECT max(size) FROM checkpoint WHERE size < ?1";
-    let before = db.query_row(sql, [size], |row| row.get(0))?;
+    let before =
+        if is_restored(db, size)? { None } else { db.query_row(sql, [size], |row| row.get(0))? };
     anchor.compare(root_of, size, before)
+}
+
+/// Whether `restore` brought the entries up to this size.
+fn is_restored(db: &Connection, size: u64) -> Result<bool, Error> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM restored WHERE size = ?1)";
+    Ok(has_format_7(db)? && db.query_row(sql, [size], |row| row.get(0))?)
+}
+
+/// Adds the checkpoint that the log had after entries that `restore` brought, in
+/// the transaction of the caller. `signed` are the witnesses that signed it, and
+/// `has_quorum`: they are enough.
+pub(crate) fn insert_restored(
+    db: &Connection,
+    size: u64,
+    note: &[u8],
+    signed: &[Cosignature],
+    has_quorum: bool,
+) -> Result<(), Error> {
+    insert_checkpoint(db, size, note)?;
+    db.execute("INSERT INTO restored (size) VALUES (?1)", [size])?;
+    for one in signed {
+        set_cosigned(db, &one.witness.to_string(), size)?;
+    }
+    if has_quorum { set_quorum(db, size) } else { Ok(()) }
+}
+
+/// The checkpoint of `size` entries is the last one that this key line signed.
+fn set_cosigned(db: &Connection, key: &str, size: u64) -> Result<(), Error> {
+    let sql = "INSERT OR REPLACE INTO cosigned (key, size) VALUES (?1, ?2)";
+    db.execute(sql, params![key, size])?;
+    Ok(())
+}
+
+/// The checkpoint of `size` entries is the last one with a quorum.
+fn set_quorum(db: &Connection, size: u64) -> Result<(), Error> {
+    db.execute("INSERT OR REPLACE INTO quorum (only, size) VALUES (1, ?1)", [size])?;
+    Ok(())
+}
+
+/// Makes the tables of a log, with the address of the service and the path of
+/// the anchor file. This and what else is done in the transaction is one step.
+pub(crate) fn create_tables(db: &Connection, url: &str, anchor: &Path) -> Result<(), Error> {
+    db.execute_batch(TABLES)?;
+    db.execute_batch(NEW_IN_7)?;
+    db.execute_batch(tiles::TABLE)?;
+    let anchor = anchor.to_str().ok_or_else(|| Error::new("the anchor path is no text"))?;
+    let sql = "INSERT INTO log (only, url, anchor) VALUES (1, ?1, ?2)";
+    db.execute(sql, [url, anchor])?;
+    db.pragma_update(None, "application_id", APPLICATION_ID)?;
+    db.pragma_update(None, "user_version", FORMAT)?;
+    Ok(())
+}
+
+/// Adds a checkpoint that is signed already.
+pub(crate) fn insert_checkpoint(db: &Connection, size: u64, note: &[u8]) -> Result<(), Error> {
+    let sql = "INSERT INTO checkpoint (size, note) VALUES (?1, ?2)";
+    db.execute(sql, params![size, note])?;
+    Ok(())
 }
 
 /// The checkpoint of this size, or the newest.
@@ -885,19 +949,36 @@ pub(crate) fn open_to_write(path: &Path) -> Result<Connection, Error> {
 /// Makes the newest format of an older one, in one transaction and without
 /// reading an entry. The program that wrote the older one refuses the log then.
 pub(crate) fn convert(db: &mut Connection) -> Result<(), Error> {
-    let from = format(db)?;
-    if from == FORMAT {
+    if format(db)? == FORMAT {
         return Ok(());
     }
     let transaction = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    transaction.execute_batch(NEW_IN_7)?;
-    transaction.pragma_update(None, "user_version", FORMAT)?;
+    let from = convert_in(&transaction)?;
     transaction.commit()?;
+    say_converted(from);
+    Ok(())
+}
+
+/// The step of [`convert`] in the transaction of the caller. Returns the format
+/// that was there.
+pub(crate) fn convert_in(db: &Connection) -> Result<i32, Error> {
+    let from = format(db)?;
+    if from != FORMAT {
+        db.execute_batch(NEW_IN_7)?;
+        db.pragma_update(None, "user_version", FORMAT)?;
+    }
+    Ok(from)
+}
+
+/// Says that a log has another format now, if it has, after the commit.
+pub(crate) fn say_converted(from: i32) {
+    if from == FORMAT {
+        return;
+    }
     eprintln!(
         "CONVERTED: the log had format {from} of its database and has {FORMAT} now. scitt-server \
          0.1.0 cannot open it any more."
     );
-    Ok(())
 }
 
 /// Opens a log to read it only. A service can run meanwhile.
@@ -1005,7 +1086,7 @@ fn add(
     for entry in entries {
         insert(db, entry)?;
         if maker == Maker::Own {
-            db.execute("INSERT INTO own (number) VALUES (?1)", [entry.index])?;
+            insert_own(db, entry.index)?;
         }
         tree.push(leaf_hash(&entry.id))?;
         time = entry.time;
@@ -1013,12 +1094,17 @@ fn add(
     tree.save()?;
     let root = tree.root()?;
     let note = signer.sign(tree.size(), root, time)?;
-    let sql = "INSERT INTO checkpoint (size, note) VALUES (?1, ?2)";
-    db.execute(sql, params![tree.size(), note.into_bytes()])?;
+    insert_checkpoint(db, tree.size(), note.as_bytes())?;
     Ok((tree.size(), root))
 }
 
-fn insert(db: &Connection, entry: &Entry) -> Result<(), Error> {
+/// Says that the service made this entry itself.
+pub(crate) fn insert_own(db: &Connection, number: u64) -> Result<(), Error> {
+    db.execute("INSERT INTO own (number) VALUES (?1)", [number])?;
+    Ok(())
+}
+
+pub(crate) fn insert(db: &Connection, entry: &Entry) -> Result<(), Error> {
     let sql = "INSERT INTO entry (number, id, time, statement, classical)
         VALUES (?1, ?2, ?3, ?4, ?5)";
     let values = params![entry.index, entry.id, entry.time, entry.statement, entry.classical];

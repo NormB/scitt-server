@@ -10,18 +10,47 @@ example `scitt-v0.1.0`. A signed tag on a commit of `main` starts
 1. checks that the tag, the version in the manifest and the section in
    [CHANGELOG.md](CHANGELOG.md) agree, and runs every check of the Rust code
 2. builds the crate file and `SHA256SUMS`
-3. attests with [Sigstore](https://www.sigstore.dev/) which commit and workflow
-   both came from
-4. publishes the crate on crates.io and compares the checksum crates.io gives
+3. for `scitt-server` and `scitt-client`, builds the programs and the container image and
+   tests them (`.github/workflows/programs.yml`): init, serve, register and verify, from
+   the archives, in the image and under systemd, on both platforms
+4. attests with [Sigstore](https://www.sigstore.dev/) which commit and workflow
+   all the files came from
+5. for `scitt-server`, uploads the image to `ghcr.io/normb/scitt-server` without a tag, and
+   attests it
+6. publishes the crate on crates.io and compares the checksum crates.io gives
    with the attested one
-5. creates a GitHub release with the crate file, the checksums and the
-   attestation
+7. for `scitt-server`, gives the image the version as its tag
+8. creates a GitHub release with the crate file, the programs, their SBOMs, the checksums
+   and the attestation
+
+The upload to crates.io is the step that cannot be undone, so everything that is built is
+built before it. If a program or the image fails, nothing is published: at most an image
+without a tag is in the registry, which nobody is told of. After the upload only steps 7
+and 8 are left, and both can be run again.
+
+A pull request that changes the crates or the packages runs step 3 too, and publishes
+nothing.
 
 A version on crates.io can never be replaced. It can be yanked: projects that
 use it already keep it, and new ones do not get it. An owner can delete a whole
 crate, but only under the [conditions of crates.io](https://crates.io/policies),
 for example within 72 hours of its first version, so a release is planned as if
 it were for good.
+
+## The programs
+
+`scripts/programs.py` builds them, on your machine as in the workflow, and
+`scripts/try-programs.sh` tests them. For Linux they are static, with musl: such a
+program has no oldest glibc to run on, and it is the whole content of the image. They are
+compiled in the container image of Rust that the script names by its digest, without a
+network. The version of Rust there has to be that of `rust-toolchain.toml`: change both
+together. `scitt-server` has mimalloc in place of the allocator of musl, with which some
+requests take more than twice the processor time.
+
+The SBOM lists the crates that `cargo tree` finds in the program, with their checksums and
+licenses. The C code of AWS-LC, of SQLite and of mimalloc is part of the crates
+`aws-lc-sys`, `libsqlite3-sys` and `libmimalloc-sys`; Rust's standard library and musl are
+not listed.
 
 ## What a version promises
 
@@ -48,6 +77,13 @@ The repository is public. Under Settings, Environments, there is an
 environment `crates-io` whose deployment branches and tags allow only tags of
 the form `*-v*`. It has no required reviewer: whoever can push a signed tag that
 GitHub verifies, on a commit of `main`, makes a release.
+
+The image needs no setting before the first release that has one. The workflow makes the
+package `scitt-server` with its own short-lived token. **After that release, look at the
+package once**, under Packages in the profile of the owner: it has to be public (Package
+settings, Change visibility) and linked to this repository. GitHub makes a new package
+private. If the job "image without a tag" is refused, give this repository the role Write
+under Manage Actions access, and run the failed jobs again.
 
 ### On crates.io, for the first version of each crate
 
@@ -117,8 +153,10 @@ A release tag cannot be moved or deleted: the rules of the repository refuse
 it. If the workflow fails, there are two cases:
 
 - The cause was outside the repository, such as a site that did not answer: run
-  the failed jobs again. A version that is on crates.io with the same checksum
-  is not uploaded twice.
+  the failed jobs again. If the job "crates.io" failed after its upload, run all jobs
+  again instead: the first one then sees that the version is there. A version
+  that is on crates.io with the same checksum is not uploaded twice, and a tag of
+  the image that is there already is not changed.
 - The cause is in the tagged commit: fix it on `main` and release the next
   version. The failed one is never published; say so in its section of
   CHANGELOG.md.
@@ -135,6 +173,14 @@ release in the current directory:
 sha256sum -c SHA256SUMS
 gh attestation verify scitt-0.1.0.crate --repo NormB/scitt-server \
   --bundle scitt-0.1.0.intoto.jsonl \
+  --signer-workflow NormB/scitt-server/.github/workflows/release.yml
+```
+
+This works for each file of the release: put the name of a program's archive in the place
+of the crate file. The container image, which needs no file:
+
+```sh
+gh attestation verify oci://ghcr.io/normb/scitt-server:0.2.0 --repo NormB/scitt-server \
   --signer-workflow NormB/scitt-server/.github/workflows/release.yml
 ```
 
