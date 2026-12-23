@@ -1,7 +1,7 @@
 +++
 title = "Upgrade from 0.1.0"
 description = "Every change that can break something, what to do about it, and the way back."
-weight = 38
+weight = 39
 
 [extra]
 group = "how-to"
@@ -19,7 +19,9 @@ two tables before you replace the program.
 | **One client has [limits](@/docs/limits.md)**: 12000 requests a minute for an address, 6000 new entries for an issuer, a quarter of all connections | Behind a proxy, name it with `--trusted-proxy`, or all clients share one limit. Set your own numbers, or `none` |
 | `init --url` with `http` needs `--allow-http`, and takes `localhost` and loopback addresses only | Use `https`. A log that was made with `http` opens as it is, and keeps that address |
 | A witness asks a log over `http` only with `--allow-http-to-logs` | Use `https` in the file of logs |
-| A start compares only the newest 65,536 entries first | Nothing. `--check-all` is as before |
+| A start compares only the newest 65,536 entries first, and the others while it runs. The first start after 0.1.0 still compares all | Nothing. `--check-all` is as before |
+| 4,096 connections and 4,096 waiting requests, not 256 and 128 | Nothing, or set your own with `--max-connections` and `--max-waiting` |
+| A policy of witnesses with one name in two groups is refused | Give each witness one place |
 
 ## The client
 
@@ -34,7 +36,7 @@ two tables before you replace the program.
 
 | Crate | What changed |
 |---|---|
-| `scitt-server` | `apply` takes a `&WitnessAccess`: pass `&WitnessAccess::default()` for a log without witnesses. `Service::read_only` returns a `String`. `Setup::allow_http` allows an `http` address. `Options` needs `tls`, `plain_http` or `insecure_plain_http_on_network` |
+| `scitt-server` | `apply` takes a `&WitnessAccess`: pass `&WitnessAccess::default()` for a log without witnesses. `Service::read_only` returns a `String`, and `Registered::receipt` an `Option`. `Setup::allow_http` allows an `http` address. `Options` needs `tls`, `plain_http` or `insecure_plain_http_on_network` |
 | `scitt-client` | `Settings::allow_http` allows an `http` URL |
 | `scitt` | A statement or a receipt is signed only with the key that it names. A time in a CBOR tag is an error of `Category::Claims`, not `Category::Encoding` |
 

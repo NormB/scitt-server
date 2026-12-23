@@ -1,7 +1,7 @@
 +++
 title = "Connect an AI agent"
 description = "Give an agent tools to check signed statements and, if you allow it, to register its own."
-weight = 36
+weight = 37
 
 [extra]
 group = "how-to"
@@ -40,6 +40,8 @@ has the form for other programs.
 - `--trust-issuer` and `--service-key` say whose signatures count. **Compare the key of the
   service first**: what `fetch-keys` wrote is only what the service said.
 - `--dir` names the files that the tools can read. Keep keys out of it.
+- `--issuer-root` takes an issuer by [certificate](@/docs/issuer-certificates.md), in place of its
+  key.
 - Without `--url` no tool uses the network.
 
 ## What the agent can do
@@ -53,8 +55,11 @@ has the form for other programs.
 | `scitt_about_service` | Shows the options of the start, and what the service says of itself | Yes |
 | `scitt_register_statement` | Signs and registers. Only with `--allow-register` | Yes |
 
-Each result has a `verdict`: `verified`, `not-verified` or `could-not-check`. Only keys that
-you gave lead to `verified`.
+Each result has a `verdict`: `verified`, `not-verified` or `could-not-check`. Only keys and
+certificates that you gave lead to `verified`.
+
+The tools check no [proofs](@/docs/proofs.md) with witnesses. For such a file the verdict is
+`could-not-check`: check it yourself with `scitt-client verify --proof`.
 
 ## Let it register
 
@@ -71,14 +76,20 @@ scitt-client mcp --dir /srv/agent/reports \
 
 - Give the agent a key and an issuer name of its own.
 - `--allow-subject` says how a subject has to begin. End it with a separator.
-- `--max-entries` is for one run. The program can start the server again.
+- `--max-entries` is for one run, 10 without the option. The program can start the server again.
+- The same subject and digest are sent once in a run.
+- `--certificates` is for a service that knows you by a certificate. **It is public for ever.**
 - Let your program ask you before each call of this tool.
 
 ## What it does not protect from
 
 - **A text that gives the model orders.** Names in a statement come from others. They are
-  marked as such, and a model can still follow them.
+  marked as such, and a model can still follow them. In one trial a model checked six packages
+  with these tools. It gave the right answer for each, and did not follow an order in the
+  subject of one. That was one model, once, and it did not try to register anything.
 - **An agent that gives data away.** With `--allow-register` a subject and a digest are public
   for ever.
+- **A file that changes after the check.** Copy it to a place that nobody else can write to,
+  check it there, and use it there.
 - **An agent with a shell.** It can read your keys if your account can. Use another account, or
   a [key in a device](@/docs/signers.md).

@@ -66,7 +66,7 @@ in the log as entry <number>, and in force from the next one on
 <!-- docs-test: background listening on -->
 ```sh
 scitt-server serve --data ./log \
-  --tls-cert tls/cert.pem --tls-key tls/key.pem
+  --tls-cert tls/ml-dsa-cert.pem --tls-key tls/ml-dsa-key.pem
 ```
 
 **5. Delete the old private key**, and make a [copy](@/docs/backup.md) of the new one:
@@ -133,7 +133,7 @@ rm log/receipt-key-2.pem
 <!-- docs-test: background listening on -->
 ```sh
 scitt-server serve --data ./log \
-  --tls-cert tls/cert.pem --tls-key tls/key.pem
+  --tls-cert tls/ml-dsa-cert.pem --tls-key tls/ml-dsa-key.pem
 ```
 
 A user who fetches the statement again learns it. With `--known-statement` an older one,
@@ -157,7 +157,8 @@ scitt-client verify --statement third.statement --issuer-key issuer.pem.pub \
   --keys-statement service-2.pem.keys-statement >/dev/null
 ```
 
-If the log has the statement, a new receipt settles it:
+If the log has the statement, a new receipt settles it. So does a [proof](@/docs/proofs.md) that
+enough witnesses signed before that time. Here it is the receipt:
 
 ```sh
 entry=$(scitt-client inspect third.statement | jq -r .entry)

@@ -32,6 +32,7 @@ Makes a new log: database, keys, and a policy that names the issuers.
 | `--issuer-root` | None | An issuer by certificate: a name and a file with the [certificate](@/docs/issuer-certificates.md) that its own has to lead to. Can be repeated |
 | `--classical-issuer-root` | None | The same with a classical root, and with classical keys of the issuer |
 | `--witnesses` | None | A file with the [witnesses](@/docs/witnesses.md) of the log, and how many of them have to sign |
+| `--receipt-after-quorum` | `false` | `true`: a statement gets its receipt only once [enough witnesses](@/docs/witnesses.md#let-receipts-wait) have signed |
 
 ## scitt-server serve
 
@@ -42,8 +43,8 @@ again.
 |---|---|---|
 | `--data` | Required | The directory of the log |
 | `--listen` | `127.0.0.1:8443` | The address and port to listen on |
-| `--tls-cert` | None | A PEM file with the certificate of the service, and those between it and the root. Needed, with `--tls-key`, unless one of the options for plain HTTP is there |
-| `--tls-key` | None | A PEM file with the private key of the certificate |
+| `--tls-cert` | None | A PEM file with the certificate of the service, and those between it and the root. Needed, with `--tls-key`, unless one of the options for plain HTTP is there. A second time for a [second certificate](@/docs/tls.md#two-certificates) |
+| `--tls-key` | None | A PEM file with the private key of the certificate. With two, in the same order |
 | `--allow-classical-tls` | Off | Let TLS clients in that have no ML-KEM, and TLS 1.2. It warns at each start |
 | `--metrics` | Off | Serves [numbers](@/docs/monitoring.md) at `/metrics` on this loopback address |
 | `--anchor` | Where it was at `init` | The anchor file |
@@ -59,6 +60,7 @@ again.
 | `--check-all` | Off | Compare every entry before the start, and not only the newest 65,536. Without it the older ones follow while the service runs |
 | `--witness-ca` | The authorities of the system | Trust only the certificate authorities in this PEM file when a witness is asked |
 | `--allow-classical-tls-to-witnesses` | Off | Ask witnesses without ML-KEM too, and over TLS 1.2 |
+| `--require-post-quantum-certificate-of-witnesses` | Off | Send something only to witnesses that have a [certificate](@/docs/tls.md#two-certificates) with ML-DSA |
 | `--allow-http-to-witnesses` | Off | Ask witnesses that have an `http` URL with a loopback address too |
 | `--witness-monitoring` | The address in the policy | A URL of a witness in the policy, and the one where it shows the checkpoints that it signed. Can be repeated |
 | `--witness-interval` | `10` | The shortest time between two checkpoints to one witness, in seconds |
@@ -77,6 +79,7 @@ without a network and also while the service runs. With `--from` the
 | `--checkpoint-key` | The key in the log itself | The file `checkpoint-public-keys.txt`, which you got from the operator another way. Without it the result shows only that the log agrees with itself |
 | `--ca` | The authorities of the system | Trust only the certificate authorities in this PEM file |
 | `--allow-classical-tls-to-log` | Off | Ask a log without ML-KEM too, and over TLS 1.2 |
+| `--require-post-quantum-certificate-of-log` | Off | Send something only to a log that has a [certificate](@/docs/tls.md#two-certificates) with ML-DSA |
 | `--allow-http-to-log` | Off | Ask a log with an `http` URL too, on a loopback address only |
 | `--checkpoint` | None | A file with a checkpoint that you kept. The log must continue it. Can be repeated |
 
@@ -101,6 +104,7 @@ Keeps a [copy](@/docs/copies.md) of a log, and checks every entry on the way.
 | `--checkpoint-key` | The key in the log itself | The file `checkpoint-public-keys.txt`, which you got from the operator another way. Without it the result shows only that the log agrees with itself |
 | `--ca` | The authorities of the system | Trust only the certificate authorities in this PEM file |
 | `--allow-classical-tls-to-log` | Off | Ask a log without ML-KEM too, and over TLS 1.2 |
+| `--require-post-quantum-certificate-of-log` | Off | Send something only to a log that has a [certificate](@/docs/tls.md#two-certificates) with ML-DSA |
 | `--allow-http-to-log` | Off | Ask a log with an `http` URL too, on a loopback address only |
 | `--watch-issuer` | None | Print a line of JSON for each new entry of this issuer. Can be repeated |
 | `--watch-subject` | None | The same for a subject. With `*` at its end it stands for all that begin so. Can be repeated |
@@ -139,6 +143,7 @@ must be stopped.
 | `--checkpoint-key` | The key in the log itself | The file `checkpoint-public-keys.txt`, which you got from the operator another way. Without it the result shows only that the log agrees with itself |
 | `--ca` | The authorities of the system | Trust only the certificate authorities in this PEM file |
 | `--allow-classical-tls-to-log` | Off | Ask a log without ML-KEM too, and over TLS 1.2 |
+| `--require-post-quantum-certificate-of-log` | Off | Send something only to a log that has a [certificate](@/docs/tls.md#two-certificates) with ML-DSA |
 | `--allow-http-to-log` | Off | Ask a log with an `http` URL too, on a loopback address only |
 | `--url` | None | The address at which clients reach the service, if the database is gone and has to be made again |
 | `--anchor` | Where it was at `init`, or beside the directory | The anchor file |
@@ -157,6 +162,7 @@ Prints the policy in force as JSON, with the number of the next one, to be edite
 | `--classical-issuer-root` | None | The same with a classical root, and with classical keys of the issuer |
 | `--remove-issuer` | None | Takes an issuer out, with all its keys |
 | `--witnesses` | Those of the policy in force | A file with the [witnesses](@/docs/witnesses.md) of the log. `quorum none` alone in it takes all out |
+| `--receipt-after-quorum` | As in the policy in force | `true` or `false`: whether receipts [wait for the witnesses](@/docs/witnesses.md#let-receipts-wait) |
 
 ## scitt-server policy sign
 
@@ -181,6 +187,7 @@ Logs a signed policy. The service must be stopped.
 | `--anchor` | Where it was at `init` | The anchor file |
 | `--witness-ca` | The authorities of the system | Trust only the certificate authorities in this PEM file when a witness is asked |
 | `--allow-classical-tls-to-witnesses` | Off | Ask witnesses without ML-KEM too, and over TLS 1.2 |
+| `--require-post-quantum-certificate-of-witnesses` | Off | Send something only to witnesses that have a [certificate](@/docs/tls.md#two-certificates) with ML-DSA |
 | `--allow-http-to-witnesses` | Off | Ask witnesses that have an `http` URL with a loopback address too |
 | `--witness-monitoring` | The address in the policy | A URL of a witness in the policy, and the one where it shows the checkpoints that it signed. Can be repeated |
 
@@ -240,6 +247,7 @@ start on. Nothing is written if a private key is missing.
 | `--anchor` | Where it was at `init` | The anchor file |
 | `--witness-ca` | The authorities of the system | Trust only the certificate authorities in this PEM file when a witness is asked |
 | `--allow-classical-tls-to-witnesses` | Off | Ask witnesses without ML-KEM too, and over TLS 1.2 |
+| `--require-post-quantum-certificate-of-witnesses` | Off | Send something only to witnesses that have a [certificate](@/docs/tls.md#two-certificates) with ML-DSA |
 | `--allow-http-to-witnesses` | Off | Ask witnesses that have an `http` URL with a loopback address too |
 | `--witness-monitoring` | The address in the policy | A URL of a witness in the policy, and the one where it shows the checkpoints that it signed. Can be repeated |
 
@@ -254,6 +262,7 @@ The service must be stopped. See [backup](@/docs/backup.md#if-the-anchor-file-is
 | `--anchor` | Where it was at `init` | The anchor file |
 | `--witness-ca` | The authorities of the system | Trust only the certificate authorities in this PEM file when a witness is asked |
 | `--allow-classical-tls-to-witnesses` | Off | Ask witnesses without ML-KEM too, and over TLS 1.2 |
+| `--require-post-quantum-certificate-of-witnesses` | Off | Send something only to witnesses that have a [certificate](@/docs/tls.md#two-certificates) with ML-DSA |
 | `--allow-http-to-witnesses` | Off | Ask witnesses that have an `http` URL with a loopback address too |
 | `--witness-monitoring` | The address in the policy | A URL of a witness in the policy, and the one where it shows the checkpoints that it signed. Can be repeated |
 
@@ -277,6 +286,7 @@ Logs a signed override, and starts a new anchor file. The service must be stoppe
 | `--anchor` | Where it was at `init` | The anchor file |
 | `--witness-ca` | The authorities of the system | Trust only the certificate authorities in this PEM file when a witness is asked |
 | `--allow-classical-tls-to-witnesses` | Off | Ask witnesses without ML-KEM too, and over TLS 1.2 |
+| `--require-post-quantum-certificate-of-witnesses` | Off | Send something only to witnesses that have a [certificate](@/docs/tls.md#two-certificates) with ML-DSA |
 | `--allow-http-to-witnesses` | Off | Ask witnesses that have an `http` URL with a loopback address too |
 | `--witness-monitoring` | The address in the policy | A URL of a witness in the policy, and the one where it shows the checkpoints that it signed. Can be repeated |
 
@@ -311,6 +321,7 @@ Runs the witness, until it gets SIGINT or SIGTERM.
 | `--max-waiting` | `4096` | The most requests at a time that use the log or wait for it. More get the status 503 |
 | `--ca` | The authorities of the system | Trust only the certificate authorities in this PEM file when a log is asked |
 | `--allow-classical-tls-to-logs` | Off | Ask logs without ML-KEM too, and over TLS 1.2 |
+| `--require-post-quantum-certificate-of-logs` | Off | Send something only to logs that have a [certificate](@/docs/tls.md#two-certificates) with ML-DSA |
 | `--allow-http-to-logs` | Off | Ask logs with an `http` URL too, on a loopback address only |
 | `--confirm-clock` | Off | Take the clock of this machine for right, after you have looked at it. Needed once if a log was silent for more than 366 days |
 
@@ -326,14 +337,15 @@ checkpoints that came with a wrong proof. The witness can run meanwhile.
 
 ## scitt-server cert create
 
-Makes a certificate for [TLS](@/docs/tls.md), for a first try or a private network. Only a
-client that has `ca.pem` trusts it.
+Makes certificates for [TLS](@/docs/tls.md), for a first try or a private network. Only a
+client that has `ca.pem` trusts them.
 
 | Option | Default | Meaning |
 |---|---|---|
 | `--name` | Required | The name or the IP address in the URL of the service. Can be repeated |
-| `--dir` | Required | The directory for `cert.pem`, `key.pem` and `ca.pem`. No file in it is written over |
-| `--days` | `90` | For how many days it is good, at most 397 |
+| `--dir` | Required | The directory for `ml-dsa-cert.pem`, `ml-dsa-key.pem`, `cert.pem`, `key.pem` and `ca.pem`. No file in it is written over |
+| `--days` | `90` | For how many days they are good, at most 397 |
+| `--algorithm` | `both` | `ml-dsa-65`, `es256`, or one of each. A client that does not know ML-DSA in TLS cannot connect to a service that has only that one |
 
 ## Exit status
 
@@ -355,5 +367,6 @@ client that has `ca.pem` trusts it.
 | Requests, new entries and connections of one client | [Limits and proxies](@/docs/limits.md) |
 | Time for the head of a request, and then for its body | 10 seconds each |
 | Time after which a connection takes no more requests | 30 seconds |
-| Statements in one commit | 1,000 |
+| Statements in one commit | 4,096, or 32 MiB |
+| Size of a policy | 4 MiB, which is about 1,500 issuers with ML-DSA-65 keys |
 | Processes that write to one log | 1 |

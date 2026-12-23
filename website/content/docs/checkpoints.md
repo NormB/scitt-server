@@ -103,5 +103,6 @@ compare them.
 
 Independent witnesses are the answer: they sign a checkpoint only if it extends
 the one that they saw before. A log [names its witnesses](@/docs/witnesses.md) in its
-policy and sends them each new checkpoint. scitt-server can also
+policy and sends them each new checkpoint, and a [proof](@/docs/proofs.md) shows their
+signatures to whoever checks a statement. scitt-server can also
 [be a witness](@/docs/witness.md) for other logs.

@@ -1,7 +1,7 @@
 +++
 title = "Ask witnesses"
 description = "Let others sign the checkpoints of your log, so that nobody has to take your word that there is only one."
-weight = 33
+weight = 34
 
 [extra]
 group = "how-to"
@@ -67,14 +67,14 @@ it is not needed:
 <!-- docs-test: background listening on -->
 ```sh
 scitt-server serve --data ./log --witness-ca tls/ca.pem \
-  --tls-cert tls/cert.pem --tls-key tls/key.pem
+  --tls-cert tls/ml-dsa-cert.pem --tls-key tls/ml-dsa-key.pem
 ```
 
 <!-- docs-test: background listening on -->
 ```sh
 scitt-server witness serve --data ./witness --logs logs.txt \
   --ca tls/ca.pem --listen 127.0.0.1:8444 \
-  --tls-cert tls/cert.pem --tls-key tls/key.pem
+  --tls-cert tls/ml-dsa-cert.pem --tls-key tls/ml-dsa-key.pem
 ```
 
 Some seconds later the checkpoint has the signature of the witness, in a line of its own:
@@ -94,8 +94,8 @@ tail -n 1 cosigned.txt | cut -d ' ' -f 1,2
 
 ## What changes
 
-- **Nobody waits for a witness.** A registration is answered with a receipt at once. Later,
-  `GET /entries/{id}` gives a receipt for the newest checkpoint that enough witnesses signed.
+- **Nobody waits for a witness**, unless you [say so](#let-receipts-wait). A registration is
+  answered with a receipt at once. Later `GET /entries/{id}` gives a receipt for the newest checkpoint that enough witnesses signed.
 - `/tlog/1/checkpoint` is the newest checkpoint with enough signatures, and 404 before there
   is one. `/tlog/1/checkpoint/newest` is the newest of all.
 - **Each start asks the witnesses first**, for ten seconds at most. Nothing is registered
@@ -103,14 +103,35 @@ tail -n 1 cosigned.txt | cut -d ' ' -f 1,2
 - **If a witness shows a checkpoint that this log signed and does not have, nothing is
   registered any more.** It is an older copy, or there are two versions of the log. No option
   lets it go on: [get the lost entries back](@/docs/copies.md#get-lost-entries-back).
+- `/entries/{id}/tlog-proof` is a [proof](@/docs/proofs.md) with the signatures of the witnesses.
 - Nothing else that a witness answers stops the log. It is reported and tried again.
 
 Watch `scitt_quorum_missing_seconds` in the [metrics](@/docs/monitoring.md). A witness that
 is away for a while does no harm; one that is away for good has to be replaced in the policy.
 
+## Let receipts wait
+
+By default a receipt can come before any witness has signed. If the log is lost then, and an
+older copy goes on, somebody has a receipt that no witness knows about. The policy can exclude
+that, with `--receipt-after-quorum true` of `init` or of `policy next`:
+
+<!-- docs-test: skip the guide goes on without it -->
+```sh
+scitt-server policy next --data ./log --receipt-after-quorum true > wait.json
+```
+
+- `POST /entries` then answers 202, and the receipt comes once enough witnesses have signed a
+  checkpoint with the entry. `scitt-client register` waits for it, for 60 seconds at most, and
+  then ends with status 6 and the location for `--resume`.
+- **It costs time:** on a busy log about the ten seconds of `--witness-interval`.
+- **Without enough witnesses no new statement gets a receipt.** They are registered all the same.
+  Set an alarm on `scitt_receipts_waiting_seconds` over 60, and choose a quorum that one lost
+  witness does not break, such as 2 of 3.
+- A receipt alone does not prove that the service kept this rule.
+
 ## What it is worth to others
 
 A signature of a witness helps whoever **checks** it, with witnesses of their own choice: a
 dishonest log would name those that suit it. A witness says nothing about the entries, the
-policy or the times. `scitt-client` does not check these signatures; the crate
-[`scitt`](https://docs.rs/scitt) does, with its modules `checkpoint` and `policy`.
+policy or the times. [Prove what witnesses saw](@/docs/proofs.md) shows how users check it with
+`scitt-client`, and the [library](@/docs/library.md) does the same.

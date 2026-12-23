@@ -14,7 +14,8 @@ that has a name and can be seen. The reasons are in
 | Where | Default | The weaker choice |
 |---|---|---|
 | **Connections** | TLS 1.3 with ML-KEM only, on this machine too | `--allow-classical-tls`, of `scitt-server serve` and of the client. `--plain-http` for a proxy on the same machine |
-| **Connections to witnesses** | The same | `--allow-classical-tls-to-witnesses` |
+| **Connections to witnesses and logs** | The same | `--allow-classical-tls-to-witnesses`, `-to-logs`, `-to-log` |
+| **Certificates for TLS** | ML-DSA is asked for first, and a classical one is taken | `--require-post-quantum-certificate` is the **stronger** choice, see [TLS](@/docs/tls.md#two-certificates) |
 | **Receipts** | ML-DSA-65, or ML-DSA-87 with `init --algorithm ml-dsa-87` | `init --classical-receipt-key` adds an ES256 key, which signs only for clients that ask for it. `scitt-client register --allow-classical-receipt` takes such a receipt |
 | **Checkpoints** | ML-DSA-44 | `init --classical-checkpoint-key` adds Ed25519 beside it |
 | **Operator key** | ML-DSA-65 or ML-DSA-87, as the receipts | None |
@@ -39,14 +40,29 @@ be checked after that needs ML-DSA.
 
 ## What it does not protect
 
-- **Who the server is.** TLS certificates are classical. That matters against an
-  attacker who has a quantum computer at the time of the connection, not against
-  one who records it.
+- **Who a public server is.** As far as we know no public authority issues certificates with
+  ML-DSA. A classical one matters against an attacker who has a quantum computer at the time of
+  the connection, not against one who records it. With an authority of your own, both sides
+  can [use and demand ML-DSA](@/docs/tls.md#two-certificates).
 - **Statements with a classical signature.** A post-quantum receipt still shows
   that such a statement was in the log at a time.
 - **Anything, if ML-KEM or ML-DSA has a flaw** that nobody knows yet.
 - **Validation.** The algorithms are standards of NIST. The programs are not
   validated under FIPS 140-3, and the project does not say so.
+
+## What stays classical, and why
+
+| What | Why | What you can do |
+|---|---|---|
+| Certificates of public authorities | As far as we know none issues ML-DSA | An authority of your own, and `--require-post-quantum-certificate` |
+| X25519, P-256 and P-384 in the key exchange | They are joined with ML-KEM: an attacker has to break both | Nothing is needed |
+| Witnesses with an Ed25519 key | Their operators chose it | A quorum that needs witnesses with ML-DSA-44 |
+| What the options in the first table let in | Older peers | Leave them out |
+| The signed statements about the releases and the image | GitHub and Sigstore make them, with ECDSA | Build from the source |
+| Signatures of the commits | As far as we know GitHub checks none with ML-DSA | Nothing yet |
+| The connection between a proxy and its clients | The service does not see it | Set the proxy up for ML-KEM |
+
+[Decision D24](@/docs/decisions.md) has the whole list.
 
 ## See what you have
 
@@ -55,8 +71,8 @@ be checked after that needs ML-DSA.
 - `scitt-client inspect` shows the algorithm of a receipt as label `1` of the
   protected header: `-49` is ML-DSA-65, `-50` ML-DSA-87, and `-7` ES256.
 - `scitt-server verify` names each issuer with classical entries, and how many.
-- The [metrics](@/docs/monitoring.md) count entries and TLS connections of both
-  kinds.
+- The [metrics](@/docs/monitoring.md) count entries, TLS connections and certificates of
+  both kinds.
 
 The algorithm of the receipts can be changed with a [new key](@/docs/change-keys.md). That
 of the checkpoints is always ML-DSA-44.
@@ -70,13 +86,14 @@ of the checkpoints is always ML-DSA-44.
 | An issuer that signs with ES256, for example | Refused | [`--classical-issuer`](@/docs/policy.md#an-issuer-without-ml-dsa). The policy is in the log, so everybody sees it |
 | A service without ML-KEM or ML-DSA | `scitt-client` sends it nothing | `--allow-classical-tls` and `--allow-classical-receipt`, for one call |
 
-What a client does not say is which exchange a connection had. To see it, ask with
+What a client does not say is which exchange and which signature a connection had. To see
+them, ask with
 OpenSSL 3.5 or later:
 
 <!-- docs-test: skip it needs OpenSSL 3.5 and a service with TLS -->
 ```sh
 openssl s_client -connect log.example.com:443 -groups X25519MLKEM768 </dev/null 2>/dev/null \
-  | grep 'Negotiated TLS1.3 group'
+  | grep -E 'Negotiated TLS1.3 group|Peer signature type'
 ```
 
 **Behind a proxy** the connection of the client ends at the proxy. The proxy then

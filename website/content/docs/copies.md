@@ -71,7 +71,8 @@ urn:example:release:2.3
 ```
 
 `--issuer NAME` and `--entry ID` are there too, and an entry has to fit all options. On
-standard error it says how new the copy is: what came later is not in the answer.
+standard error it says how new the copy is: what came later is not in the answer. An issuer
+together with the beginning of a subject takes a while if that issuer has many entries.
 
 ## Hand out the files
 
@@ -87,6 +88,8 @@ scitt-server export --data ./mirror --out ./files
 
 Any web server that serves the directory then serves the log. That takes the readers of a
 large log away from the service that registers. A second run writes only what is new.
+Tell caches not to keep `checkpoint` and the last file in `statements/`: they change with the
+log.
 
 ## Check a log without keeping it
 
@@ -99,7 +102,9 @@ scitt-server verify --from ./files \
 ok: <result>
 ```
 
-`--from` takes the address of a service too, an export, or a copy.
+`--from` takes the address of a service too, an export, or a copy. It also says of what time the
+newest checkpoint is, and whether the witnesses of the policy signed it. For more than a million
+entries it needs 40 bytes of disk for each, in the directory of `TMPDIR` or in `/var/tmp`.
 
 ## Get lost entries back
 
@@ -126,8 +131,13 @@ If there is still a database that only lacks the newest entries, leave out `--ur
   are in no copy.
 - **It does not decide that the log is the newest.** The next start compares it with the
   anchor file and the witnesses as always.
+- **Move a file `log.sqlite-wal` away together with the database**, and keep it: it can have
+  entries of its own.
+- While it runs, the disk needs room for the new entries twice.
 - If they know more entries than the copy, the exit status is 3. What was found is kept, and
   another copy can have the rest.
+- With witnesses in the policy, `/tlog/1/checkpoint` can be 404 until enough of them have signed
+  again.
 - If the anchor file is lost too, ask the witnesses and everybody with a copy for their newest
   checkpoint, and give it with `--checkpoint`. Only then sign an
   [override](@/docs/backup.md#if-the-anchor-file-is-lost).

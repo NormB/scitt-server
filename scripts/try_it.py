@@ -44,7 +44,7 @@ DOCS = ROOT / "website/content/docs"
 # The guides: pages that go on from each other, in their order.
 GUIDES = [
     ["getting-started", "first-statement", "receipts", "client", "http-api", "checkpoints", "policy", "backup",
-     "monitoring", "change-keys", "witness", "witnesses", "copies", "limits"],
+     "monitoring", "change-keys", "witness", "witnesses", "proofs", "copies", "limits"],
     ["tls"],
     ["issuer-certificates"],
 ]

@@ -1,7 +1,7 @@
 +++
 title = "Be a witness"
 description = "Sign the checkpoints of the logs of other operators, so that none of them can show two versions of itself unseen."
-weight = 34
+weight = 33
 
 [extra]
 group = "how-to"
@@ -62,7 +62,7 @@ has public keys only.
 ```sh
 scitt-server witness serve --data ./witness --logs logs.txt \
   --ca tls/ca.pem --listen 127.0.0.1:8444 \
-  --tls-cert tls/cert.pem --tls-key tls/key.pem
+  --tls-cert tls/ml-dsa-cert.pem --tls-key tls/ml-dsa-key.pem
 ```
 
 ```text
@@ -83,12 +83,12 @@ nothing for a log that has not answered. It says so on standard error and asks a
 
 That is the work of the [log](@/docs/witnesses.md). To see what it does, ask by hand. The
 first request needs no proof: the size 0, an empty line and the checkpoint. The answer is the
-signature of the witness:
+signature of the witness, or 503 while it has not asked the log yet:
 
 ```sh
 curl -s --cacert tls/ca.pem https://localhost:8443/tlog/1/checkpoint > signed.txt
 printf 'old 0\n\n' | cat - signed.txt > request.txt
-curl -s --cacert tls/ca.pem --data-binary @request.txt \
+curl -sf --retry 10 --retry-delay 1 --cacert tls/ca.pem --data-binary @request.txt \
   https://localhost:8444/add-checkpoint | cut -d ' ' -f 1,2
 ```
 

@@ -32,7 +32,7 @@ No independent audit of the design or the code has been made. The
 | Part | What works |
 |---|---|
 | Interface | The four resources of SCRAPI 11, and read-only ones for the whole log |
-| Post-quantum by default | ML-KEM for connections, ML-DSA for signatures. Every weaker choice is an [option by name](@/docs/post-quantum.md) |
+| Post-quantum by default | ML-KEM for connections, ML-DSA for signatures, and for [certificates](@/docs/tls.md#two-certificates) if you have them. Every weaker choice is an [option by name](@/docs/post-quantum.md) |
 | Statements | Hashes only, signed with ML-DSA, or with a classical algorithm by an issuer that the policy names for it. [By key or by certificate](@/docs/issuer-certificates.md) |
 | Receipts | COSE receipts with ML-DSA-65 or ML-DSA-87, and with ES256 for clients that ask for it |
 | Keys | [Replaced or withdrawn](@/docs/change-keys.md) by a statement that an operator signs. A log can have several operators |
@@ -40,13 +40,13 @@ No independent audit of the design or the code has been made. The
 | Checkpoints | One for each commit, with ML-DSA-44, and with Ed25519 beside it if the operator wants |
 | Tiles | The tree and the statements, for everybody |
 | Policy | In the log, with changes that an operator signs elsewhere |
-| Witnesses | The log [asks them](@/docs/witnesses.md) to sign each new checkpoint. The program can also [be one](@/docs/witness.md) |
+| Witnesses | The log [asks them](@/docs/witnesses.md) to sign each new checkpoint. Receipts can [wait for them](@/docs/witnesses.md#let-receipts-wait). The program can also [be one](@/docs/witness.md) |
 | Copies | [Followed, searched and exported](@/docs/copies.md), with a check of every decision of the operator |
 | Old copies | Found at the start with an anchor file and with the witnesses. Lost entries can be [given back](@/docs/copies.md#get-lost-entries-back) |
 | Limits | For [each address and each issuer](@/docs/limits.md), as the operator chooses |
 | Operation | TLS with renewal, backup, `verify`, metrics, a limit for free disk |
 | Packages | Static programs for Linux, a [container image](@/docs/container.md) and [systemd units](@/docs/systemd.md), with checksums and attestation |
-| Client | Keys, statements, registration, checks offline, withdrawn keys, [receipts of several services](@/docs/receipts.md) |
+| Client | Keys, statements, registration, checks offline, withdrawn keys, [receipts of several services](@/docs/receipts.md), [proofs with witnesses](@/docs/proofs.md) |
 | Keys elsewhere | Operators and issuers can sign with a [KMS, an HSM or a smart card](@/docs/signers.md) |
 | AI agents | [Tools](@/docs/agents.md) to check and to register, for programs with the Model Context Protocol |
 | Library | All of it without network and files, on AWS-LC or OpenSSL |
@@ -55,8 +55,7 @@ No independent audit of the design or the code has been made. The
 
 | Part | What that means today |
 |---|---|
-| Cosignatures in the client | `scitt-client` does not check the signatures of witnesses. The library does |
-| A receipt that waits for witnesses | A receipt is given before any witness has signed |
+| Many logs in one process | One process serves one log. A policy has room for about 1,500 issuers with their own keys |
 | A change of the ML-DSA-44 checkpoint key | If it is stolen, the log has to end |
 | Revocation of certificates | It is not checked. Take the root or the issuer out of the policy |
 | Successor | A log that lost entries, and that nobody has a copy of, can only be read |

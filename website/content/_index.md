@@ -22,6 +22,7 @@ pq_protects = [
 pq_costs = [
   "A statement signed with ML-DSA-65 has about 3.5 KB, not 0.25 KB, and its receipt about 4 KB.",
   "Many SCITT services and clients do not know ML-DSA yet and cannot check such a receipt.",
+  "A certificate for TLS can have ML-DSA too. As far as we know no public authority issues one, so a public service still shows who it is with a classical one.",
   "Older TLS clients, such as those on OpenSSL before 3.5, connect only if the operator allows them.",
 ]
 
@@ -132,8 +133,8 @@ link_text = "Run it under systemd"
 [Status](@/docs/status.md) has the whole list. No independent audit has been made.
 
 - **A log needs witnesses to be believed.** Without them, which its policy has to name, an
-  operator can show different logs to different people. `scitt-client` does not check the
-  signatures of witnesses.
+  operator can show different logs to different people. Whoever checks has to
+  [choose the witnesses](@/docs/proofs.md).
 - **The time of an entry is the word of the operator.**
 - **A statement cannot be removed.**
 - **Revoked certificates** of issuers are not noticed.
@@ -154,7 +155,8 @@ link_text = "Run it under systemd"
   [monitoring](@/docs/monitoring.md).
 - **Issuers** who sign statements about releases, records or logs: the
   [client](@/docs/client.md) and its exit codes.
-- **Those who check**: a receipt with `scitt-client verify`, without a network, or a whole log
-  with a [copy](@/docs/copies.md) of it.
+- **Those who check**: a receipt with `scitt-client verify`, or a [proof](@/docs/proofs.md)
+  with the signatures of witnesses, both without a network. Or a whole log, with a
+  [copy](@/docs/copies.md) of it.
 - **Developers** of programs that sign or check: the [library](@/docs/library.md)
   and the [HTTP interface](@/docs/http-api.md).

@@ -79,7 +79,7 @@ Start the service again, and the new issuer can register:
 <!-- docs-test: background listening on -->
 ```sh
 scitt-server serve --data ./log \
-  --tls-cert tls/cert.pem --tls-key tls/key.pem
+  --tls-cert tls/ml-dsa-cert.pem --tls-key tls/ml-dsa-key.pem
 ```
 
 ```sh

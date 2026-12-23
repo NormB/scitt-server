@@ -16,7 +16,7 @@ cargo install --locked scitt-server@{scitt-server}
 
 [[steps]]
 title = "Make a certificate for TLS"
-note = "cert.pem and key.pem are for the service, ca.pem is for its clients. That is enough for a first try. The certificate is classical. The key exchange is post-quantum all the same (ML-KEM, FIPS 203)."
+note = "The two files with ml-dsa in their names are for the service, and ca.pem is for its clients. That is enough for a first try. The certificate is post-quantum (ML-DSA, FIPS 204), and so is the key exchange (ML-KEM, FIPS 203)."
 code = '''
 scitt-server cert create --name localhost --dir ./tls
 '''
@@ -36,7 +36,7 @@ serves = true
 note = "If port 8443 is taken, use another one in all commands."
 code = '''
 scitt-server serve --data ./log \
-  --tls-cert tls/cert.pem --tls-key tls/key.pem
+  --tls-cert tls/ml-dsa-cert.pem --tls-key tls/ml-dsa-key.pem
 '''
 
 [[steps]]

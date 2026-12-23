@@ -1,7 +1,7 @@
 +++
 title = "One file with its receipts"
 description = "Hand out a statement that carries its receipts, ask for the receipts of several services, and sign a digest such as that of a container image."
-weight = 35
+weight = 36
 
 [extra]
 group = "how-to"

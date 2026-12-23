@@ -13,11 +13,12 @@ The others are read-only additions, for those who check the whole log.
 
 | Request | Answer |
 |---|---|
-| `POST /entries` | Registers a statement: 201 with the receipt, and its address in `Location` |
-| `GET /entries/{id}` | A new receipt for an entry. With `?alg=-7`, for example, under the active key with this COSE algorithm, or 404 |
+| `POST /entries` | Registers a statement: 201 with the receipt, and its address in `Location`. 202 without one if receipts [wait for witnesses](@/docs/witnesses.md#let-receipts-wait) |
+| `GET /entries/{id}` | A new receipt for an entry. With `?alg=-7`, for example, under the active key with this COSE algorithm, or 404. 204 with `Retry-After` while the receipt waits |
 | `GET /.well-known/scitt-keys` | The keys that verify the receipts, a COSE Key Set |
 | `GET /.well-known/scitt-keys/{kid}` | One of them, by its thumbprint in base64url |
 | `GET /entries/{id}/statement` | The statement as it is registered |
+| `GET /entries/{id}/tlog-proof` | A [proof](@/docs/proofs.md) that the statement is in the log that the witnesses signed. 204 with `Retry-After` until they have |
 | `GET /policy`, `GET /tlog/1/policy` | The signed [policy](@/docs/policy.md) in force, as COSE |
 | `GET /keys`, `GET /tlog/1/keys` | The signed [statement about the keys](@/docs/change-keys.md) in force, as COSE. Only this says which keys were withdrawn |
 | `GET /tlog/1/checkpoint` | The newest signed [checkpoint](@/docs/checkpoints.md). With witnesses in the policy, the newest that enough of them signed |

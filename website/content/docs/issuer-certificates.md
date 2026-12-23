@@ -43,7 +43,7 @@ For a log that is there, it is `scitt-server policy next --issuer-root`, then
 
 <!-- docs-test: background listening on -->
 ```sh
-scitt-server serve --data ./log --tls-cert tls/cert.pem --tls-key tls/key.pem
+scitt-server serve --data ./log --tls-cert tls/ml-dsa-cert.pem --tls-key tls/ml-dsa-key.pem
 ```
 
 ## Sign with the certificate

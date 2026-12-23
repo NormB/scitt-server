@@ -89,7 +89,7 @@ cp -a log/receipt-key.pem log/checkpoint-key*.pem restored/
 <!-- docs-test: background listening on -->
 ```sh
 scitt-server serve --data ./restored \
-  --tls-cert tls/cert.pem --tls-key tls/key.pem
+  --tls-cert tls/ml-dsa-cert.pem --tls-key tls/ml-dsa-key.pem
 ```
 
 ```text
@@ -114,7 +114,7 @@ Here the first directory is still there, so go back to it:
 <!-- docs-test: stop; background listening on -->
 ```sh
 scitt-server serve --data ./log \
-  --tls-cert tls/cert.pem --tls-key tls/key.pem
+  --tls-cert tls/ml-dsa-cert.pem --tls-key tls/ml-dsa-key.pem
 ```
 
 ```text
@@ -152,8 +152,9 @@ entries, it contradicts receipts that are out from now on.
 If the policy names [witnesses](@/docs/witnesses.md), each start asks them, for ten seconds
 at most, what they know of the log. If one shows a checkpoint that this log signed and does
 not have, nothing is registered, and the anchor file gets a line about it. **Nobody can
-override this.** If the anchor file is lost, enough witnesses can confirm the log, and no
-override is needed.
+override this.** If the anchor file is lost, and enough witnesses for the quorum
+show that the newest checkpoint is the last that they signed, the log goes on with a new one.
+No override is needed then. With `quorum none` every witness with a URL has to show it.
 
 ## What this does not find
 

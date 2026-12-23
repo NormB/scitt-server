@@ -48,11 +48,12 @@ For this first try you make one yourself, for the name `localhost`:
 scitt-server cert create --name localhost --dir ./tls >/dev/null
 ```
 
-`tls/cert.pem` and `tls/key.pem` are for the service, and `tls/ca.pem` is for its clients.
+`tls/ml-dsa-cert.pem` and `tls/ml-dsa-key.pem` are for the service, and `tls/ca.pem` is for its
+clients. `tls/cert.pem` and `tls/key.pem` are a classical pair, for clients without ML-DSA.
 
 TLS is worth it on one machine too: while the service is down, any local program can
-take its port and answer in its place. The certificate is a classical one. The key
-exchange is post-quantum all the same (ML-KEM, FIPS 203). [TLS](@/docs/tls.md) has
+take its port and answer in its place. The certificate and the key exchange
+are post-quantum here (ML-DSA, FIPS 204, and ML-KEM, FIPS 203). [TLS](@/docs/tls.md) has
 more, also for a service that others reach.
 
 ## Make a log
@@ -113,7 +114,7 @@ Leave it running, and use a second terminal for what follows:
 <!-- docs-test: background listening on -->
 ```sh
 scitt-server serve --data ./log \
-  --tls-cert tls/cert.pem --tls-key tls/key.pem
+  --tls-cert tls/ml-dsa-cert.pem --tls-key tls/ml-dsa-key.pem
 ```
 
 ```text

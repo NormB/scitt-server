@@ -31,7 +31,7 @@ scitt-server serve --data ./log \
   --requests-per-minute 60000 --requests-per-minute 192.0.2.0/24=none \
   --entries-per-minute https://issuer.example=none \
   --metrics 127.0.0.1:9090 --witness-ca tls/ca.pem \
-  --tls-cert tls/cert.pem --tls-key tls/key.pem
+  --tls-cert tls/ml-dsa-cert.pem --tls-key tls/ml-dsa-key.pem
 ```
 
 ```text
@@ -90,7 +90,7 @@ The start warns if no proxy is named, because the service cannot know whether th
 
 - A registration or a receipt takes about 0.5 ms of a processor core, measured with ML-DSA-65
   on arm64 at 2.6 GHz. An address that uses its whole rate keeps a tenth of one core busy.
-- An entry takes about 4.8 KB on the disk, for ever. An issuer that uses its whole rate adds
+- An entry with ML-DSA-65 takes between 4 and 5 KB on the disk, for ever. An issuer that uses its whole rate adds
   about 40 GB a day.
 
 ## What this does not stop
