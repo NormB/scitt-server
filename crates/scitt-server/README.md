@@ -18,7 +18,7 @@ there today, and required by default from 0.1.0-alpha.3:
 | Where | Today, 0.1.0-alpha.2 | From 0.1.0-alpha.3 |
 |---|---|---|
 | Connections | X25519MLKEM768 first; a classical exchange with a peer that does not have it | TLS 1.3 with ML-KEM only |
-| Receipts | ML-DSA-65 with `--algorithm ml-dsa-65`, else ES256 | ML-DSA always; ES256 only as a second receipt |
+| Receipts | ML-DSA-65 with `--algorithm ml-dsa-65`, else ES256 | ML-DSA always |
 | Checkpoints | ML-DSA-44 beside Ed25519, in a log with ML-DSA receipts | ML-DSA-44 always |
 | Issuers | ML-DSA-65 and ML-DSA-87 are accepted, and classical algorithms too | ML-DSA only, unless the signed policy admits a classical algorithm for an issuer |
 

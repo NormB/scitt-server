@@ -33,7 +33,7 @@ next = "TLS 1.3 with ML-KEM only"
 [[extra.pq]]
 where = "Receipts"
 today = "ML-DSA-65 with --algorithm ml-dsa-65, else ES256"
-next = "ML-DSA always; ES256 only as a second receipt"
+next = "ML-DSA always"
 
 [[extra.pq]]
 where = "Checkpoints"
