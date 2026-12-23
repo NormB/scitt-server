@@ -16,8 +16,8 @@ for signatures, hashes or key exchange.
 |---|---|---|
 | Tree, entries | SHA-256 | [FIPS 180-4](https://csrc.nist.gov/pubs/fips/180-4/upd1/final), [RFC 9162](https://www.rfc-editor.org/rfc/rfc9162.html) |
 | Digest of a file | SHA-256, SHA-384 or SHA-512 | FIPS 180-4, [RFC 9995](https://www.rfc-editor.org/rfc/rfc9995.html) |
-| Receipts | ML-DSA-65, or ML-DSA-87 | [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final), [RFC 9942](https://www.rfc-editor.org/rfc/rfc9942.html) |
-| Checkpoints | ML-DSA-44, and Ed25519 beside it if the operator wants | FIPS 204, [FIPS 186-5](https://csrc.nist.gov/pubs/fips/186-5/final), [C2SP](https://c2sp.org/tlog-checkpoint) |
+| Receipts | ML-DSA-65, or ML-DSA-87, and ES256 beside it if the operator wants | [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final), [RFC 9942](https://www.rfc-editor.org/rfc/rfc9942.html) |
+| Checkpoints, cosignatures of the witness | ML-DSA-44, and Ed25519 beside it if the operator wants | FIPS 204, [FIPS 186-5](https://csrc.nist.gov/pubs/fips/186-5/final), [C2SP](https://c2sp.org/tlog-checkpoint) |
 | Key exchange in TLS 1.3 | X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024 | [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final), [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html) |
 
 [Post-quantum](@/docs/post-quantum.md) says what they protect, and how to allow
@@ -57,7 +57,6 @@ give the same answer to the same input.
 - **Nothing is validated under FIPS 140-3**, or anything else. AWS-LC and OpenSSL
   exist in validated forms too, and using a library does not make a program
   validated.
-- **No outside review** of the code or the design was made.
 - **Private keys are not encrypted** in their files, and keys in hardware are not
   supported.
 

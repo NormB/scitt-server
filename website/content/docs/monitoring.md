@@ -70,12 +70,13 @@ The service writes to standard error, which under systemd is the journal:
 
 | Message | Meaning |
 |---|---|
-| `EXPERIMENTAL: ...` | At every start |
 | `READ-ONLY: ...` | The anchor file does not confirm the log, and why |
 | `INSECURE: plain HTTP on ...` | At every start with `--insecure-plain-http-on-network` |
 | `Plain HTTP: ...` | At every start without a certificate: a proxy in front has to require ML-KEM |
 | `CLASSICAL TLS ALLOWED: ...` | At every start with `--allow-classical-tls` |
 | `CLASSICAL ISSUER: ...` | At every start, for each issuer that may sign without ML-DSA |
+| `CLASSICAL RECEIPT KEY: ...` | At every start, for an active receipt key that is not ML-DSA |
+| `WITHDRAWN RECEIPT KEY: ...` | At every start, for each [withdrawn key](@/docs/change-keys.md#if-a-receipt-key-was-stolen), with the reason |
 | `the old certificate stays: ...` | After a SIGHUP, the new files are wrong |
 | `The anchor file is on the same file system as the log. ...` | One snapshot can take both back |
 

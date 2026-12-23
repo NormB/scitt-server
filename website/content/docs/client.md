@@ -46,15 +46,17 @@ is sent.
 
 ## scitt-client fetch-keys
 
-Fetches the public keys of a service, for a first look. **They are not checked**:
-compare the thumbprint with one that you got another way.
+Fetches the public keys of a service, for a first look, and its signed statement about
+them. **They are not checked**: compare the thumbprint with one that you got another
+way.
 
 | Option | Default | Meaning |
 |---|---|---|
 | `--url` | Required | The service: `https`, or `http://127.0.0.1:PORT` for one on this machine |
 | `--ca` | The authorities of the system | Trust only the certificate authorities in this PEM file |
 | `--allow-classical-tls` | Off | Allow TLS without ML-KEM, and TLS 1.2 |
-| `--out` | Required | The file for the keys |
+| `--out` | Required | The file for the keys, without those that were withdrawn. The signed statement goes into a second file, with `.keys-statement` added to the name |
+| `--known-statement` | None | A statement about the keys that you have from before. An older one, or one that contradicts it, is refused |
 
 ```sh
 scitt-client fetch-keys --url http://127.0.0.1:8080 --out fetched.pem | jq .checked
@@ -63,6 +65,10 @@ scitt-client fetch-keys --url http://127.0.0.1:8080 --out fetched.pem | jq .chec
 ```text
 false
 ```
+
+A service can withdraw a key that was stolen. So fetch the statement again from time to
+time, and give it to `verify`:
+[change the keys](@/docs/change-keys.md#what-users-of-the-service-do) shows it.
 
 ## scitt-client register
 
@@ -75,6 +81,9 @@ Registers a statement, checks the receipt, and only then saves it.
 | `--allow-classical-tls` | Off | Allow TLS without ML-KEM, and TLS 1.2 |
 | `--service-key` | Required | The public key of the service, or several in one file |
 | `--service-name` | None | Require that the receipt names this service |
+| `--keys-statement` | None | The signed statement of the service about its keys, which `fetch-keys` saves. A receipt under a key that it calls withdrawn proves nothing |
+| `--operator-key` | None | The public key of the operator, to check who signed that statement. Without it, `active` and `retired` are only the word of the service |
+| `--known-statement` | None | A statement about the keys that you have from before. An older one, or one that contradicts it, is refused |
 | `--timeout` | `60` | The longest time for all requests together, in seconds |
 | `--resume` | None | Send nothing, and fetch the receipt from the location that an earlier run printed |
 | `--algorithm` | None | With `--resume`: ask for a receipt under this algorithm, of a service that has several keys |
@@ -94,6 +103,9 @@ It prints what is proven and what is not.
 | `--receipt` | None | The receipt. Needs `--service-key` |
 | `--service-key` | None | The public key of the service, or several in one file |
 | `--service-name` | None | Require that the receipt names this service |
+| `--keys-statement` | None | The signed statement of the service about its keys, which `fetch-keys` saves. A receipt under a key that it calls withdrawn proves nothing |
+| `--operator-key` | None | The public key of the operator, to check who signed that statement. Without it, `active` and `retired` are only the word of the service |
+| `--known-statement` | None | A statement about the keys that you have from before. An older one, or one that contradicts it, is refused |
 | `--require-post-quantum` | Off | End with status 11 if a signature is not ML-DSA |
 
 ## scitt-client inspect
@@ -117,7 +129,7 @@ scitt-client inspect release.statement | jq -c '[.issuer, .subject, .algorithm]'
 | 1 | A file could not be read or written, or is there already |
 | 2 | The command line is wrong. There is no JSON then |
 | 3 | An input is malformed or breaks a rule |
-| 4 | A check failed: signature, receipt or file |
+| 4 | A check failed: signature, receipt, file or the statement about the keys |
 | 5 | The service refused the statement, or a receipt for it |
 | 6 | The service accepted the statement, and no receipt came in time. `location` is for `--resume` |
 | 7 | Nothing was registered now: no connection, none with ML-KEM, or the service is too busy |
@@ -126,6 +138,7 @@ scitt-client inspect release.statement | jq -c '[.issuer, .subject, .algorithm]'
 | 10 | No receipt under the algorithm of `--algorithm`. This says nothing about whether the statement is registered |
 | 11 | Everything verifies, and a signature is not post-quantum. Only with `--require-post-quantum` |
 | 12 | The statement **is** registered, and only a classical receipt came. It is checked and saved |
+| 13 | Every signature verifies, and the receipt rests on a withdrawn key alone. That proves no registration, though there may be an entry |
 
 **After 8** a service such as scitt-server, which names an entry by the hash of
 the statement, can be asked with `--resume /entries/<entry>`. `entry` is in the
@@ -138,7 +151,8 @@ output. Or send the statement again: the same one never gets a second entry ther
 - No redirect is followed, and no proxy is used: the variables such as
   `HTTPS_PROXY` are ignored.
 - At most 4 requests send the statement, and 16 ask for the receipt.
-- An answer is read up to 65,537 bytes.
+- An answer is read up to 65,537 bytes, a set of keys and the statement about them up to
+  4,194,305.
 
 ## Not in this version
 

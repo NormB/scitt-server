@@ -18,7 +18,7 @@ for any number of lines. A comment before a block says what is special:
   <!-- docs-test: skip REASON -->        never run
   <!-- docs-test: exit 4 -->             the step ends with this status
   <!-- docs-test: background WORDS -->   keeps running; wait until it prints WORDS
-  <!-- docs-test: stop -->               stop what runs in the background first
+  <!-- docs-test: stop -->               stop all that runs in the background first
   <!-- docs-test: file PATH -->          save the block as PATH, with sudo
 
 They combine with `;`. The tables of options and of exit statuses are compared
@@ -43,7 +43,8 @@ DOCS = ROOT / "website/content/docs"
 
 # The guides: pages that go on from each other, in their order.
 GUIDES = [
-    ["getting-started", "first-statement", "client", "http-api", "checkpoints", "policy", "backup", "monitoring"],
+    ["getting-started", "first-statement", "client", "http-api", "checkpoints", "policy", "backup", "monitoring",
+     "change-keys", "witness"],
     ["tls"],
 ]
 SYSTEM = [["systemd"]]
@@ -120,33 +121,33 @@ def matches(expected, printed):
 
 
 class Reader:
-    """Runs steps in one directory, and one of them in the background."""
+    """Runs steps in one directory, and some of them in the background."""
 
     def __init__(self, work, env):
-        self.work, self.env, self.service, self.wrong = work, env, None, []
+        self.work, self.env, self.services, self.wrong = work, env, [], []
 
     def stop(self):
-        if self.service is None:
-            return
-        # The group: the step's shell and what it started.
-        os.killpg(self.service.pid, signal.SIGTERM)
-        self.service.wait(timeout=WAIT)
-        self.service = None
+        while self.services:
+            service = self.services.pop()
+            # The group: the step's shell and what it started.
+            os.killpg(service.pid, signal.SIGTERM)
+            service.wait(timeout=WAIT)
 
     def bash(self, code, **options):
         command = ["bash", "-euo", "pipefail", "-c", code]
         return subprocess.Popen(command, cwd=self.work, env=self.env, text=True, encoding="utf-8", **options)
 
     def start(self, step):
-        path = self.work.parent / "background"
+        path = self.work.parent / f"background-{len(self.services)}"
         with open(path, "w", encoding="utf-8") as out:
-            self.service = self.bash(step.code, stdout=out, stderr=out, start_new_session=True)
+            service = self.bash(step.code, stdout=out, stderr=out, start_new_session=True)
+        self.services.append(service)
         for _ in range(WAIT * 10):
             printed = path.read_text(encoding="utf-8")
             if step.background in printed:
                 break
-            if self.service.poll() is not None:
-                self.service = None
+            if service.poll() is not None:
+                self.services.pop()
                 raise Wrong(f"{step.place}: it ended:\n{printed}")
             time.sleep(0.1)
         else:

@@ -53,7 +53,7 @@ class Tree(unittest.TestCase):
             (self.root / name).write_text("# Title\n")
         self.add_page("one", 1, "start")
         self.write("website/config.toml", 'description = "d"\n[extra]\ndocs_groups = [["start", "S"], ["reference", "R"], ["project", "P"]]\n')
-        self.write("website/data/crates.toml", 'warning = "w"\n[[crates]]\nname = "scitt"\nversion = "1.0.0"\ntext = "t"\n')
+        self.write("website/data/crates.toml", '[[crates]]\nname = "scitt"\nversion = "1.0.0"\ntext = "t"\n')
 
     def write(self, name, text):
         (self.root / name).parent.mkdir(exist_ok=True)
@@ -115,13 +115,13 @@ class Crates(unittest.TestCase):
         return list(website.unpublished([{"name": "scitt"} | crate], lambda name, version: (name, version) == ("scitt", "0.1.0")))
 
     def test_only_a_published_version_may_be_named(self):
-        self.assertEqual(self.problems(state="alpha", version="0.1.0"), [])
+        self.assertEqual(self.problems(state="released", version="0.1.0"), [])
         self.assertEqual(self.problems(state="released", version="0.2.0"), ["scitt 0.2.0 is not on crates.io"])
 
     def test_a_version_goes_with_the_state(self):
         self.assertEqual(self.problems(state="building"), [])
         self.assertEqual(len(self.problems(state="building", version="0.1.0")), 1)
-        self.assertEqual(len(self.problems(state="alpha")), 1)
+        self.assertEqual(len(self.problems(state="released")), 1)
 
 
 class Check(unittest.TestCase):

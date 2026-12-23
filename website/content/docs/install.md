@@ -28,11 +28,11 @@ sudo apt-get install -y -qq build-essential curl jq openssl >/dev/null
 ## Install with cargo
 
 ```sh
-cargo install --quiet --locked scitt-server@0.1.0-alpha.3
-cargo install --quiet --locked scitt-client@0.1.0-alpha.3
+cargo install --quiet --locked scitt-server@0.1.0
+cargo install --quiet --locked scitt-client@0.1.0
 ```
 
-The version has to be named, because it is an alpha. Check the result:
+These are the versions that the pages describe. Check the result:
 
 ```sh
 scitt-server --version
@@ -40,8 +40,8 @@ scitt-client --version
 ```
 
 ```text
-scitt-server 0.1.0-alpha.3
-scitt-client 0.1.0-alpha.3
+scitt-server 0.1.0
+scitt-client 0.1.0
 ```
 
 Next: [getting started](@/docs/getting-started.md).
@@ -55,8 +55,8 @@ as in Debian 13:
 <!-- docs-test: skip it needs OpenSSL 3.5, and the CI job openssl builds and tests this -->
 ```sh
 sudo apt-get install -y -qq libssl-dev pkg-config
-cargo install --locked scitt-server@0.1.0-alpha.3 --no-default-features --features openssl
-cargo install --locked scitt-client@0.1.0-alpha.3 --no-default-features --features cli,openssl
+cargo install --locked scitt-server@0.1.0 --no-default-features --features openssl
+cargo install --locked scitt-client@0.1.0 --no-default-features --features cli,openssl
 ```
 
 [Cryptography](@/docs/cryptography.md) has the differences.
@@ -68,16 +68,16 @@ of the commit and the workflow that made it. With the
 [GitHub CLI](https://cli.github.com/):
 
 ```sh
-gh release download scitt-server-v0.1.0-alpha.3 --repo NormB/scitt-server --dir release
+gh release download scitt-server-v0.1.0 --repo NormB/scitt-server --dir release
 cd release
 sha256sum -c SHA256SUMS
-gh attestation verify scitt-server-0.1.0-alpha.3.crate --repo NormB/scitt-server \
-  --bundle scitt-server-0.1.0-alpha.3.intoto.jsonl \
+gh attestation verify scitt-server-0.1.0.crate --repo NormB/scitt-server \
+  --bundle scitt-server-0.1.0.intoto.jsonl \
   --signer-workflow NormB/scitt-server/.github/workflows/release.yml
 ```
 
 ```text
-scitt-server-0.1.0-alpha.3.crate: OK
+scitt-server-0.1.0.crate: OK
 …
 ```
 
@@ -85,11 +85,12 @@ The file that cargo downloads is the same one.
 
 ## Upgrade
 
-- An alpha can have another format of the log. A log made with 0.1.0-alpha.2 does
-  not open with 0.1.0-alpha.3, and there is no way to convert one.
-- 0.1.0-alpha.3 requires post-quantum algorithms.
-  [Older peers](@/docs/post-quantum.md#older-peers-and-what-they-cost) says what
-  stops working, and the option for each.
+- A log made with 0.1.0 opens in every later version 0.x, or that version has a command
+  that converts it.
+- A log made with 0.1.0-alpha.3 opens as it is. Once its keys or its policy were changed,
+  0.1.0-alpha.3 refuses it. A log made with an older alpha does not open.
+- 0.1.0-alpha.3 took any text for `runs_until` in a policy. A log that has one there that
+  is no date is refused.
 - The [changelog](@/docs/changelog.md) says what each version changes.
 - Before a new version, [make a backup](@/docs/backup.md).
 

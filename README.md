@@ -34,17 +34,12 @@ peers that do not know the algorithms yet.
 [Post-quantum](https://scitt-server.com/docs/post-quantum/) says how to serve older
 peers.
 
-> [!WARNING]
-> **Experimental: do not use it for anything real.** The programs and the format
-> of the log will change, nobody outside the project has reviewed them, and the
-> users of a service have to trust its operator.
-
 > [!IMPORTANT]
 > **What is registered is public and stays.** Issuer, subject and digest of a
 > statement cannot be taken back. Never put personal data in them, and never the
 > bare digest of something that can be guessed.
 
-**Status: alphas.** Three crates are on crates.io:
+Three crates are on crates.io:
 
 | Crate | What it is | Version | Documentation |
 |---|---|---|---|
@@ -59,9 +54,12 @@ peers.
   checkpoints.
 - No certificates of issuers: the policy lists each issuer with its public keys.
 - No rate limits, only limits on size, time, connections and waiting requests.
-- No way to change the keys of a log, to repair one that lost entries, or to
-  start a successor.
+- No way to repair a log that lost entries, to start a successor, or to remove a
+  statement.
 - One process for each log.
+
+No independent audit has been made. A log made with 0.1.0 opens in every later version
+0.x, or that version has a command that converts it.
 
 The documentation is at [scitt-server.com](https://scitt-server.com/docs/).
 
@@ -96,10 +94,12 @@ It is meant for any project that signs statements.
 | Part | Today |
 |---|---|
 | Interface | `POST /entries`, `GET /entries/{id}` and the keys, after [draft-ietf-scitt-scrapi-11](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11) |
-| Receipts | COSE receipts ([RFC 9942](https://www.rfc-editor.org/rfc/rfc9942.html)) with ML-DSA-65 or ML-DSA-87 |
+| Receipts | COSE receipts ([RFC 9942](https://www.rfc-editor.org/rfc/rfc9942.html)) with ML-DSA-65 or ML-DSA-87, and with ES256 for clients that ask for it |
 | Log | A Merkle tree ([RFC 9162](https://www.rfc-editor.org/rfc/rfc9162.html)), today in one SQLite file, with a signed checkpoint for each commit |
 | Reading it | Everybody can read the whole log: tiles and checkpoints in the formats of [C2SP](https://c2sp.org/), statements with their times |
 | Policy | Who may register is an entry of the log, signed by an operator key that is not on the server |
+| Keys | Which keys sign is an entry too. A key can be [replaced, or withdrawn](https://scitt-server.com/docs/change-keys/) if it was stolen |
+| Witness | The program can be a [witness](https://scitt-server.com/docs/witness/) for the logs of other operators |
 | Old copies | An anchor file outside the log shows a start from an old backup; the service then registers nothing |
 | Network | TLS 1.3, only with a post-quantum key exchange (ML-KEM) |
 | Operation | Backup while it runs, a check of the whole log offline, numbers for Prometheus |
@@ -110,7 +110,7 @@ It is meant for any project that signs statements.
 Linux or another Unix, Rust 1.99 and a C compiler:
 
 ```sh
-cargo install --locked scitt-server@0.1.0-alpha.3 scitt-client@0.1.0-alpha.3
+cargo install --locked scitt-server@0.1.0 scitt-client@0.1.0
 ```
 
 There are no ready-made programs to download. Then:

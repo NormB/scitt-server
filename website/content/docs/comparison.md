@@ -25,6 +25,8 @@ project. Each was read at its source on 22 December 2026, in the revision that t
 - Hashes only, checked by the program
 - The policy in the log, signed by an operator
 - A defined answer to a restored backup
+- Keys that can be replaced and withdrawn, in the log
+- A witness for other logs in the same program
 - Post-quantum algorithms for receipts, checkpoints and TLS, required by default
 - One program and one file
 
@@ -32,7 +34,6 @@ project. Each was read at its source on 22 December 2026, in the revision that t
 
 | You need | Take |
 |---|---|
-| Something for real use now | Not this one: it is an experimental alpha |
 | Proof by hardware of what the service runs | scitt-ccf-ledger |
 | A public instance to try | capsule-anchor |
 | Signatures of software that others can look up | Rekor, with Sigstore |

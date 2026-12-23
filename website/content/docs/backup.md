@@ -31,11 +31,15 @@ Copy the private keys once, to another place, and keep them there:
 
 | File | Needed to |
 |---|---|
-| `receipt-key.pem` | Give receipts |
+| `receipt-key.pem`, and each other receipt key in use | Give receipts |
 | `checkpoint-key.pem`, and `checkpoint-key-ed25519.pem` if there is one | Register anything |
 | `operator-key.pem` | Change the policy, or [override](#if-the-anchor-file-is-lost) |
 
-There is no way to replace a lost key in this version.
+A lost receipt key can be [replaced](@/docs/change-keys.md). Without
+`checkpoint-key.pem` the service does not start, and nothing can replace it. A lost operator key is lost for good,
+unless the log has [several operators](@/docs/keys.md#several-operators).
+
+After each change of the keys, copy the new private keys too.
 
 ## The anchor file
 
@@ -142,4 +146,4 @@ entries, it contradicts receipts that are out from now on.
 A copy of the log that runs on another machine with an anchor file of its own.
 Both then give the same places to different statements, and only two checkpoints
 of the same size with different roots show it. Witnesses could notice that by
-themselves; this version has none.
+themselves; this version sends them no checkpoints yet.

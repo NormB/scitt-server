@@ -14,10 +14,12 @@ The others are read-only additions, for those who check the whole log.
 | Request | Answer |
 |---|---|
 | `POST /entries` | Registers a statement: 201 with the receipt, and its address in `Location` |
-| `GET /entries/{id}` | A new receipt for an entry. With `?alg=-49`, only if it has this COSE algorithm |
+| `GET /entries/{id}` | A new receipt for an entry. With `?alg=-7`, for example, under the active key with this COSE algorithm, or 404 |
 | `GET /.well-known/scitt-keys` | The keys that verify the receipts, a COSE Key Set |
 | `GET /.well-known/scitt-keys/{kid}` | One of them, by its thumbprint in base64url |
 | `GET /entries/{id}/statement` | The statement as it is registered |
+| `GET /policy`, `GET /tlog/1/policy` | The signed [policy](@/docs/policy.md) in force, as COSE |
+| `GET /keys`, `GET /tlog/1/keys` | The signed [statement about the keys](@/docs/change-keys.md) in force, as COSE. Only this says which keys were withdrawn |
 | `GET /tlog/1/checkpoint` | The newest signed [checkpoint](@/docs/checkpoints.md) |
 | `GET /tlog/1/checkpoint/{size}` | The one of a size |
 | `GET /tlog/1/tile/...` | The tree as [tiles](https://c2sp.org/tlog-tiles) |
@@ -46,6 +48,16 @@ curl -s -o again.receipt -w '%{http_code} %{content_type}\n' \
 ```
 
 `curl` checks nothing. `scitt-client` does.
+
+**Each independent log needs a host name of its own.** Clients fetch the set of keys at the
+root of the host, `/.well-known/scitt-keys`, so two logs behind one name would answer for
+each other.
+
+The policy says how to check a receipt: `entry_rule` is how an entry is made from a
+statement, and `receipt_profile` names the tree.
+
+A [witness](@/docs/witness.md) has two addresses of its own, those of
+[tlog-witness](https://c2sp.org/tlog-witness@v1.1.0).
 
 ## Errors
 
@@ -81,7 +93,7 @@ after it can change. No error repeats a part of the request.
 | `query` | 400 | Malformed request | `alg` is one number in decimal |
 | `locator` | 400 | Invalid locator | An entry is named by 64 lowercase hexadecimal digits |
 | `entry`, `checkpoint`, `tile`, `statements`, `path` | 404 | Not Found | There is no such thing |
-| `algorithm` | 404 | Not Found | The service has no receipts with the algorithm of `alg` |
+| `algorithm` | 404 | Not Found | The service has no active key with the algorithm of `alg` |
 | `key` | 404 | No such key | There is no key with this identifier |
 | `method` | 405 | Method Not Allowed | `Allow` names the right one |
 | `time` | 408 | Request Timeout | The statement did not arrive within 10 seconds |

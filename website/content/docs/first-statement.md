@@ -67,7 +67,7 @@ scitt-client verify --statement release.statement --issuer-key issuer.pem.pub \
 
 ```text
 ["issuer-signature","file","registered"]
-["issuer-identity","truth","service-identity","time","position","one-log","newest"]
+["issuer-identity","truth","service-identity","time","position","one-log","newest","key-state"]
 ```
 
 The second line is as important as the first: it says what a receipt does not
