@@ -14,7 +14,7 @@ the sources are in [design.md](design.md); the exact rules in
 | D4 | Storage, tiles, witnesses | One SQLite file; C2SP formats | Decided, 2026-12-22 | Storage: medium. Formats: high |
 | D5 | Receipt algorithm | ML-DSA-65 (-49), or ML-DSA-87; a classical one only as a second receipt | Decided with D19, 2026-12-22 | Low |
 | D6 | Who runs the first service, and priority | The owner, privately; no public instance before stage 3 | Decided, 2026-12-22 | A public promise is hard to take back |
-| D7 | Removal of a statement body | Possible, off unless the policy says so | Working assumption, 2026-12-22 | High: must be announced from entry 0 |
+| D7 | Removal of a statement body | Possible, off unless the policy says so from entry 0 on | Decided, 2026-12-23 | High: must be announced from entry 0 |
 | D8 | sipnab's statement | Hash envelope over a salted record | Working assumption, 2026-12-22 | Low now, higher once statements are logged |
 | D9 | What vcon-server registers | Its server checkpoint | Working assumption, 2026-12-22 | Low |
 | D10 | CBOR and COSE library | `ciborium`, hidden behind our own types | Working assumption, 2026-12-22 | Low while hidden |
@@ -23,7 +23,7 @@ the sources are in [design.md](design.md); the exact rules in
 | D13 | Receipt before or after witnesses | Before; "after" as a setting | Working assumption, 2026-12-22 | Low |
 | D14 | Library limits | No input or output, Rust 1.85 | Working assumption, 2026-12-22 | High after 1.0 |
 | D15 | Name | Keep `scitt-server` | Working assumption, 2026-12-22 | Rises with every user |
-| D16 | Outside review | One, before "experimental" is dropped | Working assumption, 2026-12-22 | - |
+| D16 | Outside review | None before 0.1.0. The word "experimental" is dropped without it | Decided, 2026-12-23 | - |
 | D17 | Post-quantum signatures, standards, cryptographic library | ML-DSA from the start; NIST algorithms; a library chosen at build | Decided, 2026-12-22; details open | Low for the library, high for formats |
 | D18 | Two receipts with different algorithms | `GET /entries/{id}?alg=` for the second one | Decided, 2026-12-22 | Low |
 | D19 | Post-quantum required by default | ML-KEM for traffic, ML-DSA for signatures; anything weaker is a named, visible choice | Decided, 2026-12-22 | Loosening: low. Old entries keep their signatures |
@@ -53,7 +53,9 @@ the sources are in [design.md](design.md); the exact rules in
 | c. SHA-256 of the signed bytes, without signature | Second signature forms and re-signing do not make a new entry | The tree does not prove which signature was logged |
 
 **Choice:** b. How others read the RFC is a question for the SCITT working
-group; until it is answered no log is meant to last.
+group, and is open. Since 23 December 2026 that no longer holds anything up: logs
+made with 0.1.0 are meant to last, and keep this rule for good. A different answer
+of the group would mean new logs. The signed policy of each log names the rule.
 **Cost later:** none possible for an existing log. A new rule needs a new log,
 and every verifier must know both.
 
@@ -106,7 +108,7 @@ one beside it.
 
 | Option | For | Against |
 |---|---|---|
-| **a. The owner, privately, marked experimental** | Real use, no promise to anyone | A log that only its owner uses proves little |
+| **a. The owner, privately** | Real use, no promise to anyone | A log that only its owner uses proves little |
 | b. A public instance early | Users can try it | A promise for years, abuse, data protection duties |
 | c. Only software, no instance | Least work | Nobody sees it work |
 
@@ -115,7 +117,7 @@ one beside it.
 
 ## D7. Removal of a statement body
 
-*Working assumption, 22 December 2026.*
+*Working assumption, 22 December 2026. Decided, 23 December 2026.*
 
 | Option | For | Against |
 |---|---|---|
@@ -123,8 +125,9 @@ one beside it.
 | **b. Only if the policy announced it; logged; the digest stays** | An answer exists; all proofs still verify | The removed entry cannot be audited again, which section 5.1.1.2 requires |
 | c. Automatic after some years | Limits storage | Turns an exception into a rule |
 
-**Recommendation:** b, off by default. Get legal advice before the first
-public instance.
+**Choice:** b, off by default. `init --allow-removal` of 0.1.0 announces it, although
+the command that removes comes later: no later version could make up for it. Get legal
+advice before the first public instance.
 **Cost later:** high. Announcing it afterwards breaks a promise made to
 earlier issuers. It also needs D2 option b.
 
@@ -238,16 +241,20 @@ page. The trademark registers have not been searched.
 
 ## D16. Outside review
 
-*Working assumption, 22 December 2026.*
+*Working assumption, 22 December 2026. Decided otherwise by the owner, 23 December
+2026.*
 
 | Option | For | Against |
 |---|---|---|
-| **a. Review of design and code of statement, receipt, tree, restore and rotation, in stage 3** | One review of finished work | Late for basic mistakes |
+| a. Review of design and code of statement, receipt, tree, restore and rotation, in stage 3 | One review of finished work | Late for basic mistakes |
 | b. Design now, code later | Finds mistakes before the entry rule is fixed | Two reviews |
-| c. None | Free | The service asks for trust and has not earned it |
+| **c. None before 0.1.0** | Free | The service asks for trust and has not earned it |
 
-**Recommendation:** a, plus an early check of the entry rule by asking the
-working group (D2).
+**Choice:** c. The versions have no alpha designator from 0.1.0 on, and the programs and
+pages no longer say "experimental", without an outside review. What stays is a fact and
+not a label: SECURITY.md and the status page say that no independent audit has been made,
+and the threat model says what users have to trust the operator for. A review is still
+part of stage 3.
 
 ## D17. Post-quantum signatures, standards, cryptographic library
 

@@ -193,7 +193,7 @@ fn other_requests_get_a_problem() {
         assert_eq!(reply.header("allow").is_some(), status == 405, "{method} {path}");
     }
     let page = server.get("/");
-    assert!(String::from_utf8_lossy(&page.body).contains("EXPERIMENTAL"), "the start page");
+    assert!(String::from_utf8_lossy(&page.body).contains("rely on the operator"), "the start page");
 }
 
 /// SRV-512, SRV-513, for a service with one key.
@@ -407,7 +407,6 @@ fn plain_http_stays_on_this_machine_unless_the_risk_is_named() {
     let log = Log::new(Algorithm::MlDsa65);
     let error = refused(&log, &["--listen", "0.0.0.0:0"]);
     assert!(error.contains("not a loopback address"), "{error}");
-    assert!(error.contains("EXPERIMENTAL"), "{error}");
     let mut command = program();
     command.arg("serve").arg("--data").arg(log.path());
     // An address of documentation: it is allowed, and then cannot be had.
@@ -477,9 +476,14 @@ fn a_failed_write_ends_the_service() {
 /// SRV-908, and what `init` says to do next.
 #[test]
 fn the_program_says_what_it_is() {
-    for arguments in [&["--help"][..], &["init", "--help"], &["serve", "--help"]] {
-        let output = program().args(arguments).output().expect("help");
-        assert!(String::from_utf8_lossy(&output.stdout).contains("EXPERIMENTAL"), "{arguments:?}");
+    for (arguments, words) in [
+        (&["--help"][..], "sends no checkpoints of its log to witnesses"),
+        (&["init", "--help"], "This version cannot remove any"),
+    ] {
+        let help = program().args(arguments).output().expect("help").stdout;
+        let help = String::from_utf8(help).expect("a text");
+        let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(help.contains(words), "{arguments:?}: {help}");
     }
     let directory = Directory::new();
     let key = SigningKey::generate(KeyType::MlDsa65).expect("a key");

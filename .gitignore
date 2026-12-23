@@ -3,6 +3,8 @@
 .env
 *.key
 *.pem
+# Public keys of the logs that released versions made.
+!/crates/scitt-server/tests/log*/**/*public-key*.pem
 __pycache__/
 /website/public/
 # Written from docs/ and CHANGELOG.md by scripts/website.py.

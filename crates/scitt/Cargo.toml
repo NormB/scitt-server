@@ -1,6 +1,6 @@
 [package]
 name = "scitt"
-description = "Experimental. SCITT without a network or a runtime: signed statements, receipts, checkpoints with witnesses, the RFC 9162 Merkle tree, and a client that leaves HTTP to its caller."
+description = "SCITT without a network or a runtime: signed statements, receipts, checkpoints with witnesses, and the RFC 9162 Merkle tree."
 version.workspace = true
 edition.workspace = true
 rust-version = "1.85"
@@ -23,11 +23,12 @@ aws-lc = ["dep:aws-lc-rs"]
 openssl = ["dep:openssl"]
 # Private keys: made, read, written and used.
 signer = ["dep:zeroize"]
-# Receipts of scitt-ccf-ledger. Experimental: a draft defines them.
-experimental-ccf = []
+# Receipts of scitt-ccf-ledger. A draft defines them, with a number that is not
+# assigned.
+ccf = []
 
 [package.metadata.docs.rs]
-features = ["aws-lc", "experimental-ccf", "signer"]
+features = ["aws-lc", "ccf", "signer"]
 
 [dependencies]
 aws-lc-rs = { version = "1.20.0", optional = true }

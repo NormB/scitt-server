@@ -588,6 +588,10 @@ fn insert(db: &Connection, entry: &Entry) -> Result<(), Error> {
     Ok(())
 }
 
+/// The format of 0.1.0-alpha.2. Logs of a later one open, or are converted
+/// (SRV-906).
+const LAST_FORMAT_WITHOUT_PROMISE: i32 = 5;
+
 fn check_format(db: &Connection) -> Result<(), Error> {
     let number = |name| db.pragma_query_value(None, name, |row| row.get::<_, i32>(0));
     if number("application_id")? != APPLICATION_ID {
@@ -595,8 +599,9 @@ fn check_format(db: &Connection) -> Result<(), Error> {
     }
     let format = number("user_version")?;
     if format != FORMAT {
-        let why = if format < FORMAT {
-            "It was made by an earlier alpha, whose logs cannot be converted: make a new log"
+        let why = if format <= LAST_FORMAT_WITHOUT_PROMISE {
+            "scitt-server 0.1.0-alpha.2 or before made it, whose logs cannot be converted: make a \
+             new log"
         } else {
             "It was made by a newer version"
         };

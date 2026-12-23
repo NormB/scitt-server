@@ -3,9 +3,6 @@
 //! The parts of the program `scitt-server`, for those who want to run the
 //! service inside another program or a test.
 //!
-//! **Experimental. Do not rely on it: nobody independent has reviewed it, and
-//! the interface and the format of the log will change.**
-//!
 //! [`init`] makes a log in a directory, [`Service`] registers statements and
 //! gives receipts, [`serve`] offers a service over HTTP, and [`verify`] checks
 //! a whole log. [`witness`] signs the checkpoints of other logs. The README of

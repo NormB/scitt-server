@@ -1666,7 +1666,8 @@ def service_vectors():
     """JSON texts. <name> stands for a COSE key of keys.json, in base64url."""
     row = {"iss": ISS, "algorithms": [-49, -50], "keys": ["<issuer-pq65>"]}
     policy = {
-        "type": "policy", "version": 2, "number": 1, "previous": None, "name": LOG_ISS, "origin": ORIGIN,
+        "type": "policy", "version": 3, "number": 1, "previous": None, "name": LOG_ISS, "origin": ORIGIN,
+        "entry_rule": "sha-256-of-cose-sign1-empty-unprotected", "receipt_profile": "RFC9162_SHA256",
         "operator_keys": ["<operator-pq65>"], "hash_algorithms": [-16, -43, -44], "extra_headers": [],
         "limits": {"statement": 49152, "iss": 512, "sub": 256, "certificates": 4}, "issuers": [row],
         "witnesses": "quorum none\n", "receipt_after_quorum": False, "removal": False, "order": "none",
@@ -1706,6 +1707,20 @@ def service_vectors():
     case("operator-key-none", False, "no operator key", policy, operator_keys=[])
     case("global-algorithms", False, "the member of version 1", policy, algorithms=[-49])
     case("version-1", False, "version 1", policy, version=1)
+    no_rules = {"version": 2, "entry_rule": "absent", "receipt_profile": "absent"}
+    case("version-2", True, "version 2, of 0.1.0-alpha.3: without entry_rule and receipt_profile", policy, **no_rules)
+    case("version-2-with-rules", False, "version 2 does not have these members", policy, version=2)
+    case("version-4", False, "a version that is not known", policy, version=4)
+    case("entry-rule-missing", False, "no entry_rule", policy, entry_rule="absent")
+    case("entry-rule-unknown", False, "another entry_rule", policy, entry_rule="sha-256")
+    case("receipt-profile-missing", False, "no receipt_profile", policy, receipt_profile="absent")
+    case("receipt-profile-unknown", False, "another receipt_profile", policy, receipt_profile="CCF_LEDGER_SHA256")
+    case("removal", True, "removal announced in the first policy", policy, removal=True)
+    case("runs-until", True, "a date", policy, runs_until="2028-02-29")
+    for name, date in [("words", "next year"), ("empty", ""), ("time", "2028-02-29T00:00:00Z"),
+                       ("short", "2028-2-29"), ("other-order", "29-02-2028"), ("no-leap-year", "2027-02-29"),
+                       ("month-13", "2028-13-01"), ("day-0", "2028-01-00")]:
+        case("runs-until-" + name, False, "no day in the form YYYY-MM-DD", policy, runs_until=date)
     case("own-name", False, "an issuer with the name of the log", policy, issuers=[{**row, "iss": LOG_ISS}])
     case("issuer-twice", False, "two rows for one issuer", policy, issuers=[row, row])
     case("keys", True, "ML-DSA for receipts and checkpoints", keys)
@@ -1764,12 +1779,31 @@ def service_vectors():
                         "after": transitions[0]["after"].replace('"number": 2', '"number": 3')})
     transitions.append({**transitions[0], "name": "wrong-previous", "accept": False, "note": "previous names another entry",
                         "after": transitions[0]["after"].replace(entry, sha256(b"x").hex())})
+    policy_transitions = []
+    for name, accept, note, first_says, then_says in [
+        ("same", True, "nothing changed", False, False),
+        ("removal-stays", True, "announced in both", True, True),
+        ("removal-off", True, "turned off for good", True, False),
+        ("removal-on-later", False, "not announced from entry 0 on", False, True),
+    ]:
+        policy_transitions.append({
+            "name": name, "accept": accept, "note": note, "before": json.dumps({**policy, "removal": first_says}),
+            "before_entry": entry,
+            "after": json.dumps({**policy, "number": 2, "previous": entry, "removal": then_says})})
+    version_2 = {k: v for k, v in {**policy, "version": 2}.items() if k not in ("entry_rule", "receipt_profile")}
+    for name, accept, note, before, after in [
+        ("version-2-to-3", True, "the rules are named from now on", version_2, policy),
+        ("version-3-to-2", False, "the rules are no longer named", policy, version_2),
+    ]:
+        policy_transitions.append({
+            "name": name, "accept": accept, "note": note, "before": json.dumps(before), "before_entry": entry,
+            "after": json.dumps({**after, "number": 2, "previous": entry})})
     whole = json.dumps(policy)
     cases.append({"name": "member-twice", "accept": False, "note": "a member twice",
                   "json": '{"type": "policy", ' + whole[1:]})
     case("member-unknown", False, "a member that is not in the table", policy, colour="blue")
     case("member-missing", False, "no origin", policy, origin="absent")
-    return {"cases": cases, "transitions": transitions}
+    return {"cases": cases, "transitions": transitions, "policy_transitions": policy_transitions}
 
 
 # --- the client's state machine (spec section 7) -----------------------------

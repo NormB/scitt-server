@@ -1,7 +1,7 @@
 # Design of scitt-server
 
-State: 22 December 2026, while only alphas are published. This document gives the
-reasons. The exact rules are in [spec.md](spec.md); where the two differ, the
+State: 23 December 2026, with 0.1.0. This document gives the reasons. The exact
+rules are in [spec.md](spec.md); where the two differ, the
 specification holds. D1 to D19 are the decisions in
 [decisions.md](decisions.md).
 
@@ -19,7 +19,7 @@ answers each with a receipt that can be checked offline. The proposal:
 |---|---|
 | Interface | All of SCRAPI 11, plus read-only resources for auditors |
 | What is logged | Signed statements over a **hash** only ([RFC 9995][rfc9995]); everything else is refused by default |
-| Log | RFC 9162 SHA-256 tree in one SQLite file, one writer, served as [C2SP tiles][tiles] |
+| Log | RFC 9162 SHA-256 tree, today in one SQLite file, one writer, served as [C2SP tiles][tiles] |
 | Receipts | COSE receipts ([RFC 9942][rfc9942]) |
 | Post-quantum | Required by default: ML-KEM for traffic, ML-DSA for signatures (D19) |
 | Against a lying operator | Signed checkpoints, cosigned by independent witnesses over the [C2SP witness protocol][witness] |
@@ -555,7 +555,7 @@ if other work takes the time.
 | Stage | Entry | Exit | Size | Weeks |
 |---|---|---|---|---|
 | **1. Library** `scitt` | D1, D2, D3, D10, D17 decided | All vectors pass; sipnab uses it and checks its receipts; verifies receipts of two other services | 2,000 to 3,000 lines | 3 to 5 |
-| **2. Small server**, marked experimental | Stage 1; SCRAPI RFC published or its text re-read; D4 to D7 and D11 to D13 decided | Conformance tests pass; killed at random points 10,000 times without losing an acknowledged entry; restored old backup refused through the anchor file; sipnab registers with it in CI | 3,500 to 5,500 lines | 5 to 8 |
+| **2. Server** | Stage 1; SCRAPI RFC published or its text re-read; D4 to D7 and D11 to D13 decided | Conformance tests pass; killed at random points 10,000 times without losing an acknowledged entry; restored old backup refused through the anchor file; sipnab registers with it in CI | 3,500 to 5,500 lines | 5 to 8 |
 | **3. Trustworthy** | Stage 2 in the owner's use for a month | Cosigned by 2 witnesses run by others; follower, rotation, successor and restore each rehearsed; outside review done, its findings fixed or published | 2,000 to 3,000 lines | 3 to 5, plus the review |
 | **4. First independent operator** | Stage 3 | Somebody else runs it for 3 months, upgrades once, restores once in rehearsal; 1.0 | Mostly guides | 1 to 2, plus the 3 months |
 
@@ -568,8 +568,8 @@ its operator has to be trusted. The time and price of the outside review are
 and `verify`); built-in TLS (use a proxy); tokens; `kid` issuers; CCF receipt
 verification. If still short, stop after stage 1 and use an existing service.
 **Do not cut:** the hash-only rule, policy in the log, the restore check,
-witnesses before the word
-"experimental" goes.
+witnesses in the log's own service
+(stage 3).
 
 ## 13. Risks
 
@@ -598,10 +598,10 @@ witnesses before the word
 
 [scitt-server.com](https://scitt-server.com/) has a front page, guides and
 reference pages, and pages made from this directory: design, decisions and
-specification. What the front page says while there are only alphas:
+specification. What the front page says:
 
 - What a transparency service is, in a few sentences.
-- That this is experimental and not for real use, and the state of each crate.
+- The state of each crate, and what a user has to trust the operator for.
 - What it will not do: store content, or tell whether a statement is true.
 - Where to read more, and which other services exist today.
 - That it is an independent project and not a product of the IETF.
@@ -618,8 +618,8 @@ Decided on 22 December 2026:
    a running log.
 3. **Hashes only** (D3) is the default.
 4. **One SQLite file, C2SP tiles and witnesses** (D4).
-5. **The first service** (D6) is run by the project's owner, privately and
-   marked experimental. No public instance before stage 3 is done.
+5. **The first service** (D6) is run by the project's owner, privately. No public
+   instance before stage 3 is done.
 
 ## Sources
 

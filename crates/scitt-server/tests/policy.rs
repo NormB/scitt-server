@@ -14,10 +14,10 @@ use scitt::checkpoint::SignedCheckpoint;
 use scitt::key::{Algorithm, KeyType};
 use scitt::receipt::{Receipt, TrustedLog};
 use scitt::signer::SigningKey;
-use scitt::statement::Draft;
+use scitt::statement::{Draft, Statement};
 use scitt_server::{
-    Change, PolicyChanges, RegisterError, Service, next_policy, read_private_key, sign_change,
-    verify,
+    Change, PolicyChanges, RegisterError, Service, Setup, next_policy, read_private_key,
+    sign_change, verify,
 };
 
 const NEW: &str = "https://new.example";
@@ -124,6 +124,77 @@ fn only_the_operator_makes_the_next_policy() {
         Ok(3),
         "signed by the new key"
     );
+}
+
+/// Writes another second policy into the log, as a program without the rules of
+/// this one would have. The operator has signed it.
+fn replace_second_policy(log: &Log, edit: impl Fn(String) -> String) {
+    let json = next_policy(log.path(), &PolicyChanges::default()).expect("a policy");
+    let key = operator(log);
+    let content = edit(json).into_bytes();
+    let draft = Draft::with_content(LOG, "log.example/tlog/1", "application/json", content);
+    let statement = sign(&key, draft.expect("a statement").key(key.public_key()));
+    let id = Statement::read(&statement).expect("a statement").cose().entry();
+    assert_eq!(change(log, &PolicyChanges::default(), |json| json, &key), Ok(2), "a good one");
+    let db = rusqlite::Connection::open(log.database()).expect("the database");
+    let sql = "UPDATE entry SET statement = ?1, id = ?2 WHERE number = 2";
+    assert_eq!(db.execute(sql, (statement, id)), Ok(1), "another one");
+}
+
+/// SRV-801: whoever registered something knew whether it can be removed.
+#[test]
+fn removal_is_announced_from_entry_0_on_or_never() {
+    let on = |json: String| json.replace("\"removal\": false", "\"removal\": true");
+    let off = |json: String| json.replace("\"removal\": true", "\"removal\": false");
+    let same = |json: String| json;
+    let none = PolicyChanges::default();
+    let without = Log::new(Algorithm::MlDsa65);
+    let next = next_policy(without.path(), &none).expect("a policy");
+    assert!(next.contains("\"removal\": false"), "off without the option: {next}");
+    let error = change(&without, &none, on, &operator(&without)).expect_err("too late");
+    assert!(error.to_string().contains("cannot be turned on"), "{error}");
+    assert_eq!(verify(without.path(), &[]).expect("a good log").size(), 2, "nothing is written");
+
+    let log = Log::with(Setup::allow_removal);
+    let key = operator(&log);
+    let json = next_policy(log.path(), &none).expect("a policy");
+    let summary = sign_change(Change::Policy, json.as_bytes(), &key).expect("a signature");
+    assert!(summary.summary().contains("may be removed one day"), "{}", summary.summary());
+    assert_eq!(change(&log, &none, same, &key), Ok(2), "it stays");
+    assert_eq!(change(&log, &none, off, &key), Ok(3), "it is turned off");
+    change(&log, &none, on, &key).expect_err("for good");
+    assert_eq!(verify(log.path(), &[]).expect("a good log").size(), 4, "each policy");
+
+    // One that a program without this rule wrote.
+    replace_second_policy(&without, on);
+    let error = verify(without.path(), &[]).expect_err("a wrong policy").to_string();
+    assert!(error.contains("entry 2") && error.contains("cannot be turned on"), "{error}");
+    let error = Service::open(without.path()).expect_err("a wrong policy").to_string();
+    assert!(error.contains("cannot be turned on"), "at a start: {error}");
+}
+
+/// Versions before 0.1.0 took any text for the date.
+#[test]
+fn the_end_of_a_log_is_a_date() {
+    let log = Log::new(Algorithm::MlDsa65);
+    let until = |text: &'static str| {
+        move |json: String| {
+            json.replace("\"runs_until\": null", &format!("\"runs_until\": \"{text}\""))
+        }
+    };
+    let none = PolicyChanges::default();
+    let error = change(&log, &none, until("next year"), &operator(&log)).expect_err("no date");
+    assert!(error.to_string().contains("not a date such as 2030-12-31"), "{error}");
+    let other = Log::new(Algorithm::MlDsa65);
+    assert_eq!(change(&other, &none, until("2030-12-31"), &operator(&other)), Ok(2), "a date");
+
+    replace_second_policy(&log, until("next year"));
+    for error in [
+        verify(log.path(), &[]).expect_err("no date").to_string(),
+        Service::open(log.path()).expect_err("no date").to_string(),
+    ] {
+        assert!(error.contains("`runs_until` is not a date"), "{error}");
+    }
 }
 
 /// An operator who logs an older policy again must not believe that it is in

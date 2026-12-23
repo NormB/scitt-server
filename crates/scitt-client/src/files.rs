@@ -14,8 +14,9 @@ use zeroize::Zeroizing;
 
 use crate::report::{Exit, Failure};
 
-/// The longest file with keys or certificates that is read, in bytes.
-const MAX_TEXT_LEN: usize = 1_048_576;
+/// The longest file with keys or certificates that is read, in bytes. The
+/// largest key set that `fetch-keys` takes has less than this in PEM.
+const MAX_TEXT_LEN: usize = 8_388_608;
 
 /// The longest private key file, in bytes. The library reads as much.
 const MAX_PRIVATE_LEN: usize = 16_384;

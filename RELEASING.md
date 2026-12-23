@@ -23,6 +23,23 @@ crate, but only under the [conditions of crates.io](https://crates.io/policies),
 for example within 72 hours of its first version, so a release is planned as if
 it were for good.
 
+## What a version promises
+
+- **Logs.** A log made with 0.1.0 opens in every later version 0.x of `scitt-server`, or
+  that version has a command that converts it. So do its key files, its anchor file and
+  the state of a witness. A rule for statements that becomes stricter holds for new
+  entries only, because `verify` repeats every decision.
+- **Libraries and commands** follow the rules of
+  [Cargo](https://doc.rust-lang.org/cargo/reference/semver.html) for 0.x: a change that
+  breaks a caller needs 0.2.0. For a command, that is a change of an option, of the
+  meaning of an exit status, or of a member of the JSON output. New ones may come, and
+  text for people may change. The feature `ccf` of `scitt` is an exception, because a
+  draft defines its format.
+
+`crates/scitt-server/tests/logs` has a log and a witness made by released versions, and
+a test opens them. What is there is never changed: if the test fails, the program is
+wrong.
+
 ## Settings, made once
 
 ### On GitHub
@@ -75,6 +92,8 @@ the crate publishes the first version by hand:
    concern the crate under a heading of the form
    `## [scitt 0.1.0] - 2027-01-31`. No text stands before the first entry: what
    users must know first is the first entry. Read it once more as a user would.
+   For `scitt-server`, add a log made by the new version if its formats have something
+   new: `cargo test -p scitt-server --test old_logs -- --ignored`.
 2. Merge it when CI passes. If `scitt` and `scitt-server` are both released,
    `scitt` goes first.
 3. Tag that commit and push the tag:

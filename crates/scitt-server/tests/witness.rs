@@ -498,7 +498,7 @@ fn a_classical_key_is_asked_for_and_seen() {
             let server = Server::run_with(command, file.into()).expect("it starts");
             let page = server.get("/");
             let page = String::from_utf8(page.body).expect("a text");
-            assert!(page.contains("EXPERIMENTAL"), "{page}");
+            assert!(page.contains("only if that extends"), "{page}");
             assert!(keys.iter().all(|key| page.contains(&key.to_string())), "{page}");
             let reply = last(server.address, &log);
             let older = if reply.status == 200 { 5 } else { 0 };
@@ -511,7 +511,7 @@ fn a_classical_key_is_asked_for_and_seen() {
             for warning in ["CLASSICAL WITNESS KEY: ", "CLASSICAL LOG: log.example/1 "] {
                 assert_eq!(errors.contains(warning), with_classical, "{warning}{errors}");
             }
-            assert!(errors.contains("Plain HTTP: ") && errors.contains("EXPERIMENTAL"), "{errors}");
+            assert!(errors.contains("Plain HTTP: "), "{errors}");
         }
     }
 }

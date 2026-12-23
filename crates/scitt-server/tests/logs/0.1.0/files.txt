@@ -1,0 +1,7 @@
+log.anchor
+log/checkpoint-public-keys.txt
+log/log.sqlite
+log/receipt-public-key-classical.pem
+log/receipt-public-key.pem
+witness/witness-public-keys.txt
+witness/witness.sqlite

@@ -21,7 +21,10 @@ use crate::{Error, Refusal};
 
 /// The version of the form of a policy. Version 1 had one list of algorithms for
 /// all issuers.
-const POLICY_VERSION: u32 = 2;
+const POLICY_VERSION: u32 = 3;
+/// Version 2 of 0.1.0-alpha.3 does not have `entry_rule` and `receipt_profile`.
+/// Such a log has the rules that [`EntryRule`] and [`ReceiptProfile`] name.
+const OLDEST_POLICY_VERSION: u32 = 2;
 /// The version of the form of the other statements.
 const VERSION: u32 = 1;
 const JSON: &str = "application/json";
@@ -55,6 +58,11 @@ constant!(PolicyType, Policy, "policy");
 constant!(KeysType, Keys, "keys");
 constant!(OverrideType, Override, "override");
 constant!(Order, None, "none");
+// How an entry is made from a statement: SHA-256 of the tagged COSE_Sign1 with
+// an empty unprotected header (LIB-301, LIB-302).
+constant!(EntryRule, Sha256, "sha-256-of-cose-sign1-empty-unprotected");
+// The profile of the receipts, by its name at IANA.
+constant!(ReceiptProfile, Rfc9162, "RFC9162_SHA256");
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -65,6 +73,10 @@ pub(crate) struct PolicyText {
     previous: Option<String>,
     name: String,
     origin: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    entry_rule: Option<EntryRule>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    receipt_profile: Option<ReceiptProfile>,
     operator_keys: Vec<String>,
     hash_algorithms: Vec<i64>,
     extra_headers: Vec<i64>,
@@ -190,12 +202,12 @@ fn check_policy_version(json: &[u8]) -> Result<(), Error> {
         version: u32,
     }
     let Any { version } = from_json(json)?;
-    if version == POLICY_VERSION {
+    if (OLDEST_POLICY_VERSION..=POLICY_VERSION).contains(&version) {
         return Ok(());
     }
-    let why = if version < POLICY_VERSION {
-        "An earlier alpha made it, and it cannot be converted: make the changes again in what \
-         `policy next` prints"
+    let why = if version < OLDEST_POLICY_VERSION {
+        "scitt-server 0.1.0-alpha.2 or before made it, and it cannot be converted: make the \
+         changes again in what `policy next` prints"
     } else {
         "It was made by a newer version"
     };
@@ -203,6 +215,31 @@ fn check_policy_version(json: &[u8]) -> Result<(), Error> {
         "policy: it has version {version}, and this version of scitt-server has {POLICY_VERSION}. \
          {why}"
     )))
+}
+
+/// Whether the text is a day of the calendar as `2030-12-31`.
+fn is_date(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let form_ok = bytes.len() == 10
+        && bytes.iter().enumerate().all(|(at, byte)| match at {
+            4 | 7 => *byte == b'-',
+            _ => byte.is_ascii_digit(),
+        });
+    if !form_ok {
+        return false;
+    }
+    let number =
+        |digits: &[u8]| digits.iter().fold(0, |sum, digit| 10 * sum + u32::from(digit - b'0'));
+    let (year, month, day) = (number(&bytes[..4]), number(&bytes[5..7]), number(&bytes[8..]));
+    let is_leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap => 29,
+        2 => 28,
+        _ => 0,
+    };
+    (1..=days).contains(&day)
 }
 
 /// Only the first statement of a kind has none before it.
@@ -228,6 +265,7 @@ impl Policy {
         origin: &str,
         operators: &[PublicKey],
         issuers: &[NewIssuer],
+        removal: bool,
     ) -> Result<Vec<u8>, Error> {
         let default = HashOnlyProfile::default();
         let mut text = PolicyText {
@@ -237,6 +275,8 @@ impl Policy {
             previous: None,
             name: name.to_owned(),
             origin: origin.to_owned(),
+            entry_rule: Some(EntryRule::Sha256),
+            receipt_profile: Some(ReceiptProfile::Rfc9162),
             operator_keys: operators.iter().map(write_key).collect(),
             hash_algorithms: HASH_ALGORITHMS.map(HashAlgorithm::number).to_vec(),
             extra_headers: Vec::new(),
@@ -249,7 +289,7 @@ impl Policy {
             issuers: Vec::new(),
             witnesses: NO_WITNESSES.to_owned(),
             receipt_after_quorum: false,
-            removal: false,
+            removal,
             order: Order::None,
             runs_until: None,
         };
@@ -264,11 +304,17 @@ impl Policy {
     pub(crate) fn read(json: &[u8]) -> Result<Self, Error> {
         check_policy_version(json)?;
         let text: PolicyText = from_json(json)?;
+        let has_rules = text.version > OLDEST_POLICY_VERSION;
+        if text.entry_rule.is_some() != has_rules || text.receipt_profile.is_some() != has_rules {
+            return Err(Error::new(
+                "policy: `entry_rule` and `receipt_profile` are in every one from version 3 on, \
+                 and in none before",
+            ));
+        }
         supported(text.extra_headers.is_empty(), "extra_headers")?;
         supported(text.issuers.iter().all(|row| row.roots.is_empty()), "roots")?;
         supported(text.witnesses == NO_WITNESSES, "witnesses")?;
         supported(!text.receipt_after_quorum, "receipt_after_quorum")?;
-        supported(!text.removal, "removal")?;
         let known = |number: &i64| {
             Algorithm::from_number(*number).is_some_and(|known| known != Algorithm::EdDsa)
         };
@@ -288,6 +334,9 @@ impl Policy {
             return Err(Error::new("policy: there is no operator key"));
         }
         check_number("policy", text.number, text.previous.as_ref())?;
+        if text.runs_until.as_ref().is_some_and(|date| !is_date(date)) {
+            return Err(Error::new("policy: `runs_until` is not a date such as 2030-12-31"));
+        }
         for (index, row) in text.issuers.iter().enumerate() {
             if row.iss.is_empty() || row.keys.is_empty() {
                 return Err(Error::new("policy: an issuer has no name or no key"));
@@ -349,10 +398,16 @@ impl Policy {
     /// The policy that follows this one, which is entry `id`: signed by an
     /// operator key of this one.
     fn next(&self, id: &Hash, statement: &Statement) -> Result<Self, Error> {
-        // Read first: one of an earlier alpha also has another operator key, and
+        // Read first: one of 0.1.0-alpha.2 also has another operator key, and
         // its version says more.
         let next = Self::read(statement.cose().payload().unwrap_or_default())?;
         self.check_own(statement)?;
+        self.check_next(id, &next)?;
+        Ok(next)
+    }
+
+    /// Refuses `next` if it does not follow this policy, which is entry `id`.
+    fn check_next(&self, id: &Hash, next: &Self) -> Result<(), Error> {
         let (old, new) = (&self.text, &next.text);
         if new.number != old.number + 1 || new.previous != Some(hex(id)) {
             return Err(Error::new(format!(
@@ -362,7 +417,18 @@ impl Policy {
             )));
         }
         self.check_name(&new.name, &new.origin)?;
-        Ok(next)
+        if new.version < old.version {
+            return Err(Error::new("policy: the next one has an older version"));
+        }
+        // So it is on only if every policy since entry 0 has said so, and
+        // whoever registered something knew it.
+        if new.removal && !old.removal {
+            return Err(Error::new(
+                "policy: `removal` is off in this log, and cannot be turned on: every policy from \
+                 the first one on has to announce it",
+            ));
+        }
+        Ok(())
     }
 
     fn summary(&self) -> String {
@@ -392,6 +458,16 @@ impl Policy {
         lines.push(format!(
             "  limits: statement {statement}, iss {iss}, sub {sub}, certificates {certificates}"
         ));
+        let rule = "SHA-256 of the statement with an empty unprotected header";
+        lines.push(format!("  entries: {rule}; receipts: RFC9162_SHA256"));
+        lines.push(
+            if text.removal {
+                "  removal: statements may be removed one day, by a signed statement of the operator"
+            } else {
+                "  removal: no statement can be removed, and no later policy can change that"
+            }
+            .to_owned(),
+        );
         if let Some(date) = &text.runs_until {
             lines.push(format!("  runs until {date:?}"));
         }
@@ -1083,6 +1159,9 @@ impl Rules {
     /// the next one.
     pub(crate) fn draft(&self) -> PolicyText {
         let mut text = self.policy.text.clone();
+        text.version = POLICY_VERSION;
+        text.entry_rule = Some(EntryRule::Sha256);
+        text.receipt_profile = Some(ReceiptProfile::Rfc9162);
         text.number += 1;
         text.previous = Some(hex(&self.policy_id));
         text
@@ -1220,7 +1299,8 @@ mod tests {
         let key = key(KeyType::MlDsa65);
         let issuers = [issuer(key.clone(), false)];
         let operators = std::slice::from_ref(&key);
-        let json = Policy::first("https://log.example", "log.example/tlog/1", operators, &issuers);
+        let json =
+            Policy::first("https://log.example", "log.example/tlog/1", operators, &issuers, false);
         String::from_utf8(json.expect("a policy")).expect("a text")
     }
 
@@ -1230,7 +1310,7 @@ mod tests {
         let (name, origin) = ("https://log.example", "log.example/tlog/1");
         let (new, old) = (key(KeyType::MlDsa87), key(KeyType::P256));
         let first = |operator: &PublicKey, issuers: &[NewIssuer]| {
-            Policy::first(name, origin, std::slice::from_ref(operator), issuers)
+            Policy::first(name, origin, std::slice::from_ref(operator), issuers, false)
         };
         assert!(first(&old, &[issuer(new.clone(), false)]).is_err(), "a classical operator key");
         for (key, classical) in [(&old, false), (&new, true)] {
@@ -1269,8 +1349,11 @@ mod tests {
             ("a missing member", "\"removal\":false,", ""),
             ("a wrong type", "\"removal\":false", "\"removal\":0"),
             ("another type", "\"type\":\"policy\"", "\"type\":\"keys\""),
-            ("an older version", "\"version\":2", "\"version\":1"),
-            ("removal", "\"removal\":false", "\"removal\":true"),
+            ("an older version", "\"version\":3", "\"version\":1"),
+            ("a newer version", "\"version\":3", "\"version\":4"),
+            ("rules in version 2", "\"version\":3", "\"version\":2"),
+            ("another entry rule", "sha-256-of", "sha-512-of"),
+            ("another profile", "RFC9162_SHA256", "CCF_LEDGER_SHA256"),
             ("witnesses", "quorum none", "quorum w"),
             ("a quorum", "\"receipt_after_quorum\":false", "\"receipt_after_quorum\":true"),
             ("number 2 without a previous one", "\"number\":1", "\"number\":2"),
@@ -1329,6 +1412,19 @@ mod tests {
             } else {
                 Keys::read(&json).map(|_| ())
             };
+            let (name, note) = (&case["name"], &case["note"]);
+            assert_eq!(verdict.is_ok(), case["accept"] == true, "{name}: {note}: {verdict:?}");
+        }
+
+        // SRV-801: from one policy to the next.
+        let transitions = file["policy_transitions"].as_array().expect("the transitions");
+        assert!(transitions.len() >= 4, "{} transitions", transitions.len());
+        for case in transitions {
+            let before = Policy::read(&filled(&case["before"])).expect("the policy before");
+            let id = hex::decode(case["before_entry"].as_str().expect("a text")).expect("a hash");
+            let id = Hash::try_from(id).expect("an entry");
+            let verdict = Policy::read(&filled(&case["after"]))
+                .and_then(|after| before.check_next(&id, &after));
             let (name, note) = (&case["name"], &case["note"]);
             assert_eq!(verdict.is_ok(), case["accept"] == true, "{name}: {note}: {verdict:?}");
         }
@@ -1420,7 +1516,7 @@ mod tests {
         let (name, origin) = ("https://log.example", "log.example/tlog/1");
         let issuers = [issuer(operator.public_key().clone(), false)];
         let operators = std::slice::from_ref(operator.public_key());
-        let policy = Policy::first(name, origin, operators, &issuers);
+        let policy = Policy::first(name, origin, operators, &issuers, false);
         let policy = Policy::read(&policy.expect("a policy")).expect("a policy");
         let receipt = key(KeyType::MlDsa87);
         let read = |receipt: &PublicKey, stated_name: &str, stated_origin: &str| {

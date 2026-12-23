@@ -44,6 +44,7 @@ pub struct Setup {
     operators: Vec<PublicKey>,
     classical_receipt_key: bool,
     classical_checkpoint_key: bool,
+    removal: bool,
 }
 
 impl Setup {
@@ -61,6 +62,7 @@ impl Setup {
             operators: Vec::new(),
             classical_receipt_key: false,
             classical_checkpoint_key: false,
+            removal: false,
         }
     }
 
@@ -135,6 +137,16 @@ impl Setup {
         self.classical_checkpoint_key = true;
         self
     }
+
+    /// Announces in the first policy that statements may be removed one day.
+    /// **Without this no statement of the log can ever be removed:** a later
+    /// policy can turn it off for good, and not on. This version cannot remove
+    /// anything.
+    #[must_use]
+    pub const fn allow_removal(mut self) -> Self {
+        self.removal = true;
+        self
+    }
 }
 
 /// Makes a log in `directory`, which must be empty or not there, and its anchor
@@ -180,7 +192,7 @@ pub fn init(directory: &Path, setup: &Setup) -> Result<(), Error> {
         let (id, statement) = policy::registered(&store::read_stored(&bytes)?);
         Ok(Entry { index: 0, id, time, statement, classical: false })
     };
-    let first = own(Policy::first(name, &origin, &operators, &setup.issuers)?)?;
+    let first = own(Policy::first(name, &origin, &operators, &setup.issuers, setup.removal)?)?;
     let mut keys = vec![ReceiptKey::active(receipt.public_key().clone(), algorithm)];
     if let Some(classical) = &classical {
         keys.push(ReceiptKey::active(classical.public_key().clone(), Algorithm::Es256));

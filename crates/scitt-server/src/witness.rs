@@ -54,8 +54,6 @@ const MAX_LOGS_LEN: u64 = 262_144;
 const START_PAGE: &str = "\
 scitt-server witness: signs the checkpoints of the logs that it knows
 
-EXPERIMENTAL. Do not rely on it. Nobody independent has reviewed the program.
-
 It signs a checkpoint only if that extends the last one that it signed for the
 same log. It does not see what is in a log, and does not judge it.
 

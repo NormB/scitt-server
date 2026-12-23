@@ -32,6 +32,8 @@ published. They are not for real use. A fix is made on `main` and ships in the
 next alpha of the crate; no older version gets one. Reports about the design and
 about the code on `main` are welcome now, while changes are cheap.
 
+No independent audit of the project has been made.
+
 ## Scope
 
 [Threat model and limits](https://scitt-server.com/docs/threat-model/) says what a service protects against
