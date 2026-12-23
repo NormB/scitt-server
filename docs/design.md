@@ -463,7 +463,8 @@ good faith.
 | Entries are lost for good | **The log is closed.** A successor log with a new name and new keys starts, and says so. Holders of lost receipts can register again |
 
 What remains: if the newest entries were seen by no anchor, witness or
-follower, the program cannot know. Clients holding those receipts can show it.
+follower, the program cannot know. The same holds for a copy of a log that was
+taken together with its anchor file and started elsewhere. Clients holding those receipts can show it.
 So the advice is a follower at a second site, copying continuously; a nightly
 backup is the second line. vcon-server's audit log has the same anchor check
 and a formal model of it in its repository, which can be the starting point.
