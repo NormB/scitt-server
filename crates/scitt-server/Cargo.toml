@@ -1,7 +1,7 @@
 [package]
 name = "scitt-server"
 description = "Experimental. A small SCITT transparency service: it records signed statements in a log that can only grow, and answers with receipts that can be checked offline."
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 edition.workspace = true
 rust-version = "1.99"
 license.workspace = true

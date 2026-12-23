@@ -18,7 +18,7 @@ It needs Linux or another Unix, and a C compiler to build it. The command
 `scitt-client`, from the same project, makes keys and statements.
 
 ```sh
-cargo install --locked scitt-server@0.1.0-alpha.1 scitt-client@0.1.0-alpha.1
+cargo install --locked scitt-server@0.1.0-alpha.2 scitt-client@0.1.0-alpha.2
 
 scitt-client keygen --algorithm es256 --out issuer.pem
 scitt-server init --data ./log --url http://127.0.0.1:8080 \
@@ -101,9 +101,10 @@ does not start. If somebody else changes the file, the service stops before it
 writes anything more.
 
 **What this does not find:** a copy of the log on another machine, or where the
-first anchor file cannot be reached, that runs with a copy of the anchor file of
-its own (`--anchor`). Both then give the same places to different statements.
-Only two checkpoints of the same size with different roots show it.
+first anchor file is gone, for example because it was moved, that runs with a
+copy of the anchor file of its own (`--anchor`). Both then give the same places to different statements.
+Only two checkpoints of the same size with different roots show it, and only a
+witness, which this version does not have, could notice it by itself.
 
 To move the anchor file, stop the service, move the file and name the new place
 with `--anchor` at each start. If there is still a file at the first place, it is
@@ -198,7 +199,7 @@ A build has one cryptographic library, for the signatures and for TLS:
   the feature `openssl`:
 
   ```sh
-  cargo install --locked scitt-server --no-default-features --features openssl
+  cargo install --locked scitt-server@0.1.0-alpha.2 --no-default-features --features openssl
   ```
 
 With both features or none the build stops. The connection to OpenSSL's TLS

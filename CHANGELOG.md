@@ -6,6 +6,13 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [scitt-server 0.1.0-alpha.2] - 2026-12-23
+
+Experimental: for trying out. The format of the log will change, without a way
+to convert it.
+
 ### Added
 
 - `scitt-server`: a signed checkpoint for each commit, with Ed25519 and,
@@ -27,8 +34,8 @@ follow [Semantic Versioning](https://semver.org/).
   change is an entry of the log, signed by the operator.
 - `scitt-server verify --checkpoint` checks that the log continues a checkpoint
   that somebody kept.
-- `scitt-server`: the feature `openssl`, as in `scitt`, for the signatures and for
-  TLS.
+- The feature `openssl` takes the signatures and TLS from the OpenSSL of the
+  system, 3.5 or later, instead of AWS-LC. It needs the default features off.
 
 ### Changed
 
