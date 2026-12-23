@@ -37,7 +37,7 @@ witness, says what `scitt-server witness` does.
 | 9964 | [RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html), ML-DSA in COSE |
 | 9995 | [RFC 9995](https://www.rfc-editor.org/rfc/rfc9995.html), hash envelope |
 | SCRAPI | [draft-ietf-scitt-scrapi-11](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11) |
-| 10103 | [RFC 10103](https://datatracker.ietf.org/doc/draft-ietf-scitt-scrapi/), the final text of SCRAPI; it waits for its publication |
+| 10103 | [RFC 10103](https://www.rfc-editor.org/authors/rfc10103.txt), the final text of SCRAPI; it waits for its publication |
 
 ### Error categories
 
@@ -1166,8 +1166,8 @@ it.
 ## 22. `scitt-conformance`
 
 A program that tests any transparency service from outside against
-[RFC 10103][10103], the final text of SCRAPI, in the version of 11 December 2026
-that waits for its publication, and the receipts that come against RFC 9942 and
+[RFC 10103][10103], the final text of SCRAPI as the RFC Editor has it before its
+publication, and the receipts that come against RFC 9942 and
 RFC 9943. It is a crate of its own and not a command of `scitt-client`: it sends
 wrong requests on purpose, which a client for users must not do, it has to show
 what the library hides (the headers and bytes of each answer), and whoever tests a
@@ -1179,16 +1179,18 @@ service needs none of the client's commands. It is not published on crates.io ye
 |---|---|---|---|
 | CNF-101 | Each check MUST name one requirement: document, section, whether that is a MUST, a SHOULD or a statement without such a word, and the requirement in a sentence. The list is section 22.2; `--list` prints it and sends nothing. | Own | The list here is compared with that of the program |
 | CNF-102 | The result of a check MUST be `pass`, `fail`, `allowed` or `not-tested`. A failure MUST say which answer broke the requirement. A check that nothing in the run could show MUST be `not-tested` with the reason, and never `pass`. | Own | A run without a statement |
-| CNF-103 | The report MUST be there as text and as JSON. The exit status MUST be 0 if no requirement is broken, 1 if a MUST or a statement is (with `--strict` also a SHOULD), 2 for the command line, 3 for a file or the URL, 4 if the service does not answer, 5 if nothing is broken but the statement got no receipt. | Own | Own test of each |
+| CNF-103 | The report MUST be there as text and as JSON. The exit status MUST be 0 if no requirement is broken, 1 if a MUST or a statement is (with `--strict` also a SHOULD), 2 for the command line, 3 for a file or the URL, 4 if the service does not answer, 5 if nothing is broken but a part was not tested, because the statement got no receipt or the service was too busy. | Own | Own test of each |
 | CNF-104 | The program MUST take a signed statement (`--statement`), or the key and name of an issuer (`--key`, `--issuer`), because every service has another policy. If the service refuses the statement, that is no fault: the checks that need a receipt are `not-tested` and the status is 5. | 10103 1.1 (policies are out of scope) | A service that refuses it |
-| CNF-105 | A run MUST NOT register more than the one statement, which can be two entries if the service answers with 202 and does not know a statement again. It MUST say so before it sends, and MUST list the entries that were made. Everything else that it sends to `/entries` is something a service has to refuse; what is registered all the same MUST be listed apart. Without a statement it registers nothing. | Own | The size of the log of scitt-server before and after |
-| CNF-106 | The program MUST send requests to the host of `--url` only: it follows no redirect, and a `Location` on another host fails unless `--public-url` names it. It MUST wait as `Retry-After` says. It MUST NOT look for the rate limit unless `--rate-limit-requests` says how many requests it may send. | Own; 10103 5.1 | Own test |
+| CNF-105 | A run MUST NOT register more than the one statement, which can be two entries if the service answers with 202 and does not know a statement again. It MUST say so before it sends, and with `--key` also how many statements with a good signature but without a header of RFC 9943 section 6 follow, because a service with a loose policy registers them, too. It MUST list the entries that were made. Everything else that it sends to `/entries` is something a service has to refuse; what is registered all the same MUST be listed apart. Without a statement it registers nothing. | Own | The size of the log of scitt-server before and after; a service that registers all of them |
+| CNF-106 | The program MUST send requests to the host of `--url` only: it follows no redirect, and a `Location` on another host fails unless `--public-url` names it. If the key set is answered with a redirect, the run ends with the status 3 and names the other URL. It MUST wait as `Retry-After` says before it asks a busy service (429, 503) again. If that is over 15 seconds, or longer than `--timeout` for a receipt, or the service is still busy at the third try, it MUST send nothing more: the rest is `not-tested`, and the status is 5. It MUST NOT look for the rate limit unless `--rate-limit-requests` says how many requests it may send. | Own; 10103 5.1 | Own test |
 | CNF-107 | A changed statement is a test only if the service accepts the unchanged one, so these checks MUST come after its registration. A service may answer a wrong statement with 202 and give 404 at the `Location`: that counts as refused. | 10103 2.4.3 | A service that does so |
 | CNF-108 | A receipt MUST be verified with the keys that the service gives. That tests the service, and is no proof that the log is honest. For a tree of RFC 9162 no document says what the entry is: the program MUST try the SHA-256 of the statement with an empty unprotected header (LIB-302) and that statement itself, and say which one fits. If none does, the check fails and says that another rule is possible; `--entry-rule other` makes it `not-tested`. For the tree of section 5.4 the rule is fixed. | 9942 5.2.1; 9943 6.3; Own | Each rule |
 | CNF-109 | With `--allow CHECK` a failure of that check MUST be `allowed` and not count, and the report MUST say when the option is not needed. | Own | Own test |
 | CNF-110 | Every check MUST be able to fail: for each there MUST be a service with one fault on purpose at which exactly the expected checks fail, and the same service without a fault MUST pass. | Own | Own test of the whole list |
 | CNF-111 | TLS as in CLI-101: ML-KEM is needed unless `--allow-classical-tls` is given. `http` to another machine needs `--insecure-plain-http-on-network`, and then `transport` fails. | 10103 4.4.1.2; Own (D19) | Own test |
 | CNF-112 | The program MUST run in CI against scitt-server, where no check may fail, and against scitt-ccf-ledger, where only the departures named in `scripts/interop-ccf.sh` and a SHOULD may. | Own | CI |
+| CNF-113 | No answer may hold or crash the program: of an answer it reads 1 MiB, of a key set the first 256 keys, and it asks for the first 16 one by one. The report MUST say when it left something out. | Own | A key set with 50,000 keys, a key with 100,000 members, a `Retry-After` of 30 digits |
+| CNF-114 | What no document asks for MUST NOT fail: a service may register a statement again that it knows, so another `Location` is a fault only if both receipts name one entry. The proof in a receipt is judged for the trees 1 and 2 only, because each kind of tree has its own form (RFC 9942 section 4.3). A 5xx for what is no statement is allowed, and a client over the limit may lose its connection. | 10103 2, 2.3.1, 4.3, 4.4.2.1; 9942 4.3 | A service that does each |
 
 ### 22.2 Checks
 
@@ -1212,14 +1214,14 @@ Those for a problem and for `Retry-After` look at every answer of the run.
 | `register-status` | 10103 2.3 | stated | A statement that is accepted is answered with 201 or 202 |
 | `register-location` | 10103 2.3.1, 2.3.2 | MUST | That answer has a Location with the URL of the receipt |
 | `register-media-type` | 10103 2.3.1 | stated | The receipt in a 201 is sent as application/cose, or as the type of RFC 9943 section 10.2 |
-| `register-same-location` | 10103 2.3.1 | MUST | A service that answers with 201 and with 202 gives one statement the same Location in both |
+| `register-same-location` | 10103 2.3.1 | MUST | A service that answers with 201 and with 202 gives one registered statement the same Location in both |
 | `resolve-status` | 10103 2.4 | stated | GET of the Location answers with 200, or with 204 while registration is in progress |
 | `resolve-media-type` | 10103 2.4.1 | stated | The receipt in a 200 is sent as application/cose, or as the type of RFC 9943 section 10.2 |
 | `resolve-no-store` | 10103 2.4.2 | SHOULD | A 204 has Cache-Control: no-store |
 | `entry-unknown` | 10103 2.4.3 | MUST | An entry ID without a receipt is answered with a 4xx status |
 | `receipt-tagged` | 9942 4.3 | MUST | A receipt is a COSE_Sign1 with its tag, 18 |
 | `receipt-headers` | 9942 5.2.1 | MUST | The protected header of a receipt has the algorithm (1) and the kind of tree (395), both integers |
-| `receipt-proof` | 9942 5.2.1 | MUST | The unprotected header of a receipt has at least one inclusion proof (396, -1), each a byte string |
+| `receipt-proof` | 9942 5.2.1 | MUST | The unprotected header of a receipt has at least one inclusion proof (396, -1), each a byte string, for the trees 1 (RFC 9162) and 2 (CCF) |
 | `receipt-claims` | 9943 6 | MUST | The protected header of a receipt has CWT claims with an issuer and a subject |
 | `receipt-kid` | 9943 6 | MUST | The protected header of a receipt has a kid, if it has no certificate, and the service has that key (RFC 10103 section 2.2) |
 | `receipt-verifies` | 9943 5.1 | MUST | A receipt verifies for the statement (RFC 9942 section 5.2.1) with a key of the service |
@@ -1228,7 +1230,7 @@ Those for a problem and for `Retry-After` look at every answer of the run.
 | `refused-algorithm` | 10103 2.3.3 | MUST | A statement with an algorithm that nobody has is refused |
 | `refused-no-payload` | 10103 2.3.3 | MUST | A statement without its payload is refused, if the service did not get it another way |
 | `refused-headers` | 9943 6.3 | MUST | A statement without the headers of RFC 9943 section 6 is not registered: CWT claims with a subject, and a kid or a certificate |
-| `refused-4xx` | 10103 2.3.3 | SHOULD | A fault of the client gets a 4xx status, not a 5xx one |
+| `refused-4xx` | 10103 2.3.3 | SHOULD | A statement that is refused for a fault of the client gets a 4xx status, not a 5xx one |
 | `problem-media-type` | 10103 2 | MUST | The body of every 4xx and 5xx is sent as application/concise-problem-details+cbor |
 | `problem-object` | 10103 2 | MUST | That body is a Concise Problem Details object (RFC 9290): a map in CBOR |
 | `problem-title` | 10103 2 | MUST | It has a title (-1), a text or a text with its language (tag 38) |
@@ -1247,7 +1249,7 @@ Those for a problem and for `Retry-After` look at every answer of the run.
 | 10103 4.4.2.3 | MUST | Nothing that is not signed, such as a request header, decides about a registration: a test can show that one header does not, never that none does |
 | 10103 5.2 | SHOULD | The shortest time between two requests fits the service: a matter of its operation |
 
-[10103]: https://datatracker.ietf.org/doc/draft-ietf-scitt-scrapi/
+[10103]: https://www.rfc-editor.org/authors/rfc10103.txt
 [sc]: https://github.com/action-state-group/scitt-cose/tree/9131dcfa2f730938478a2604248dd1fe17c59d75/test-vectors
 [ccf]: https://datatracker.ietf.org/doc/html/draft-ietf-scitt-receipts-ccf-profile-08
 [tiles]: https://github.com/C2SP/C2SP/blob/tlog-tiles/v1.0.0/tlog-tiles.md

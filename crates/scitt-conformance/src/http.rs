@@ -120,6 +120,8 @@ pub(crate) struct Answer {
     pub(crate) status: u16,
     pub(crate) headers: HeaderMap,
     pub(crate) body: Vec<u8>,
+    /// Whether there was more than this program reads.
+    pub(crate) is_cut: bool,
 }
 
 impl Answer {
@@ -243,10 +245,12 @@ impl Site {
         let mut body = Vec::new();
         let reader = response.body_mut().as_reader();
         reader
-            .take(MAX_BODY_LEN)
+            .take(MAX_BODY_LEN + 1)
             .read_to_end(&mut body)
             .map_err(|error| format!("the answer is cut off: {error}"))?;
-        Ok(Answer { status: response.status().as_u16(), headers: response.headers().clone(), body })
+        let is_cut = body.len() as u64 > MAX_BODY_LEN;
+        let (status, headers) = (response.status().as_u16(), response.headers().clone());
+        Ok(Answer { status, headers, body, is_cut })
     }
 }
 

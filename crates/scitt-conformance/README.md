@@ -5,9 +5,12 @@ from outside against RFC 10103, the SCITT Reference APIs (SCRAPI), and the recei
 that it gives against RFC 9942 and RFC 9943. One check for each requirement, each
 with its section and whether it is a MUST or a SHOULD.
 
+It is a program of this project, and no official test of the IETF or of its SCITT
+working group.
+
 RFC 10103 waits for its publication. The program follows the
-[final text](https://datatracker.ietf.org/doc/draft-ietf-scitt-scrapi/) of 11
-December 2026.
+[final text](https://www.rfc-editor.org/authors/rfc10103.txt) that the RFC Editor
+has.
 
 **Use it on a service of yours, or with the consent of its operator.**
 
@@ -58,10 +61,16 @@ scitt-conformance --url https://log.example \
   statement again. Without a statement it makes none. The report names them.
 - The other statements that it sends are ones that a service has to refuse. If one is
   registered all the same, the check fails and the report has it as `WRONG ENTRY`.
+  With `--key`, up to 3 of them have a good signature and lack a header of RFC 9943
+  section 6: a service that does not check these headers makes **up to 3 more
+  entries**. The program says the number before it sends anything.
 - It sends about 20 requests, one after the other, and waits as `Retry-After` says.
   It looks for the rate limit only with `--rate-limit-requests NUMBER`: that is a
   load, and your address can be locked out for a while.
-- It follows no redirect and asks no other host.
+- If the service stays busy, or asks for a wait of more than 15 seconds, the run ends
+  there.
+- It follows no redirect and asks no other host. If your URL redirects, give it the
+  other one.
 
 ## What the result means
 
@@ -80,7 +89,7 @@ NOT-TESTED  key-raw                 MUST    RFC 10103 2.2
 | 2 | The command line is wrong |
 | 3 | A file or the URL cannot be used |
 | 4 | The service did not answer |
-| 5 | Nothing is broken, but the statement got no receipt, so a part was not tested |
+| 5 | Nothing is broken, but a part was not tested: the statement got no receipt, or the service was too busy |
 
 In CI, `--allow CHECK` lets a check fail that you know of.
 
@@ -93,8 +102,14 @@ A pass does not mean that the service conforms to the RFC:
   `--entry-rule other`, and it is not tested. Receipts of
   [scitt-ccf-ledger](https://github.com/microsoft/scitt-ccf-ledger) are checked, too.
   Other kinds of trees are not.
+- `keys-thumbprint` knows thumbprints with SHA-256 only.
+- `rate-limit` needs a 429. If the service closes the connection instead, it is not
+  tested.
 - The receipts are checked with the keys that the service sends. That tests the
   service. It does not show that its log is honest.
+
+It speaks HTTP/1.1: a service with HTTP/2 only ends with the status 4. Of an answer
+it reads 1 MiB, and of a key set 256 keys. The report says when there was more.
 
 The rules are in the [specification](../../docs/spec.md), section 22. In the CI of
 this project the program runs against `scitt-server`, against a service with a fault

@@ -3,6 +3,8 @@
 //! What RFC 10103 sections 2.1 and 2.2 ask of the keys of a service, as far as
 //! the bytes show it.
 
+use std::collections::HashSet;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ciborium::Value;
@@ -35,8 +37,9 @@ impl ServiceKey {
     /// Reads one COSE key.
     pub(crate) fn read(value: &Value) -> Result<Self, String> {
         let Value::Map(members) = value else { return Err("a key is not a map".to_owned()) };
-        for (at, (label, _)) in members.iter().enumerate() {
-            if members[..at].iter().any(|(other, _)| other == label) {
+        let mut labels = HashSet::with_capacity(members.len());
+        for (label, _) in members {
+            if !labels.insert(cbor::write(label)) {
                 return Err(format!("a key has the label {label:?} twice"));
             }
         }
@@ -122,10 +125,12 @@ impl ServiceKey {
     pub(crate) fn is_same_as(&self, other: &Self) -> bool {
         let material = |key: &Self| {
             let of_type = |label: &Value| cbor::int(label).is_none_or(|n| n == KTY || n < 0);
-            key.members.iter().filter(|(label, _)| of_type(label)).cloned().collect::<Vec<_>>()
+            let members = key.members.iter().filter(|(label, _)| of_type(label));
+            members
+                .map(|(label, value)| (cbor::write(label), cbor::write(value)))
+                .collect::<HashSet<_>>()
         };
-        let (ours, theirs) = (material(self), material(other));
-        ours.len() == theirs.len() && ours.iter().all(|member| theirs.contains(member))
+        material(self) == material(other)
     }
 }
 
@@ -145,13 +150,18 @@ pub(crate) fn as_segment(kid: &[u8]) -> Option<&str> {
 
 /// Two keys that one URL names, if there are any.
 pub(crate) fn clash(keys: &[ServiceKey]) -> Option<String> {
-    let kids: Vec<_> = keys.iter().filter_map(ServiceKey::kid).collect();
-    for (at, kid) in kids.iter().enumerate() {
-        for (other_at, other) in kids.iter().enumerate() {
-            if at != other_at && (kid == other || *other == encoded(kid).as_bytes()) {
-                return Some(format!("one URL names the keys {} and {}", hex(kid), hex(other)));
-            }
+    let names = |kid: &[u8], other: &[u8]| {
+        Some(format!("one URL names the keys {} and {}", hex(kid), hex(other)))
+    };
+    let mut kids = HashSet::with_capacity(keys.len());
+    for kid in keys.iter().filter_map(ServiceKey::kid) {
+        if !kids.insert(kid) {
+            return names(kid, kid);
         }
     }
-    None
+    // Only the empty kid is its own base64url form.
+    kids.iter().filter(|kid| !kid.is_empty()).find_map(|kid| {
+        let other = encoded(kid).into_bytes();
+        kids.contains(other.as_slice()).then(|| names(kid, &other)).flatten()
+    })
 }

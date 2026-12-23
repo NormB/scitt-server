@@ -6,7 +6,10 @@ mod common;
 
 use std::net::TcpListener;
 
-use common::{Behavior, ISSUER, Reply, Service, run};
+use std::time::{Duration, Instant};
+
+use ciborium::Value;
+use common::{Behavior, ISSUER, Reply, Service, cbor, run, set};
 use scitt::key::{Algorithm, KeyType};
 use scitt::signer::SigningKey;
 use scitt::statement::{Draft, HashAlgorithm};
@@ -164,7 +167,7 @@ fn a_busy_service_is_asked_again_after_the_time_it_names() {
         },
         ..Behavior::default()
     });
-    let start = std::time::Instant::now();
+    let start = Instant::now();
     let ended = service.test(&[]);
     assert!(start.elapsed().as_millis() >= 1000, "{:?}", start.elapsed());
     assert_eq!((ended.status, ended.checks("fail").len()), (0, 0), "{ended:#?}");
@@ -254,4 +257,199 @@ fn the_report_is_text_and_json_and_cannot_control_a_terminal() {
     let json: serde_json::Value = serde_json::from_slice(&json).expect("JSON");
     assert_eq!(json["status"], 1);
     assert!(json["incomplete"].as_str().is_some_and(|why| why.contains("\u{1b}[2J\u{e9}")));
+}
+
+#[test]
+fn a_retry_after_of_any_length_is_only_a_long_wait() {
+    let service = Service::start(Behavior {
+        running: true,
+        late: true,
+        reply: |request, reply| {
+            if request.path.starts_with("/entries/") && request.path != "/entries/no-such-entry" {
+                *reply = Reply { status: 204, headers: Vec::new(), body: Vec::new() };
+                reply.header("Cache-Control", "no-store");
+                reply.header("Retry-After", "9".repeat(30));
+            }
+        },
+        ..Behavior::default()
+    });
+    let ended = service.test(&["--timeout", "5"]);
+    // The unknown entries and statements are not refused: that is the fault here.
+    assert_eq!(ended.status, 1, "{ended:#?}");
+    assert_eq!(ended.json["entries"].as_array().map(Vec::len), Some(1));
+}
+
+#[test]
+fn a_service_that_stays_busy_gets_no_more_requests() {
+    fn busy(wait: &str) -> Reply {
+        let mut reply = Reply::problem(429, "Too Many Requests");
+        reply.header("Retry-After", wait);
+        reply
+    }
+    // From the first request, and it asks for more time than a run has.
+    let service =
+        Service::start(Behavior { instead: |_| Some(busy("600")), ..Behavior::default() });
+    let ended = service.test(&[]);
+    assert_eq!(service.requests().len(), 1);
+    assert_eq!((ended.status, ended.checks("fail").len()), (5, 0), "{ended:#?}");
+    let why = ended.json["incomplete"].as_str().expect("a reason");
+    assert!(why.contains("429") && why.contains("600 seconds"), "{why}");
+    assert!(ended.checks("not-tested").contains(&"keys-status"));
+
+    // It asks for no time, and is still busy at the third try.
+    let service = Service::start(Behavior { instead: |_| Some(busy("0")), ..Behavior::default() });
+    let ended = service.test(&[]);
+    assert_eq!((service.requests().len(), ended.status), (3, 5), "{ended:#?}");
+
+    // While a receipt is waited for. The entry is there, so the report has it.
+    let service = Service::start(Behavior {
+        instead: |request| {
+            let known = ["/entries", "/entries/no-such-entry"].contains(&request.path.as_str());
+            let is_entry = request.path.starts_with("/entries/") && request.path.len() < 60;
+            (!known && is_entry).then(|| busy("600"))
+        },
+        ..Behavior::default()
+    });
+    let ended = service.test(&[]);
+    assert_eq!((ended.status, ended.checks("fail").len()), (5, 0), "{ended:#?}");
+    assert!(service.requests().last().is_some_and(|last| last.path.starts_with("/entries/")));
+    assert_eq!(ended.json["entries"].as_array().map(Vec::len), Some(1));
+}
+
+#[test]
+fn the_entries_that_a_loose_service_can_make_are_announced() {
+    let service = Service::start(Behavior { accepts: "headers", ..Behavior::default() });
+    let ended = service.test(&[]);
+    assert_eq!(ended.json["wrong_entries"].as_array().map(Vec::len), Some(3));
+    assert!(ended.stderr.contains("up to 3 more"), "{}", ended.stderr);
+}
+
+#[test]
+fn a_log_may_register_a_statement_twice() {
+    let service = Service::start(Behavior { running: true, appends: true, ..Behavior::default() });
+    let ended = service.test(&["--strict"]);
+    assert_eq!((ended.status, ended.checks("fail").len()), (0, 0), "{ended:#?}");
+    assert!(ended.checks("not-tested").contains(&"register-same-location"));
+    assert_eq!((service.entries(), ended.json["entries"].as_array().map(Vec::len)), (2, Some(2)));
+}
+
+#[test]
+fn a_kind_of_tree_that_is_not_known_is_not_judged() {
+    let service = Service::start(Behavior {
+        protected: |header| set(header, 395, 3.into()),
+        unprotected: |header| set(header, 396, Value::Map(vec![((-1).into(), 7.into())])),
+        ..Behavior::default()
+    });
+    let ended = service.test(&["--strict"]);
+    assert_eq!((ended.status, ended.checks("fail").len()), (0, 0), "{ended:#?}");
+    let untested = ended.checks("not-tested");
+    assert!(untested.contains(&"receipt-proof") && untested.contains(&"receipt-verifies"));
+}
+
+#[test]
+fn a_url_that_redirects_is_not_the_one_to_test() {
+    let service = Service::start(Behavior {
+        instead: |_| {
+            let mut reply = Reply { status: 301, headers: Vec::new(), body: Vec::new() };
+            reply.header("Location", "https://www.log.example/");
+            Some(reply)
+        },
+        ..Behavior::default()
+    });
+    let ended = service.test(&[]);
+    assert_eq!((ended.status, service.requests().len()), (3, 1), "{ended:#?}");
+    assert!(ended.stderr.contains("redirects to https://www.log.example/"), "{}", ended.stderr);
+}
+
+#[test]
+fn a_huge_key_set_does_not_hold_the_program() {
+    // Many keys, and one key with many members. Neither is over 1 MiB.
+    for body in [
+        |number: u32| Value::Map(vec![(1.into(), 99.into()), (2.into(), kid(number))]),
+        |number: u32| {
+            let member = |label: u32| ((label + 100).into(), 0.into());
+            let members = if number == 0 { 0..100_000 } else { 0..1 };
+            Value::Map([(1.into(), 99.into())].into_iter().chain(members.map(member)).collect())
+        },
+    ] as [fn(u32) -> Value; 2]
+    {
+        let keys: Vec<_> = (0..50_000).map(body).collect();
+        let service = Service::start(Behavior {
+            key_set: Some(cbor(&Value::Array(keys))),
+            ..Behavior::default()
+        });
+        let start = Instant::now();
+        let ended = run(&["--url", &service.url()]);
+        assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
+        // This service does not know the keys of the set one by one.
+        let others: Vec<_> =
+            ended.checks("fail").into_iter().filter(|name| *name != "key-base64url").collect();
+        assert!(others.is_empty(), "{others:?}");
+        assert!(ended.json["notes"][0].as_str().is_some_and(|note| note.contains("50000 keys")));
+    }
+}
+
+fn kid(number: u32) -> Value {
+    Value::Bytes(number.to_be_bytes().to_vec())
+}
+
+#[test]
+fn a_5xx_for_what_is_no_statement_breaks_nothing() {
+    let service = Service::start(Behavior {
+        reply: |request, reply| {
+            if request.body == b"\xa0" {
+                reply.status = 500;
+            }
+        },
+        ..Behavior::default()
+    });
+    let ended = service.test(&["--strict"]);
+    assert_eq!((ended.status, ended.checks("fail").len()), (0, 0), "{ended:#?}");
+}
+
+#[test]
+fn only_a_201_has_a_receipt_with_it() {
+    let service = Service::start(Behavior {
+        reply: |_, reply| {
+            if reply.status == 201 {
+                reply.status = 200;
+                reply.header("Content-Type", "text/plain");
+                reply.body = b"done".to_vec();
+            }
+        },
+        ..Behavior::default()
+    });
+    let ended = service.test(&[]);
+    assert_eq!((ended.status, ended.checks("fail")), (1, vec!["register-status"]), "{ended:#?}");
+}
+
+#[test]
+fn an_answer_that_is_too_long_is_said_to_be_too_long() {
+    let service = Service::start(Behavior {
+        reply: |request, reply| {
+            if request.path == "/entries/no-such-entry" {
+                reply.body = vec![0; (1 << 20) + 1];
+            }
+        },
+        ..Behavior::default()
+    });
+    let ended = run(&["--url", &service.url()]);
+    assert_eq!(ended.checks("fail"), ["problem-object"], "{ended:#?}");
+    let note = ended.json["notes"][0].as_str().expect("a note");
+    assert!(note.contains("longer than 1 MiB"), "{note}");
+}
+
+#[test]
+fn a_dropped_connection_can_be_a_defence() {
+    let service = Service::start(Behavior {
+        reply: |request, reply| {
+            if request.before > 10 {
+                reply.status = 0;
+            }
+        },
+        ..Behavior::default()
+    });
+    let ended = service.test(&["--rate-limit-requests", "20"]);
+    assert_eq!((ended.status, ended.checks("fail").len()), (0, 0), "{ended:#?}");
+    assert!(ended.checks("not-tested").contains(&"rate-limit"));
 }

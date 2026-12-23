@@ -64,7 +64,10 @@ pub(crate) struct Report {
     /// How many requests were sent, and how many of them were a `POST`.
     pub(crate) requests: u32,
     pub(crate) posts: u32,
-    /// Why the statement that was given has no receipt.
+    /// What else to know about the run, for example what it left out.
+    pub(crate) notes: Vec<String>,
+    /// Why a part was not tested: the statement that was given has no receipt, or
+    /// the service was too busy.
     pub(crate) incomplete: Option<String>,
 }
 
@@ -192,6 +195,9 @@ impl Report {
                 let _ = writeln!(out, "  {kind}: {}", printable(place));
             }
         }
+        for note in &self.notes {
+            let _ = writeln!(out, "Note: {}", printable(note));
+        }
         if let Some(why) = &self.incomplete {
             let _ = writeln!(out, "INCOMPLETE: {}", printable(why));
         }
@@ -234,6 +240,7 @@ impl Report {
             "url": url,
             "status": status,
             "incomplete": self.incomplete,
+            "notes": self.notes,
             "counts": {
                 "pass": self.count(Outcome::Pass),
                 "fail": self.count(Outcome::Fail),

@@ -7,7 +7,7 @@ use scitt::receipt::TrustedLog;
 use scitt::statement::HashAlgorithm;
 use scitt::{Category, ccf, receipt};
 
-use super::{CBOR, EntryRule, KEYS, Run};
+use super::{CBOR, EntryRule, KEYS, Run, Stop};
 use crate::cbor::{self, Sign1, hex};
 use crate::checks;
 use crate::http::Target;
@@ -16,18 +16,29 @@ use crate::report::ReceiptFacts;
 use crate::statement::Statement;
 
 impl Run {
-    pub(super) fn receipt(&mut self, place: &str, bytes: &[u8], statement: &Statement) {
+    pub(super) fn receipt(
+        &mut self,
+        place: &str,
+        bytes: &[u8],
+        statement: &Statement,
+    ) -> Result<(), Stop> {
         let place = place.to_owned();
         let wrong = |why: String| format!("{place}: {why}");
         let read = Sign1::read(bytes);
         let receipt = match read {
             Ok(receipt) => receipt,
-            Err(why) => return self.report.fail(&checks::RECEIPT_TAGGED, wrong(why)),
+            Err(why) => {
+                self.report.fail(&checks::RECEIPT_TAGGED, wrong(why));
+                return Ok(());
+            }
         };
         self.report.pass(&checks::RECEIPT_TAGGED);
         let header = match receipt.header() {
             Ok(header) => header,
-            Err(why) => return self.report.fail(&checks::RECEIPT_HEADERS, wrong(why)),
+            Err(why) => {
+                self.report.fail(&checks::RECEIPT_HEADERS, wrong(why));
+                return Ok(());
+            }
         };
         let number = |label| cbor::get(&header, label).and_then(cbor::int);
         let (algorithm, tree) = (number(1), number(395));
@@ -37,7 +48,7 @@ impl Run {
             _ => Err(wrong("it has no integer 395 (kind of tree)".to_owned())),
         };
         let mut good = self.report.judge(&checks::RECEIPT_HEADERS, result);
-        good &= self.proof(&place, &receipt);
+        good &= self.proof(&place, &receipt, tree);
         let claims = match cbor::get(&header, 15) {
             Some(Value::Map(claims)) => claims.as_slice(),
             _ => &[],
@@ -50,7 +61,7 @@ impl Run {
             _ => Err(wrong("it has no text as sub (2) in its CWT claims (15)".to_owned())),
         };
         self.report.judge(&checks::RECEIPT_CLAIMS, result);
-        let known = self.receipt_key(&place, &header);
+        let known = self.receipt_key(&place, &header)?;
         let entry_rule = if good && known {
             self.verify(&place, receipt, tree.unwrap_or_default(), statement)
         } else {
@@ -67,9 +78,16 @@ impl Run {
             tree,
             entry_rule,
         });
+        Ok(())
     }
 
-    fn proof(&mut self, place: &str, receipt: &Sign1) -> bool {
+    fn proof(&mut self, place: &str, receipt: &Sign1, tree: Option<i64>) -> bool {
+        let Some(1 | 2) = tree else {
+            // Each kind of tree has its own form of proof (RFC 9942 section 4.3).
+            let why = format!("{place}: this program does not know its kind of tree");
+            self.report.skip(&checks::RECEIPT_PROOF, why);
+            return true;
+        };
         let proofs = match cbor::get(&receipt.unprotected, 396) {
             Some(Value::Map(proofs)) => cbor::get(proofs, -1),
             _ => None,
@@ -85,23 +103,23 @@ impl Run {
 
     /// Whether there can be a key for the receipt. One that the key set does not
     /// have is asked for: it can be an older one.
-    fn receipt_key(&mut self, place: &str, header: &cbor::Map) -> bool {
+    fn receipt_key(&mut self, place: &str, header: &cbor::Map) -> Result<bool, Stop> {
         let check = &checks::RECEIPT_KID;
         let kid = match cbor::get(header, 4) {
             Some(Value::Bytes(kid)) => kid.clone(),
             None if cbor::get(header, 33).or(cbor::get(header, 34)).is_some() => {
                 self.report.skip(check, format!("{place}: it has a certificate instead"));
-                return true;
+                return Ok(true);
             }
             _ => {
                 self.report.fail(check, format!("{place}: it has no byte string as kid (4)"));
-                return false;
+                return Ok(false);
             }
         };
         if !self.keys.iter().any(|key| key.kid() == Some(&kid)) {
             let path = format!("{KEYS}/{}", keys::encoded(&kid));
             let found =
-                self.get(Target::Root(&path), CBOR).and_then(|answer| match answer.status {
+                self.get(Target::Root(&path), CBOR)?.and_then(|answer| match answer.status {
                     200 => cbor::read(&answer.body).and_then(|value| ServiceKey::read(&value)),
                     status => Err(status.to_string()),
                 });
@@ -113,12 +131,12 @@ impl Run {
                         hex(&kid)
                     );
                     self.report.fail(check, why);
-                    return false;
+                    return Ok(false);
                 }
             }
         }
         self.report.pass(check);
-        true
+        Ok(true)
     }
 
     /// Returns the rule for the entry that fits.
@@ -203,4 +221,24 @@ impl Run {
         }
         None
     }
+}
+
+/// Whether two receipts say themselves that they are for one entry of the log.
+pub(super) fn is_same_entry(one: &[u8], other: &[u8]) -> bool {
+    entry(one).is_some_and(|one| Some(one) == entry(other))
+}
+
+/// The kind of tree, and what names an entry in it: the index in a tree of RFC
+/// 9162, the leaf with the transaction in one of CCF.
+fn entry(receipt: &[u8]) -> Option<(i64, Value)> {
+    let receipt = Sign1::read(receipt).ok()?;
+    let tree = cbor::get(&receipt.header().ok()?, 395).and_then(cbor::int)?;
+    let proofs = cbor::get(&receipt.unprotected, 396)?.as_map()?;
+    let proof = cbor::read(cbor::get(proofs, -1)?.as_array()?.first()?.as_bytes()?).ok()?;
+    let entry = match tree {
+        1 => proof.as_array()?.get(1)?,
+        2 => cbor::get(proof.as_map()?, 1)?,
+        _ => return None,
+    };
+    Some((tree, entry.clone()))
 }

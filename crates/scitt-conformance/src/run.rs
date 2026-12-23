@@ -9,6 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ciborium::Value;
 use scitt::statement::HashAlgorithm;
 
+use crate::Failure;
 use crate::cbor::{self, hex};
 use crate::checks::{self, Check};
 use crate::http::{Answer, Site, Target};
@@ -31,8 +32,12 @@ const TRIES: u32 = 3;
 /// The longest wait before a busy service is asked again.
 const LONGEST_WAIT: Duration = Duration::from_secs(15);
 
+/// The most keys of a key set that are looked at. An answer has room for so many
+/// that a run would not end.
+const MAX_KEYS: usize = 256;
+
 /// The most keys that are asked for one by one.
-const MAX_KEYS: usize = 16;
+const MAX_SINGLE_KEYS: usize = 16;
 
 /// Everything that needs a statement that the service accepts.
 const NEED_REGISTRATION: &[&Check] = &[
@@ -52,7 +57,21 @@ const NEED_REGISTRATION: &[&Check] = &[
     &checks::REFUSED_ALGORITHM,
     &checks::REFUSED_NO_PAYLOAD,
     &checks::REFUSED_HEADERS,
+    &checks::REFUSED_4XX,
 ];
+
+/// Why the run cannot go on.
+enum Stop {
+    /// The service asked for more time than a run has. Whoever goes on all the
+    /// same does what `Retry-After` is there to prevent.
+    Busy(String),
+    NoAnswer(String),
+    /// The key set is at another URL.
+    Redirect(String),
+}
+
+/// An answer, or why there is none.
+type Asked = Result<Result<Answer, String>, Stop>;
 
 /// What a leaf of a tree of RFC 9162 is made from. No document says it, so a
 /// receipt can only be tried.
@@ -86,8 +105,6 @@ enum Fate {
     },
     Registered(String),
     Unclear(String),
-    /// The service had no time, which says nothing.
-    Busy(u16),
 }
 
 /// How the waiting for a receipt ended.
@@ -112,21 +129,43 @@ impl Run {
 
     /// Runs every check. `issuer` made `statement`, if it is known.
     ///
-    /// An error means that the service did not answer at all.
+    /// A failure means that there is nothing to report on.
     pub(crate) fn all(
         mut self,
         statement: Option<&Statement>,
         issuer: Option<&Issuer>,
-    ) -> Result<Report, String> {
+    ) -> Result<Report, Failure> {
         self.transport();
-        self.key_set()?;
-        self.single_keys();
-        self.unknown_entries();
-        self.malformed();
-        self.registration(statement, issuer);
-        self.rate_limit();
+        match self.requests(statement, issuer) {
+            Ok(()) => {}
+            Err(Stop::Busy(why)) => {
+                for check in checks::ALL {
+                    self.report.skip(check, why.as_str());
+                }
+                self.report.incomplete.get_or_insert(why);
+            }
+            Err(Stop::NoAnswer(error)) => return Err(Failure::Service(error)),
+            Err(Stop::Redirect(place)) => {
+                let message = format!("the URL redirects to {place}: test that one");
+                return Err(Failure::File(message));
+            }
+        }
         (self.report.requests, self.report.posts) = self.site.sent();
         Ok(self.report)
+    }
+
+    fn requests(
+        &mut self,
+        statement: Option<&Statement>,
+        issuer: Option<&Issuer>,
+    ) -> Result<(), Stop> {
+        self.key_set()?;
+        self.single_keys()?;
+        self.unknown_entries()?;
+        self.malformed()?;
+        self.registration(statement, issuer)?;
+        self.rate_limit();
+        Ok(())
     }
 
     fn transport(&mut self) {
@@ -141,37 +180,44 @@ impl Run {
     }
 
     /// Sends a request, again if the service is busy, and looks at what every
-    /// answer has to have.
-    fn ask(
-        &mut self,
-        what: &str,
-        request: impl Fn(&Site) -> Result<Answer, String>,
-    ) -> Result<Answer, String> {
+    /// answer has to have. The answer is never that the service is busy.
+    fn ask(&mut self, what: &str, request: impl Fn(&Site) -> Result<Answer, String>) -> Asked {
         let mut tries = 0;
         loop {
-            let answer = request(&self.site)?;
+            let answer = match request(&self.site) {
+                Ok(answer) => answer,
+                Err(error) => return Ok(Err(error)),
+            };
             self.look_at(what, &answer);
+            if !is_busy(answer.status) {
+                return Ok(Ok(answer));
+            }
             let wait = retry_after(&answer).unwrap_or_else(|| backoff(tries + 2));
             tries += 1;
-            if !is_busy(answer.status) || tries == TRIES || wait > LONGEST_WAIT {
-                return Ok(answer);
+            if tries == TRIES || wait > LONGEST_WAIT {
+                return Err(too_busy(what, &answer));
             }
             std::thread::sleep(wait);
         }
     }
 
-    fn get(&mut self, target: Target<'_>, accept: &str) -> Result<Answer, String> {
+    fn get(&mut self, target: Target<'_>, accept: &str) -> Asked {
         let (Target::Root(path) | Target::Service(path)) = target;
         self.ask(&format!("GET {path}"), |site| site.get(target, accept))
     }
 
-    fn post(&mut self, what: &str, body: &[u8]) -> Result<Answer, String> {
+    fn post(&mut self, what: &str, body: &[u8]) -> Asked {
         self.ask(&format!("POST /entries ({what})"), |site| site.post(body))
     }
 
     /// The rules for every answer.
     fn look_at(&mut self, what: &str, answer: &Answer) {
         let status = answer.status;
+        if answer.is_cut {
+            self.report.notes.push(format!(
+                "{what}: the answer is longer than 1 MiB, and only its beginning was read"
+            ));
+        }
         if let Some(value) = answer.headers.get("retry-after") {
             let value = value.to_str().unwrap_or_default();
             let good = is_seconds(value) || httpdate::parse_http_date(value).is_ok();
@@ -224,8 +270,11 @@ impl Run {
         self.report.judge(check, result);
     }
 
-    fn key_set(&mut self) -> Result<(), String> {
-        let answer = self.get(Target::Root(KEYS), CBOR)?;
+    fn key_set(&mut self) -> Result<(), Stop> {
+        let answer = self.get(Target::Root(KEYS), CBOR)?.map_err(Stop::NoAnswer)?;
+        if let (300..400, Some(place)) = (answer.status, answer.header("location")) {
+            return Err(Stop::Redirect(place.to_owned()));
+        }
         if answer.status != 200 {
             let why = format!("GET {KEYS} is answered with {}", answer.status);
             for check in [
@@ -254,10 +303,19 @@ impl Run {
             Err(error) => Err(format!("it is not CBOR: {error}")),
         };
         let mut result = Ok(());
-        for key in keys.unwrap_or_else(|error| {
+        let keys = keys.unwrap_or_else(|error| {
             result = Err(error);
             Vec::new()
-        }) {
+        });
+        for (most, how) in [(MAX_KEYS, "looked at"), (MAX_SINGLE_KEYS, "asked for one by one")] {
+            if keys.len() > most {
+                let count = keys.len();
+                let note =
+                    format!("the key set has {count} keys: only the first {most} were {how}");
+                self.report.notes.push(note);
+            }
+        }
+        for key in keys.into_iter().take(MAX_KEYS) {
             match ServiceKey::read(&key) {
                 Ok(key) => self.keys.push(key),
                 Err(error) => result = Err(error),
@@ -303,14 +361,14 @@ impl Run {
         }
     }
 
-    fn single_keys(&mut self) {
+    fn single_keys(&mut self) -> Result<(), Stop> {
         let with_kid: Vec<_> =
             self.keys.iter().filter(|key| key.kid().is_some()).cloned().collect();
-        for key in with_kid.iter().take(MAX_KEYS) {
+        for key in with_kid.iter().take(MAX_SINGLE_KEYS) {
             let kid = key.kid().unwrap_or_default();
-            self.single_key(&checks::KEY_BASE64URL, key, &keys::encoded(kid));
+            self.single_key(&checks::KEY_BASE64URL, key, &keys::encoded(kid))?;
             if let Some(segment) = keys::as_segment(kid) {
-                self.single_key(&checks::KEY_RAW, key, segment);
+                self.single_key(&checks::KEY_RAW, key, segment)?;
             }
         }
         for check in [
@@ -324,28 +382,29 @@ impl Run {
         self.report.skip(&checks::KEY_RAW, "no key has a kid that a URL can have as it is");
 
         let unknown = keys::encoded(&unknown("key"));
-        let result = match self.get(Target::Root(&format!("{KEYS}/{unknown}")), CBOR) {
-            Ok(answer) if is_busy(answer.status) => {
-                return self.report.skip(&checks::KEY_UNKNOWN, busy(answer.status));
-            }
+        let result = match self.get(Target::Root(&format!("{KEYS}/{unknown}")), CBOR)? {
             Ok(Answer { status: 404, .. }) => Ok(()),
             Ok(answer) => Err(format!("the kid {unknown} is answered with {}", answer.status)),
             Err(error) => Err(format!("no answer: {error}")),
         };
         self.report.judge(&checks::KEY_UNKNOWN, result);
+        Ok(())
     }
 
-    fn single_key(&mut self, check: &'static Check, key: &ServiceKey, segment: &str) {
+    fn single_key(
+        &mut self,
+        check: &'static Check,
+        key: &ServiceKey,
+        segment: &str,
+    ) -> Result<(), Stop> {
         let path = format!("{KEYS}/{segment}");
-        let answer = match self.get(Target::Root(&path), CBOR) {
+        let answer = match self.get(Target::Root(&path), CBOR)? {
             Ok(answer) if answer.status == 200 => answer,
-            Ok(answer) if is_busy(answer.status) => {
-                return self.report.skip(check, busy(answer.status));
+            other => {
+                let why = other.map_or_else(|error| error, |answer| answer.status.to_string());
+                self.report.fail(check, format!("GET {path}: {why}"));
+                return Ok(());
             }
-            Ok(answer) => {
-                return self.report.fail(check, format!("GET {path}: {}", answer.status));
-            }
-            Err(error) => return self.report.fail(check, format!("GET {path}: {error}")),
         };
         self.report.pass(check);
         self.media_type(&checks::KEY_MEDIA_TYPE, &path, &answer, &[CBOR]);
@@ -360,37 +419,37 @@ impl Run {
         };
         let result = result.map_err(|error| format!("GET {path}: {error}"));
         self.report.judge(&checks::KEY_SAME, result);
+        Ok(())
     }
 
-    fn unknown_entries(&mut self) {
+    fn unknown_entries(&mut self) -> Result<(), Stop> {
         for id in [hex(&unknown("entry")).as_str(), "no-such-entry"] {
             let path = format!("/entries/{id}");
-            let result = match self.get(Target::Service(&path), COSE) {
-                Ok(answer) if is_busy(answer.status) => {
-                    self.report.skip(&checks::ENTRY_UNKNOWN, busy(answer.status));
-                    continue;
-                }
+            let result = match self.get(Target::Service(&path), COSE)? {
                 Ok(answer) if (400..500).contains(&answer.status) => Ok(()),
                 Ok(answer) => Err(format!("GET {path}: {}", answer.status)),
                 Err(error) => Err(format!("GET {path}: {error}")),
             };
             self.report.judge(&checks::ENTRY_UNKNOWN, result);
         }
+        Ok(())
     }
 
-    fn malformed(&mut self) {
+    fn malformed(&mut self) -> Result<(), Stop> {
         // The first is no CBOR at all, and the second is an empty map.
         for body in [b"\xffthis is not a statement".as_slice(), b"\xa0"] {
-            self.refused(&checks::REFUSED_MALFORMED, "not a statement", body);
+            self.refused(&checks::REFUSED_MALFORMED, "not a statement", body)?;
         }
+        Ok(())
     }
 
     /// Sends something that the service must not register.
-    fn refused(&mut self, check: &'static Check, what: &str, body: &[u8]) {
-        match self.fate(what, body) {
+    fn refused(&mut self, check: &'static Check, what: &str, body: &[u8]) -> Result<(), Stop> {
+        match self.fate(what, body)? {
             Fate::Refused { status, at_once } => {
                 self.report.pass(check);
-                if at_once {
+                // RFC 10103 section 2 allows a 5xx for what is no statement at all.
+                if at_once && check.name != checks::REFUSED_MALFORMED.name {
                     let result = if status < 500 {
                         Ok(())
                     } else {
@@ -406,24 +465,28 @@ impl Run {
             Fate::Unclear(why) => {
                 self.report.fail(check, format!("POST /entries ({what}): {why}"));
             }
-            Fate::Busy(status) => self.report.skip(check, busy(status)),
         }
+        Ok(())
     }
 
-    fn fate(&mut self, what: &str, body: &[u8]) -> Fate {
-        let answer = match self.post(what, body) {
+    fn fate(&mut self, what: &str, body: &[u8]) -> Result<Fate, Stop> {
+        let answer = match self.post(what, body)? {
             Ok(answer) => answer,
-            Err(error) => return Fate::Unclear(format!("no answer: {error}")),
+            Err(error) => return Ok(Fate::Unclear(format!("no answer: {error}"))),
         };
         let status = answer.status;
         let location = answer.header("location").unwrap_or("without a Location").to_owned();
-        match status {
-            429 | 503 => Fate::Busy(status),
+        Ok(match status {
             400.. => Fate::Refused { status, at_once: true },
             // A service can look at the statement after it has answered. A
             // registration that failed is then a 404 (RFC 10103 section 2.4.3).
             202 | 300..400 => match self.site.target_of(&location) {
-                Ok(target) => match self.wait_for_receipt(&target, false) {
+                Ok(target) => match self.wait_for_receipt(&target, false).inspect_err(|_| {
+                    self.report.notes.push(format!(
+                        "POST /entries ({what}): {status} with {location}, and it is not known \
+                         whether that was registered"
+                    ));
+                })? {
                     End::Receipt(_) => Fate::Registered(location),
                     End::Refused(answer) => Fate::Refused { status: answer.status, at_once: false },
                     End::Late => Fate::Unclear(format!("{status}, and nothing more in time")),
@@ -432,16 +495,21 @@ impl Run {
                 Err(error) => Fate::Unclear(format!("{status}: {error}")),
             },
             _ => Fate::Registered(location),
-        }
+        })
     }
 
-    fn registration(&mut self, statement: Option<&Statement>, issuer: Option<&Issuer>) {
+    fn registration(
+        &mut self,
+        statement: Option<&Statement>,
+        issuer: Option<&Issuer>,
+    ) -> Result<(), Stop> {
         let Some(statement) = statement else {
             let why = "it needs a statement that the service accepts: --statement or --key";
             self.report.skip(&checks::REGISTER_STATUS, why);
-            return self.skip_registration(why);
+            self.skip_registration(why);
+            return Ok(());
         };
-        let first = match self.post("the statement", &statement.bytes) {
+        let first = match self.post("the statement", &statement.bytes)? {
             Ok(answer) if answer.status < 400 => answer,
             Ok(answer) => {
                 let why = format!(
@@ -449,11 +517,13 @@ impl Run {
                     answer.status,
                     problem_text(&answer)
                 );
-                return self.incomplete(why);
+                self.incomplete(why);
+                return Ok(());
             }
             Err(error) => {
                 self.report.fail(&checks::REGISTER_STATUS, format!("no answer: {error}"));
-                return self.incomplete(format!("no answer to the statement: {error}"));
+                self.incomplete(format!("no answer to the statement: {error}"));
+                return Ok(());
             }
         };
         let status = first.status;
@@ -462,22 +532,22 @@ impl Run {
             _ => Err(format!("the statement is answered with {status}")),
         };
         self.report.judge(&checks::REGISTER_STATUS, result);
-        if status != 202 && !first.body.is_empty() {
-            let place = format!("the answer {status} to POST /entries");
-            self.media_type(&checks::REGISTER_MEDIA_TYPE, &place, &first, RECEIPT);
-            self.receipt(&place, &first.body, statement);
+        if status == 201 && !first.body.is_empty() {
+            let place = "the answer 201 to POST /entries";
+            self.media_type(&checks::REGISTER_MEDIA_TYPE, place, &first, RECEIPT);
+            self.receipt(place, &first.body, statement)?;
         }
         self.report.skip(&checks::REGISTER_MEDIA_TYPE, "no receipt came with the first answer");
         let Some(target) = self.location(&first) else {
             return self.after_registration(statement, issuer);
         };
-        match self.wait_for_receipt(&target, true) {
+        match self.wait_for_receipt(&target, true)? {
             End::Receipt(answer) => {
                 let place = "the answer 200 to GET of the Location";
                 self.media_type(&checks::RESOLVE_MEDIA_TYPE, place, &answer, RECEIPT);
-                self.receipt(place, &answer.body, statement);
+                self.receipt(place, &answer.body, statement)?;
                 if status == 202 {
-                    self.register_again(statement, &target);
+                    self.register_again(statement, &target, &answer.body)?;
                 }
             }
             End::Refused(answer) => self.incomplete(format!(
@@ -493,12 +563,16 @@ impl Run {
                 self.report.fail(&checks::RESOLVE_STATUS, format!("no answer: {error}"));
             }
         }
-        self.after_registration(statement, issuer);
+        self.after_registration(statement, issuer)
     }
 
     /// The registered statement, changed: only now is it known that the service
     /// refuses a change, and not the statement itself.
-    fn after_registration(&mut self, statement: &Statement, issuer: Option<&Issuer>) {
+    fn after_registration(
+        &mut self,
+        statement: &Statement,
+        issuer: Option<&Issuer>,
+    ) -> Result<(), Stop> {
         let why = "the first answer was not 202: only a service that answers with 201 and with \
                    202 can break the rule";
         self.report.skip(&checks::REGISTER_SAME_LOCATION, why);
@@ -507,26 +581,27 @@ impl Run {
             &checks::REFUSED_SIGNATURE,
             "a changed signature",
             &statement.with_other_signature(),
-        );
+        )?;
         self.refused(
             &checks::REFUSED_ALGORITHM,
             "an algorithm that does not exist",
             &statement.with_unknown_algorithm(),
-        );
+        )?;
         if statement.has_payload() {
-            self.refused(&checks::REFUSED_NO_PAYLOAD, "no payload", &statement.without_payload());
+            self.refused(&checks::REFUSED_NO_PAYLOAD, "no payload", &statement.without_payload())?;
         } else {
             let why = "the statement that was given has no payload itself";
             self.report.skip(&checks::REFUSED_NO_PAYLOAD, why);
         }
         if let Some(issuer) = issuer {
             for (what, body) in statement.without_headers(issuer) {
-                self.refused(&checks::REFUSED_HEADERS, what, &body);
+                self.refused(&checks::REFUSED_HEADERS, what, &body)?;
             }
         } else {
             let why = "it needs new signatures: --key instead of --statement";
             self.report.skip(&checks::REFUSED_HEADERS, why);
         }
+        Ok(())
     }
 
     /// Keeps why nothing is known about a registration.
@@ -567,40 +642,55 @@ impl Run {
     }
 
     /// Once more, after a 202: a service that has the receipt now can answer with
-    /// 201.
-    fn register_again(&mut self, statement: &Statement, target: &str) {
-        let second = match self.post("the statement again", &statement.bytes) {
+    /// 201. No document says that it has to know the statement again: a second
+    /// entry has a Location of its own, and breaks nothing.
+    fn register_again(
+        &mut self,
+        statement: &Statement,
+        target: &str,
+        receipt: &[u8],
+    ) -> Result<(), Stop> {
+        let check = &checks::REGISTER_SAME_LOCATION;
+        let second = match self.post("the statement again", &statement.bytes)? {
             Ok(answer) if matches!(answer.status, 201 | 202) => answer,
             Ok(answer) => {
                 let why = format!("the statement sent again is answered with {}", answer.status);
-                return self.report.skip(&checks::REGISTER_SAME_LOCATION, why);
-            }
-            Err(error) => return self.report.skip(&checks::REGISTER_SAME_LOCATION, error),
-        };
-        let found = self.location(&second);
-        let check = &checks::REGISTER_SAME_LOCATION;
-        match found {
-            Some(found) if found == target => self.report.pass(check),
-            Some(found) if second.status == 201 => {
-                self.report.fail(check, format!("202 with {target}, then 201 with {found}"));
-            }
-            _ => {
-                let why = "both answers were 202: only a service that also answers with 201 can \
-                           break the rule";
                 self.report.skip(check, why);
+                return Ok(());
             }
+            Err(error) => {
+                self.report.skip(check, error);
+                return Ok(());
+            }
+        };
+        let Some(found) = self.location(&second) else { return Ok(()) };
+        if found == target {
+            self.report.pass(check);
+        } else if second.status != 201 {
+            let why = "both answers were 202: only a service that also answers with 201 can \
+                       break the rule";
+            self.report.skip(check, why);
+        } else if receipts::is_same_entry(receipt, &second.body) {
+            let why =
+                format!("one entry, by its receipts: 202 with {target}, then 201 with {found}");
+            self.report.fail(check, why);
+        } else {
+            let why = "the statement sent again has another Location, and no receipts that show \
+                       that both are one entry";
+            self.report.skip(check, why);
         }
+        Ok(())
     }
 
     /// Asks until there is a receipt or the time is over. With `judge` the
     /// statement is a good one, and every other answer breaks a rule.
-    fn wait_for_receipt(&mut self, target: &str, judge: bool) -> End {
+    fn wait_for_receipt(&mut self, target: &str, judge: bool) -> Result<End, Stop> {
         let start = Instant::now();
         let mut polls = 0;
         loop {
             let answer = match self.site.get(Target::Service(target), COSE) {
                 Ok(answer) => answer,
-                Err(error) => return End::NoAnswer(error),
+                Err(error) => return Ok(End::NoAnswer(error)),
             };
             let status = answer.status;
             self.look_at(&format!("GET {target}"), &answer);
@@ -622,14 +712,17 @@ impl Run {
                 self.report.judge(&checks::RESOLVE_NO_STORE, result);
             }
             match status {
-                200 => return End::Receipt(answer),
-                400.. if !is_busy(status) => return End::Refused(answer),
+                200 => return Ok(End::Receipt(answer)),
+                400.. if !is_busy(status) => return Ok(End::Refused(answer)),
                 _ => {}
             }
             let wait = retry_after(&answer).unwrap_or_else(|| backoff(polls));
             polls += 1;
-            if start.elapsed() + wait >= self.options.timeout {
-                return End::Late;
+            if start.elapsed().saturating_add(wait) >= self.options.timeout {
+                if is_busy(status) {
+                    return Err(too_busy(&format!("GET {target}"), &answer));
+                }
+                return Ok(End::Late);
             }
             std::thread::sleep(wait);
         }
@@ -648,10 +741,10 @@ impl Run {
         for number in 1..=most {
             let answer = match self.site.get(Target::Service(&path), COSE) {
                 Ok(answer) => answer,
+                // That can be a defence, too, which section 4.3 leaves to the service.
                 Err(error) => {
-                    return self
-                        .report
-                        .fail(check, format!("request {number}: no answer: {error}"));
+                    let why = format!("request {number} got no answer, and none was 429: {error}");
+                    return self.report.skip(check, why);
                 }
             };
             let status = answer.status;
@@ -672,8 +765,13 @@ const fn is_busy(status: u16) -> bool {
     matches!(status, 429 | 503)
 }
 
-fn busy(status: u16) -> String {
-    format!("the service was too busy: {status}")
+fn too_busy(what: &str, answer: &Answer) -> Stop {
+    let status = answer.status;
+    let wait = answer.header("retry-after").map_or_else(String::new, |value| {
+        let unit = if is_seconds(value) { " seconds" } else { "" };
+        format!(", and Retry-After is {value}{unit}")
+    });
+    Stop::Busy(format!("the service is too busy: {what} is answered with {status}{wait}"))
 }
 
 fn is_seconds(value: &str) -> bool {

@@ -83,7 +83,8 @@ checks! {
     REGISTER_MEDIA_TYPE: "register-media-type", "RFC 10103" "2.3.1", Stated,
         "The receipt in a 201 is sent as application/cose, or as the type of RFC 9943 section 10.2";
     REGISTER_SAME_LOCATION: "register-same-location", "RFC 10103" "2.3.1", Must,
-        "A service that answers with 201 and with 202 gives one statement the same Location in both";
+        "A service that answers with 201 and with 202 gives one registered statement the same \
+         Location in both";
     RESOLVE_STATUS: "resolve-status", "RFC 10103" "2.4", Stated,
         "GET of the Location answers with 200, or with 204 while registration is in progress";
     RESOLVE_MEDIA_TYPE: "resolve-media-type", "RFC 10103" "2.4.1", Stated,
@@ -99,7 +100,7 @@ checks! {
          integers";
     RECEIPT_PROOF: "receipt-proof", "RFC 9942" "5.2.1", Must,
         "The unprotected header of a receipt has at least one inclusion proof (396, -1), each a \
-         byte string";
+         byte string, for the trees 1 (RFC 9162) and 2 (CCF)";
     RECEIPT_CLAIMS: "receipt-claims", "RFC 9943" "6", Must,
         "The protected header of a receipt has CWT claims with an issuer and a subject";
     RECEIPT_KID: "receipt-kid", "RFC 9943" "6", Must,
@@ -119,7 +120,7 @@ checks! {
         "A statement without the headers of RFC 9943 section 6 is not registered: CWT claims with a \
          subject, and a kid or a certificate";
     REFUSED_4XX: "refused-4xx", "RFC 10103" "2.3.3", Should,
-        "A fault of the client gets a 4xx status, not a 5xx one";
+        "A statement that is refused for a fault of the client gets a 4xx status, not a 5xx one";
     PROBLEM_MEDIA_TYPE: "problem-media-type", "RFC 10103" "2", Must,
         "The body of every 4xx and 5xx is sent as application/concise-problem-details+cbor";
     PROBLEM_OBJECT: "problem-object", "RFC 10103" "2", Must,

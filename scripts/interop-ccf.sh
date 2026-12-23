@@ -62,12 +62,15 @@ SCITT_CCF_URL="https://localhost:$port" SCITT_CCF_FILES="$files" \
 }
 
 # The service follows revision 09 of SCRAPI. These are its known departures from
-# the RFCs; any other one of a MUST fails:
+# the RFCs at commit 5eb9008, four commits after release 0.22.0. Any other failure
+# of a check fails this script, unless its level is SHOULD:
 #   key-base64url     a key is found by its kid as it is, and by nothing else
 #   register-status   303 in place of 202
 #   resolve-status    302 in place of 204
-#   refused-headers   a statement without a subject is registered, which is not a
-#                     matter of the revision: RFC 9943 sections 6 and 6.3
+#   refused-headers   a statement without a subject is registered (RFC 9943
+#                     sections 6 and 6.3), with the policy of its
+#                     docker/run-dev.sh. The service leaves the subject to the
+#                     policy that is configured
 curl --silent --show-error --insecure --max-time 30 "https://localhost:$port/node/network" |
   python3 -I -c 'import json, sys; print(json.load(sys.stdin)["service_certificate"])' > "$files/service.crt"
 cat "$files/issuer.crt" "$files/root.crt" > "$files/chain.crt"

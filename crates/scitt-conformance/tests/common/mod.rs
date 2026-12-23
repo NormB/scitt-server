@@ -106,6 +106,8 @@ pub struct Behavior {
     pub running: bool,
     /// It answers wrong statements with 202, too, and then with 404.
     pub late: bool,
+    /// It makes a new entry each time a statement comes, also one it knows.
+    pub appends: bool,
     /// It registers a statement that is wrong in this way.
     pub accepts: &'static str,
     /// The kids of its keys, if they are not the thumbprints. It signs with the
@@ -117,6 +119,8 @@ pub struct Behavior {
     pub protected: fn(&mut Map),
     /// Changes the unprotected header of a receipt.
     pub unprotected: fn(&mut Map),
+    /// Sent in place of the key set.
+    pub key_set: Option<Vec<u8>>,
     /// How the entry is made from the registered form of a statement.
     pub entry: fn(&[u8]) -> Vec<u8>,
     /// Changes an answer.
@@ -130,11 +134,13 @@ impl Default for Behavior {
         Self {
             running: false,
             late: false,
+            appends: false,
             accepts: "nothing",
             kids: &[],
             key: |_| {},
             protected: |_| {},
             unprotected: |_| {},
+            key_set: None,
             entry: |form| HashAlgorithm::Sha256.digest(form),
             reply: |_, _| {},
             instead: |_| None,
@@ -281,6 +287,9 @@ impl State {
             return self.register(&request.body);
         }
         if path == "/.well-known/scitt-keys" {
+            if let Some(body) = &self.behavior.key_set {
+                return Reply::new(200, "application/cbor", body.clone());
+            }
             let keys = self.cose_keys().into_iter().map(|(_, key)| key).collect();
             return Reply::new(200, "application/cbor", cbor(&Value::Array(keys)));
         }
@@ -318,10 +327,16 @@ impl State {
         }
         let form = CoseStatement::read(statement)
             .map_or(statement.to_vec(), |statement| statement.registered_form());
-        let id = URL_SAFE_NO_PAD.encode(HashAlgorithm::Sha256.digest(&form));
-        let receipt = self.receipt(&(self.behavior.entry)(&form));
+        let mut id = URL_SAFE_NO_PAD.encode(HashAlgorithm::Sha256.digest(&form));
         let mut entries = self.entries.lock().expect("the entries");
-        let known = entries.contains_key(&id);
+        let again = entries.contains_key(&id);
+        if again && self.behavior.appends {
+            id.push_str("-again");
+        }
+        // The other hashes on the way to the root: the entry is the last one.
+        let path = if again && self.behavior.appends { 2 } else { 1 };
+        let receipt = self.receipt(&(self.behavior.entry)(&form), path);
+        let known = again;
         entries.entry(id.clone()).or_insert(Entry { receipt: receipt.clone(), polls: 0 });
         let mut reply = if self.behavior.running && !known {
             Reply { status: 202, headers: Vec::new(), body: Vec::new() }
@@ -348,8 +363,9 @@ impl State {
         statement.verify(self.issuer.public_key()).map(|_| ()).map_err(|_| "signature")
     }
 
-    /// The receipt for the second of two entries.
-    fn receipt(&self, entry: &[u8]) -> Vec<u8> {
+    /// The receipt for the last entry of a log with as many entries as the path has
+    /// steps: two for one step, four for two.
+    fn receipt(&self, entry: &[u8], steps: usize) -> Vec<u8> {
         let (kid, key) = &self.keys[0];
         let claims = [(1, "https://log.example"), (2, "urn:example:1")];
         let claims = claims.map(|(label, text)| (label.into(), text.into()));
@@ -362,15 +378,17 @@ impl State {
         (self.behavior.protected)(&mut protected);
         let protected = cbor(&Value::Map(protected));
         let neighbor = [7; 32];
-        let root = tree::node_hash(&neighbor, &tree::leaf_hash(entry));
+        let leaf = tree::leaf_hash(entry);
+        let root = (0..steps).fold(leaf, |node, _| tree::node_hash(&neighbor, &node));
         let signed = cbor(&Value::Array(vec![
             "Signature1".into(),
             Value::Bytes(protected.clone()),
             Value::Bytes(Vec::new()),
             Value::Bytes(root.to_vec()),
         ]));
-        let path = Value::Array(vec![Value::Bytes(neighbor.to_vec())]);
-        let proof = cbor(&Value::Array(vec![2.into(), 1.into(), path]));
+        let path = Value::Array(vec![Value::Bytes(neighbor.to_vec()); steps]);
+        let size = 1 << steps;
+        let proof = cbor(&Value::Array(vec![size.into(), (size - 1).into(), path]));
         let proofs = Value::Map(vec![((-1).into(), Value::Array(vec![Value::Bytes(proof)]))]);
         let mut unprotected: Map = vec![(396.into(), proofs)];
         (self.behavior.unprotected)(&mut unprotected);

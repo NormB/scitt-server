@@ -191,22 +191,24 @@ fn test(cli: &Cli, url: &str) -> Result<Report, Failure> {
     };
     let statement = bytes.map(Statement::read).transpose();
     let statement = statement.map_err(|error| Failure::File(format!("the statement: {error}")))?;
-    eprintln!(
-        "scitt-conformance: testing {}: {}",
-        printable(url),
-        if statement.is_some() {
-            "1 entry in its log, or 2 if it answers with 202"
-        } else {
-            "no entry in its log, and no check that needs one"
-        }
-    );
+    let entries = match (&statement, &issuer) {
+        (Some(statement), Some(issuer)) => format!(
+            "1 entry in its log, or 2 if it answers with 202, and up to {} more if it does not \
+             check the headers of RFC 9943 section 6",
+            statement.without_headers(issuer).len()
+        ),
+        (Some(_), None) => "1 entry in its log, or 2 if it answers with 202".to_owned(),
+        (None, _) => "no entry in its log, and no check that needs one".to_owned(),
+    };
+    eprintln!("scitt-conformance: testing {}: {entries}", printable(url));
     let options = Options {
         timeout: Duration::from_secs(cli.timeout),
         entry_rule: cli.entry_rule,
         rate_limit_requests: cli.rate_limit_requests,
     };
     let run = Run::new(site, options, Report::new(cli.allow.clone()));
-    run.all(statement.as_ref(), issuer.as_ref()).map_err(|error| {
+    run.all(statement.as_ref(), issuer.as_ref()).map_err(|failure| {
+        let Failure::Service(error) = failure else { return failure };
         let hint = if error.contains("HandshakeFailure") && !cli.allow_classical_tls {
             ". Perhaps it has no ML-KEM (FIPS 203): --allow-classical-tls allows that"
         } else {
