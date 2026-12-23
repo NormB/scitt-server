@@ -45,6 +45,7 @@ use scitt::client::{
     Action, Event, FetchedKeys, Method, Now, Options, Outcome, Registration, Response, ServiceUrl,
     UncheckedReceipt,
 };
+use scitt::key::Algorithm;
 use scitt::receipt::TrustedLog;
 use scitt::statement::CoseStatement;
 
@@ -132,6 +133,32 @@ impl Client {
         let entry = entry(statement)?;
         let registration =
             Registration::resume(&self.service, location, options).map_err(Error::Url)?;
+        self.finish(registration, false, &entry, log)
+    }
+
+    /// [`resume`](Self::resume), for a receipt under one algorithm. It is for
+    /// a service with several keys, and `log` needs the one for this algorithm.
+    ///
+    /// A service without such a receipt ends it with
+    /// [`Outcome::NotAvailable`], which **says nothing about whether the
+    /// statement is registered**: [`resume`](Self::resume) finds that out.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`resume`](Self::resume), and [`Error::Url`] with the category
+    /// `unsupported` for RSA, which signs no receipts.
+    pub fn resume_with_algorithm(
+        &self,
+        statement: &[u8],
+        location: &str,
+        algorithm: Algorithm,
+        log: &TrustedLog,
+        options: Options,
+    ) -> Result<Registered, Error> {
+        let entry = entry(statement)?;
+        let registration =
+            Registration::resume_with_algorithm(&self.service, location, algorithm, options)
+                .map_err(Error::Url)?;
         self.finish(registration, false, &entry, log)
     }
 

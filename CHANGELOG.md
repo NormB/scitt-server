@@ -27,17 +27,33 @@ follow [Semantic Versioning](https://semver.org/).
   change is an entry of the log, signed by the operator.
 - `scitt-server verify --checkpoint` checks that the log continues a checkpoint
   that somebody kept.
-- `scitt-client` and `scitt-server`: the same feature `openssl`, for the
-  signatures and for TLS.
+- `scitt-server`: the feature `openssl`, as in `scitt`, for the signatures and for
+  TLS.
 
 ### Changed
 
-- `scitt-client`: a program that uses the library with the default features off
-  now has to name `aws-lc` or `openssl`.
 - `scitt-server`: in the library, `serve` takes `Options`, and `verify` takes the
   checkpoints that the log must continue.
 - `scitt-server`: the log has a new format, and one of 0.1.0-alpha.1 is
   refused. Make a new log.
+
+## [scitt-client 0.1.0-alpha.2] - 2026-12-22
+
+Experimental: for trying out. Options, output and files will change.
+
+### Added
+
+- `register --resume --algorithm` fetches a receipt under one algorithm from a
+  service that has several keys, and `Client::resume_with_algorithm` does it in
+  the library. A service without one ends it with the new exit status 10.
+- The feature `openssl` takes the cryptography, that of TLS too, from the
+  OpenSSL of the system, 3.5 or later, instead of AWS-LC. It needs the default
+  features off.
+
+### Changed
+
+- A program that uses the library with the default features off now has to name
+  `aws-lc` or `openssl`.
 
 ## [scitt 0.1.0-alpha.3] - 2026-12-22
 

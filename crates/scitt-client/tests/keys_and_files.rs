@@ -310,7 +310,7 @@ fn a_wrong_command_line_ends_with_2_and_the_help_says_the_rest() {
     }
     let help = command(&place.path("")).arg("--help").output().expect("the help").stdout;
     let help = String::from_utf8(help).expect("a text");
-    for word in ["Experimental", "Not in this version", "Exit status", "\n  9  "] {
+    for word in ["Experimental", "Not in this version", "Exit status", "\n  10  "] {
         assert!(help.contains(word), "{word:?} is in the help");
     }
 }

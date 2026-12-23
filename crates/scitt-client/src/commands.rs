@@ -23,16 +23,18 @@ const AFTER_HELP: &str = "\
 Every command prints one JSON object. If it fails, a sentence goes to standard error, too.
 
 Exit status:
-  0  Done. For register and verify: everything that was asked for is proven
-  1  A file could not be read or written, or is there already
-  2  The command line is wrong (no JSON)
-  3  An input is malformed or breaks a rule
-  4  A check failed: signature, receipt or file
-  5  The service refused the statement
-  6  The service accepted the statement, and no receipt came in time
-  7  Not registered: no connection, or the service is too busy
-  8  Unknown whether it is registered: the answer was lost
-  9  The service does not keep to the protocol
+   0  Done. For register and verify: everything that was asked for is proven
+   1  A file could not be read or written, or is there already
+   2  The command line is wrong (no JSON)
+   3  An input is malformed or breaks a rule
+   4  A check failed: signature, receipt or file
+   5  The service refused the statement
+   6  The service accepted the statement, and no receipt came in time
+   7  Not registered: no connection, or the service is too busy
+   8  Unknown whether it is registered: the answer was lost
+   9  The service does not keep to the protocol
+  10  No receipt under the algorithm of --algorithm. This says nothing about whether
+      the statement is registered
 
 Experimental: options, output and files can change with every version, and nobody
 independent has reviewed the program. Not in this version: certificates, proxies,
@@ -203,11 +205,38 @@ pub(crate) struct Register {
     /// run printed
     #[arg(long, value_name = "LOCATION")]
     resume: Option<String>,
+    /// Ask for a receipt under this algorithm, of a service that has several
+    /// keys. The key for it has to be in the file of --service-key
+    #[arg(long, requires = "resume")]
+    algorithm: Option<ReceiptAlgorithm>,
     /// The file for the receipt
     #[arg(long, value_name = "RECEIPT")]
     out: PathBuf,
     /// The statement
     statement: PathBuf,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum ReceiptAlgorithm {
+    Es256,
+    Es384,
+    Ed25519,
+    #[value(name = "ml-dsa-65")]
+    MlDsa65,
+    #[value(name = "ml-dsa-87")]
+    MlDsa87,
+}
+
+impl From<ReceiptAlgorithm> for Algorithm {
+    fn from(algorithm: ReceiptAlgorithm) -> Self {
+        match algorithm {
+            ReceiptAlgorithm::Es256 => Self::Es256,
+            ReceiptAlgorithm::Es384 => Self::Es384,
+            ReceiptAlgorithm::Ed25519 => Self::Ed25519,
+            ReceiptAlgorithm::MlDsa65 => Self::MlDsa65,
+            ReceiptAlgorithm::MlDsa87 => Self::MlDsa87,
+        }
+    }
 }
 
 #[derive(Args)]
@@ -373,9 +402,12 @@ fn register(options: &Register) -> Result<Members, Failure> {
     let entry = read.cose().entry();
     let mut limits = Options::default();
     limits.deadline = Duration::from_secs(options.timeout);
-    let registered = match &options.resume {
-        Some(location) => client.resume(&statement, location, &log, limits),
-        None => client.register(statement, &log, limits),
+    let registered = match (&options.resume, options.algorithm) {
+        (None, _) => client.register(statement, &log, limits),
+        (Some(location), None) => client.resume(&statement, location, &log, limits),
+        (Some(location), Some(algorithm)) => {
+            client.resume_with_algorithm(&statement, location, algorithm.into(), &log, limits)
+        }
     };
     let registered = registered.map_err(|error| {
         let not_saved = matches!(error, scitt_client::Error::Receipt { .. });

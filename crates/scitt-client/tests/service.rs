@@ -179,6 +179,53 @@ fn a_receipt_that_comes_later_is_fetched_and_can_be_fetched_again() {
 }
 
 #[test]
+fn a_second_receipt_is_asked_for_by_its_algorithm() {
+    let (first, second) = (Log::new(KeyType::P256), Log::new(KeyType::MlDsa65));
+    let place = Place::with_statement();
+    let keys = first.0.public_key().to_pem() + &second.0.public_key().to_pem();
+    place.write("service.pem", keys.as_bytes());
+    let statement = place.read("statement");
+    let server = Server::start(move |request, _| {
+        let cose = ["Content-Type: application/cose"];
+        match request.path.as_str() {
+            "/entries/7?alg=-49" => answer("200 OK", &cose, &second.receipt(&statement)),
+            // It does not know Ed25519 and answers as if nobody had asked.
+            "/entries/7?alg=-19" => answer("200 OK", &cose, &first.receipt(&statement)),
+            _ => answer("404 Not Found", &[], b"no such key"),
+        }
+    });
+    let resume = |algorithm| ["--resume", "/entries/7", "--algorithm", algorithm];
+
+    let ended = register(&place, &server.url(), &resume("ml-dsa-65"));
+    assert_eq!(ended.status, 0, "{ended:?}");
+    assert_eq!(ended.json["service"]["key"]["type"], "ml-dsa-65");
+    assert_eq!(ended.json["location"], format!("{}/entries/7", server.url()), "for any receipt");
+    std::fs::remove_file(place.path("receipt")).expect("no receipt");
+
+    for algorithm in ["ed25519", "es384"] {
+        let ended = register(&place, &server.url(), &resume(algorithm));
+        assert_eq!((ended.status, ended.json["error"].as_str()), (10, Some("not-available")));
+        let message = ended.json["message"].as_str().expect("a message");
+        assert!(message.contains("nothing about whether the statement is registered"), "{message}");
+        assert!(!place.has("receipt"), "no other receipt is saved instead");
+    }
+
+    let place_of_command = place.output(&[
+        "register",
+        "--url",
+        &server.url(),
+        "--service-key",
+        "service.pem",
+        "--algorithm",
+        "es256",
+        "--out",
+        "receipt",
+        "statement",
+    ]);
+    assert_eq!(place_of_command.status.code(), Some(2), "only with --resume");
+}
+
+#[test]
 fn no_redirect_is_followed() {
     let other = Server::start(|_, _| answer("200 OK", &[], b""));
     let to = format!("Location: {}/entries", other.url());
