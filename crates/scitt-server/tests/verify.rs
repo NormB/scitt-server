@@ -4,6 +4,9 @@
 
 mod common;
 
+use std::fs::File;
+use std::process::{Command, Stdio};
+
 use common::{Directory, ISSUER, LOG, Log};
 use rusqlite::Connection;
 use rusqlite::functions::FunctionFlags;
@@ -224,4 +227,24 @@ fn a_setup_with_a_wrong_value_makes_no_log() {
     }
     let directory = Directory::new();
     init(&directory.path().join("log"), &good).expect("the good one");
+}
+
+/// A closed pipe on standard output, as after `| head -n 1`, changes nothing. A
+/// full disk is an error, because the output is lost.
+#[test]
+fn an_output_that_nobody_reads_is_no_error() {
+    let log = filled();
+    let verify = |output: Stdio| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_scitt-server"));
+        command.args(["verify", "--data"]).arg(log.path()).stdout(output);
+        command.output().expect("the program")
+    };
+    let (reader, writer) = std::io::pipe().expect("a pipe");
+    drop(reader);
+    let closed = verify(writer.into());
+    assert!(closed.status.success(), "{closed:?}");
+    if cfg!(target_os = "linux") {
+        let full = File::options().write(true).open("/dev/full").expect("the device");
+        assert_eq!(verify(full.into()).status.code(), Some(1));
+    }
 }

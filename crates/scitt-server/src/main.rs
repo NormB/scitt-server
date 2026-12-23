@@ -284,6 +284,20 @@ fn main() -> ExitCode {
 
 type Outcome = Result<(), Box<dyn std::error::Error>>;
 
+/// Like `println!`, which panics when it cannot write.
+macro_rules! say {
+    ($($text:tt)*) => { print_line(format_args!($($text)*))? };
+}
+
+/// Prints a line on standard output. That nobody reads it any more, as after
+/// `| head -n 1`, is no error: it changes nothing about what the command does.
+fn print_line(line: std::fmt::Arguments<'_>) -> std::io::Result<()> {
+    match writeln!(std::io::stdout(), "{line}") {
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        done => done,
+    }
+}
+
 fn init(data: &Path, mut setup: Setup, issuers: &Issuers) -> Outcome {
     for (name, key) in read_issuers(&issuers.issuer)? {
         setup = setup.issuer(&name, key);
@@ -296,15 +310,15 @@ fn init(data: &Path, mut setup: Setup, issuers: &Issuers) -> Outcome {
     let data = data.display();
     eprintln!("{WARNING}");
     warn(&service);
-    println!("log:         {}", service.name());
-    println!("receipt key: {}", hex(&service.receipt_key().thumbprint()));
-    println!("Give {data}/receipt-public-key.pem to those who check receipts, and");
-    println!("{data}/checkpoint-public-keys.txt to those who follow the log.");
-    println!(
+    say!("log:         {}", service.name());
+    say!("receipt key: {}", hex(&service.receipt_key().thumbprint()));
+    say!("Give {data}/receipt-public-key.pem to those who check receipts, and");
+    say!("{data}/checkpoint-public-keys.txt to those who follow the log.");
+    say!(
         "Move {data}/operator-key.pem off this machine and keep it. The service does not need it;\n\
          whoever has it can speak for the log."
     );
-    println!("Start the service with: scitt-server serve --data {data}");
+    say!("Start the service with: scitt-server serve --data {data}");
     Ok(())
 }
 
@@ -336,7 +350,7 @@ fn next_policy(data: &Path, issuers: &Issuers, remove: &[String]) -> Outcome {
     let json = scitt_server::next_policy(data, &changes)?;
     let classical = scitt_server::classical_issuers(json.as_bytes())?;
     warn_about_classical(classical.iter().map(String::as_str));
-    println!("{json}");
+    say!("{json}");
     Ok(())
 }
 
@@ -345,7 +359,7 @@ fn next_override(data: &Path, anchor: Option<&Path>) -> Outcome {
     let json = service.next_override()?;
     eprintln!("The log is not confirmed: {}.", service.read_only().unwrap_or_default());
     eprintln!("Go on only if you are sure that it never had more entries than now.");
-    println!("{json}");
+    say!("{json}");
     Ok(())
 }
 
@@ -369,8 +383,8 @@ fn sign(change: Change, options: &SignOptions) -> Outcome {
     let place = |error| format!("{}: {error}", options.out.display());
     let mut file = File::create_new(&options.out).map_err(place)?;
     file.write_all(signed.statement()).and_then(|()| file.sync_all()).map_err(place)?;
-    println!("{}", printable(signed.summary()));
-    println!("signed: {}", options.out.display());
+    say!("{}", printable(signed.summary()));
+    say!("signed: {}", options.out.display());
     Ok(())
 }
 
@@ -379,13 +393,13 @@ fn apply(change: Change, options: &ApplyOptions) -> Outcome {
     let mut service = Service::open_with_anchor(&options.data, options.anchor.as_deref())?;
     let number = service.apply(change, &statement)?;
     warn_about_classical(service.classical_issuers());
-    println!("in the log as entry {number}, and in force from the next one on");
+    say!("in the log as entry {number}, and in force from the next one on");
     Ok(())
 }
 
 fn backup(data: &Path, out: &Path) -> Outcome {
     scitt_server::backup(data, out)?;
-    println!("copied to {}; the private keys are not in the copy", out.display());
+    say!("copied to {}; the private keys are not in the copy", out.display());
     Ok(())
 }
 
@@ -451,8 +465,8 @@ fn serve(options: ServeOptions) -> Outcome {
         );
     }
     let service = service.min_free_disk(u64::from(options.min_free_disk) << 20);
-    println!("log:         {}, {} entries", service.name(), service.size()?);
-    println!("receipt key: {}", hex(&service.receipt_key().thumbprint()));
+    say!("log:         {}, {} entries", service.name(), service.size()?);
+    say!("receipt key: {}", hex(&service.receipt_key().thumbprint()));
 
     let mut more = scitt_server::Options::default();
     let scheme = if tls.is_some() { "https" } else { "http" };
@@ -464,11 +478,11 @@ fn serve(options: ServeOptions) -> Outcome {
             return Err(format!("{address}: metrics are served on a loopback address only").into());
         }
         let listener = listen(address)?;
-        println!("metrics on {}", listener.local_addr()?);
+        say!("metrics on {}", listener.local_addr()?);
         more = more.metrics(listener);
     }
     let listener = listen(address)?;
-    println!("listening on {}, {scheme}", listener.local_addr()?);
+    say!("listening on {}, {scheme}", listener.local_addr()?);
     scitt_server::serve(service, listener, more)?;
     Ok(())
 }
@@ -477,25 +491,25 @@ fn verify(data: &Path, checkpoints: &[PathBuf]) -> Outcome {
     let known = checkpoints.iter().map(|path| read(path));
     let known: Vec<Vec<u8>> = known.collect::<Result<_, _>>()?;
     let verified = scitt_server::verify(data, &known)?;
-    println!("ok: {}, {} entries", verified.name(), verified.size());
-    println!("checkpoints: {}, all signed by the log", verified.checkpoints());
+    say!("ok: {}, {} entries", verified.name(), verified.size());
+    say!("checkpoints: {}, all signed by the log", verified.checkpoints());
     let mut all = true;
     for (issuer, entries) in verified.classical() {
         all = false;
         let issuer = printable(&format!("{issuer:?}"));
-        println!("CLASSICAL: {entries} entries of {issuer} are signed without ML-DSA");
+        say!("CLASSICAL: {entries} entries of {issuer} are signed without ML-DSA");
     }
     if all {
-        println!("signatures: post-quantum, every statement is signed with ML-DSA (FIPS 204)");
+        say!("signatures: post-quantum, every statement is signed with ML-DSA (FIPS 204)");
     }
-    println!("root: {}", hex(verified.root()));
+    say!("root: {}", hex(verified.root()));
     if known.is_empty() {
-        println!(
+        say!(
             "Every entry follows the policy and is in the tree. This does not show that others\n\
              saw the same log: compare it with a checkpoint that somebody kept (--checkpoint)."
         );
     } else {
-        println!("The log continues each of the {} checkpoints given.", known.len());
+        say!("The log continues each of the {} checkpoints given.", known.len());
     }
     Ok(())
 }
