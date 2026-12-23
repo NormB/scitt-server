@@ -223,18 +223,26 @@ systemd() {
     --data /var/lib/scitt-witness/state --name witness.example/w1 >/dev/null
   echo "log $(sudo head -n 1 /var/lib/scitt-server/log/checkpoint-public-keys.txt) https://log.example.com/tlog/1" |
     sudo tee /etc/scitt-witness/logs >/dev/null
-  # Both are on this one machine.
-  sudo install -d /etc/systemd/system/scitt-witness.service.d
-  sed -n '/^ExecStart=/,/[^\\]$/p' "$tmp/scitt-server/systemd/scitt-witness.service" |
-    sed 's/0\.0\.0\.0:443/0.0.0.0:8443/; 1i [Service]\nExecStart=' |
-    sudo tee /etc/systemd/system/scitt-witness.service.d/port.conf >/dev/null
+  # Both are on this one machine, and some runners of GitHub have a proxy of their own
+  # at 127.0.0.2:443, so neither can have port 443 of every address.
+  local unit address
+  for unit in scitt-server scitt-witness; do
+    [ "$unit" = scitt-server ] && address=127.0.0.1:443 || address=127.0.0.1:8443
+    sudo install -d "/etc/systemd/system/$unit.service.d"
+    sed -n '/^ExecStart=/,/[^\\]$/p' "$tmp/scitt-server/systemd/$unit.service" |
+      sed "s/0\.0\.0\.0:443/$address/; 1i [Service]\nExecStart=" |
+      sudo tee "/etc/systemd/system/$unit.service.d/address.conf" >/dev/null
+  done
   sudo systemctl daemon-reload
-
-  local unit
   for unit in scitt-server scitt-witness; do
     systemd-analyze verify "/etc/systemd/system/$unit.service" 2>&1 | tee "$tmp/verify"
     if grep "$unit" "$tmp/verify"; then fail "systemd-analyze verify complains about $unit"; fi
-    sudo systemctl start "$unit"
+    if ! sudo systemctl start "$unit"; then
+      systemctl status --no-pager --full "$unit" || true
+      sudo journalctl -u "$unit" --no-pager | tail -n 40
+      sudo ss --all --numeric --processes --tcp
+      fail "$unit does not start"
+    fi
     # The witness is ready when it has asked the log, which has to run by then.
     wait_for 20 curl --fail --silent "http://127.0.0.1:$([ "$unit" = scitt-server ] && echo 9090 || echo 9091)/metrics"
     systemd-analyze security --no-pager --threshold=15 "$unit" | tail -n 1
