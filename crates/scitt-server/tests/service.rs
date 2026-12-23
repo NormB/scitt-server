@@ -443,7 +443,7 @@ fn the_key_file_must_be_private_and_the_right_one() {
     mode(0o600);
     std::fs::copy(log.path().join("operator-key.pem"), &path).expect("another key");
     let error = refused(&log, &["--listen", "127.0.0.1:0"]);
-    assert!(error.contains("another receipt key"), "{error}");
+    assert!(error.contains("the private key of") && error.contains("is missing"), "{error}");
 }
 
 /// SRV-306, with a file system that stops taking data: the files may not grow

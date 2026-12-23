@@ -9,7 +9,28 @@ an older, shorter form.
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- **`scitt-server keys`: a receipt key can be replaced, or withdrawn if it was stolen.**
+  - Effect: `make`, `next`, `sign` and `apply` log keys that the operator signed. The next start signs with them, also for older entries.
+  - Do: Stop the service for `apply`. Delete the old private key afterwards.
+  - Limit: The ML-DSA-44 key for checkpoints never changes. The key set does not say that a key is withdrawn, only `/keys` does.
+  - Docs: [Keys](crates/scitt-server/README.md#keys)
+- **`scitt-server`: a second receipt for clients that do not know ML-DSA (FIPS 204).**
+  - Effect: With `init --classical-receipt-key`, or a key added later, `GET /entries/{id}?alg=-7` answers with an ES256 receipt.
+  - Limit: An answer without `alg` stays a receipt with ML-DSA.
+  - Docs: [Keys](crates/scitt-server/README.md#keys)
+- **`scitt-server`: the signed policy and keys in force can be fetched.**
+  - Effect: `/policy` and `/keys` answer with them as COSE, and so do `/tlog/1/policy` and `/tlog/1/keys`.
+- **`scitt-server init --operator-key`: a log can have several operators.**
+  - Effect: Each can sign the next policy and the next keys. With one key only, `init` warns.
+
+### Changed
+
+- **`scitt-server`: in the library, `apply` is a function of its own.**
+  - Was: `Service::apply` changed a service that was open.
+  - Effect: `apply` takes the directory of the log. `receipt_keys` of `Service` replaces `algorithm`.
+  - Do: Close the `Service` before, and open it again after.
 
 ## [scitt-server 0.1.0-alpha.3] - 2026-12-23
 

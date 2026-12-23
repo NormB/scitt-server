@@ -20,7 +20,7 @@ use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use rustls::ServerConfig;
-use scitt::key::PublicKey;
+use scitt::key::{Algorithm, PublicKey};
 use scitt::statement;
 use scitt::tree::{Hash, MAX_SIZE};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -30,7 +30,7 @@ use tokio::sync::{Notify, Semaphore, watch};
 use crate::metrics::Counts;
 use crate::store::Entry;
 use crate::tls::{self, Handshake};
-use crate::{Error, Refusal, RegisterError, Service, Tls, tiles};
+use crate::{Change, Error, ReceiptKey, Refusal, RegisterError, Service, Tls, tiles};
 
 /// The most requests at a time that use the log. Others get 503.
 const MAX_QUEUE: usize = 128;
@@ -77,14 +77,18 @@ nothing here shows that everybody sees the same log.
 
 POST /entries                       register a signed statement
 GET  /entries/{id}                  a new receipt for an entry
-GET  /entries/{id}?alg={number}     the same, if it has this COSE algorithm
+GET  /entries/{id}?alg={number}     the same, under the key with this COSE algorithm
 GET  /entries/{id}/statement        the statement as it is registered
-GET  /.well-known/scitt-keys        the keys that verify the receipts
+GET  /.well-known/scitt-keys        every key that ever signed receipts
 GET  /.well-known/scitt-keys/{kid}  one of them
+GET  /keys                          which of them are good, signed by the operator
+GET  /policy                        who may register, signed by the operator
 GET  /tlog/1/checkpoint             the newest signed checkpoint
 GET  /tlog/1/checkpoint/{size}      that of another size
 GET  /tlog/1/tile/...               the tree, see c2sp.org/tlog-tiles
 GET  /tlog/1/statements/{n}         256 statements with their times
+GET  /tlog/1/keys                   the same as /keys
+GET  /tlog/1/policy                 the same as /policy
 ";
 
 /// What [`serve`] does besides the SCITT Reference APIs over plain HTTP.
@@ -426,8 +430,11 @@ enum Resource<'a> {
     Entries,
     Receipt(&'a str),
     Statement(&'a str),
-    Keys,
+    /// All receipt keys.
+    KeySet,
     Key(&'a str),
+    /// The statement of the service that is in force.
+    InForce(Change),
     /// The newest checkpoint, or that of a size.
     Checkpoint(Option<&'a str>),
     Tile(&'a str),
@@ -447,6 +454,7 @@ impl<'a> Resource<'a> {
         if let Some(rest) = path.strip_prefix("tlog/1/") {
             return match rest.split_once('/') {
                 None if rest == "checkpoint" => Some(Self::Checkpoint(None)),
+                None => Self::in_force(rest),
                 Some(("checkpoint", size)) => Some(Self::Checkpoint(Some(size))),
                 Some(("tile", tile)) => Some(Self::Tile(tile)),
                 Some(("statements", number)) => Some(Self::Statements(number)),
@@ -456,8 +464,20 @@ impl<'a> Resource<'a> {
         match path {
             "" => Some(Self::Start),
             "entries" => Some(Self::Entries),
-            ".well-known/scitt-keys" => Some(Self::Keys),
-            _ => path.strip_prefix(".well-known/scitt-keys/").map(Self::Key),
+            ".well-known/scitt-keys" => Some(Self::KeySet),
+            _ => match path.strip_prefix(".well-known/scitt-keys/") {
+                Some(id) => Some(Self::Key(id)),
+                // The one log is the one that takes new entries.
+                None => Self::in_force(path),
+            },
+        }
+    }
+
+    fn in_force(name: &str) -> Option<Self> {
+        match name {
+            "policy" => Some(Self::InForce(Change::Policy)),
+            "keys" => Some(Self::InForce(Change::Keys)),
+            _ => None,
         }
     }
 }
@@ -554,7 +574,7 @@ impl Shared {
         }
         match resource {
             Resource::Entries => self.register(request).await,
-            Resource::Start | Resource::Keys | Resource::Key(_) => {
+            Resource::Start | Resource::KeySet | Resource::Key(_) => {
                 self.or_stop(get(&self.service, &path, &query))
             }
             _ => self.with_log(move |service| get(service, &path, &query)).await,
@@ -616,32 +636,47 @@ fn get(service: &Service, path: &str, query: &str) -> Result<Answer, Error> {
         Some(Resource::Start) => Some(respond(StatusCode::OK, "text/plain", START_PAGE)),
         Some(Resource::Receipt(id)) => {
             let Some(id) = entry_id(id) else { return Ok(invalid_locator()) };
-            let Some(receipt) = service.receipt(&id)? else { return Ok(not_found(NO_ENTRY)) };
-            match asked_algorithm(query) {
-                Err(refusal) => return Ok(refusal.into()),
-                Ok(Some(asked)) if asked != service.algorithm().number() => {
-                    let detail = "algorithm: the service has no receipts with this algorithm";
-                    return Ok(not_found(detail));
-                }
-                Ok(_) => return receipt_answer(service, StatusCode::OK, &id, &receipt),
+            let asked = asked_algorithm(query);
+            let receipt = match &asked {
+                Ok(None) => service.receipt(&id)?,
+                Ok(Some(number)) => match Algorithm::from_number(*number) {
+                    Some(algorithm) => service.receipt_with_algorithm(&id, algorithm)?,
+                    None => None,
+                },
+                Err(_) => None,
+            };
+            if let Some(receipt) = receipt {
+                return receipt_answer(service, StatusCode::OK, &id, &receipt);
             }
+            // An unknown entry is the reason in every case.
+            if service.statement(&id)?.is_none() {
+                return Ok(not_found(NO_ENTRY));
+            }
+            Some(match asked {
+                Err(refusal) => refusal.into(),
+                Ok(_) => not_found("algorithm: no active key of the service has this algorithm"),
+            })
         }
         Some(Resource::Statement(id)) => {
             let Some(id) = entry_id(id) else { return Ok(invalid_locator()) };
             let Some(statement) = service.statement(&id)? else { return Ok(not_found(NO_ENTRY)) };
             Some(cose(statement))
         }
-        Some(Resource::Keys) => {
-            let keys = Value::Array(vec![cose_key(service.receipt_key())?]);
+        Some(Resource::KeySet) => {
+            let keys = service.receipt_keys().iter().map(|key| cose_key(key.key()));
+            let keys = Value::Array(keys.collect::<Result<_, _>>()?);
             Some(respond(StatusCode::OK, CBOR, encode(&keys)))
         }
         Some(Resource::Key(id)) => {
-            let key = service.receipt_key();
-            if URL_SAFE_NO_PAD.encode(key.thumbprint()) != id {
+            let mut keys = service.receipt_keys().iter().map(ReceiptKey::key);
+            let Some(key) = keys.find(|key| URL_SAFE_NO_PAD.encode(key.thumbprint()) == id) else {
                 let detail = "key: there is no key with this identifier";
                 return Ok(Refusal::new(404, "No such key", detail).into());
-            }
+            };
             Some(respond(StatusCode::OK, CBOR, encode(&cose_key(key)?)))
+        }
+        Some(Resource::InForce(change)) => {
+            service.in_force(change)?.map(|statement| log_file(COSE, statement, false))
         }
         Some(Resource::Checkpoint(size)) => {
             let none = || not_found("checkpoint: the log has no checkpoint of this size");

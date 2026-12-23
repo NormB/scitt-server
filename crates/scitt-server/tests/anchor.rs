@@ -32,7 +32,8 @@ fn copy(from: &Path, to: &Path) {
 fn apply(log: &Log, change: Change, json: &str) -> Result<u64, Error> {
     let key = read_private_key(&log.path().join("operator-key.pem")).expect("the operator key");
     let signed = sign_change(change, json.as_bytes(), &key)?;
-    Service::open(log.path())?.apply(change, signed.statement())
+    let applied = scitt_server::apply(log.path(), None, change, signed.statement())?;
+    Ok(applied.entry())
 }
 
 fn next_override(log: &Log) -> Result<String, Error> {
@@ -75,9 +76,10 @@ fn an_older_copy_registers_nothing() {
     assert!(error.contains("entries are lost"), "and hears why: {error}");
     // Not even with an anchor file at another place.
     let other = log.beside("other.anchor");
-    let mut service = Service::open_with_anchor(log.path(), Some(&other)).expect("it opens");
+    let service = Service::open_with_anchor(log.path(), Some(&other)).expect("it opens");
     assert!(service.read_only().is_some_and(|why| why.contains("entries are lost")), "{service:?}");
     assert!(service.next_override().is_err(), "no override");
+    drop(service);
     let (size, root) = (4, verify(log.path(), &[]).expect("a good log"));
     let json = format!(
         "{{\"type\":\"override\",\"version\":1,\"name\":\"{}\",\"origin\":\"log.example/tlog/1\",\
@@ -87,8 +89,9 @@ fn an_older_copy_registers_nothing() {
     );
     let key = read_private_key(&log.path().join("operator-key.pem")).expect("the operator key");
     let signed = sign_change(Change::Override, json.as_bytes(), &key).expect("a signature");
-    assert!(service.apply(Change::Override, signed.statement()).is_err(), "written by hand");
-    drop(service);
+    let error = scitt_server::apply(log.path(), Some(&other), Change::Override, signed.statement());
+    let error = error.expect_err("written by hand").to_string();
+    assert!(error.contains("entries are lost"), "{error}");
     assert_eq!(verify(log.path(), &[]).expect("a good log").size(), 4, "nothing is written");
 }
 

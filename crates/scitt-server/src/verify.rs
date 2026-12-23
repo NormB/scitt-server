@@ -116,8 +116,11 @@ pub fn verify(directory: &Path, known: &[Vec<u8>]) -> Result<Verified, Error> {
             }
             (None, Some(first)) => {
                 let found = Rules::first(first, &entry.statement)?;
+                // The key with ML-DSA-44 signed every checkpoint. A classical one
+                // can have come or gone since.
+                let key = &found.keys.checkpoint[..1];
                 for note in known {
-                    let (size, root) = checkpoint::verify(note, &found.keys.checkpoint)
+                    let (size, root) = checkpoint::verify(note, key)
                         .map_err(|error| error.within("a checkpoint that was given"))?;
                     if roots.known.insert(size, root).is_some_and(|other| other != root) {
                         return Err(fork(size));
