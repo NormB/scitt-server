@@ -73,7 +73,8 @@ the crate publishes the first version by hand:
 1. In a pull request: set the version in the crate's `Cargo.toml`, update
    `Cargo.lock`, and move the entries of `[Unreleased]` in CHANGELOG.md that
    concern the crate under a heading of the form
-   `## [scitt 0.1.0] - 2027-01-31`. Read the text once more as a user would.
+   `## [scitt 0.1.0] - 2027-01-31`. No text stands before the first entry: what
+   users must know first is the first entry. Read it once more as a user would.
 2. Merge it when CI passes. If `scitt` and `scitt-server` are both released,
    `scitt` goes first.
 3. Tag that commit and push the tag:
