@@ -1,0 +1,49 @@
+{
+  "type": "policy",
+  "version": 1,
+  "number": 2,
+  "previous": "214a03ed975cf4d2e98f82aa9ab669f98b2adff2917d2dae62a9d5ffcf1cf52d",
+  "name": "https://log.example",
+  "origin": "log.example/tlog/1",
+  "operator_keys": [
+    "pAECIAEhWCA66QuNbGyc6_OzGt9UFtPmuEVEzQZsQpzBH0IO5FgQgiJYIBB6QKb0ROJKgNjfvaMPVc4NwuquqzDyisbg5wC7E5Xu"
+  ],
+  "algorithms": [
+    -7,
+    -9,
+    -35,
+    -51,
+    -19,
+    -37,
+    -49,
+    -50
+  ],
+  "hash_algorithms": [
+    -16,
+    -43,
+    -44
+  ],
+  "extra_headers": [],
+  "limits": {
+    "statement": 49152,
+    "iss": 512,
+    "sub": 256,
+    "certificates": 4
+  },
+  "issuers": [
+    {
+      "iss": "https://issuer.example",
+      "keys": [
+        "pAECIAEhWCCQiH4CD6qw3pHiI6hXXrjAhnz_u3tk8agbrbuaCZygRyJYIIcl42MWgeW_SSB-a-FEsKPk3mvMKClxzK06tOOllns2"
+      ],
+      "roots": [],
+      "name_in_certificate": true,
+      "sub_prefixes": []
+    }
+  ],
+  "witnesses": "quorum none\n",
+  "receipt_after_quorum": false,
+  "removal": false,
+  "order": "none",
+  "runs_until": null
+}

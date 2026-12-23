@@ -16,8 +16,13 @@ use scitt::statement::{self, ContentType, Draft, HashAlgorithm, HashOnlyProfile,
 use scitt::tree::Hash;
 use serde::{Deserialize, Serialize};
 
+use crate::store::read_stored;
 use crate::{Error, Refusal};
 
+/// The version of the form of a policy. Version 1 had one list of algorithms for
+/// all issuers.
+const POLICY_VERSION: u32 = 2;
+/// The version of the form of the other statements.
 const VERSION: u32 = 1;
 const JSON: &str = "application/json";
 /// The policy of a log without witnesses, in the format of C2SP.
@@ -28,17 +33,9 @@ const CONTENT_TYPE: i64 = 3;
 const X5CHAIN: i64 = 33;
 const X5T: i64 = 34;
 
-/// The algorithms of statements that a new policy allows.
-const ALGORITHMS: [Algorithm; 8] = [
-    Algorithm::Es256,
-    Algorithm::Esp256,
-    Algorithm::Es384,
-    Algorithm::Esp384,
-    Algorithm::Ed25519,
-    Algorithm::Ps256,
-    Algorithm::MlDsa65,
-    Algorithm::MlDsa87,
-];
+/// The algorithms of statements that every issuer may use: ML-DSA. An operator
+/// can add classical ones to a single issuer.
+const ALGORITHMS: [Algorithm; 2] = [Algorithm::MlDsa65, Algorithm::MlDsa87];
 const HASH_ALGORITHMS: [HashAlgorithm; 3] =
     [HashAlgorithm::Sha256, HashAlgorithm::Sha384, HashAlgorithm::Sha512];
 
@@ -67,7 +64,6 @@ pub(crate) struct PolicyText {
     name: String,
     origin: String,
     operator_keys: Vec<String>,
-    algorithms: Vec<i64>,
     hash_algorithms: Vec<i64>,
     extra_headers: Vec<i64>,
     limits: Limits,
@@ -93,8 +89,14 @@ struct Limits {
 struct IssuerText {
     iss: String,
     keys: Vec<String>,
+    /// The signature algorithms of this issuer's statements.
+    #[serde(default = "ml_dsa")]
+    algorithms: Vec<i64>,
+    #[serde(default)]
     roots: Vec<String>,
+    #[serde(default = "yes")]
     name_in_certificate: bool,
+    #[serde(default)]
     sub_prefixes: Vec<String>,
 }
 
@@ -136,6 +138,14 @@ impl Change {
     }
 }
 
+fn ml_dsa() -> Vec<i64> {
+    ALGORITHMS.map(Algorithm::number).to_vec()
+}
+
+const fn yes() -> bool {
+    true
+}
+
 /// Who may register what, as a `policy` statement says it.
 #[derive(Debug)]
 pub(crate) struct Policy {
@@ -167,6 +177,29 @@ fn supported(is_supported: bool, member: &str) -> Result<(), Error> {
     Err(Error::new(format!("policy: this version does not support the value of `{member}`")))
 }
 
+/// Refuses the JSON of a policy of another version. Its members can be others
+/// too, so this comes before they are read.
+fn check_policy_version(json: &[u8]) -> Result<(), Error> {
+    #[derive(Deserialize)]
+    struct Any {
+        version: u32,
+    }
+    let Any { version } = from_json(json)?;
+    if version == POLICY_VERSION {
+        return Ok(());
+    }
+    let why = if version < POLICY_VERSION {
+        "An earlier alpha made it, and it cannot be converted: make the changes again in what \
+         `policy next` prints"
+    } else {
+        "It was made by a newer version"
+    };
+    Err(Error::new(format!(
+        "policy: it has version {version}, and this version of scitt-server has {POLICY_VERSION}. \
+         {why}"
+    )))
+}
+
 fn from_json<'a, T: Deserialize<'a>>(json: &'a [u8]) -> Result<T, Error> {
     serde_json::from_slice(json).map_err(|error| Error::new(format!("JSON: {error}")))
 }
@@ -181,25 +214,17 @@ impl Policy {
         name: &str,
         origin: &str,
         operator: &PublicKey,
-        issuers: &[(String, Vec<PublicKey>)],
+        issuers: &[NewIssuer],
     ) -> Result<Vec<u8>, Error> {
         let default = HashOnlyProfile::default();
-        let issuers = issuers.iter().map(|(iss, keys)| IssuerText {
-            iss: iss.clone(),
-            keys: keys.iter().map(write_key).collect(),
-            roots: Vec::new(),
-            name_in_certificate: true,
-            sub_prefixes: Vec::new(),
-        });
-        let json = to_json(&PolicyText {
+        let mut text = PolicyText {
             r#type: PolicyType::Policy,
-            version: VERSION,
+            version: POLICY_VERSION,
             number: 1,
             previous: None,
             name: name.to_owned(),
             origin: origin.to_owned(),
             operator_keys: vec![write_key(operator)],
-            algorithms: ALGORITHMS.map(Algorithm::number).to_vec(),
             hash_algorithms: HASH_ALGORITHMS.map(HashAlgorithm::number).to_vec(),
             extra_headers: Vec::new(),
             limits: Limits {
@@ -208,27 +233,35 @@ impl Policy {
                 sub: default.max_subject_chars,
                 certificates: default.max_certificates,
             },
-            issuers: issuers.collect(),
+            issuers: Vec::new(),
             witnesses: NO_WITNESSES.to_owned(),
             receipt_after_quorum: false,
             removal: false,
             order: Order::None,
             runs_until: None,
-        })?;
+        };
+        for issuer in issuers {
+            text.add_issuer(issuer)?;
+        }
+        let json = to_json(&text)?;
         Self::read(&json)?;
         Ok(json)
     }
 
-    fn read(json: &[u8]) -> Result<Self, Error> {
+    pub(crate) fn read(json: &[u8]) -> Result<Self, Error> {
+        check_policy_version(json)?;
         let text: PolicyText = from_json(json)?;
-        supported(text.version == VERSION, "version")?;
         supported(text.extra_headers.is_empty(), "extra_headers")?;
         supported(text.issuers.iter().all(|row| row.roots.is_empty()), "roots")?;
         supported(text.witnesses == NO_WITNESSES, "witnesses")?;
         supported(!text.receipt_after_quorum, "receipt_after_quorum")?;
         supported(!text.removal, "removal")?;
-        let known = |number: &i64| Algorithm::from_number(*number).is_some();
-        supported(text.algorithms.iter().all(known), "algorithms")?;
+        let known = |number: &i64| {
+            Algorithm::from_number(*number).is_some_and(|known| known != Algorithm::EdDsa)
+        };
+        let known =
+            |row: &IssuerText| !row.algorithms.is_empty() && row.algorithms.iter().all(known);
+        supported(text.issuers.iter().all(known), "algorithms")?;
         let known = |number: &i64| HashAlgorithm::from_number(*number).is_some();
         supported(text.hash_algorithms.iter().all(known), "hash_algorithms")?;
         supported(text.limits.statement <= statement::MAX_LEN, "limits")?;
@@ -251,6 +284,10 @@ impl Policy {
             if row.iss == text.name {
                 return Err(Error::new("policy: an issuer has the name of the log"));
             }
+            let numbers = &row.algorithms;
+            if (1..numbers.len()).any(|at| numbers[..at].contains(&numbers[at])) {
+                return Err(Error::new("policy: an issuer has an algorithm twice"));
+            }
             if text.issuers[..index].iter().any(|other| other.iss == row.iss) {
                 return Err(Error::new("policy: an issuer is there twice"));
             }
@@ -260,13 +297,28 @@ impl Policy {
         profile.max_issuer_chars = text.limits.iss;
         profile.max_subject_chars = text.limits.sub;
         profile.max_certificates = text.limits.certificates;
+        let operator_keys = read_keys(&text.operator_keys)?;
+        if !operator_keys.iter().all(is_ml_dsa) {
+            return Err(Error::new(
+                "policy: an operator key is not one for ML-DSA-65 or ML-DSA-87",
+            ));
+        }
+        let issuer_keys = text.issuers.iter().map(|row| {
+            let keys = read_keys(&row.keys)?;
+            let usable = |key: &PublicKey| {
+                algorithms_of(key).iter().any(|usable| row.algorithms.contains(&usable.number()))
+            };
+            if keys.iter().all(usable) {
+                return Ok(keys);
+            }
+            Err(Error::new(format!(
+                "policy: the issuer {:?} has a key that none of its algorithms can use",
+                row.iss
+            )))
+        });
         Ok(Self {
-            operator_keys: read_keys(&text.operator_keys)?,
-            issuer_keys: text
-                .issuers
-                .iter()
-                .map(|row| read_keys(&row.keys))
-                .collect::<Result<_, _>>()?,
+            issuer_keys: issuer_keys.collect::<Result<_, _>>()?,
+            operator_keys,
             profile,
             text,
         })
@@ -286,8 +338,10 @@ impl Policy {
     /// The policy that follows this one, which is entry `id`: signed by an
     /// operator key of this one.
     fn next(&self, id: &Hash, statement: &Statement) -> Result<Self, Error> {
-        self.check_own(statement)?;
+        // Read first: one of an earlier alpha also has another operator key, and
+        // its version says more.
         let next = Self::read(statement.cose().payload().unwrap_or_default())?;
+        self.check_own(statement)?;
         let (old, new) = (&self.text, &next.text);
         if new.number != old.number + 1 || new.previous != Some(hex(id)) {
             return Err(Error::new(format!(
@@ -311,11 +365,17 @@ impl Policy {
         for (row, issuer_keys) in text.issuers.iter().zip(&self.issuer_keys) {
             // In quotes, with anything that is not plain text written out.
             lines.push(keys(&format!("  issuer {:?}", row.iss), issuer_keys));
+            let classical: Vec<String> = row.classical().map(|name| format!("{name:?}")).collect();
+            if !classical.is_empty() {
+                lines.push(format!(
+                    "    CLASSICAL: may also sign without ML-DSA: {}",
+                    classical.join(", ")
+                ));
+            }
             if !row.sub_prefixes.is_empty() {
                 lines.push(format!("    subjects that start with {:?}", row.sub_prefixes));
             }
         }
-        lines.push(format!("  statement algorithms: {:?}", text.algorithms));
         lines.push(format!("  hash algorithms: {:?}", text.hash_algorithms));
         let Limits { statement, iss, sub, certificates } = text.limits;
         lines.push(format!(
@@ -367,13 +427,15 @@ impl Policy {
         Ok(())
     }
 
+    /// The issuers that may sign without ML-DSA.
+    pub(crate) fn classical_issuers(&self) -> impl Iterator<Item = &str> {
+        let rows = self.text.issuers.iter().filter(|row| row.classical().next().is_some());
+        rows.map(|row| row.iss.as_str())
+    }
+
     /// Decides whether `statement` is registered: its form, its issuer, and
     /// the issuer's signature.
     pub(crate) fn check(&self, statement: &Statement) -> Result<(), Refusal> {
-        if !self.text.algorithms.contains(&statement.cose().algorithm_number()) {
-            let detail = "algorithm: the signature algorithm is not one that this log takes";
-            return Err(Refusal::new(400, "Bad Signature Algorithm", detail));
-        }
         self.profile.check(statement)?;
         let hash = statement.hash_envelope()?.map(|(hash, _)| hash.number());
         if !hash.is_some_and(|hash| self.text.hash_algorithms.contains(&hash)) {
@@ -393,6 +455,11 @@ impl Policy {
             let detail = "chain: this version of the service does not take certificates";
             return Err(Refusal::rejected(detail));
         }
+        let algorithms = &self.text.issuers[row].algorithms;
+        if !algorithms.contains(&statement.cose().algorithm_number()) {
+            let detail = "algorithm: the policy does not let this issuer sign with this algorithm";
+            return Err(Refusal::new(400, "Bad Signature Algorithm", detail));
+        }
         let key = find_key(&self.issuer_keys[row], statement)
             .ok_or_else(|| Refusal::rejected("key: the issuer has no key with this kid"))?;
         match statement.verify(key) {
@@ -403,6 +470,48 @@ impl Policy {
             Err(_) => Err(Refusal::rejected("key: the key is not one for the algorithm")),
         }
     }
+}
+
+impl IssuerText {
+    /// The algorithms that are not ML-DSA.
+    fn classical(&self) -> impl Iterator<Item = Algorithm> {
+        let algorithms = self.algorithms.iter().copied().filter_map(Algorithm::from_number);
+        algorithms.filter(|algorithm| !ALGORITHMS.contains(algorithm))
+    }
+}
+
+/// Whether a statement is signed with a classical algorithm, and so without
+/// ML-DSA.
+pub(crate) fn is_classical(statement: &Statement) -> bool {
+    let number = statement.cose().algorithm_number();
+    !ALGORITHMS.iter().any(|algorithm| algorithm.number() == number)
+}
+
+/// Whether the key is one for the ML-DSA of statements and receipts.
+pub(crate) fn is_ml_dsa(key: &PublicKey) -> bool {
+    matches!(key.key_type(), KeyType::MlDsa65 | KeyType::MlDsa87)
+}
+
+/// The algorithms that a new policy lets a key be used with.
+fn algorithms_of(key: &PublicKey) -> &'static [Algorithm] {
+    match key.key_type() {
+        KeyType::P256 => &[Algorithm::Es256, Algorithm::Esp256],
+        KeyType::P384 => &[Algorithm::Es384, Algorithm::Esp384],
+        KeyType::Ed25519 => &[Algorithm::Ed25519],
+        KeyType::Rsa => &[Algorithm::Ps256, Algorithm::Rs256],
+        KeyType::MlDsa65 => &[Algorithm::MlDsa65],
+        KeyType::MlDsa87 => &[Algorithm::MlDsa87],
+        _ => &[],
+    }
+}
+
+/// An issuer with a key, for a new policy.
+#[derive(Debug, Clone)]
+pub(crate) struct NewIssuer {
+    pub(crate) name: String,
+    pub(crate) key: PublicKey,
+    /// The operator says that the key is a classical one.
+    pub(crate) classical: bool,
 }
 
 /// The key that the `kid` of a statement names by its thumbprint.
@@ -498,12 +607,16 @@ impl Keys {
         let algorithm = Algorithm::from_number(key.alg)
             .ok_or_else(|| Error::new("keys: the algorithm is not supported"))?;
         let receipt = read_key(&key.key)?;
+        if !is_ml_dsa(&receipt) || algorithm.key_type() != receipt.key_type() {
+            return Err(Error::new("keys: the receipt key is not one for ML-DSA-65 or ML-DSA-87"));
+        }
         let lines = text.checkpoint_keys.iter().map(|line| line.parse());
         let checkpoint: Vec<KeyLine> = lines.collect::<Result<_, _>>()?;
         let kinds: Vec<_> = checkpoint.iter().map(KeyLine::signature_type).collect();
         let kinds_ok = matches!(
             kinds.as_slice(),
-            [SignatureType::Ed25519] | [SignatureType::Ed25519, SignatureType::MlDsa44Cosignature]
+            [SignatureType::MlDsa44Cosignature]
+                | [SignatureType::MlDsa44Cosignature, SignatureType::Ed25519]
         );
         if !kinds_ok || checkpoint.iter().any(|line| line.name() != policy.origin()) {
             return Err(Error::new("keys: the checkpoint keys are not those of this log"));
@@ -535,9 +648,9 @@ pub(crate) struct Rules {
 impl Rules {
     /// The rules that entries 0 and 1 make.
     pub(crate) fn first(first: &[u8], second: &[u8]) -> Result<Self, Error> {
-        let first = Statement::read(first)?;
+        let first = read_stored(first)?;
         let policy = Policy::from_statement(&first).map_err(|error| error.within("entry 0"))?;
-        let keys = Statement::read(second).map_err(Error::from);
+        let keys = read_stored(second);
         let keys = keys.and_then(|statement| Keys::from_statement(&statement, &policy));
         let keys = keys.map_err(|error| error.within("entry 1"))?;
         Ok(Self { policy, keys, policy_id: first.cose().entry() })
@@ -597,21 +710,43 @@ impl Rules {
 
 /// The changes that `scitt-server policy next` can make by itself.
 impl PolicyText {
-    /// Lets the holder of `key` register as `name`, beside the keys that this
-    /// issuer has.
-    pub(crate) fn add_issuer(&mut self, name: &str, key: &PublicKey) {
-        let key = write_key(key);
-        match self.issuers.iter_mut().find(|row| row.iss == name) {
-            Some(row) if row.keys.contains(&key) => {}
-            Some(row) => row.keys.push(key),
-            None => self.issuers.push(IssuerText {
-                iss: name.to_owned(),
-                keys: vec![key],
+    /// Lets the holder of the key register, beside the keys that this issuer
+    /// has. A classical key is taken only if the operator calls it that.
+    pub(crate) fn add_issuer(&mut self, new: &NewIssuer) -> Result<(), Error> {
+        let NewIssuer { name, key, classical } = new;
+        if is_ml_dsa(key) == *classical {
+            let what = if *classical {
+                "the key is one for ML-DSA, not a classical one"
+            } else {
+                "the key is not one for ML-DSA. If this issuer cannot use ML-DSA yet, add it as a \
+                 classical issuer: everybody can see that in the policy"
+            };
+            return Err(Error::new(format!("issuer {name:?}: {what}")));
+        }
+        let at = self.issuers.iter().position(|row| row.iss == *name).unwrap_or_else(|| {
+            self.issuers.push(IssuerText {
+                iss: name.clone(),
+                keys: Vec::new(),
+                algorithms: ml_dsa(),
                 roots: Vec::new(),
                 name_in_certificate: true,
                 sub_prefixes: Vec::new(),
-            }),
+            });
+            self.issuers.len() - 1
+        });
+        let row = &mut self.issuers[at];
+        // RS256 is only for a policy that is edited by hand.
+        let algorithms = algorithms_of(key).iter().filter(|known| **known != Algorithm::Rs256);
+        for number in algorithms.map(|algorithm| algorithm.number()) {
+            if !row.algorithms.contains(&number) {
+                row.algorithms.push(number);
+            }
         }
+        let key = write_key(key);
+        if !row.keys.contains(&key) {
+            row.keys.push(key);
+        }
+        Ok(())
     }
 
     /// Takes an issuer out with all its keys.
@@ -645,12 +780,9 @@ pub(crate) fn sign(
         return Err(Error::new("the JSON is of another type than this command signs"));
     }
     let algorithm = match operator.public_key().key_type() {
-        KeyType::P256 => Algorithm::Es256,
-        KeyType::P384 => Algorithm::Es384,
-        KeyType::Ed25519 => Algorithm::Ed25519,
         KeyType::MlDsa65 => Algorithm::MlDsa65,
         KeyType::MlDsa87 => Algorithm::MlDsa87,
-        _ => return Err(Error::new("a key of this type cannot sign for the operator")),
+        _ => return Err(Error::new("an operator key is one for ML-DSA-65 or ML-DSA-87")),
     };
     let (name, origin, summary) = match change {
         Change::Policy => {
@@ -689,11 +821,53 @@ pub(crate) fn registered(statement: &Statement) -> (Hash, Vec<u8>) {
 mod tests {
     use super::*;
 
+    fn key(key_type: KeyType) -> PublicKey {
+        SigningKey::generate(key_type).expect("a key").public_key().clone()
+    }
+
+    fn issuer(key: PublicKey, classical: bool) -> NewIssuer {
+        NewIssuer { name: "https://issuer.example".to_owned(), key, classical }
+    }
+
     fn policy() -> String {
-        let key = SigningKey::generate(KeyType::P256).expect("a key").public_key().clone();
-        let issuers = [("https://issuer.example".to_owned(), vec![key.clone()])];
+        let key = key(KeyType::MlDsa65);
+        let issuers = [issuer(key.clone(), false)];
         let json = Policy::first("https://log.example", "log.example/tlog/1", &key, &issuers);
         String::from_utf8(json.expect("a policy")).expect("a text")
+    }
+
+    /// D19: classical keys are there only where the operator said so.
+    #[test]
+    fn a_classical_key_has_to_be_called_one() {
+        let (name, origin) = ("https://log.example", "log.example/tlog/1");
+        let (new, old) = (key(KeyType::MlDsa87), key(KeyType::P256));
+        let first = |operator: &PublicKey, issuers: &[NewIssuer]| {
+            Policy::first(name, origin, operator, issuers)
+        };
+        assert!(first(&old, &[issuer(new.clone(), false)]).is_err(), "a classical operator key");
+        for (key, classical) in [(&old, false), (&new, true)] {
+            assert!(first(&new, &[issuer(key.clone(), classical)]).is_err(), "{classical}");
+        }
+        for (key_type, numbers) in [
+            (KeyType::P256, "[-49,-50,-7,-9]"),
+            (KeyType::P384, "[-49,-50,-35,-51]"),
+            (KeyType::Ed25519, "[-49,-50,-19]"),
+        ] {
+            let issuers = [issuer(new.clone(), false), issuer(key(key_type), true)];
+            let json = first(&new, &issuers).expect("a policy");
+            let text = String::from_utf8(json.clone()).expect("a text");
+            assert!(text.contains(&format!("\"algorithms\":{numbers}")), "{key_type:?}: {text}");
+            let read = Policy::read(&json).expect("a policy");
+            assert_eq!(read.issuer_keys[0].len(), 2, "both keys in one row");
+            assert_eq!(read.classical_issuers().count(), 1, "and it is seen");
+            assert!(read.summary().contains("CLASSICAL"), "{}", read.summary());
+            // The numbers are taken away, and the key stays.
+            let without = text.replace(numbers, "[-49,-50]");
+            assert!(Policy::read(without.as_bytes()).is_err(), "a key without a use");
+        }
+        let read = Policy::read(policy().as_bytes()).expect("a policy");
+        assert_eq!(read.classical_issuers().count(), 0, "the usual policy has none");
+        assert!(!read.summary().contains("CLASSICAL"), "{}", read.summary());
     }
 
     /// SRV-205, SRV-216, SRV-218, SRV-219, and what this version cannot do.
@@ -707,7 +881,7 @@ mod tests {
             ("a missing member", "\"removal\":false,", ""),
             ("a wrong type", "\"removal\":false", "\"removal\":0"),
             ("another type", "\"type\":\"policy\"", "\"type\":\"keys\""),
-            ("another version", "\"version\":1", "\"version\":2"),
+            ("an older version", "\"version\":2", "\"version\":1"),
             ("removal", "\"removal\":false", "\"removal\":true"),
             ("witnesses", "quorum none", "quorum w"),
             ("a quorum", "\"receipt_after_quorum\":false", "\"receipt_after_quorum\":true"),
@@ -715,7 +889,10 @@ mod tests {
             ("number 0", "\"number\":1", "\"number\":0"),
             ("roots", "\"roots\":[]", "\"roots\":[\"AA==\"]"),
             ("other headers", "\"extra_headers\":[]", "\"extra_headers\":[260]"),
-            ("an unknown algorithm", "\"algorithms\":[-7", "\"algorithms\":[-48"),
+            ("ML-DSA-44", "\"algorithms\":[-49", "\"algorithms\":[-49,-48"),
+            ("EdDSA by its old number", "\"algorithms\":[-49", "\"algorithms\":[-49,-8"),
+            ("no algorithm", "\"algorithms\":[-49,-50]", "\"algorithms\":[]"),
+            ("one that the key is not for", "\"algorithms\":[-49,", "\"algorithms\":["),
             ("an unknown hash", "\"hash_algorithms\":[-16", "\"hash_algorithms\":[-15"),
             ("a long statement", "\"statement\":49152", "\"statement\":65537"),
             ("the log as issuer", "https://issuer.example", "https://log.example"),
@@ -730,27 +907,91 @@ mod tests {
         assert!(Policy::read(without.as_bytes()).is_err(), "no operator key");
     }
 
+    /// The cases of docs/vectors/service.json.
+    #[test]
+    fn the_vectors_have_the_same_verdicts() {
+        // More than one receipt key comes with the rotation of keys.
+        const NOT_YET: [&str; 1] = ["keys-classical-second"];
+        let load = |name: &str| -> serde_json::Value {
+            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/vectors/");
+            let text = std::fs::read_to_string(format!("{path}{name}")).expect("the vectors");
+            serde_json::from_str(&text).expect("JSON")
+        };
+        let keys = load("keys.json");
+        let keys: Vec<(String, String)> = keys["keys"]
+            .as_array()
+            .expect("the keys")
+            .iter()
+            .map(|key| {
+                let bytes = hex::decode(key["cose_key"].as_str().expect("a key"));
+                let name = key["name"].as_str().expect("a name");
+                (format!("<{name}>"), URL_SAFE_NO_PAD.encode(bytes.expect("a key")))
+            })
+            .collect();
+        let operator = SigningKey::generate(KeyType::MlDsa65).expect("a key");
+        let (name, origin) = ("https://log.example", "log.example/tlog/1");
+        let issuers = [issuer(operator.public_key().clone(), false)];
+        let policy = Policy::first(name, origin, operator.public_key(), &issuers);
+        let policy = Policy::read(&policy.expect("a policy")).expect("a policy");
+        let file = load("service.json");
+        let cases = file["cases"].as_array().expect("the cases");
+        assert!(cases.len() >= 30, "{} cases", cases.len());
+        for case in cases {
+            let text = |member: &str| case[member].as_str().expect("a text");
+            let json = keys.iter().fold(text("json").to_owned(), |json, (mark, key)| {
+                json.replace(mark.as_str(), key)
+            });
+            let verdict = if json.starts_with("{\"type\": \"policy\"") {
+                Policy::read(json.as_bytes()).map(|_| ())
+            } else {
+                let time = 1;
+                let json = json.into_bytes();
+                let bytes = write_own(name, origin, time, json, &operator, Algorithm::MlDsa65);
+                let statement = read_stored(&bytes.expect("a statement")).expect("a statement");
+                Keys::from_statement(&statement, &policy).map(|_| ())
+            };
+            let expected = case["accept"] == true && !NOT_YET.contains(&text("name"));
+            assert_eq!(
+                verdict.is_ok(),
+                expected,
+                "{}: {}: {verdict:?}",
+                text("name"),
+                text("note")
+            );
+        }
+    }
+
     /// SRV-209.
     #[test]
     fn the_keys_of_another_log_are_refused() {
-        let operator = SigningKey::generate(KeyType::P256).expect("a key");
+        let operator = SigningKey::generate(KeyType::MlDsa65).expect("a key");
         let (name, origin) = ("https://log.example", "log.example/tlog/1");
-        let issuer = operator.public_key().clone();
-        let issuers = [("https://issuer.example".to_owned(), vec![issuer])];
+        let issuers = [issuer(operator.public_key().clone(), false)];
         let policy = Policy::first(name, origin, operator.public_key(), &issuers);
         let policy = Policy::read(&policy.expect("a policy")).expect("a policy");
         let signer = crate::checkpoint::Signer::generate(origin, false).expect("keys");
-        let receipt = SigningKey::generate(KeyType::P256).expect("a key").public_key().clone();
-        let keys = Keys { receipt, algorithm: Algorithm::Es256, checkpoint: signer.lines() };
+        let keys = |key_type, algorithm| Keys {
+            receipt: key(key_type),
+            algorithm,
+            checkpoint: signer.lines(),
+        };
+        let read = |keys: &Keys, stated_name, stated_origin| {
+            let json = keys.first(stated_name, stated_origin).expect("JSON");
+            let bytes = write_own(name, origin, 1, json, &operator, Algorithm::MlDsa65);
+            let statement = Statement::read(&bytes.expect("a statement")).expect("a statement");
+            Keys::from_statement(&statement, &policy)
+        };
+        let classical = keys(KeyType::P256, Algorithm::Es256);
+        assert!(read(&classical, name, origin).is_err(), "a classical receipt key");
+        let mixed = keys(KeyType::MlDsa65, Algorithm::MlDsa87);
+        assert!(read(&mixed, name, origin).is_err(), "a key of another algorithm");
+        let keys = keys(KeyType::MlDsa87, Algorithm::MlDsa87);
         for (stated_name, stated_origin, good) in [
             (name, origin, true),
             ("https://other.example", origin, false),
             (name, "log.example/tlog/2", false),
         ] {
-            let json = keys.first(stated_name, stated_origin).expect("JSON");
-            let bytes = write_own(name, origin, 1, json, &operator, Algorithm::Es256);
-            let statement = Statement::read(&bytes.expect("a statement")).expect("a statement");
-            let read = Keys::from_statement(&statement, &policy);
+            let read = read(&keys, stated_name, stated_origin);
             assert_eq!(read.is_ok(), good, "{stated_name} {stated_origin}: {read:?}");
         }
     }
@@ -758,7 +999,7 @@ mod tests {
     /// The prefixes of a row, which only a policy made by hand has so far.
     #[test]
     fn a_subject_outside_the_prefixes_is_refused() {
-        let issuer = SigningKey::generate(KeyType::P256).expect("a key");
+        let issuer = SigningKey::generate(KeyType::MlDsa65).expect("a key");
         let json = policy()
             .replace("\"sub_prefixes\":[]", "\"sub_prefixes\":[\"urn:a:\",\"urn:b:\"]")
             .replace("\"hash_algorithms\":[-16,", "\"hash_algorithms\":[");
@@ -771,7 +1012,7 @@ mod tests {
             let digest = hash.digest(b"content");
             let draft = Draft::hash_envelope("https://issuer.example", subject, hash, &digest);
             let draft = draft.expect("a statement").key(issuer.public_key());
-            let unsigned = draft.prepare(Algorithm::Es256).expect("a statement");
+            let unsigned = draft.prepare(Algorithm::MlDsa65).expect("a statement");
             let bytes = unsigned.sign(&issuer).expect("a signature");
             let refusal = policy.check(&Statement::read(&bytes).expect("a statement"));
             let refusal = refusal.expect_err("a refusal");

@@ -109,8 +109,8 @@ fn registers_and_verifies(algorithm: Algorithm) {
 }
 
 #[test]
-fn a_client_registers_with_es256_receipts() {
-    registers_and_verifies(Algorithm::Es256);
+fn a_client_registers_with_ml_dsa_87_receipts() {
+    registers_and_verifies(Algorithm::MlDsa87);
 }
 
 #[test]
@@ -122,16 +122,15 @@ fn a_client_registers_with_ml_dsa_65_receipts() {
 /// that are checked after it. SRV-107: none changes the log.
 #[test]
 fn the_first_broken_rule_gives_the_answer() {
-    let log = Log::new(Algorithm::Es256);
+    let log = Log::new(Algorithm::MlDsa65);
     let server = log.start();
-    let stranger = SigningKey::generate(KeyType::Ed25519).expect("a key");
-    let strange = |draft: Draft| sign(&stranger, draft.key(stranger.public_key()));
+    let stranger = SigningKey::generate(KeyType::MlDsa65).expect("a key");
+    let classical = SigningKey::generate(KeyType::Ed25519).expect("a key");
+    // One that the policy lets nobody sign with, by a key that nobody knows.
+    let strange = |draft: Draft| sign(&classical, draft.key(classical.public_key()));
     let certified = |draft: Draft| draft.certificates(vec![b"no certificate".to_vec()]);
     let content = Draft::with_content("urn:x", "urn:y", "text/plain", b"text".to_vec());
     let content = strange(certified(content.expect("a statement")));
-    let mut old_algorithm = content.clone();
-    let at = old_algorithm.windows(2).position(|two| two == [0x01, 0x32]).expect("alg -19");
-    old_algorithm[at + 1] = 0x27;
     let whole = strange(certified(draft("urn:x", "urn:y")));
     let digest =
         Statement::read(&whole).expect("a statement").cose().payload().expect("a digest").to_vec();
@@ -146,7 +145,6 @@ fn the_first_broken_rule_gives_the_answer() {
         ("media-type", 415, "text/plain", vec![0; 65_536]),
         ("encoding", 400, cose, vec![0; 65_536]),
         ("header", 400, cose, b"\xd2\x84\x40\xa0\x40\x40".to_vec()),
-        ("algorithm", 400, cose, old_algorithm),
         ("content-payload", 400, cose, content),
         ("payload-missing", 400, cose, detached),
         ("header-not-allowed", 400, cose, {
@@ -154,7 +152,8 @@ fn the_first_broken_rule_gives_the_answer() {
         }),
         ("issuer", 400, cose, whole),
         ("chain", 400, cose, strange(certified(draft(ISSUER, "urn:y")))),
-        ("key", 400, cose, strange(draft(ISSUER, "urn:y"))),
+        ("algorithm", 400, cose, strange(draft(ISSUER, "urn:y"))),
+        ("key", 400, cose, sign(&stranger, draft(ISSUER, "urn:y").key(stranger.public_key()))),
         ("signature", 400, "application/scitt-statement+cose; a=b", bad_signature),
     ] {
         let reply = server.send("POST", "/entries", &[("Content-Type", kind)], &body);
@@ -165,7 +164,7 @@ fn the_first_broken_rule_gives_the_answer() {
 
 #[test]
 fn other_requests_get_a_problem() {
-    let log = Log::new(Algorithm::Es256);
+    let log = Log::new(Algorithm::MlDsa65);
     let server = log.start();
     let id = "ab".repeat(32);
     for (method, path, status, word) in [
@@ -247,7 +246,7 @@ const NUMBERS: [&str; 12] = [
 /// No address can stop the service, whatever number is in it.
 #[test]
 fn every_number_in_every_address_gets_an_answer() {
-    let log = Log::new(Algorithm::Es256);
+    let log = Log::new(Algorithm::MlDsa65);
     let server = log.start();
     let entry = server.post(&log.statement("urn:example:1"));
     let entry = entry.header("location").and_then(|location| location.strip_prefix(LOG));
@@ -299,7 +298,7 @@ fn tile_number(number: &str) -> String {
 /// SRV-404.
 #[test]
 fn the_location_does_not_come_from_the_request() {
-    let log = Log::new(Algorithm::Es256);
+    let log = Log::new(Algorithm::MlDsa65);
     let server = log.start();
     let headers = [("Content-Type", "application/cose"), ("Host", "evil.example")];
     let reply = server.send("POST", "/entries", &headers, &log.statement("urn:example:1"));
@@ -310,7 +309,7 @@ fn the_location_does_not_come_from_the_request() {
 /// SRV-106.
 #[test]
 fn a_statement_is_registered_once() {
-    let log = Log::new(Algorithm::Es256);
+    let log = Log::new(Algorithm::MlDsa65);
     let server = log.start();
     let bytes = log.statement("urn:example:1");
     // Receipts are not a part of what is registered.
@@ -347,7 +346,7 @@ fn trusted(log: &Log) -> TrustedLog {
 /// SRV-203: the service's own statements come in by `init` only.
 #[test]
 fn a_statement_of_the_service_is_not_taken_from_outside() {
-    let log = Log::new(Algorithm::Es256);
+    let log = Log::new(Algorithm::MlDsa65);
     let server = log.start();
     let db = rusqlite::Connection::open(log.database()).expect("the database");
     let sql = "SELECT statement FROM entry WHERE number = 0";
@@ -361,7 +360,7 @@ fn a_statement_of_the_service_is_not_taken_from_outside() {
     let json = old.cose().payload().expect("JSON").to_vec();
     let again = Draft::with_content(old.issuer(), old.subject(), "application/json", json);
     let again = again.expect("a statement").key(operator.public_key()).issued_at(1);
-    let unsigned = again.prepare(Algorithm::Es256).expect("a statement");
+    let unsigned = again.prepare(Algorithm::MlDsa65).expect("a statement");
     let again = unsigned.sign(&operator).expect("a signature");
     assert_eq!(server.post(&again).word(), "content-payload", "a new one");
 }
@@ -369,7 +368,7 @@ fn a_statement_of_the_service_is_not_taken_from_outside() {
 /// SRV-411.
 #[test]
 fn a_slow_sender_is_cut_off() {
-    let log = Log::new(Algorithm::Es256);
+    let log = Log::new(Algorithm::MlDsa65);
     let server = log.start();
     let answer = |start: &[u8]| {
         let mut stream = TcpStream::connect(server.address).expect("a connection");
@@ -405,7 +404,7 @@ fn refused(log: &Log, options: &[&str]) -> String {
 /// SRV-410.
 #[test]
 fn plain_http_stays_on_this_machine_unless_the_risk_is_named() {
-    let log = Log::new(Algorithm::Es256);
+    let log = Log::new(Algorithm::MlDsa65);
     let error = refused(&log, &["--listen", "0.0.0.0:0"]);
     assert!(error.contains("not a loopback address"), "{error}");
     assert!(error.contains("EXPERIMENTAL"), "{error}");
@@ -422,7 +421,7 @@ fn plain_http_stays_on_this_machine_unless_the_risk_is_named() {
 /// SRV-305.
 #[test]
 fn a_second_process_does_not_start() {
-    let log = Log::new(Algorithm::Es256);
+    let log = Log::new(Algorithm::MlDsa65);
     let server = log.start();
     let error = refused(&log, &["--listen", "127.0.0.1:0"]);
     assert!(error.contains("another process"), "{error}");
@@ -433,7 +432,7 @@ fn a_second_process_does_not_start() {
 /// SRV-508, SRV-232.
 #[test]
 fn the_key_file_must_be_private_and_the_right_one() {
-    let log = Log::new(Algorithm::Es256);
+    let log = Log::new(Algorithm::MlDsa65);
     let path = log.path().join("receipt-key.pem");
     let mode = |mode| std::fs::set_permissions(&path, Permissions::from_mode(mode)).expect("mode");
     for open in [0o640, 0o604, 0o620, 0o644] {
@@ -451,7 +450,7 @@ fn the_key_file_must_be_private_and_the_right_one() {
 /// over a size.
 #[test]
 fn a_failed_write_ends_the_service() {
-    let log = Log::new(Algorithm::Es256);
+    let log = Log::new(Algorithm::MlDsa65);
     let mut command = Command::new("sh");
     // 512 or 1024 bytes a block, whichever shell it is.
     let script =
@@ -483,14 +482,14 @@ fn the_program_says_what_it_is() {
         assert!(String::from_utf8_lossy(&output.stdout).contains("EXPERIMENTAL"), "{arguments:?}");
     }
     let directory = Directory::new();
-    let key = SigningKey::generate(KeyType::P256).expect("a key");
+    let key = SigningKey::generate(KeyType::MlDsa65).expect("a key");
     let file = directory.path().join("issuer.pem");
     std::fs::write(&file, key.public_key().to_pem()).expect("a key file");
     let data = directory.path().join("log");
     let init = || {
         let mut command = program();
         command.args(["init", "--url", "http://127.0.0.1:8080", "--name", "https://log.example"]);
-        command.args(["--algorithm", "ml-dsa-65", "--issuer", ISSUER]).arg(&file);
+        command.args(["--issuer", ISSUER]).arg(&file);
         command.arg("--data").arg(&data).output().expect("it ends")
     };
     let output = init();

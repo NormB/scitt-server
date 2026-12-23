@@ -11,7 +11,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use scitt::key::{Algorithm, PublicKey};
-use scitt_server::{Change, ErrorKind, Service, Setup, Tls};
+use scitt_server::{Change, ErrorKind, PolicyChanges, Service, Setup, Tls};
 
 const WARNING: &str = "EXPERIMENTAL: do not rely on it. Nobody independent has reviewed this \
     program, its log format will change, and users have to trust the operator.";
@@ -48,13 +48,17 @@ enum Command {
         /// directory of the log, with .anchor added to its name]
         #[arg(long, value_name = "FILE")]
         anchor: Option<PathBuf>,
-        /// The algorithm that signs the receipts.
-        #[arg(long, value_enum, default_value = "es256")]
-        algorithm: ReceiptAlgorithm,
-        /// Who may register: the issuer's name (`iss`) and a file with its
-        /// public key in PEM. Can be repeated.
-        #[arg(long, num_args = 2, value_names = ["NAME", "KEY_FILE"], required = true)]
-        issuer: Vec<String>,
+        /// The algorithm of FIPS 204 that signs the receipts and the statements
+        /// of the operator.
+        #[arg(long, value_enum, default_value = "ml-dsa-65")]
+        algorithm: SigningAlgorithm,
+        /// Sign checkpoints with Ed25519 too, for readers and witnesses that do
+        /// not know ML-DSA-44. Whoever trusts that key trusts a classical
+        /// signature.
+        #[arg(long)]
+        classical_checkpoint_key: bool,
+        #[command(flatten)]
+        issuers: Issuers,
     },
     /// Run the service.
     #[command(before_help = WARNING)]
@@ -109,6 +113,11 @@ struct ServeOptions {
     /// A PEM file with the private key of the certificate.
     #[arg(long, value_name = "FILE", requires = "tls_cert")]
     tls_key: Option<PathBuf>,
+    /// Let TLS clients in that have no post-quantum key exchange (ML-KEM), and
+    /// TLS 1.2. Whoever records such a connection now can read it once a
+    /// quantum computer can break elliptic curves.
+    #[arg(long, requires = "tls_cert")]
+    allow_classical_tls: bool,
     /// Serve numbers about the service at /metrics on this loopback address.
     #[arg(long, value_name = "ADDRESS")]
     metrics: Option<SocketAddr>,
@@ -134,10 +143,8 @@ enum PolicyCommand {
         /// The directory of the log.
         #[arg(long)]
         data: PathBuf,
-        /// Add an issuer: its name (`iss`) and a file with its public key in
-        /// PEM. One that is there gets a further key. Can be repeated.
-        #[arg(long, num_args = 2, value_names = ["NAME", "KEY_FILE"])]
-        issuer: Vec<String>,
+        #[command(flatten)]
+        issuers: Issuers,
         /// Take an issuer out, with all its keys. Can be repeated.
         #[arg(long, value_name = "NAME")]
         remove_issuer: Vec<String>,
@@ -195,20 +202,35 @@ struct ApplyOptions {
     statement: PathBuf,
 }
 
-#[derive(Debug, Clone, Copy, ValueEnum)]
-enum ReceiptAlgorithm {
-    /// ECDSA with P-256 and SHA-256, which every verifier knows.
-    Es256,
-    /// ML-DSA-65, meant to resist quantum computers. Few verifiers know it.
-    #[value(name = "ml-dsa-65")]
-    MlDsa65,
+/// Who may register.
+#[derive(Debug, Args)]
+struct Issuers {
+    /// Who may register: the issuer's name (`iss`) and a file with its public
+    /// key for ML-DSA in PEM. Can be repeated, also for one more key.
+    #[arg(long, num_args = 2, value_names = ["NAME", "KEY_FILE"])]
+    issuer: Vec<String>,
+    /// The same for an issuer that cannot use ML-DSA yet: ECDSA, Ed25519 or
+    /// RSA. Its signatures are not post-quantum, and the signed policy in the
+    /// log says so.
+    #[arg(long, num_args = 2, value_names = ["NAME", "KEY_FILE"])]
+    classical_issuer: Vec<String>,
 }
 
-impl From<ReceiptAlgorithm> for Algorithm {
-    fn from(algorithm: ReceiptAlgorithm) -> Self {
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum SigningAlgorithm {
+    /// Security category 3 of NIST.
+    #[value(name = "ml-dsa-65")]
+    MlDsa65,
+    /// Security category 5 of NIST, with larger receipts.
+    #[value(name = "ml-dsa-87")]
+    MlDsa87,
+}
+
+impl From<SigningAlgorithm> for Algorithm {
+    fn from(algorithm: SigningAlgorithm) -> Self {
         match algorithm {
-            ReceiptAlgorithm::Es256 => Self::Es256,
-            ReceiptAlgorithm::MlDsa65 => Self::MlDsa65,
+            SigningAlgorithm::MlDsa65 => Self::MlDsa65,
+            SigningAlgorithm::MlDsa87 => Self::MlDsa87,
         }
     }
 }
@@ -220,21 +242,24 @@ const FORK: u8 = 4;
 fn main() -> ExitCode {
     let arguments = Arguments::parse();
     let done = match arguments.command {
-        Command::Init { data, url, name, anchor, algorithm, issuer } => {
-            let mut setup = Setup::new(&url, algorithm.into());
+        Command::Init { data, url, name, anchor, algorithm, classical_checkpoint_key, issuers } => {
+            let mut setup = Setup::new(&url).algorithm(algorithm.into());
+            if classical_checkpoint_key {
+                setup = setup.classical_checkpoint_key();
+            }
             if let Some(name) = name {
                 setup = setup.name(&name);
             }
             if let Some(anchor) = anchor {
                 setup = setup.anchor(&anchor);
             }
-            init(&data, setup, &issuer)
+            init(&data, setup, &issuers)
         }
         Command::Serve(options) => serve(options),
         Command::Verify { data, checkpoint } => verify(&data, &checkpoint),
         Command::Backup { data, out } => backup(&data, &out),
-        Command::Policy(PolicyCommand::Next { data, issuer, remove_issuer }) => {
-            next_policy(&data, &issuer, &remove_issuer)
+        Command::Policy(PolicyCommand::Next { data, issuers, remove_issuer }) => {
+            next_policy(&data, &issuers, &remove_issuer)
         }
         Command::Policy(PolicyCommand::Sign(options)) => sign(Change::Policy, &options),
         Command::Policy(PolicyCommand::Apply(options)) => apply(Change::Policy, &options),
@@ -259,15 +284,18 @@ fn main() -> ExitCode {
 
 type Outcome = Result<(), Box<dyn std::error::Error>>;
 
-fn init(data: &Path, mut setup: Setup, issuers: &[String]) -> Outcome {
-    for (issuer, key) in read_issuers(issuers)? {
-        setup = setup.issuer(&issuer, key);
+fn init(data: &Path, mut setup: Setup, issuers: &Issuers) -> Outcome {
+    for (name, key) in read_issuers(&issuers.issuer)? {
+        setup = setup.issuer(&name, key);
+    }
+    for (name, key) in read_issuers(&issuers.classical_issuer)? {
+        setup = setup.classical_issuer(&name, key);
     }
     scitt_server::init(data, &setup)?;
     let service = Service::open(data)?;
     let data = data.display();
     eprintln!("{WARNING}");
-    warn_about_anchor(&service);
+    warn(&service);
     println!("log:         {}", service.name());
     println!("receipt key: {}", hex(&service.receipt_key().thumbprint()));
     println!("Give {data}/receipt-public-key.pem to those who check receipts, and");
@@ -294,8 +322,21 @@ fn read(path: &Path) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))
 }
 
-fn next_policy(data: &Path, issuers: &[String], remove: &[String]) -> Outcome {
-    println!("{}", scitt_server::next_policy(data, &read_issuers(issuers)?, remove)?);
+fn next_policy(data: &Path, issuers: &Issuers, remove: &[String]) -> Outcome {
+    let mut changes = PolicyChanges::default();
+    for name in remove {
+        changes = changes.without_issuer(name);
+    }
+    for (name, key) in read_issuers(&issuers.issuer)? {
+        changes = changes.issuer(&name, key);
+    }
+    for (name, key) in read_issuers(&issuers.classical_issuer)? {
+        changes = changes.classical_issuer(&name, key);
+    }
+    let json = scitt_server::next_policy(data, &changes)?;
+    let classical = scitt_server::classical_issuers(json.as_bytes())?;
+    warn_about_classical(classical.iter().map(String::as_str));
+    println!("{json}");
     Ok(())
 }
 
@@ -337,6 +378,7 @@ fn apply(change: Change, options: &ApplyOptions) -> Outcome {
     let statement = read(&options.statement)?;
     let mut service = Service::open_with_anchor(&options.data, options.anchor.as_deref())?;
     let number = service.apply(change, &statement)?;
+    warn_about_classical(service.classical_issuers());
     println!("in the log as entry {number}, and in force from the next one on");
     Ok(())
 }
@@ -347,7 +389,17 @@ fn backup(data: &Path, out: &Path) -> Outcome {
     Ok(())
 }
 
-fn warn_about_anchor(service: &Service) {
+fn warn_about_classical<'a>(issuers: impl Iterator<Item = &'a str>) {
+    for name in issuers {
+        eprintln!(
+            "CLASSICAL ISSUER: the policy lets {} sign without ML-DSA.",
+            printable(&format!("{name:?}"))
+        );
+    }
+}
+
+fn warn(service: &Service) {
+    warn_about_classical(service.classical_issuers());
     if service.anchor_is_beside_log() {
         eprintln!(
             "The anchor file is on the same file system as the log. If a snapshot of it is \
@@ -364,6 +416,7 @@ fn serve(options: ServeOptions) -> Outcome {
     eprintln!("{WARNING}");
     let address = options.listen;
     let tls = options.tls_cert.zip(options.tls_key).map(|(cert, key)| Tls::new(&cert, &key));
+    let tls = if options.allow_classical_tls { tls.map(Tls::allow_classical) } else { tls };
     if tls.is_none() && !address.ip().is_loopback() {
         if !options.insecure_plain_http_on_network {
             let text = "is not a loopback address. Use TLS (--tls-cert, --tls-key), or listen on \
@@ -373,11 +426,30 @@ fn serve(options: ServeOptions) -> Outcome {
         }
         eprintln!("INSECURE: plain HTTP on {address}: anybody on the way can change everything.");
     }
+    if tls.is_none() {
+        eprintln!(
+            "Plain HTTP: a proxy in front of the service has to require a post-quantum key \
+             exchange (TLS 1.3 with ML-KEM). The service cannot see whether it does."
+        );
+    }
+    if options.allow_classical_tls {
+        eprintln!(
+            "CLASSICAL TLS ALLOWED: clients without a post-quantum key exchange are let in. \
+             Their traffic can be recorded now and read later."
+        );
+    }
     let service = Service::open_with_anchor(&options.data, options.anchor.as_deref())?;
     if let Some(why) = service.read_only() {
         eprintln!("READ-ONLY: {why}. Receipts are given, and nothing is registered.");
     }
-    warn_about_anchor(&service);
+    warn(&service);
+    let behind = service.clock_behind()?;
+    if behind > 300 {
+        eprintln!(
+            "CLOCK: the newest entry is {behind} seconds ahead of the clock of this machine. New \
+             entries get its time until the clock has passed it."
+        );
+    }
     let service = service.min_free_disk(u64::from(options.min_free_disk) << 20);
     println!("log:         {}, {} entries", service.name(), service.size()?);
     println!("receipt key: {}", hex(&service.receipt_key().thumbprint()));
@@ -407,6 +479,15 @@ fn verify(data: &Path, checkpoints: &[PathBuf]) -> Outcome {
     let verified = scitt_server::verify(data, &known)?;
     println!("ok: {}, {} entries", verified.name(), verified.size());
     println!("checkpoints: {}, all signed by the log", verified.checkpoints());
+    let mut all = true;
+    for (issuer, entries) in verified.classical() {
+        all = false;
+        let issuer = printable(&format!("{issuer:?}"));
+        println!("CLASSICAL: {entries} entries of {issuer} are signed without ML-DSA");
+    }
+    if all {
+        println!("signatures: post-quantum, every statement is signed with ML-DSA (FIPS 204)");
+    }
     println!("root: {}", hex(verified.root()));
     if known.is_empty() {
         println!(

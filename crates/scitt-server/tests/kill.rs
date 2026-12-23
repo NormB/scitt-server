@@ -35,7 +35,14 @@ fn random(limit: u64) -> u64 {
 fn nothing_acknowledged_is_lost_when_the_process_is_killed() {
     let rounds: u64 = std::env::var("SCITT_SERVER_KILL_ROUNDS")
         .map_or(300, |rounds| rounds.parse().expect("a number of rounds"));
-    let log = Log::new(Algorithm::Es256);
+    // Several logs, because each start reads the whole log.
+    for first in (0..rounds).step_by(50) {
+        kill_again_and_again(50.min(rounds - first));
+    }
+}
+
+fn kill_again_and_again(rounds: u64) {
+    let log = Log::new(Algorithm::MlDsa65);
     let number = AtomicU64::new(0);
     let acknowledged = Mutex::new(Vec::new());
     for round in 0..rounds {

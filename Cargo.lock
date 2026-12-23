@@ -860,6 +860,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "memchr",
  "rusqlite",
  "rustix",
  "rustls",

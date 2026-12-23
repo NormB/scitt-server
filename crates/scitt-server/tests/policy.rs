@@ -7,16 +7,23 @@ mod common;
 use std::hash::{BuildHasher as _, RandomState};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use common::{Directory, ISSUER, Log, draft, program, sign};
-use scitt::key::{Algorithm, KeyType, PublicKey};
+use common::{Directory, ISSUER, LOG, Log, draft, program, sign};
+use scitt::checkpoint::SignedCheckpoint;
+use scitt::key::{Algorithm, KeyType};
+use scitt::receipt::{Receipt, TrustedLog};
 use scitt::signer::SigningKey;
+use scitt::statement::Draft;
 use scitt_server::{
-    Change, RegisterError, Service, next_policy, read_private_key, sign_change, verify,
+    Change, PolicyChanges, RegisterError, Service, next_policy, read_private_key, sign_change,
+    verify,
 };
 
 const NEW: &str = "https://new.example";
+
+/// What `policy next` of scitt-server 0.1.0-alpha.2 printed.
+const ALPHA_2: &str = include_str!("policy-0.1.0-alpha.2.json");
 
 fn operator(log: &Log) -> SigningKey {
     read_private_key(&log.path().join("operator-key.pem")).expect("the operator key")
@@ -25,12 +32,11 @@ fn operator(log: &Log) -> SigningKey {
 /// Applies the next policy, with changes to the issuers and to its text.
 fn change(
     log: &Log,
-    add: &[(String, PublicKey)],
-    remove: &[String],
+    changes: &PolicyChanges,
     edit: impl Fn(String) -> String,
     key: &SigningKey,
 ) -> Result<u64, scitt_server::Error> {
-    let json = edit(next_policy(log.path(), add, remove)?);
+    let json = edit(next_policy(log.path(), changes)?);
     let signed = sign_change(Change::Policy, json.as_bytes(), key)?;
     Service::open(log.path())?.apply(Change::Policy, signed.statement())
 }
@@ -48,18 +54,18 @@ fn refused(service: &Service, statement: &[u8]) -> String {
 /// SRV-204, SRV-220: each entry is judged by the policy before it.
 #[test]
 fn a_policy_is_in_force_from_the_next_entry_on() {
-    let log = Log::new(Algorithm::Es256);
-    let issuer = SigningKey::generate(KeyType::Ed25519).expect("a key");
+    let log = Log::new(Algorithm::MlDsa65);
+    let issuer = SigningKey::generate(KeyType::MlDsa65).expect("a key");
     let new = |subject: &str| sign(&issuer, draft(NEW, subject).key(issuer.public_key()));
     let service = Service::open(log.path()).expect("the log");
     service.register(&log.statement("urn:1")).expect("an issuer of the first policy");
     assert_eq!(refused(&service, &new("urn:1")), "issuer", "not yet an issuer");
     drop(service);
 
-    let add = [(NEW.to_owned(), issuer.public_key().clone())];
-    let remove = [ISSUER.to_owned()];
+    let changes = PolicyChanges::default().without_issuer(ISSUER);
+    let changes = changes.issuer(NEW, issuer.public_key().clone());
     let same = |json| json;
-    assert_eq!(change(&log, &add, &remove, same, &operator(&log)), Ok(3), "the next entry");
+    assert_eq!(change(&log, &changes, same, &operator(&log)), Ok(3), "the next entry");
     let service = Service::open(log.path()).expect("the log, with the new policy");
     service.register(&new("urn:2")).expect("the new issuer");
     assert_eq!(refused(&service, &log.statement("urn:2")), "issuer", "the old issuer");
@@ -82,10 +88,10 @@ fn a_policy_is_in_force_from_the_next_entry_on() {
 fn only_the_operator_makes_the_next_policy() {
     let log = Log::new(Algorithm::MlDsa65);
     let key = operator(&log);
-    let other = SigningKey::generate(KeyType::P256).expect("a key");
+    let other = SigningKey::generate(KeyType::MlDsa65).expect("a key");
     let same = |json: String| json;
     let refused = |result: Result<u64, scitt_server::Error>| result.expect_err("refused");
-    let error = refused(change(&log, &[], &[], same, &other)).to_string();
+    let error = refused(change(&log, &PolicyChanges::default(), same, &other)).to_string();
     assert!(error.contains("no operator key"), "{error}");
     for (what, from, to) in [
         ("a gap", "\"number\": 2", "\"number\": 3"),
@@ -97,9 +103,10 @@ fn only_the_operator_makes_the_next_policy() {
             assert!(json.contains(from), "{what}: {json}");
             json.replace(from, to)
         };
-        refused(change(&log, &[], &[], edit, &key));
+        refused(change(&log, &PolicyChanges::default(), edit, &key));
     }
-    let missing = refused(change(&log, &[], &[NEW.to_owned()], same, &key)).to_string();
+    let missing = refused(change(&log, &PolicyChanges::default().without_issuer(NEW), same, &key))
+        .to_string();
     assert!(missing.contains("no such issuer"), "{missing}");
     assert_eq!(verify(log.path(), &[]).expect("a good log").size(), 2, "nothing is written");
 
@@ -109,19 +116,23 @@ fn only_the_operator_makes_the_next_policy() {
         value["operator_keys"] = value["issuers"][0]["keys"].clone();
         value.to_string()
     };
-    assert_eq!(change(&log, &[], &[], keys, &key), Ok(2), "signed by the old key");
-    refused(change(&log, &[], &[], same, &key));
-    assert_eq!(change(&log, &[], &[], same, &log.issuer), Ok(3), "signed by the new key");
+    assert_eq!(change(&log, &PolicyChanges::default(), keys, &key), Ok(2), "signed by the old key");
+    refused(change(&log, &PolicyChanges::default(), same, &key));
+    assert_eq!(
+        change(&log, &PolicyChanges::default(), same, &log.issuer),
+        Ok(3),
+        "signed by the new key"
+    );
 }
 
 /// An operator who logs an older policy again must not believe that it is in
 /// force.
 #[test]
 fn an_older_policy_does_not_come_back() {
-    let log = Log::new(Algorithm::Es256);
+    let log = Log::new(Algorithm::MlDsa65);
     let key = operator(&log);
     let policy = || {
-        let json = next_policy(log.path(), &[], &[]).expect("a policy");
+        let json = next_policy(log.path(), &PolicyChanges::default()).expect("a policy");
         sign_change(Change::Policy, json.as_bytes(), &key).expect("a signature")
     };
     let apply = |signed: &scitt_server::Signed| {
@@ -138,11 +149,116 @@ fn an_older_policy_does_not_come_back() {
     assert_eq!(verify(log.path(), &[]).expect("a good log").size(), 4, "each once");
 }
 
+/// SRV-227: the version is the reason, and not the first member that is new or
+/// gone.
+#[test]
+fn a_policy_of_an_earlier_alpha_is_refused_for_its_version() {
+    let log = Log::new(Algorithm::MlDsa65);
+    let place = Directory::new();
+    let file = |name: &str| place.path().join(name);
+    let refused = |command: &mut Command| {
+        let output = run(command);
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "it is refused");
+        assert!(error.contains("policy: it has version 1, and"), "why: {error}");
+        assert!(error.contains("in what `policy next` prints"), "what to do: {error}");
+    };
+    std::fs::write(file("policy.json"), ALPHA_2).expect("a file");
+    let mut sign = program();
+    sign.args(["policy", "sign", "--key"]).arg(log.path().join("operator-key.pem"));
+    refused(sign.arg("--out").arg(file("new.cose")).arg(file("policy.json")));
+    assert!(!file("new.cose").exists(), "nothing is signed");
+
+    // Signed by that version, which had ES256 for its operator.
+    let key = SigningKey::generate(KeyType::P256).expect("a key");
+    let content = ALPHA_2.as_bytes().to_vec();
+    let draft = Draft::with_content(LOG, "log.example/tlog/1", "application/json", content);
+    let draft = draft.expect("a statement").key(key.public_key());
+    let unsigned = draft.prepare(Algorithm::Es256).expect("a statement");
+    std::fs::write(file("old.cose"), unsigned.sign(&key).expect("a signature")).expect("a file");
+    let mut apply = program();
+    apply.args(["policy", "apply", "--data"]).arg(log.path());
+    refused(apply.arg(file("old.cose")));
+    assert_eq!(verify(log.path(), &[]).expect("a good log").size(), 2, "nothing is written");
+}
+
+/// Statements of issuers have at most 65,536 bytes. A policy with 30 keys for
+/// ML-DSA has more, and is an entry like the others.
+#[test]
+fn a_policy_can_be_longer_than_the_statement_of_an_issuer() {
+    let log = Log::new(Algorithm::MlDsa65);
+    let place = Directory::new();
+    let file = |name: &str| place.path().join(name);
+    let key = log.issuer.public_key();
+    let name = |number: u32| format!("{NEW}/{number}");
+    let changes = (0..30).fold(PolicyChanges::default(), |changes, number| {
+        changes.issuer(&name(number), key.clone())
+    });
+    let json = next_policy(log.path(), &changes).expect("a policy");
+    std::fs::write(file("policy.json"), json).expect("a file");
+    let mut sign_it = program();
+    sign_it.args(["policy", "sign", "--key"]).arg(log.path().join("operator-key.pem"));
+    let output = run(sign_it.arg("--out").arg(file("policy.cose")).arg(file("policy.json")));
+    assert!(output.status.success(), "sign: {}", String::from_utf8_lossy(&output.stderr));
+    let len = file("policy.cose").metadata().expect("the statement").len();
+    assert!(len > 65_536, "{len} bytes are not over the limit");
+    let mut apply = program();
+    apply.args(["policy", "apply", "--data"]).arg(log.path());
+    let output = run(apply.arg(file("policy.cose")));
+    assert!(output.status.success(), "apply: {}", String::from_utf8_lossy(&output.stderr));
+
+    let server = log.start();
+    let id = log.entry(2);
+    let reply = server.get(&format!("/entries/{id}"));
+    assert_eq!(reply.status, 200, "its receipt");
+    let receipt = Receipt::read(&reply.body).expect("a receipt");
+    let receipt_key = read_private_key(&log.path().join("receipt-key.pem")).expect("the key");
+    let trusted = TrustedLog::with_key(receipt_key.public_key().clone());
+    let id = hex::decode(id).expect("an identifier");
+    let receipt = receipt.verify(&id, &trusted).expect("a valid receipt");
+    assert_eq!(receipt.unproven_position().leaf_index, 2, "of the policy");
+    let statement = sign(&log.issuer, draft(&name(29), "urn:1").key(key));
+    assert_eq!(server.post(&statement).status, 201, "the last issuer of the policy");
+    drop(server);
+    assert_eq!(verify(log.path(), &[]).expect("a good log").size(), 4, "with the long policy");
+}
+
+/// The clock was wrong once, and is behind the newest entry now.
+#[test]
+fn no_time_in_the_log_goes_back() {
+    let log = Log::new(Algorithm::MlDsa65);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("a time").as_secs();
+    let ahead = now + 4000;
+    let db = rusqlite::Connection::open(log.database()).expect("the database");
+    db.execute("UPDATE entry SET time = ?1 WHERE number = 1", [ahead]).expect("another time");
+    drop(db);
+    let same = |json| json;
+    let applied = change(&log, &PolicyChanges::default(), same, &operator(&log));
+    assert_eq!(applied, Ok(2), "a new policy");
+    let service = Service::open(log.path()).expect("the log");
+    service.register(&log.statement("urn:1")).expect("a statement");
+    let keys = service.checkpoint_keys();
+    for (what, size) in [("a new policy", 3), ("a statement", 4)] {
+        let note = service.checkpoint(Some(size)).expect("the log").expect("a checkpoint");
+        let note = SignedCheckpoint::read(&note).expect("a checkpoint");
+        // The key signs a time, as those of witnesses do.
+        let verified = note.verify(keys, keys).expect("the log signed it");
+        let times: Vec<u64> = verified.cosignatures().iter().map(|by| by.time).collect();
+        assert_eq!(times, [ahead], "the time in the checkpoint after {what}");
+    }
+    drop(service);
+    let db = rusqlite::Connection::open(log.database()).expect("the database");
+    let mut query = db.prepare("SELECT time FROM entry WHERE number > 1").expect("a query");
+    let times = query.query_map([], |row| row.get(0)).expect("the entries");
+    let times: Vec<u64> = times.map(|time| time.expect("a time")).collect();
+    assert_eq!(times, [ahead, ahead], "the times of the policy and of the statement");
+}
+
 /// The JSON comes from the server, and the operator's terminal shows it.
 #[test]
 fn what_the_operator_sees_has_no_control_characters() {
     let place = Directory::new();
-    let key = SigningKey::generate(KeyType::P256).expect("a key");
+    let key = SigningKey::generate(KeyType::MlDsa65).expect("a key");
     let pem = key.to_pkcs8_pem().expect("a PEM text");
     let file = place.path().join("key.pem");
     std::fs::write(&file, pem.as_str()).expect("a key file");
@@ -179,10 +295,10 @@ fn run(command: &mut Command) -> Output {
 /// SRV-207, SRV-208: the three commands, killed at any moment in the last.
 #[test]
 fn an_operator_changes_the_policy_with_three_commands() {
-    let log = Log::new(Algorithm::Es256);
+    let log = Log::new(Algorithm::MlDsa65);
     let place = Directory::new();
     let file = |name: &str| place.path().join(name);
-    let issuer = SigningKey::generate(KeyType::P256).expect("a key");
+    let issuer = SigningKey::generate(KeyType::MlDsa65).expect("a key");
     std::fs::write(file("new.pem"), issuer.public_key().to_pem()).expect("a file");
     let apply = |statement: &Path| {
         let mut command = program();

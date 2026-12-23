@@ -17,9 +17,9 @@ use scitt::tree::Hash;
 use crate::batch::{self, Place, Queue};
 use crate::checkpoint::Signer;
 use crate::files::{self, WriteLock};
-use crate::metrics::{self, Disks, LogNumbers, Now, Refusals};
-use crate::policy::{self, Change, Keys, Policy, Rules};
-use crate::store::{self, Entry, Maker, Standing, Store};
+use crate::metrics::{self, Counts, Disks, LogNumbers, Now};
+use crate::policy::{self, Change, Keys, NewIssuer, Policy, Rules};
+use crate::store::{self, Entry, Maker, New, Standing, Store};
 use crate::tiles::Request;
 use crate::{Error, Refusal, RegisterError};
 
@@ -37,17 +37,33 @@ pub struct Setup {
     url: String,
     name: Option<String>,
     algorithm: Algorithm,
-    issuers: Vec<(String, Vec<PublicKey>)>,
+    issuers: Vec<NewIssuer>,
     anchor: Option<PathBuf>,
+    classical_checkpoint_key: bool,
 }
 
 impl Setup {
-    /// A log whose service is reached at `url` and signs with `algorithm`:
-    /// ES256 or ML-DSA-65. With ML-DSA-65 it signs its checkpoints with
-    /// ML-DSA-44 too, beside Ed25519.
+    /// A log whose service is reached at `url`. Its receipts and the statements
+    /// of its operator are signed with ML-DSA-65, and its checkpoints with
+    /// ML-DSA-44.
     #[must_use]
-    pub fn new(url: &str, algorithm: Algorithm) -> Self {
-        Self { url: url.to_owned(), name: None, algorithm, issuers: Vec::new(), anchor: None }
+    pub fn new(url: &str) -> Self {
+        Self {
+            url: url.to_owned(),
+            name: None,
+            algorithm: Algorithm::MlDsa65,
+            issuers: Vec::new(),
+            anchor: None,
+            classical_checkpoint_key: false,
+        }
+    }
+
+    /// Signs receipts, and the statements of the operator, with this algorithm:
+    /// ML-DSA-65 or ML-DSA-87.
+    #[must_use]
+    pub const fn algorithm(mut self, algorithm: Algorithm) -> Self {
+        self.algorithm = algorithm;
+        self
     }
 
     /// The name of the log in its receipts, a URI. It can never change.
@@ -68,14 +84,30 @@ impl Setup {
         self
     }
 
-    /// Lets the holder of `key` register statements as the issuer `name`. An
-    /// issuer can have several keys.
+    /// Lets the holder of `key`, one for ML-DSA, register statements as the
+    /// issuer `name`. An issuer can have several keys.
     #[must_use]
-    pub fn issuer(mut self, name: &str, key: PublicKey) -> Self {
-        match self.issuers.iter_mut().find(|(known, _)| known == name) {
-            Some((_, keys)) => keys.push(key),
-            None => self.issuers.push((name.to_owned(), vec![key])),
-        }
+    pub fn issuer(self, name: &str, key: PublicKey) -> Self {
+        self.add(name, key, false)
+    }
+
+    /// Lets an issuer in that cannot use ML-DSA yet, with a classical key. **Its
+    /// signatures are not post-quantum**, and the policy in the log says so.
+    #[must_use]
+    pub fn classical_issuer(self, name: &str, key: PublicKey) -> Self {
+        self.add(name, key, true)
+    }
+
+    fn add(mut self, name: &str, key: PublicKey, classical: bool) -> Self {
+        self.issuers.push(NewIssuer { name: name.to_owned(), key, classical });
+        self
+    }
+
+    /// Signs checkpoints with Ed25519 too, for readers that do not know
+    /// ML-DSA-44. **Whoever trusts that key trusts a classical signature.**
+    #[must_use]
+    pub const fn classical_checkpoint_key(mut self) -> Self {
+        self.classical_checkpoint_key = true;
         self
     }
 }
@@ -93,8 +125,8 @@ impl Setup {
 /// [`Error`] if the setup has a wrong value, or if a file cannot be written.
 /// The directory can then hold a part of the files: remove it.
 pub fn init(directory: &Path, setup: &Setup) -> Result<(), Error> {
-    if !matches!(setup.algorithm, Algorithm::Es256 | Algorithm::MlDsa65) {
-        return Err(Error::new("a log signs with ES256 or ML-DSA-65"));
+    if !matches!(setup.algorithm, Algorithm::MlDsa65 | Algorithm::MlDsa87) {
+        return Err(Error::new("a log signs its receipts with ML-DSA-65 or ML-DSA-87"));
     }
     if setup.issuers.is_empty() {
         return Err(Error::new("without an issuer nobody could register a statement"));
@@ -107,12 +139,12 @@ pub fn init(directory: &Path, setup: &Setup) -> Result<(), Error> {
     let algorithm = setup.algorithm;
     let operator = SigningKey::generate(algorithm.key_type())?;
     let receipt = SigningKey::generate(algorithm.key_type())?;
-    let signer = Signer::generate(&origin, algorithm == Algorithm::MlDsa65)?;
+    let signer = Signer::generate(&origin, setup.classical_checkpoint_key)?;
     let time = now()?;
     let own = |json| -> Result<Entry, Error> {
         let bytes = policy::write_own(name, &origin, time, json, &operator, algorithm)?;
-        let (id, statement) = policy::registered(&Statement::read(&bytes)?);
-        Ok(Entry { index: 0, id, time, statement })
+        let (id, statement) = policy::registered(&store::read_stored(&bytes)?);
+        Ok(Entry { index: 0, id, time, statement, classical: false })
     };
     let first = own(Policy::first(name, &origin, operator.public_key(), &setup.issuers)?)?;
     let keys =
@@ -144,27 +176,64 @@ fn now() -> Result<u64, Error> {
 }
 
 /// The policy in force in the log in `directory` as JSON, with the number and
-/// the previous entry that the next one must have. `add` and `remove` name
-/// issuers. The service can run meanwhile.
+/// the previous entry that the next one must have. The service can run
+/// meanwhile.
 ///
 /// # Errors
 ///
-/// [`Error`] if an issuer that is to be removed is not there, or if the log
-/// cannot be read.
-pub fn next_policy(
-    directory: &Path,
-    add: &[(String, PublicKey)],
-    remove: &[String],
-) -> Result<String, Error> {
+/// [`Error`] if the changes do not fit the policy, or if the log cannot be read.
+pub fn next_policy(directory: &Path, changes: &PolicyChanges) -> Result<String, Error> {
     let db = store::open_to_read(&directory.join(files::DATABASE))?;
     let mut draft = store::rules(&db)?.draft();
-    for name in remove {
+    for name in &changes.removed {
         draft.remove_issuer(name)?;
     }
-    for (name, key) in add {
-        draft.add_issuer(name, key);
+    for issuer in &changes.added {
+        draft.add_issuer(issuer)?;
     }
     draft.to_pretty_json()
+}
+
+/// The issuers that may sign without ML-DSA under a policy, given as JSON.
+///
+/// # Errors
+///
+/// [`Error`] if it is not a policy that this version supports.
+pub fn classical_issuers(policy: &[u8]) -> Result<Vec<String>, Error> {
+    Ok(Policy::read(policy)?.classical_issuers().map(str::to_owned).collect())
+}
+
+/// Changes that [`next_policy`] makes to the policy in force.
+#[derive(Debug, Clone, Default)]
+pub struct PolicyChanges {
+    added: Vec<NewIssuer>,
+    removed: Vec<String>,
+}
+
+impl PolicyChanges {
+    /// As [`Setup::issuer`].
+    #[must_use]
+    pub fn issuer(self, name: &str, key: PublicKey) -> Self {
+        self.add(name, key, false)
+    }
+
+    /// As [`Setup::classical_issuer`].
+    #[must_use]
+    pub fn classical_issuer(self, name: &str, key: PublicKey) -> Self {
+        self.add(name, key, true)
+    }
+
+    fn add(mut self, name: &str, key: PublicKey, classical: bool) -> Self {
+        self.added.push(NewIssuer { name: name.to_owned(), key, classical });
+        self
+    }
+
+    /// Takes an issuer out, with all its keys.
+    #[must_use]
+    pub fn without_issuer(mut self, name: &str) -> Self {
+        self.removed.push(name.to_owned());
+        self
+    }
 }
 
 /// Signs the JSON of [`next_policy`], with the operator's changes, or of
@@ -331,6 +400,22 @@ impl Service {
         }
     }
 
+    /// How many seconds the newest entry is ahead of the clock. The time of an
+    /// entry never goes back, so new entries get the time of the newest until
+    /// the clock has passed it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] if the clock is before 1970.
+    pub fn clock_behind(&self) -> Result<u64, Error> {
+        Ok(self.numbers.ahead_of(now()?))
+    }
+
+    /// The issuers that may sign with a classical algorithm, without ML-DSA.
+    pub fn classical_issuers(&self) -> impl Iterator<Item = &str> {
+        self.rules.policy.classical_issuers()
+    }
+
     /// The JSON with which the operator lets the log go on from the state that
     /// it has now, although no anchor file confirms it. **If the log ever had
     /// more entries, it then contradicts receipts that are out.**
@@ -384,10 +469,10 @@ impl Service {
     }
 
     /// The numbers for the operator, while `queue` requests use the log.
-    pub(crate) fn metrics(&self, refusals: &Refusals, queue: usize) -> String {
+    pub(crate) fn metrics(&self, counts: &Counts, queue: usize) -> String {
         let disks = self.disks();
-        metrics::text(&self.numbers, refusals, {
-            Now { queue, disks, unconfirmed: self.read_only().is_some() }
+        metrics::text(&self.numbers, counts, {
+            Now { time: now().unwrap_or(0), queue, disks, unconfirmed: self.read_only().is_some() }
         })
     }
 
@@ -419,7 +504,10 @@ impl Service {
             let detail = "read-only: the disk of the log or of its anchor file is almost full";
             return Err(Refusal::new(503, "Service Unavailable", detail).into());
         }
-        let place = self.queue.register(&self.store, &self.signer, now, (id, form))?;
+        let place = {
+            let new = New { id, statement: form, classical: policy::is_classical(&statement) };
+            self.queue.register(&self.store, &self.signer, now, new)?
+        };
         Ok(Registered { id, receipt: self.sign(&id, statement.subject(), &place)? })
     }
 
@@ -435,7 +523,7 @@ impl Service {
         };
         let place = Place { time: entry.time, proof: store.proof(entry.index)? };
         drop(store);
-        let statement = Statement::read(&entry.statement)?;
+        let statement = store::read_stored(&entry.statement)?;
         self.sign(id, statement.subject(), &place).map(Some)
     }
 
@@ -452,7 +540,7 @@ impl Service {
     /// taken, and not even that if the anchor file knows a state that this log
     /// does not have.
     pub fn apply(&mut self, change: Change, statement: &[u8]) -> Result<u64, Error> {
-        let statement = Statement::read(statement)?;
+        let statement = store::read_stored(statement)?;
         if Change::of(statement.cose().payload().unwrap_or_default())? != change {
             return Err(Error::new("the statement is of another type"));
         }
@@ -488,7 +576,8 @@ impl Service {
             self.standing = Standing::Confirmed;
         }
         let index = store.size();
-        let entry = Entry { index, id, time: now()?, statement: form };
+        let time = store.not_before(now()?);
+        let entry = Entry { index, id, time, statement: form, classical: false };
         store.append(&[entry], Maker::Own, &self.signer)?;
         Ok(index)
     }

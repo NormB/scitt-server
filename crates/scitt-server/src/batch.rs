@@ -11,11 +11,10 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 
 use scitt::receipt::InclusionProof;
-use scitt::tree::Hash;
 
 use crate::Error;
 use crate::checkpoint::Signer;
-use crate::store::Store;
+use crate::store::{New, Store};
 
 /// The most statements in one commit.
 const MAX_BATCH: usize = 1000;
@@ -29,8 +28,7 @@ pub(crate) struct Place {
 
 #[derive(Debug)]
 struct Job {
-    id: Hash,
-    statement: Vec<u8>,
+    new: New,
     done: Arc<OnceLock<Result<Place, Error>>>,
 }
 
@@ -76,11 +74,11 @@ impl Queue {
         store: &Mutex<Store>,
         signer: &Signer,
         now: impl Fn() -> Result<u64, Error>,
-        (id, statement): (Hash, Vec<u8>),
+        new: New,
     ) -> Result<Place, Error> {
         let done = Arc::new(OnceLock::new());
         let mut state = lock(&self.state)?;
-        state.waiting.push_back(Job { id, statement, done: Arc::clone(&done) });
+        state.waiting.push_back(Job { new, done: Arc::clone(&done) });
         loop {
             if let Some(result) = done.get() {
                 return result.clone();
@@ -113,7 +111,7 @@ fn write(
     jobs: Vec<Job>,
 ) {
     let (statements, places): (Vec<_>, Vec<_>) =
-        jobs.into_iter().map(|job| ((job.id, job.statement), job.done)).unzip();
+        jobs.into_iter().map(|job| (job.new, job.done)).unzip();
     let written = now().and_then(|time| lock(store)?.register(statements, time, signer));
     // Nobody else sets a result: each job was taken once.
     match written {

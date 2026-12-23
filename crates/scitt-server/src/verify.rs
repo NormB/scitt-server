@@ -20,6 +20,7 @@ pub struct Verified {
     root: Hash,
     name: String,
     checkpoints: u64,
+    classical: BTreeMap<String, u64>,
 }
 
 impl Verified {
@@ -39,6 +40,12 @@ impl Verified {
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// The issuers that signed entries with a classical algorithm, without
+    /// ML-DSA, each with the number of these entries.
+    pub fn classical(&self) -> impl Iterator<Item = (&str, u64)> {
+        self.classical.iter().map(|(issuer, entries)| (issuer.as_str(), *entries))
     }
 
     /// The number of checkpoints that the log has, each signed and of the
@@ -81,10 +88,14 @@ pub fn verify(directory: &Path, known: &[Vec<u8>]) -> Result<Verified, Error> {
     let mut first: Option<Vec<u8>> = None;
     let mut rules: Option<Rules> = None;
     let mut own = vec![0, 1];
+    let mut classical = BTreeMap::new();
     store::read_all(&db, |entry| {
         let index = roots.check.size();
         let place = format!("entry {index}");
         let (id, statement) = check_entry(index, &entry).map_err(|e| e.within(&place))?;
+        if entry.classical {
+            *classical.entry(statement.issuer().to_owned()).or_default() += 1;
+        }
         if let Some(rules) = &mut rules {
             if rules.policy.is_own(&statement) {
                 rules
@@ -128,6 +139,7 @@ pub fn verify(directory: &Path, known: &[Vec<u8>]) -> Result<Verified, Error> {
         root: roots.check.root(),
         name: rules.policy.name().to_owned(),
         checkpoints: roots.checkpoints,
+        classical,
     })
 }
 
@@ -136,13 +148,16 @@ fn check_entry(index: u64, entry: &Entry) -> Result<(Hash, Statement), Error> {
     if entry.index != index {
         return Err(Error::new("it is missing"));
     }
-    let statement = Statement::read(&entry.statement)?;
+    let statement = store::read_stored(&entry.statement)?;
     let (id, form) = policy::registered(&statement);
     if form != entry.statement {
         return Err(Error::new("the statement is not in its registered form"));
     }
     if id != entry.id {
         return Err(Error::new("the identifier is not that of the statement"));
+    }
+    if entry.classical != policy::is_classical(&statement) {
+        return Err(Error::new("the mark for a classical signature is wrong"));
     }
     Ok((id, statement))
 }

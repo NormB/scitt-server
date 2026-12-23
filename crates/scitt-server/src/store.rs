@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
+use memchr::memmem;
 use rusqlite::{Connection, OpenFlags, OptionalExtension as _, TransactionBehavior, params};
-use scitt::checkpoint::SignedCheckpoint;
 use scitt::receipt::InclusionProof;
 use scitt::statement::{CoseStatement, HashAlgorithm, Statement};
 use scitt::tree::{Hash, MAX_SIZE, leaf_hash};
@@ -26,17 +26,27 @@ use crate::tiles::{self, Check, Request, Tree};
 /// Marks a file as one of this program: "scit".
 const APPLICATION_ID: i32 = 0x7363_6974;
 /// The format of the tables. A program refuses every other one.
-const FORMAT: i32 = 5;
+const FORMAT: i32 = 6;
 
 /// After how many entries the write-ahead log is moved into the database.
 const ENTRIES_PER_CHECKPOINT: u64 = 256;
+
+/// The longest statement in the log. Those of issuers are shorter by the
+/// policy; a policy can be long, because a key for ML-DSA has 2 KB.
+const MAX_STORED_LEN: usize = 4 << 20;
+
+/// Reads a statement of the log, or one of the service that is to be added.
+pub(crate) fn read_stored(statement: &[u8]) -> Result<Statement, Error> {
+    Ok(Statement::read_within(statement, MAX_STORED_LEN)?)
+}
 
 const TABLES: &str = "
     CREATE TABLE entry (
         number INTEGER PRIMARY KEY,
         id BLOB NOT NULL UNIQUE,
         time INTEGER NOT NULL,
-        statement BLOB NOT NULL
+        statement BLOB NOT NULL,
+        classical INTEGER NOT NULL CHECK (classical IN (0, 1))
     ) STRICT;
     CREATE TABLE log (
         only INTEGER PRIMARY KEY CHECK (only = 1),
@@ -61,6 +71,16 @@ pub(crate) struct Entry {
     pub(crate) time: u64,
     /// The registered form.
     pub(crate) statement: Vec<u8>,
+    /// The issuer signed with a classical algorithm.
+    pub(crate) classical: bool,
+}
+
+/// What a request for registration brings.
+#[derive(Debug)]
+pub(crate) struct New {
+    pub(crate) id: Hash,
+    pub(crate) statement: Vec<u8>,
+    pub(crate) classical: bool,
 }
 
 /// What the anchor file says about the log.
@@ -82,7 +102,13 @@ pub(crate) enum Maker {
 }
 
 fn entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
-    Ok(Entry { index: row.get(0)?, id: row.get(1)?, time: row.get(2)?, statement: row.get(3)? })
+    Ok(Entry {
+        index: row.get(0)?,
+        id: row.get(1)?,
+        time: row.get(2)?,
+        statement: row.get(3)?,
+        classical: row.get(4)?,
+    })
 }
 
 /// A log that is open for writing.
@@ -90,6 +116,8 @@ fn entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
 pub(crate) struct Store {
     db: Connection,
     size: u64,
+    /// The time of the newest entry.
+    last_time: u64,
     /// The entries that may be in the write-ahead log only.
     in_journal: u64,
     /// A write failed, and nobody knows what is on the disk.
@@ -145,11 +173,16 @@ impl Store {
         move_to_database(&db, "TRUNCATE")?;
 
         let size = db.query_row("SELECT count(*) FROM entry", [], |row| row.get(0))?;
+        let sql = "SELECT coalesce(max(time), 0) FROM entry";
+        let last_time = db.query_row(sql, [], |row| row.get(0))?;
         let numbers = Arc::new(LogNumbers::default());
-        numbers.set_entries(size);
+        let sql = "SELECT count(*) FROM entry WHERE classical";
+        numbers.add_entries(size, db.query_row(sql, [], |row| row.get(0))?);
+        numbers.set_newest_time(last_time);
         Ok(Self {
             db,
             size,
+            last_time,
             in_journal: 0,
             failed: false,
             anchor: None,
@@ -165,7 +198,7 @@ impl Store {
     pub(crate) fn check(&self, rules: &Rules) -> Result<(), Error> {
         let mut check = Check::new(&self.db);
         let mut own = Vec::new();
-        let name = rules.policy.name().as_bytes();
+        let name = memmem::Finder::new(rules.policy.name());
         read_all(&self.db, |entry| {
             let index = check.size();
             if entry.index != index {
@@ -178,8 +211,8 @@ impl Store {
             }
             // Reading each statement would take long. One of the service has
             // the name of the log in it.
-            if entry.statement.windows(name.len()).any(|part| part == name)
-                && rules.policy.is_own(&Statement::read(&entry.statement)?)
+            if name.find(&entry.statement).is_some()
+                && rules.policy.is_own(&read_stored(&entry.statement)?)
             {
                 own.push(index);
             }
@@ -295,11 +328,11 @@ impl Store {
     /// it before anybody relies on it.
     pub(crate) fn find(&self, id: &Hash) -> Result<Option<Entry>, Error> {
         self.usable()?;
-        let sql = "SELECT number, id, time, statement FROM entry WHERE id = ?1";
+        let sql = "SELECT number, id, time, statement, classical FROM entry WHERE id = ?1";
         let Some(entry) = self.db.query_row(sql, [id], entry).optional()? else {
             return Ok(None);
         };
-        let stored = CoseStatement::read(&entry.statement);
+        let stored = CoseStatement::read_within(&entry.statement, MAX_STORED_LEN);
         if !stored.is_ok_and(|statement| statement.entry() == *id) {
             return Err(wrong_statement(entry.index));
         }
@@ -313,14 +346,15 @@ impl Store {
     /// known only when the log is opened again.
     pub(crate) fn register(
         &mut self,
-        statements: Vec<(Hash, Vec<u8>)>,
+        statements: Vec<New>,
         time: u64,
         signer: &Signer,
     ) -> Result<Vec<Place>, Error> {
+        let time = self.not_before(time);
         let mut new: Vec<Entry> = Vec::new();
         let mut places: Vec<(u64, u64)> = Vec::with_capacity(statements.len());
         let mut in_batch: HashMap<Hash, u64> = HashMap::new();
-        for (id, statement) in statements {
+        for New { id, statement, classical } in statements {
             if let Some(index) = in_batch.get(&id) {
                 places.push((*index, time));
             } else if let Some(found) = self.find(&id)? {
@@ -329,7 +363,7 @@ impl Store {
                 let index = self.size + new.len() as u64;
                 in_batch.insert(id, index);
                 places.push((index, time));
-                new.push(Entry { index, id, time, statement });
+                new.push(Entry { index, id, time, statement, classical });
             }
         }
         if !new.is_empty() {
@@ -338,6 +372,12 @@ impl Store {
         let mut tree = Tree::new(&self.db, self.size);
         let place = |(index, time)| Ok(Place { time, proof: tree.proof(index)? });
         places.into_iter().map(place).collect()
+    }
+
+    /// `time`, or that of the newest entry if the clock was set back. The time
+    /// in a checkpoint must not go back while the log grows.
+    pub(crate) fn not_before(&self, time: u64) -> u64 {
+        time.max(self.last_time)
     }
 
     /// Adds entries, whose numbers go on from those of the log. Returns when
@@ -361,13 +401,16 @@ impl Store {
         transaction.commit()?;
         anchor.add(size, &root, new.last().map_or(0, |entry| entry.time))?;
         self.numbers.add_commit(start.elapsed());
-        self.numbers.set_entries(size);
+        let classical = new.iter().filter(|entry| entry.classical).count();
+        self.numbers.add_entries(new.len() as u64, classical as u64);
         self.in_journal += new.len() as u64;
         if self.in_journal >= ENTRIES_PER_CHECKPOINT {
             move_to_database(&self.db, "PASSIVE")?;
             self.in_journal = 0;
         }
         self.size = size;
+        self.last_time = new.last().map_or(self.last_time, |entry| entry.time);
+        self.numbers.set_newest_time(self.last_time);
         self.failed = false;
         Ok(())
     }
@@ -400,7 +443,7 @@ impl Store {
         if first > MAX_SIZE {
             return Ok(Vec::new());
         }
-        let sql = "SELECT number, id, time, statement FROM entry
+        let sql = "SELECT number, id, time, statement, classical FROM entry
             WHERE number >= ?1 ORDER BY number LIMIT ?2";
         let mut query = self.db.prepare(sql)?;
         let entries = query.query_map([first, count], entry)?;
@@ -422,11 +465,12 @@ fn wrong_statement(index: u64) -> Error {
 
 /// What `anchor` says about a log of `size` entries.
 fn compare(db: &Connection, size: u64, anchor: &mut Anchor) -> Result<Finding, Error> {
-    // The signatures of old checkpoints are for `verify` to check.
+    // The third line is the root, as the anchor file has it. The rest, with the
+    // signatures of old checkpoints, is for `verify` to check.
     let root_of = |size| {
         let note = checkpoint_of(db, Some(size))?;
-        let root = |note: Vec<u8>| Ok(*SignedCheckpoint::read(&note)?.checkpoint().root());
-        note.map(root).transpose()
+        let line = |note: Vec<u8>| note.split(|byte| *byte == b'\n').nth(2).map(<[u8]>::to_vec);
+        Ok(note.and_then(line))
     };
     let sql = "SELECT max(size) FROM checkpoint WHERE size < ?1";
     let before = db.query_row(sql, [size], |row| row.get(0))?;
@@ -465,7 +509,7 @@ pub(crate) fn copy(db: &Connection, to: &Path) -> Result<(), Error> {
 /// The rules in force: what the statements of the service itself say, one after
 /// the other.
 pub(crate) fn rules(db: &Connection) -> Result<Rules, Error> {
-    let sql = "SELECT number, id, time, statement FROM entry
+    let sql = "SELECT number, id, time, statement, classical FROM entry
         WHERE number IN (SELECT number FROM own) ORDER BY number";
     let mut query = db.prepare(sql)?;
     let own: Vec<Entry> = query.query_map([], entry)?.collect::<Result<_, _>>()?;
@@ -475,7 +519,7 @@ pub(crate) fn rules(db: &Connection) -> Result<Rules, Error> {
     let mut rules = Rules::first(&first.statement, &second.statement)?;
     for entry in later {
         let place = format!("entry {}", entry.index);
-        let next = Statement::read(&entry.statement).map_err(Error::from);
+        let next = read_stored(&entry.statement);
         let state = || {
             let size = entry.index;
             Ok((size, Tree::new(db, size).root()?))
@@ -497,7 +541,8 @@ pub(crate) fn read_all(
     db: &Connection,
     mut each: impl FnMut(Entry) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let mut query = db.prepare("SELECT number, id, time, statement FROM entry ORDER BY number")?;
+    let mut query =
+        db.prepare("SELECT number, id, time, statement, classical FROM entry ORDER BY number")?;
     let mut rows = query.query([])?;
     while let Some(row) = rows.next()? {
         each(entry(row)?)?;
@@ -533,8 +578,10 @@ fn add(
 }
 
 fn insert(db: &Connection, entry: &Entry) -> Result<(), Error> {
-    let sql = "INSERT INTO entry (number, id, time, statement) VALUES (?1, ?2, ?3, ?4)";
-    db.execute(sql, params![entry.index, entry.id, entry.time, entry.statement])?;
+    let sql = "INSERT INTO entry (number, id, time, statement, classical)
+        VALUES (?1, ?2, ?3, ?4, ?5)";
+    let values = params![entry.index, entry.id, entry.time, entry.statement, entry.classical];
+    db.execute(sql, values)?;
     Ok(())
 }
 
@@ -545,8 +592,13 @@ fn check_format(db: &Connection) -> Result<(), Error> {
     }
     let format = number("user_version")?;
     if format != FORMAT {
+        let why = if format < FORMAT {
+            "It was made by an earlier alpha, whose logs cannot be converted: make a new log"
+        } else {
+            "It was made by a newer version"
+        };
         return Err(Error::new(format!(
-            "the log has format {format}, and this version of scitt-server has {FORMAT}"
+            "the log has format {format}, and this version of scitt-server has {FORMAT}. {why}"
         )));
     }
     Ok(())
@@ -604,6 +656,7 @@ mod tests {
             id: [index; 32],
             time: 1,
             statement: vec![index],
+            classical: false,
         };
         let signer = Signer::generate("log.example/tlog/1", true).expect("keys");
         let anchor = path.with_extension("anchor");
