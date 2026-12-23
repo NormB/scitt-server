@@ -668,7 +668,7 @@ They are signed with an **operator key**, which is not needed on the server.
 | SRV-205 | JSON MUST be refused with a repeated member, a member not named here, or a wrong type. | Own | Own test |
 | SRV-206 | `policy` and `keys` statements MUST each carry `number`, from 1 upward without gaps, and `previous`, the entry of the one before, `null` for the first. | Own | Own test |
 | SRV-207 | A command that writes to the log (the `apply` step of `policy`, `keys`, `remove`, `override` and `successor`) MUST take the lock of SRV-305 itself, and MUST refuse while the service runs. SRV-304 and SRV-701 to SRV-704 hold for it as for the service; only `override` passes SRV-704 without a confirmation. | Own: no second way into the running service; the price is a restart | Refused beside a running service; killed at random moments as in SRV-309 |
-| SRV-208 | A service statement MUST be signed by a command that needs neither the log nor a network, so that the operator key can stay on another machine. It MUST show what it signs. | Own (D12) | Own test |
+| SRV-208 | A service statement MUST be signed by a command that needs neither the log nor a network, so that the operator key can stay on another machine. It MUST show what it signs, with control characters made visible, because the JSON comes from another machine. | Own (D12) | Own test |
 | SRV-209 | Every service statement other than the policy MUST have the members `name` and `origin`. They, and `iss` and `sub` of the statement, MUST be those of the policy in force. `name` and `origin` MUST be the same in every policy of a log: they are its identity for witnesses and for everybody who holds a receipt. | tlog-cosignature (the origin identifies the log); Own | A policy with another name; a statement of another log signed with the same key |
 
 ### 11.2 The policy
@@ -744,7 +744,7 @@ An issuer row:
 |---|---|---|
 | `policy next`, `keys next` | On the server | Prints the statement in force as JSON, with `number` and `previous` of the next one, to be edited |
 | `policy sign --key FILE`, `keys sign --key FILE` | On the operator's machine | Checks the JSON, shows it, writes the signed statement |
-| `policy apply`, `keys apply` | On the server, with the service stopped | Checks the statement against the log and writes it (SRV-207) |
+| `policy apply`, `keys apply` | On the server, with the service stopped | Checks the statement against the log and writes it (SRV-207). The one that is in force already is a success; an older one that is in the log is an error, because applying it changes nothing |
 
 `remove`, `override` and `successor` have the same three steps. The statement
 `override` is:
@@ -773,8 +773,8 @@ An issuer row:
 | SRV-304 | A receipt, a checkpoint or a 2xx answer MUST NOT leave the process before the transaction is committed and the anchor file is synced. | 9943 6.3; anchor: Own | SRV-309 |
 | SRV-305 | Two processes MUST NOT write to one log. The second MUST refuse to start. | Own | Own test |
 | SRV-306 | If a commit or a sync fails, the process MUST stop writing and exit. It MUST NOT try the same sync again. | Own: after a failed sync the state of the file is not known | Own test with a failing file system |
-| SRV-307 | If free disk space is under a limit (`--min-free-disk`, default 256 MiB), the log MUST become read-only: `GET` works, `POST` gets 503 with the word `read-only`. | Own | Own test |
-| SRV-308 | At every start the tree state MUST be computed from the stored tiles and compared with the newest checkpoint; a difference stops the start. The service MAY check more, up to the whole tree from its entries. | Own | One changed byte in a tile |
+| SRV-307 | If free disk space is under a limit (`--min-free-disk`, default 256 MiB), the log MUST become read-only: `GET` works, `POST` gets 503 with the word `read-only`. The disk of the anchor file needs 1 MiB. A line that is missing after a crash and cannot be added at the start has the same effect. | Own | Own test |
+| SRV-308 | At every start the tree state MUST be computed from the stored tiles and compared with the newest checkpoint; a difference stops the start. It MUST also compare its list of service statements (section 11.1) with the entries, because the policy in force comes from it. It SHOULD compute the tree from all entries and compare each body with its identifier; for a log where that takes too long it MAY leave this to `verify`, and MUST then say so. | Own | One changed byte in a tile and in a body; the newest policy taken out of the list |
 | SRV-309 | A process killed at any moment MUST lose no entry that was answered with 2xx, and MUST start again without help. | Own | 10,000 kills at random moments under load; every receipt kept by the client is checked afterwards |
 | SRV-310 | Two different checkpoints of the same size MUST never be signed. | tlog-checkpoint | SRV-309, and section 16 |
 
@@ -837,6 +837,7 @@ the interface and do not change.
 | SRV-410 | TLS 1.2 or later, or plain HTTP on a loopback address or a Unix socket. Plain HTTP on another address MUST need the option `--insecure-plain-http-on-network`, for example behind a proxy in a container, and MUST be logged as a warning at every start. | SCRAPI 4.4.1.2; Own | Refused start |
 | SRV-411 | Time to read a request, number of connections and length of the queue MUST be limited. | SCRAPI 4.4.1.1 | Own test: slow sender |
 | SRV-412 | Browsers MAY read from any origin; `POST` from another origin MUST NOT be enabled. | Own | Own test |
+| SRV-413 | No request, whatever its path, query, headers or body, MUST lead to an error of the log: SRV-306 stops the service, so such a request would stop it for everybody. A size, index or tile number over 2^63-1 is 404. | Own | Each number in a path at 2^63-1, 2^63 and 2^64; fuzzing of paths |
 
 ### 13.3 The log for everybody
 
@@ -891,8 +892,11 @@ the interface and do not change.
 | SRV-701 | Every start MUST be read-only until SRV-702 to SRV-704 are passed. | Own (D4) | Own test |
 | SRV-702 | If the anchor file has a line with a larger size than the database, or another root for a size the database can compute, writing MUST be refused. | Own | Restored old file |
 | SRV-703 | Each witness of the policy MUST be asked for its newest checkpoint of this log. The rule of SRV-605 applies. | tlog-witness, "Monitor Retrieval Mechanism" | Restored old file, old anchor file, witness ahead |
-| SRV-704 | Writing MUST wait until the anchor file or one witness has confirmed the database. The anchor file confirms it if its last whole line is the database's newest checkpoint or the one directly before; the second is what a crash between commit and anchor leaves, and the missing line is then added. A witness confirms it if the newest checkpoint it holds is one of ours. Without either, the operator can give a signed `override` statement for exactly this size and root; it is the next entry. It helps only when the anchor file is missing or behind. If the file or a witness knows a larger size or another root (SRV-702, SRV-703), nobody can let this log go on. | Own | Own test for each case |
+| SRV-704 | Writing MUST wait until the anchor file or one witness has confirmed the database. The anchor file confirms it if its last whole line is the database's newest checkpoint or the one directly before; the second is what a crash between commit and anchor leaves, and the missing line is then added. A witness confirms it if the newest checkpoint it holds is one of ours. Without either, the operator can give a signed `override` statement for exactly this size and root; it is the next entry. It helps only when the anchor file is missing or behind. If the file or a witness knows a larger size or another root (SRV-702, SRV-703), nobody can let this log go on. `override next` MUST refuse in that case and when the log is confirmed; else it MUST say why nothing confirms it. | Own | Own test for each case |
 | SRV-709 | The path of the anchor file MUST be chosen at `init` (`--anchor`) and stored in the database, so that an older copy of the database still finds the newer file. The option `--anchor` of `serve` and of the `apply` commands names another place. The default is beside the directory of the log. If the file is on the same file system as the database, `init` and every start MUST say that one disk or one snapshot can take both. | Own (D4) | A restored older directory with the newer file in place; the warning |
+| SRV-710 | A process MUST lock the anchor file before it reads it, and keep the lock while it can write. Before each commit and before each line it MUST check that the file still is at its path and has the length it left; if not, it MUST stop. Two copies of a log name the same file, and the lock of SRV-305 does not see a copy. | Own | Two services on two copies of one directory; a line added by somebody else |
+| SRV-711 | With `--anchor`, a file that still is at the stored path MUST be locked and compared too, and counts as in SRV-702. | Own: another place must not hide what the first file knows | An older copy, with `--anchor` at a new place |
+| SRV-712 | An anchor file is evidence. No command MUST write over one or delete it. When an `override` starts a new file, the old one MUST get a name that nothing has yet. | Own | A second attempt after a crash between the two steps |
 | SRV-705 | `backup` MUST make a consistent copy while the service runs, and `verify` MUST accept the copy. | Own | Own test under load |
 | SRV-706 | `restore` MUST take missing entries from a follower or an export, and MUST check them against the newest checkpoint known before the log is written to again. | Own | Restore to a smaller size, then repair |
 | SRV-707 | If entries are lost, the log MUST NOT be continued. `successor` makes a new log with a new number, origin, checkpoint key and receipt key. | 9943 9.4.2 (new credentials) | Own test |
