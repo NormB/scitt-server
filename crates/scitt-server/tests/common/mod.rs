@@ -137,7 +137,11 @@ impl Server {
     /// Starts it and waits until it listens.
     pub fn start(directory: &Path) -> std::io::Result<Self> {
         let mut command = program();
-        command.arg("serve").arg("--data").arg(directory).args(["--listen", "127.0.0.1:0"]);
+        command.arg("serve").arg("--data").arg(directory).args([
+            "--plain-http",
+            "--listen",
+            "127.0.0.1:0",
+        ]);
         Self::run(command)
     }
 
@@ -274,28 +278,58 @@ fn der(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
     [head, content].concat()
 }
 
-/// Writes a new key and a certificate for 127.0.0.1 that it signs for itself,
-/// RFC 5280 written out by hand. Returns the certificate.
+/// Writes a new key and a certificate for 127.0.0.1 that it signs for itself.
+/// Returns the certificate.
 pub fn certificate(directory: &Path) -> Vec<u8> {
+    certificate_until(directory, "21000101000000Z")
+}
+
+/// [`certificate`] that ends at this time.
+pub fn certificate_until(directory: &Path, end: &str) -> Vec<u8> {
     let key = SigningKey::generate(KeyType::P256).expect("a key");
+    write_certificate(directory, &key, ("t", &key), end, "")
+}
+
+/// What somebody can make who stole the `key.pem` that `cert create` wrote in
+/// `stolen`: a new key, and a certificate for 127.0.0.1 that the stolen one signs.
+pub fn forged_certificate(directory: &Path, stolen: &Path) {
+    let read = |name: &str| std::fs::read_to_string(stolen.join(name)).expect("a file");
+    let signer = SigningKey::from_pkcs8_pem(&read("key.pem")).expect("a key");
+    let name = format!("scitt-server {}", hex::encode(&signer.public_key().thumbprint()[..4]));
+    let key = SigningKey::generate(KeyType::P256).expect("a key");
+    let chain = read("cert.pem");
+    write_certificate(directory, &key, (&name, &signer), "21000101000000Z", &chain);
+}
+
+/// RFC 5280 written out by hand. `chain` comes after the certificate.
+fn write_certificate(
+    directory: &Path,
+    key: &SigningKey,
+    (issuer, by): (&str, &SigningKey),
+    end: &str,
+    chain: &str,
+) -> Vec<u8> {
     let sequence = |parts: &[&[u8]]| der(0x30, parts);
     let algorithm = sequence(&[b"\x06\x08\x2a\x86\x48\xce\x3d\x04\x03\x02"]);
-    let name = sequence(&[&der(0x31, &[&sequence(&[b"\x06\x03\x55\x04\x03", &der(12, &[b"t"])])])]);
-    let validity = sequence(&[&der(23, &[b"260101000000Z"]), &der(24, &[b"21000101000000Z"])]);
+    let name = |name: &str| {
+        let pair = sequence(&[b"\x06\x03\x55\x04\x03", &der(12, &[name.as_bytes()])]);
+        sequence(&[&der(0x31, &[&pair])])
+    };
+    let validity = sequence(&[&der(23, &[b"260101000000Z"]), &der(24, &[end.as_bytes()])]);
     let address = der(4, &[&sequence(&[&der(0x87, &[&[127, 0, 0, 1]])])]);
     let extensions = sequence(&[&sequence(&[b"\x06\x03\x55\x1d\x11", &address])]);
     let signed = sequence(&[
         &der(0xa0, &[&[2, 1, 2]]),
         &[2, 1, 1],
         &algorithm,
-        &name,
+        &name(issuer),
         &validity,
-        &name,
+        &name("t"),
         &key.public_key().to_spki(),
         &der(0xa3, &[&extensions]),
     ]);
     // r and s, as X.509 has them.
-    let raw = key.sign(&signed).expect("a signature");
+    let raw = by.sign(&signed).expect("a signature");
     let number = |bytes: &[u8]| {
         let start = bytes.iter().position(|byte| *byte != 0).expect("not 0");
         let sign: &[u8] = if bytes[start] >= 0x80 { &[0] } else { &[] };
@@ -304,7 +338,7 @@ pub fn certificate(directory: &Path) -> Vec<u8> {
     let signature = sequence(&[&number(&raw[..32]), &number(&raw[32..])]);
     let certificate = sequence(&[&signed, &algorithm, &der(3, &[&[0], &signature])]);
     let pem = format!(
-        "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
+        "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n{chain}",
         STANDARD.encode(&certificate)
     );
     std::fs::write(directory.join("cert.pem"), pem).expect("a file");

@@ -32,7 +32,8 @@ fn run(place: &Place, server: &Server, script: &str) -> (Option<i32>, Vec<Value>
         .args(["-euc", script])
         .current_dir(place.path(""))
         .env("PATH", path)
-        .env("SERVICE", server.url())
+        .env("SERVICE", server.https_url())
+        .env("SSL_CERT_FILE", place.path("roots.pem"))
         .output()
         .expect("a shell");
     let printed = serde_json::Deserializer::from_slice(&output.stdout).into_iter::<Value>();
@@ -77,7 +78,7 @@ fn the_commands_for_later_say_that_a_key_was_withdrawn() {
     place.write("operator.pem", operator.0.public_key().to_pem().as_bytes());
     let later = Arc::new(AtomicBool::new(false));
     let is_later = Arc::clone(&later);
-    let server = Server::start(move |request, _| {
+    let server = place.serve(move |request, _| {
         let now = usize::from(is_later.load(Ordering::SeqCst));
         match request.path.as_str() {
             "/keys" => {
@@ -109,18 +110,18 @@ fn the_commands_for_later_say_that_a_key_was_withdrawn() {
 fn the_example_works_and_its_output_is_the_one_shown() {
     let log = Log::new(KeyType::MlDsa65);
     let set = log.key_set();
-    let server = Server::start(move |request, _| match request.path.as_str() {
+    let place = Place::new();
+    let server = place.serve(move |request, _| match request.path.as_str() {
         "/keys" => answer("404 Not Found", &[], b""),
         "/.well-known/scitt-keys" => answer("200 OK", &["Content-Type: application/cbor"], &set),
         _ => log.created(&request.body),
     });
-    let place = Place::new();
     place.write("release.tar.gz", b"a release");
 
     let example = blocks("sh")[1];
     let service = "SERVICE=https://log.example\n";
     assert!(example.contains(service), "the one line that a reader changes");
-    let script = example.replace(service, &format!("SERVICE={}\n", server.url()));
+    let script = example.replace(service, &format!("SERVICE={}\n", server.https_url()));
     let (status, printed) = run(&place, &server, &script);
     assert_eq!(status, Some(0), "{printed:?}");
     let commands: Vec<&str> = printed.iter().filter_map(|json| json["command"].as_str()).collect();

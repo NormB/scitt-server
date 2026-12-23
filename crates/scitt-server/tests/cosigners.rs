@@ -311,7 +311,15 @@ impl Real {
 
     fn start(&self) -> Server {
         let mut command = program();
-        command.args(["witness", "serve", "--listen", "127.0.0.1:0", "--data"]);
+        command.args([
+            "witness",
+            "serve",
+            "--plain-http",
+            "--allow-http-to-logs",
+            "--listen",
+            "127.0.0.1:0",
+            "--data",
+        ]);
         command.arg(self.witness.data()).args(["--metrics", "127.0.0.1:0", "--logs"]);
         command.arg(self.witness.beside("logs"));
         let server = self.witness.start_with(command);
@@ -332,7 +340,7 @@ fn serving(log: &Log, options: &[&str]) -> Command {
     if !options.contains(&"--witness-ca") {
         command.arg(PLAIN);
     }
-    command.args(["--listen", "127.0.0.1:0"]);
+    command.args(["--plain-http", "--listen", "127.0.0.1:0"]);
     command.args(options);
     command
 }
@@ -1198,7 +1206,7 @@ fn a_weaker_choice_is_asked_for_and_seen() {
     let stub = Stub::new(Mode::Sign);
     let log = stub.log();
     let mut command = program();
-    command.args(["serve", "--listen", "127.0.0.1:0", "--data"]).arg(log.path());
+    command.args(["serve", "--plain-http", "--listen", "127.0.0.1:0", "--data"]).arg(log.path());
     let refusal = command.output().expect("it ends");
     let refusal = String::from_utf8_lossy(&refusal.stderr);
     assert!(refusal.contains("s.example is not https: ") && refusal.contains(PLAIN), "{refusal}");

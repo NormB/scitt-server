@@ -58,7 +58,7 @@ an older, shorter form.
 - **`scitt-conformance`: a new program tests any transparency service against RFC 10103.**
   - Effect: 39 checks, each with its section and MUST or SHOULD, as text and JSON, with an exit status for CI.
   - Do: Give it a statement or an issuer key that the service accepts. It makes one entry, or two after a 202.
-  - Limit: It is not on crates.io yet. `cargo install --git` takes it from the repository.
+  - Limit: It is not on crates.io yet. `cargo install --git` takes it from the repository. An `http` URL needs `--allow-http`.
   - Docs: [Conformance](crates/scitt-conformance/README.md)
 - **`scitt-server`: the public keys of the operators are in a file to hand out.**
   - Effect: `init` and each start write `operator-public-key.pem`, for `scitt-client verify --operator-key`. `policy operator-keys` prints the same.
@@ -69,6 +69,12 @@ an older, shorter form.
   - Do: Write such a program, or take an example. Give its public key as `--public-key`: every signature is checked with it.
   - Limit: The keys of the service for receipts and checkpoints stay in files. The examples for cloud services were not run against them.
   - Docs: [Signers](docs/signers/README.md)
+- **`scitt-server`: `cert create` makes a certificate for a first try.**
+  - Effect: `cert create --name localhost --dir ./tls` writes `cert.pem` and `key.pem` for `serve`, and `ca.pem` for the `--ca` of clients.
+  - Limit: The certificate is classical (ECDSA with P-256), and nobody else trusts it. A public service needs one of a public authority.
+  - Docs: [Try it](crates/scitt-server/README.md#try-it)
+- **`scitt-server`: a warning before the certificate of the service ends.**
+  - Effect: From 14 days before, each start and each SIGHUP say so. `scitt_tls_certificate_end_seconds` in the metrics is the end.
 - **`scitt`: the trait `signer::Signer` is for a key that is somewhere else.**
   - Effect: `sign_with` of a statement or a receipt takes one, and checks the signature first. `ecdsa_from_der` converts what most devices give.
 - **`scitt-client attach`: a statement and its receipts in one file.**
@@ -145,6 +151,27 @@ an older, shorter form.
 - **`scitt`: a time in a CBOR tag is another error now.**
   - Was: `Statement::read` gave `Category::Encoding`.
   - Effect: It gives `Category::Claims`, and `CoseStatement::read` takes such a statement.
+- **`scitt-server`: breaking: `serve` and `witness serve` need a certificate, on loopback too.**
+  - Was: Without one they spoke plain HTTP on a loopback address.
+  - Effect: `--plain-http` allows a loopback address, and warns at each start. The default port is 8443, not 8080.
+  - Do: Give `--tls-cert` and `--tls-key`. Behind a proxy, add `--plain-http --listen 127.0.0.1:8080`.
+  - Limit: `--insecure-plain-http-on-network` is still enough for any address, as in a container.
+  - Docs: [Decision D22](docs/decisions.md)
+- **`scitt-server`: breaking: in the library, plain HTTP has to be named in `Options`.**
+  - Was: `serve` without `tls` spoke plain HTTP on any address.
+  - Effect: It is an error. So is a listener for `metrics` that is not on a loopback address.
+  - Do: Set `Options::tls`, `plain_http` for a loopback address, or `insecure_plain_http_on_network`.
+- **`scitt-server`: breaking: `init --url` takes `http` only with `--allow-http`.**
+  - Was: Any `http` address was taken. In the library, `Setup::allow_http` allows it.
+  - Effect: Only `localhost` and loopback addresses are taken. A log made before opens as it is.
+  - Do: Serve a log with an `http` address with `--plain-http`: the address stays in its answers. For `https`, make a new log.
+- **`scitt-server`: breaking: a witness asks logs over `http` only with `--allow-http-to-logs`.**
+  - Was: A loopback address needed no option.
+  - Effect: `witness serve` ends if the file of logs has an `http` URL.
+- **`scitt-client`: breaking: an `http` URL needs `--allow-http`, for this machine too.**
+  - Was: A loopback address needed no option, and `localhost` was refused.
+  - Effect: Each call warns. `localhost` is taken if all its addresses are loopback ones. In the library, `Settings::allow_http` allows it.
+  - Do: Use `https`, with `--ca` for a certificate of your own.
 - **`scitt`: a statement or a receipt is signed only with the key that it names.**
   - Was: `sign` took any key of the same type. Nobody could verify the result.
   - Effect: Another key is an error of the category `key`.

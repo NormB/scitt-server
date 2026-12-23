@@ -98,7 +98,10 @@ impl From<SignerError> for Failure {
 
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
-        let message = error.to_string();
+        let mut message = error.to_string();
+        if matches!(error, Error::PlainHttp) {
+            message += " (--allow-http)";
+        }
         let (exit, word, location) = match error {
             Error::Url(_) | Error::PlainHttp => (Exit::Input, Category::Url.as_str(), None),
             Error::Roots(_) => (Exit::Input, "certificate-authority", None),

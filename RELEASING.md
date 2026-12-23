@@ -130,6 +130,9 @@ the crate publishes the first version by hand:
    users must know first is the first entry. Read it once more as a user would.
    For `scitt-server`, add a log made by the new version if its formats have something
    new: `cargo test -p scitt-server --test old_logs -- --ignored`.
+   Run the commands of the pages with the new programs too: `cargo build --release
+   --workspace`, then `python3 -I scripts/try_it.py --bin target/release`. A default
+   that changed breaks them, and step 5 is then the time to publish new pages.
 2. Merge it when CI passes. If `scitt` and `scitt-server` are both released,
    `scitt` goes first.
 3. Tag that commit and push the tag:

@@ -29,6 +29,7 @@ the sources are in [design.md](design.md); the exact rules in
 | D19 | Post-quantum required by default | ML-KEM for traffic, ML-DSA for signatures; anything weaker is a named, visible choice | Decided, 2026-12-22 | Loosening: low. Old entries keep their signatures |
 | D20 | A key in a KMS, an HSM or a smart card | A program that gets the message and gives the signature | Working assumption, 2026-12-23 | Low: one more option |
 | D21 | Certificates of issuers | rustls-webpki for the paths; code signing or a purpose that the policy names; nothing in a statement that is not part of the path | Working assumption, 2026-12-23 | Loosening: low. Tightening: high |
+| D22 | Plain HTTP on the same machine | Off without an option that names it, for the service and the client; `cert create` for a first try | Decided, 2026-12-23 | Loosening: low. Tightening: breaking |
 
 ## D1. Build, or join an existing project
 
@@ -344,6 +345,7 @@ others need it, but it has a name that says what it is, and it can be seen.
 | Where | Default | The weaker choice, and where it shows |
 |---|---|---|
 | TLS of service and client | TLS 1.3 with ML-KEM; others are refused | `--allow-classical-tls`; warning at every start, metrics |
+| Plain HTTP (D22) | Refused, on a loopback address too | `--plain-http` of the service, `--allow-http` of the client; warning at every start and call |
 | Receipts | ML-DSA-65 or -87 | A classical key as a second one (D18), never instead; listed in the log |
 | Operator keys | ML-DSA-65 or -87 | None |
 | Checkpoints | ML-DSA-44, the one ML-DSA that the C2SP formats have | An Ed25519 line beside it, for witnesses that ask for one; listed in the log |
@@ -470,3 +472,45 @@ the issuer's certificate has to have one of them.
   know, so the first users are private ones.
 
 **Cost later:** low where a rule is loosened, high where one is tightened.
+
+## D22. Plain HTTP on the same machine
+
+*Decided, 23 December 2026.*
+
+Plain HTTP is off by default, on a loopback address too. While the server is down,
+any local program can take its port and answer in its place. A container network or
+an SSH tunnel can also make another machine look like this one. With TLS the client
+notices both.
+
+| Who | Default | The weaker choice |
+|---|---|---|
+| Service and witness | No start without a certificate | `--plain-http` for a proxy on the same machine; `--insecure-plain-http-on-network` for any address |
+| Client | `https` | `--allow-http`, for loopback addresses only |
+| Witness to a log, log to a witness, copy of a log | `https` | `--allow-http-to-logs`, `--allow-http-to-witnesses`, `--allow-http-to-log`, for loopback addresses in numbers only |
+
+**The name `localhost`** is what a machine says it is. The client takes it if every
+address that it resolves to is a loopback one, and connects to an address that it
+checked. One loopback address among others is not enough, and a second lookup could
+have another answer:
+[an advisory for a container engine](https://github.com/advisories/GHSA-7cfq-22r6-qp73)
+describes both faults together.
+
+**The certificate for a first try** comes from a command:
+
+| Option | For | Against |
+|---|---|---|
+| **a. `cert create` makes an authority, lets it sign one certificate, and drops the key of the authority** | One step, one file for the client, no new dependency. Whoever steals the key of the service cannot make another certificate that the clients trust | It ends after 90 days, and each client needs a new `ca.pem` then |
+| b. A certificate that signs itself | One file less | The clients trust its key as they trust an authority: whoever steals it can make certificates for every host, with any end |
+| c. The service makes one at its first start, as some servers do | No step | A service with a wrong path to its certificate would start all the same, with one that nobody trusts. It would write a private key without being asked. The client needs a copy anyway |
+| d. A small certificate authority with a key that is kept | New certificates without a new copy for the clients | One more key to guard, which can make a certificate for every name |
+
+The certificate is classical (ECDSA with P-256): neither public authorities nor the
+usual TLS clients have ML-DSA certificates today. The key exchange is post-quantum
+all the same (ML-KEM, FIPS 203).
+
+**The metrics stay plain HTTP**, on a loopback address of their own. They have no
+statement and no key in them, and the programs that read them are on the same
+machine.
+
+**Cost later:** loosening is an option. A log made with an `http` address keeps it,
+because it is in the answers of the service.

@@ -33,6 +33,8 @@ Every exception but one is an option that says so:
 
 | Option | What it lets in | Where it is seen |
 |---|---|---|
+| `serve --plain-http`, `witness serve --plain-http` | Requests without TLS on a loopback address, for a proxy on the same machine | A warning at each start |
+| `serve --insecure-plain-http-on-network`, and the same for `witness serve` | Requests without TLS on any address | A warning at each start |
 | `serve --allow-classical-tls` | TLS clients without ML-KEM that have secp256r1 or secp384r1, and TLS 1.2 | A warning at each start, and the metrics |
 | `init` and `policy next` with `--classical-issuer` or `--classical-issuer-root` | One issuer that cannot use ML-DSA yet | The signed policy in the log and each start name it. The metrics count classical entries and name no issuer; `verify` names each issuer that has some |
 | `init --classical-checkpoint-key` | A signature with Ed25519 beside that of ML-DSA-44, for readers that know nothing else | A second private key, `checkpoint-key-ed25519.pem`, and a second line in `checkpoint-public-keys.txt` |
@@ -41,6 +43,8 @@ Every exception but one is an option that says so:
 | `init` and `policy next` with `--witnesses`, if the quorum needs witnesses with Ed25519 keys | A quorum that is not post-quantum | `policy sign` and each start say so |
 | `witness init --classical-witness-key` | A second signature of the witness with Ed25519 | A warning at each start, and a second line in `witness-public-keys.txt` |
 | `witness serve --allow-classical-tls-to-logs` | Logs without ML-KEM, when the witness asks them for their checkpoints | A warning at each start |
+| `witness serve --allow-http-to-logs` | Logs with an `http` URL on a loopback address | A warning at each start |
+| `follow`, `restore` and `verify --from` with `--allow-http-to-log` | A log with an `http` URL on a loopback address | A warning at each call |
 
 The one without an option: the file of logs of a [witness](#witness) can have a log
 with an Ed25519 key alone. The witness signs for it, and each start warns and names it.
@@ -55,27 +59,52 @@ one, because no public authority issues ML-DSA certificates yet. Behind a proxy
 it is the proxy that has to require ML-KEM: the service cannot see whether it
 does.
 
+**Plain HTTP is off by default, on this machine too:** while the server is down,
+any local program can take its port and answer in its place. A container network
+or an SSH tunnel can also make another machine look like this one. Behind a proxy
+with TLS on the same machine, `--plain-http` allows it on a loopback address.
+The numbers of `--metrics` are the exception: they are plain HTTP on an address of
+their own, loopback only, with no statement and no key in them.
+
 ## Try it
 
 It needs Linux or another Unix, and a C compiler to build it. The command
 `scitt-client`, from the same project, makes keys and statements.
 
 ```sh
-cargo install --locked scitt-server@0.1.0 scitt-client@0.1.0
+cargo install --locked --git https://github.com/NormB/scitt-server scitt-server scitt-client
 
 scitt-client keygen --out issuer.pem
-scitt-server init --data ./log --url http://127.0.0.1:8080 \
+scitt-server cert create --name localhost --dir ./tls
+scitt-server init --data ./log --url https://localhost:8443 \
   --issuer https://issuer.example issuer.pem.pub
-scitt-server serve --data ./log
+scitt-server serve --data ./log --tls-cert ./tls/cert.pem --tls-key ./tls/key.pem
 
 # In another terminal, for some file:
 scitt-client sign --key issuer.pem --issuer https://issuer.example \
   --subject urn:example:1 --out statement.cose README.md
-scitt-client register --url http://127.0.0.1:8080 \
+scitt-client register --url https://localhost:8443 --ca ./tls/ca.pem \
   --service-key log/receipt-public-key.pem --out receipt.cose statement.cose
 ```
 
-[Getting started](https://scitt-server.com/docs/getting-started/) goes through this step by step.
+`cert create` is for a first try and for a private network. It writes three files:
+`cert.pem` and `key.pem` for the service, and `ca.pem` for the clients. Only a client
+that has `ca.pem` trusts the certificate. The key that signed it is not kept, so
+nobody can sign another one, not even with `key.pem`. A public service needs a
+certificate of a public authority.
+
+It is good for 90 days, or what `--days` says. The service warns from 14 days before
+the end, at each start and each SIGHUP, and `scitt_tls_certificate_end_seconds` in the
+metrics is the time of the end. To renew:
+
+1. `scitt-server cert create --name localhost --dir ./tls-new`
+2. Add the new `ca.pem` to the file of `--ca` of each client:
+   `cat ./tls-new/ca.pem >> ./tls/ca.pem`
+3. Put the new files in place, and let the service read them with a SIGHUP:
+   `cp ./tls-new/cert.pem ./tls-new/key.pem ./tls/`
+
+This is the version of this repository. [Getting started](https://scitt-server.com/docs/getting-started/)
+goes through the published one step by step.
 [Versions](#versions) says which logs open with it.
 
 ## Without a compiler
@@ -266,7 +295,7 @@ below it. Whoever has a certificate under it with the name of the issuer can the
 register, and can renew the key without a change of the policy.
 
 ```sh
-scitt-server init --data ./log --url http://127.0.0.1:8080 \
+scitt-server init --data ./log --url https://localhost:8443 \
   --issuer-root https://issuer.example root.pem
 
 # Or in a log that is there. Then sign and apply it like every policy:
@@ -335,7 +364,8 @@ can have another number than the others:
 ```sh
 scitt-server serve --data ./log \
   --requests-per-minute 60000 --requests-per-minute 192.0.2.0/24=none \
-  --entries-per-minute https://ci.example=none --connections-per-address none
+  --entries-per-minute https://ci.example=none --connections-per-address none \
+  --tls-cert ./tls/cert.pem --tls-key ./tls/key.pem
 ```
 
 The number for a network is for each address in it. Why the defaults are what they are:
@@ -350,7 +380,7 @@ The number for a network is for each address in it. Why the defaults are what th
 of a pool of proxies, such as `198.51.100.0/28`:
 
 ```sh
-scitt-server serve --data ./log --trusted-proxy 127.0.0.1
+scitt-server serve --data ./log --plain-http --trusted-proxy 127.0.0.1
 ```
 
 A request from it then counts for the last address in `X-Forwarded-For`. The proxy has
@@ -528,7 +558,8 @@ scitt-server witness init --data ./witness --name witness.example/w1
 
 # One line for each log: its key line, which its operator gives you, and its URL.
 echo "log $(head -n 1 checkpoint-public-keys.txt) https://log.example/tlog/1" > logs
-scitt-server witness serve --data ./witness --logs logs
+scitt-server witness serve --data ./witness --logs logs \
+  --tls-cert ./tls/cert.pem --tls-key ./tls/key.pem
 ```
 
 Give `witness/witness-public-keys.txt` to the logs. A log sends its checkpoints to

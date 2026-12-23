@@ -56,6 +56,7 @@ fn part(len: usize) -> usize {
 pub(crate) struct Network {
     authorities: Option<PathBuf>,
     allow_classical_tls: bool,
+    allow_http: bool,
 }
 
 /// A log as everybody can read it: a service, an export of [`export`], or a
@@ -68,8 +69,8 @@ pub struct PublicLog {
 }
 
 impl PublicLog {
-    /// `place` is the address of a service, `https` or on this machine, or the
-    /// path of a directory.
+    /// `place` is the address of a service, `https` unless
+    /// [`allow_http`](Self::allow_http) is called, or the path of a directory.
     #[must_use]
     pub fn new(place: &str) -> Self {
         Self { place: place.to_owned(), key: None, network: Network::default() }
@@ -114,6 +115,14 @@ impl PublicLog {
     #[must_use]
     pub const fn allow_classical_tls(mut self) -> Self {
         self.network.allow_classical_tls = true;
+        self
+    }
+
+    /// Takes an address with `http` too, on a loopback address only. While the
+    /// service is down, any local program can take its port and answer in its place.
+    #[must_use]
+    pub const fn allow_http(mut self) -> Self {
+        self.network.allow_http = true;
         self
     }
 

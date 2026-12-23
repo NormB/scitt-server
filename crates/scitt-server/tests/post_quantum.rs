@@ -122,7 +122,15 @@ fn a_classical_issuer_is_named_everywhere() {
     let log = Log::with(|setup| setup.classical_issuer(OLD, old.public_key().clone()));
     let errors = place.path().join("errors");
     let mut command = program();
-    command.args(["serve", "--listen", "127.0.0.1:0", "--metrics", "127.0.0.1:0", "--data"]);
+    command.args([
+        "serve",
+        "--plain-http",
+        "--listen",
+        "127.0.0.1:0",
+        "--metrics",
+        "127.0.0.1:0",
+        "--data",
+    ]);
     command.arg(log.path());
     let file = std::fs::File::create(&errors).expect("a file");
     let server = Server::run_with(command, file.into()).expect("it starts");

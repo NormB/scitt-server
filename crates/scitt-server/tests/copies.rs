@@ -56,7 +56,7 @@ fn from(place: &Path) -> PublicLog {
 }
 
 fn from_web(web: &Web) -> PublicLog {
-    PublicLog::new(&web.url())
+    PublicLog::new(&web.url()).allow_http()
 }
 
 /// `follow` for nobody in particular.
@@ -156,6 +156,9 @@ fn a_log_is_the_same_from_every_place() {
     let server = log.start();
     let (copy, files) = (log.beside("copy"), log.beside("export"));
     let service = PublicLog::new(&format!("http://{}", server.address));
+    let error = verify_public(&service, &[]).expect_err("plain HTTP was not named").to_string();
+    assert!(error.contains("--allow-http-to-log "), "{error}");
+    let service = service.allow_http();
     let done = follow_on(&service, &copy).expect("a copy");
     assert_eq!((done.before(), done.size(), done.reported()), (0, 300, 0));
     assert_eq!(export(log.path(), &files), Ok(300), "while the service runs");
@@ -644,7 +647,8 @@ fn an_issuer_sees_what_is_logged_in_its_name() {
     let server = log.start();
     let address = format!("http://{}", server.address);
     let follow = |watch: &[&str]| {
-        let output = run(&[&["follow", "--from", &address], watch].concat(), &[("--data", &copy)]);
+        let follow = ["follow", "--allow-http-to-log", "--from", &address];
+        let output = run(&[&follow, watch].concat(), &[("--data", &copy)]);
         (output.status.code(), text(&output.stdout), text(&output.stderr))
     };
     let subjects = |lines: &str| -> Vec<(u64, String)> {
@@ -680,7 +684,8 @@ fn an_issuer_sees_what_is_logged_in_its_name() {
     // Its lines were not read: they come again.
     post(&server, OTHER, "urn:last");
     let mut command = program();
-    command.args(["follow", "--from", &address]).args(watch).arg("--data").arg(&copy);
+    command.args(["follow", "--allow-http-to-log", "--from", &address]).args(watch);
+    command.arg("--data").arg(&copy);
     let (reader, writer) = std::io::pipe().expect("a pipe");
     drop(reader);
     assert_eq!(command.stdout(writer).status().expect("it ends").code(), Some(1));
@@ -772,7 +777,7 @@ fn a_log_gets_its_lost_entries_back() {
     {
         let server = log.start();
         let address = format!("http://{}", server.address);
-        follow_on(&PublicLog::new(&address), &late).expect("a copy");
+        follow_on(&PublicLog::new(&address).allow_http(), &late).expect("a copy");
     }
     let (whole, anchor) = (newest(&log), std::fs::read(log.anchor()).expect("the anchor file"));
 
@@ -962,7 +967,7 @@ fn a_service_that_answers_badly_is_no_log() {
         assert!(error.contains(expected), "{what}: {error}");
     }
     for address in ["http://192.0.2.1", "http://log.example", "https://"] {
-        let error = verify_public(&PublicLog::new(address), &[]).expect_err(address);
+        let error = verify_public(&PublicLog::new(address).allow_http(), &[]).expect_err(address);
         assert_eq!(error.kind(), ErrorKind::Other, "{error}");
     }
 }

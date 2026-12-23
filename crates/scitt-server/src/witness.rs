@@ -152,6 +152,7 @@ pub struct WitnessOptions {
     confirm_clock: bool,
     authorities: Option<PathBuf>,
     allow_classical_tls: bool,
+    allow_http: bool,
 }
 
 impl WitnessOptions {
@@ -176,6 +177,13 @@ impl WitnessOptions {
     #[must_use]
     pub const fn allow_classical_tls(mut self) -> Self {
         self.allow_classical_tls = true;
+        self
+    }
+
+    /// Asks logs over plain HTTP too, on a loopback address only.
+    #[must_use]
+    pub const fn allow_http(mut self) -> Self {
+        self.allow_http = true;
         self
     }
 }
@@ -385,6 +393,15 @@ impl Witness {
                 Err(Error::new(format!("the stored checkpoint of {origin} is damaged")))
             }
         });
+        for log in &found {
+            if !options.allow_http && log.address.as_ref().is_some_and(|url| !url.is_https()) {
+                return Err(Error::new(format!(
+                    "the URL of {} is not https. --allow-http-to-logs takes http, for loopback \
+                     addresses only",
+                    log.origin
+                )));
+            }
+        }
         let caller = Caller::new(
             found.iter().filter_map(|log| log.address.as_ref()),
             options.authorities.as_deref(),
@@ -459,6 +476,15 @@ impl Witness {
                  post-quantum key exchange too."
                     .to_owned(),
             );
+        }
+        for log in &self.logs {
+            if log.address.as_ref().is_some_and(|url| !url.is_https()) {
+                found.push(format!(
+                    "PLAIN HTTP TO A LOG: {} is asked without TLS. While it is down, any program \
+                     on this machine can take its port.",
+                    log.origin
+                ));
+            }
         }
         let now = (self.clock)();
         if options.confirm_clock {

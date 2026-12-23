@@ -333,10 +333,17 @@ scitt-server does, can be asked with `--resume /entries/<entry>`. The word
 ## On the network
 
 - `https` with TLS 1.3, a key exchange with ML-KEM and algorithms of NIST; the
-  one other, X25519, is used only together with ML-KEM. `http` is for a service
-  on the same machine, at an address such as `http://127.0.0.1:8080`.
+  one other, X25519, is used only together with ML-KEM.
 - The certificate of the service is checked against the authorities of the
-  system, or against those in the file of `--ca` only.
+  system, or against those in the file of `--ca` only. The `ca.pem` that `scitt-server
+  cert create` made goes there. The file can have several, for example the old one
+  and the next one while a service changes its certificate.
+- `http` is refused. `--allow-http` takes it for a service on this machine only: a
+  loopback address, or `localhost` if every address of that name is one. The name
+  is looked up once, and the connection goes to the address that was checked.
+  Each call then gives a warning. While the service is down, any local program can
+  take its port and answer in its place. A container network or an SSH tunnel can
+  also make another machine look like this one.
 - No redirect is followed. An answer is read up to 65,537 bytes, a key set and a
   keys statement up to 4,194,305. All requests of `register` together take 60 seconds
   at most, or what `--timeout` says; `fetch-keys` sends two, of at most 30 each.

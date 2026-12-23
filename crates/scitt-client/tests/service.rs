@@ -5,9 +5,12 @@
 
 mod common;
 
+use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
-use common::{Ended, Log, NAME, Place, Request, Server, answer, silent, tls, tls_of, words};
+use common::{
+    Ended, Log, NAME, Place, Request, Server, answer, command, silent, tls, tls_of, words,
+};
 use rustls::crypto::SupportedKxGroup;
 use rustls::crypto::aws_lc_rs::kx_group;
 use rustls::version::{TLS12, TLS13};
@@ -250,6 +253,21 @@ fn no_redirect_is_followed() {
     let place = place(&Log::new(KeyType::MlDsa65));
     assert_eq!(register(&place, &same.url(), &[]).status, 9);
     assert_eq!(same.requests().len(), 1, "nor one on the same host");
+
+    // From https to http, with the option too.
+    let to = format!("Location: {}/entries", other.url());
+    let (certificate, config) = tls(&[]);
+    place.write("ca.pem", certificate.as_bytes());
+    let https = Server::start_tls(config, move |_, number| {
+        answer(["307 Temporary", "202 Accepted"][number], &[&to], b"")
+    });
+    let url = format!("https://{}", https.address);
+    for word in ["status", "location-origin"] {
+        let ended = register(&place, &url, &["--ca", "ca.pem", "--allow-http"]);
+        assert_eq!((ended.status, ended.json["error"].as_str()), (9, Some(word)), "{ended:?}");
+        assert!(!ended.stderr.contains("not encrypted"), "it is: {}", ended.stderr);
+    }
+    assert_eq!(other.requests().len(), 0, "nothing was sent without TLS");
 }
 
 #[test]
@@ -261,7 +279,8 @@ fn a_refusal_is_told_without_control_of_the_terminal() {
     });
     let message = ended.json["message"].as_str().expect("a message");
     assert!(message.contains("400 Rejected: issuer: "), "{message}");
-    assert!(ended.stderr.trim_end().chars().all(|c| matches!(c, ' '..='~')), "{:?}", ended.stderr);
+    let mut shown = ended.stderr.lines().flat_map(str::chars);
+    assert!(shown.all(|c| matches!(c, ' '..='~')), "{:?}", ended.stderr);
 }
 
 #[test]
@@ -298,9 +317,17 @@ fn nothing_is_sent_if_the_receipt_has_no_place() {
 #[test]
 fn plain_http_is_for_a_loopback_address_only() {
     let place = place(&Log::new(KeyType::MlDsa65));
+    // A private network, and an address that is a loopback one but for a digit.
+    for address in [[10, 0, 0, 1], [120, 0, 0, 1]].map(Ipv4Addr::from) {
+        for url in [format!("http://{address}:1"), format!("http://[::ffff:{address}]:1")] {
+            let ended = register(&place, &url, &[]);
+            assert_eq!((ended.status, ended.json["error"].as_str()), (3, Some("url")), "{url}");
+        }
+    }
     for url in [
         "http://log.example",
-        "http://localhost:1",
+        "http://localhost.example",
+        "http://log.localhost:1",
         "http://192.0.2.1",
         "http://127.0.0.1.example",
         "http://127.0.0.1@log.example",
@@ -312,8 +339,25 @@ fn plain_http_is_for_a_loopback_address_only() {
         let ended = register(&place, url, &[]);
         assert_eq!((ended.status, ended.json["error"].as_str()), (3, Some("url")), "{url}");
     }
-    for url in ["http://127.0.0.1:1", "http://127.8.9.10:1", "http://[::1]:1/base"] {
-        assert_eq!(register(&place, url, &[]).status, 7, "{url} is this machine");
+    for url in [
+        "http://127.0.0.1:1",
+        "http://127.0.0.2:1",
+        "http://[::1]:1/base",
+        "http://[::ffff:127.0.0.1]:1",
+        "http://localhost:1",
+        "HTTP://LocalHost:1",
+    ] {
+        let fetch = |option: Option<&str>| {
+            let mut command = command(&place.path(""));
+            command.args(["fetch-keys", "--url", url, "--out", "keys"]).args(option);
+            let output = command.output().expect("the command runs");
+            (output.status.code(), String::from_utf8(output.stderr).expect("a text"))
+        };
+        let (status, errors) = fetch(None);
+        assert!(status == Some(3) && errors.contains("--allow-http"), "{url}: {errors}");
+        let (status, errors) = fetch(Some("--allow-http"));
+        assert_eq!(status, Some(7), "{url} is this machine: {errors}");
+        assert!(errors.contains("not encrypted"), "{url}: {errors}");
     }
 }
 
@@ -341,7 +385,8 @@ fn fetched_keys_are_said_to_be_unchecked() {
     assert_eq!(ended.status, 0, "{ended:?}");
     assert_eq!(ended.json["checked"], false);
     assert!(ended.stderr.contains("NOT checked"), "{}", ended.stderr);
-    assert_eq!(ended.json["warnings"].as_array().map(Vec::len), Some(2));
+    // The keys, no statement about them, and plain HTTP.
+    assert_eq!(ended.json["warnings"].as_array().map(Vec::len), Some(3));
     assert_eq!(place.read("service.pem"), public);
     let shown = place.ok(&["inspect", "service.pem"]);
     assert_eq!(shown["keys"], ended.json["keys"], "the thumbprint to compare");

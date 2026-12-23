@@ -4,7 +4,7 @@
 
 use std::cell::Cell;
 use std::io::Read as _;
-use std::net::IpAddr;
+use std::net::{IpAddr, ToSocketAddrs as _};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,8 +12,11 @@ use std::time::Duration;
 use rustls::crypto::CryptoProvider;
 use rustls::crypto::aws_lc_rs::{default_provider, kx_group};
 use rustls::{NamedGroup, ProtocolVersion};
+use ureq::config::Config;
 use ureq::http::{HeaderMap, Uri};
 use ureq::tls::{Certificate, PemItem, RootCerts, TlsConfig, parse_pem};
+use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 use ureq::{Agent, RequestBuilder};
 
 /// The longest wait for one answer.
@@ -66,9 +69,18 @@ impl Base {
         self.scheme == "https"
     }
 
+    /// Whether the host is a loopback address, or `localhost` and that name has
+    /// loopback addresses only.
     pub(crate) fn is_loopback(&self) -> bool {
         let host = self.host.trim_start_matches('[').trim_end_matches(']');
-        host == "localhost" || host.parse::<IpAddr>().is_ok_and(|address| address.is_loopback())
+        if host == "localhost" {
+            let found = (host, 0).to_socket_addrs().map(Iterator::collect::<Vec<_>>);
+            return found.is_ok_and(|all| {
+                let is_ours = |address: IpAddr| address.to_canonical().is_loopback();
+                !all.is_empty() && all.iter().all(|address| is_ours(address.ip()))
+            });
+        }
+        host.parse::<IpAddr>().is_ok_and(|address| address.to_canonical().is_loopback())
     }
 
     /// Path and query of the URL `text` if it is one of this service.
@@ -90,6 +102,9 @@ impl Base {
 #[derive(Debug)]
 pub(crate) struct Settings {
     pub(crate) base: Base,
+    /// What [`Base::is_loopback`] said. It is asked once: a second answer could be
+    /// another one, after the user's options were checked with the first.
+    pub(crate) on_this_machine: bool,
     /// The URL that the service gives itself in its answers, if it is another.
     pub(crate) public: Option<Base>,
     /// Added to the query of every request.
@@ -137,6 +152,28 @@ impl Answer {
     }
 }
 
+/// Refuses the addresses of a name if one is not of this machine. The look at the
+/// command line is not enough: each connection asks for the name again, and it can
+/// have another answer then.
+#[derive(Debug, Default)]
+struct ThisMachine(DefaultResolver);
+
+impl Resolver for ThisMachine {
+    fn resolve(
+        &self,
+        uri: &Uri,
+        config: &Config,
+        timeout: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let found = self.0.resolve(uri, config, timeout)?;
+        if found.iter().all(|address| address.ip().to_canonical().is_loopback()) {
+            Ok(found)
+        } else {
+            Err(ureq::Error::Other("the name does not lead to this machine only".into()))
+        }
+    }
+}
+
 impl Site {
     /// Trusts the authorities in the PEM file `authorities`, or those of the system.
     pub(crate) fn new(settings: Settings, authorities: Option<&Path>) -> Result<Self, String> {
@@ -158,16 +195,20 @@ impl Site {
             let tls = TlsConfig::builder().root_certs(roots);
             config = config.tls_config(tls.unversioned_rustls_crypto_provider(provider).build());
         }
-        Ok(Self {
-            agent: config.build().new_agent(),
-            settings,
-            requests: Cell::new(0),
-            posts: Cell::new(0),
-        })
+        let agent = if !settings.base.is_https() && settings.on_this_machine {
+            Agent::with_parts(config.build(), DefaultConnector::default(), ThisMachine::default())
+        } else {
+            config.build().new_agent()
+        };
+        Ok(Self { agent, settings, requests: Cell::new(0), posts: Cell::new(0) })
     }
 
     pub(crate) const fn base(&self) -> &Base {
         &self.settings.base
+    }
+
+    pub(crate) const fn is_on_this_machine(&self) -> bool {
+        self.settings.on_this_machine
     }
 
     /// How many requests were sent, and how many of them were a `POST`.
@@ -309,12 +350,30 @@ mod tests {
         let base = |url| Base::read(url).expect("a URL");
         let settings = Settings {
             base: base(url),
+            on_this_machine: false,
             public: public.map(base),
             query: query.map(str::to_owned),
             token: None,
             classical_tls: false,
         };
         Site::new(settings, None).expect("a client")
+    }
+
+    /// As if `localhost` had one answer when the options were checked, and another
+    /// one later.
+    #[test]
+    fn http_for_this_machine_never_goes_to_another() {
+        let settings = Settings {
+            base: Base::read("http://192.0.2.1:1").expect("a URL"),
+            on_this_machine: true,
+            public: None,
+            query: None,
+            token: Some("secret".to_owned()),
+            classical_tls: false,
+        };
+        let site = Site::new(settings, None).expect("a client");
+        let error = site.get(Target::Service("/"), "*/*").expect_err("nothing is sent");
+        assert!(error.contains("does not lead to this machine"), "{error}");
     }
 
     #[test]

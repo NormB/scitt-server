@@ -49,6 +49,7 @@ fn scitt_server_passes_every_check_that_it_can_show() {
         let address = listener.local_addr().expect("an address");
         let url = format!("http://{address}");
         let setup = Setup::new(&url)
+            .allow_http()
             .algorithm(algorithm)
             .name(NAME)
             .issuer(ISSUER, issuer.public_key().clone());
@@ -56,7 +57,8 @@ fn scitt_server_passes_every_check_that_it_can_show() {
         scitt_server::init(&log, &setup).expect("a log");
         let service = Service::open(&log).expect("a service");
         // It ends with the process.
-        std::thread::spawn(move || scitt_server::serve(service, listener, Options::default()));
+        let options = Options::default().plain_http();
+        std::thread::spawn(move || scitt_server::serve(service, listener, options));
 
         let before = size(address);
         let key = key.to_str().expect("a path");

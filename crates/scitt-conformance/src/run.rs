@@ -172,7 +172,7 @@ impl Run {
         let base = self.site.base();
         if base.is_https() {
             self.report.pass(&checks::TRANSPORT);
-        } else if base.is_loopback() {
+        } else if self.site.is_on_this_machine() {
             self.report.skip(&checks::TRANSPORT, "the service is on this machine, without TLS");
         } else {
             self.report.fail(&checks::TRANSPORT, "the URL is http, for another machine");

@@ -50,8 +50,9 @@ scitt-conformance --url https://log.example \
 | wants a token | `--token-file FILE`, sent as `Authorization: Bearer` |
 | has another URL in its answers than in `--url` | `--public-url URL` |
 | needs something in every query | `--query api-version=1` |
-| has a certificate of your own authority | `--ca ca.pem` |
+| has a certificate of your own authority, or of `scitt-server cert create` | `--ca ca.pem` |
 | has no ML-KEM (FIPS 203) in TLS | `--allow-classical-tls` |
+| has `http` only, on a loopback address | `--allow-http` |
 
 `--list` prints every check and sends nothing.
 

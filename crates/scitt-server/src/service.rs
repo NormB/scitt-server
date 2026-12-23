@@ -2,11 +2,13 @@
 // SPDX-FileCopyrightText: The scitt-server contributors
 
 use std::fmt::Display;
+use std::net::IpAddr;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use hyper::Uri;
 use scitt::Category;
 use scitt::certificate::TrustAnchor;
 use scitt::checkpoint::KeyLine;
@@ -43,6 +45,7 @@ const MIN_FREE_DISK: u64 = 256 << 20;
 
 /// What a new log is made with.
 #[derive(Debug, Clone)]
+#[expect(clippy::struct_excessive_bools, reason = "each is a choice of its own")]
 pub struct Setup {
     url: String,
     name: Option<String>,
@@ -55,12 +58,13 @@ pub struct Setup {
     classical_checkpoint_key: bool,
     removal: bool,
     witnesses: Option<String>,
+    http: bool,
 }
 
 impl Setup {
-    /// A log whose service is reached at `url`. Its receipts and the statements
-    /// of its operator are signed with ML-DSA-65, and its checkpoints with
-    /// ML-DSA-44.
+    /// A log whose service is reached at `url`, which is `https`. Its receipts
+    /// and the statements of its operator are signed with ML-DSA-65, and its
+    /// checkpoints with ML-DSA-44.
     #[must_use]
     pub fn new(url: &str) -> Self {
         Self {
@@ -74,6 +78,7 @@ impl Setup {
             classical_checkpoint_key: false,
             removal: false,
             witnesses: None,
+            http: false,
         }
     }
 
@@ -165,6 +170,15 @@ impl Setup {
         self
     }
 
+    /// Takes an `http` URL too, if it leads to the machine of the service:
+    /// `localhost` or a loopback address. **Nobody vouches for such a service.**
+    /// The URL is in the answers of the service, and cannot be changed.
+    #[must_use]
+    pub const fn allow_http(mut self) -> Self {
+        self.http = true;
+        self
+    }
+
     /// Announces in the first policy that statements may be removed one day.
     /// **Without this no statement of the log can ever be removed:** a later
     /// policy can turn it off for good, and not on. This version cannot remove
@@ -205,6 +219,12 @@ pub fn init(directory: &Path, setup: &Setup) -> Result<(), Error> {
         return Err(Error::new("without an issuer nobody could register a statement"));
     }
     let url = ServiceUrl::allowing_http(&setup.url)?.to_string();
+    if url.starts_with("http://") && !(setup.http && is_this_machine(&url)) {
+        return Err(Error::new(format!(
+            "{url} is not https, and it will be in the answers of the service for ever. \
+             --allow-http takes http, for localhost and loopback addresses only"
+        )));
+    }
     let name = setup.name.as_deref().unwrap_or(&url);
     let (_, host) = url.split_once("://").ok_or_else(|| Error::new("the URL has no host"))?;
     let origin = format!("{host}/tlog/1");
@@ -296,6 +316,15 @@ fn write_public_keys_of(standing: &Standing, directory: &Path, rules: &Rules) ->
         }
         _ => Ok(()),
     }
+}
+
+/// True if the host of `url` is `localhost` or a loopback address.
+fn is_this_machine(url: &str) -> bool {
+    let url = url.parse::<Uri>().ok();
+    let host = url.as_ref().and_then(Uri::host).unwrap_or_default();
+    let address = host.trim_start_matches('[').trim_end_matches(']').parse();
+    host.eq_ignore_ascii_case("localhost")
+        || address.is_ok_and(|address: IpAddr| address.to_canonical().is_loopback())
 }
 
 pub(crate) fn now() -> Result<u64, Error> {

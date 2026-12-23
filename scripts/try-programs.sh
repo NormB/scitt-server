@@ -169,7 +169,7 @@ image() {
   cleanup+=("docker rm --force $name-plain; docker volume rm $name-data $name-anchor")
   local named=("${confined[@]}" --volume "$name-data:/var/lib/scitt-server" --volume "$name-anchor:/var/lib/scitt-anchor")
   docker run --rm "${named[@]}" --volume "$tmp/issuer.pem.pub:/issuer.pub:ro" "$image" \
-    init --data log --anchor /var/lib/scitt-anchor/log.anchor --url http://127.0.0.1:8080 \
+    init --data log --anchor /var/lib/scitt-anchor/log.anchor --url http://127.0.0.1:8080 --allow-http \
     --issuer https://issuer.example /issuer.pub >/dev/null
   docker run --detach --name "$name-plain" "${named[@]}" --publish 127.0.0.1:18081:8443 "$image" \
     serve --data log --listen 0.0.0.0:8443 --insecure-plain-http-on-network --metrics 127.0.0.1:9090 >/dev/null

@@ -33,6 +33,9 @@ use crate::signer_command::KeyOptions;
 const CLASSICAL_TLS: &str = "--allow-classical-tls: the connection may be without ML-KEM \
     (FIPS 203), and then who records it may read it one day with a quantum computer.";
 
+const HTTP: &str = "--allow-http: the connection is not encrypted, and nothing proves that this \
+    is the service: any program on this machine can take its port while it is down.";
+
 const CLASSICAL_KEY: &str = "This key is classical: its signatures are not post-quantum \
     (ML-DSA, FIPS 204), and a service can refuse them.";
 
@@ -180,16 +183,22 @@ impl From<Hash> for HashAlgorithm {
 
 #[derive(Args)]
 struct Service {
-    #[arg(long, help = "The service: https, or http://127.0.0.1:PORT for one on this machine")]
+    #[arg(long, help = "The service, for example https://localhost:8443")]
     url: String,
-    /// Trust only the certificate authorities in this PEM file for the
-    /// connection, and not those of the system
+    /// Trust only the certificates in this PEM file for the connection, and not
+    /// the authorities of the system. The certificate that `scitt-server cert
+    /// create` made for a service is one
     #[arg(long, value_name = "PEM")]
     ca: Option<PathBuf>,
     /// Allow TLS without ML-KEM, and TLS 1.2. Who records such a connection
     /// may read it one day with a quantum computer
     #[arg(long)]
     allow_classical_tls: bool,
+    /// Allow an http URL, for a service on this machine only: localhost or a
+    /// loopback address. While the service is down, any local program can take
+    /// its port and answer in its place
+    #[arg(long)]
+    allow_http: bool,
 }
 
 impl Service {
@@ -203,13 +212,23 @@ impl Service {
             settings.roots = Roots::Pem(files::read_text(path)?);
         }
         settings.allow_classical_tls = self.allow_classical_tls;
+        settings.allow_http = self.allow_http;
         settings.allow_classical_receipts = allow_classical_receipts;
         settings.withdrawn_keys = withdrawn_keys;
         Ok(Client::new(&self.url, &settings)?)
     }
 
     fn warnings(&self) -> Vec<&'static str> {
-        if self.allow_classical_tls { vec![CLASSICAL_TLS] } else { Vec::new() }
+        let mut found = Vec::new();
+        if self.allow_classical_tls {
+            found.push(CLASSICAL_TLS);
+        }
+        // With https the option changes nothing.
+        let is_http = self.url.get(..5).is_some_and(|start| start.eq_ignore_ascii_case("http:"));
+        if self.allow_http && is_http {
+            found.push(HTTP);
+        }
+        found
     }
 }
 

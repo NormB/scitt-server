@@ -913,6 +913,7 @@ fn a_withdrawn_key_and_a_classical_one_are_told_apart() {
         let mut settings = Settings::default();
         settings.withdrawn_keys = vec![key(&service.old)];
         settings.allow_classical_receipts = classical;
+        settings.allow_http = true;
         let client = Client::new(&server.url(), &settings).expect("a client");
         client.register(statement.clone(), &TrustedLog::with_keys(keys), &Options::default())
     };

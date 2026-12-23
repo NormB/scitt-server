@@ -445,9 +445,22 @@ fn each_fault_is_found_and_nothing_else() {
 }
 
 #[test]
+fn http_to_this_machine_needs_an_option_and_gives_a_warning() {
+    let service = Service::start(usual());
+    let output = common::command(&["--url", &service.url()]).output().expect("it runs");
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert_eq!((output.status.code(), service.requests().len()), (Some(3), 0), "{errors}");
+    assert!(errors.contains("--allow-http"), "{errors}");
+    let ended = service.test(&[]);
+    assert_eq!(ended.status, 0, "{ended:?}");
+    assert!(ended.stderr.contains("WARNING: plain HTTP"), "{}", ended.stderr);
+}
+
+#[test]
 fn http_over_a_network_is_a_fault_and_needs_an_option() {
     let service = Service::start(usual());
     let url = format!("http://0.0.0.0:{}", service.address.port());
+    // `run` gives --allow-http, which is for a loopback address only.
     let ended = common::run(&["--url", &url]);
     assert_eq!((ended.status, service.requests().len()), (3, 0), "{ended:?}");
     let ended = common::run(&["--url", &url, "--insecure-plain-http-on-network"]);

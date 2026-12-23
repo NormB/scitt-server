@@ -45,6 +45,7 @@ compile_error!("scitt-server needs Unix: it checks who can read a private key");
 
 mod anchor;
 mod batch;
+mod certificate;
 mod checkpoint;
 mod copies;
 mod cosigners;
@@ -63,6 +64,7 @@ mod tls;
 mod verify;
 pub mod witness;
 
+pub use certificate::make_certificate;
 pub use copies::{
     Filter, Followed, Found, PublicLog, Restored, SearchedCopy, Watch, export, follow, restore,
     search, verify_public,

@@ -98,7 +98,7 @@ fn a_log_of_an_earlier_alpha_is_refused_and_not_changed() {
     let anchor = log.anchor();
     let any_file = anchor.to_str().expect("a text");
     for (names, more) in [
-        (&["serve"][..], &["--listen", "127.0.0.1:0"][..]),
+        (&["serve"][..], &["--plain-http", "--listen", "127.0.0.1:0"][..]),
         (&["verify"], &[]),
         (&["backup"], &["--out", copy_text]),
         (&["policy", "next"], &[]),
@@ -132,7 +132,7 @@ fn a_log_of_a_newer_version_is_refused_and_not_changed() {
     let before = files();
     let copy = log.beside("copy");
     for (names, more) in [
-        (&["serve"][..], &["--listen", "127.0.0.1:0"][..]),
+        (&["serve"][..], &["--plain-http", "--listen", "127.0.0.1:0"][..]),
         (&["verify"], &[]),
         (&["backup"], &["--out", copy.to_str().expect("a text")]),
         (&["policy", "next"], &[]),

@@ -114,7 +114,7 @@ impl Place {
         let logs = self.at("logs");
         fs::write(&logs, format!("log {}\n", self.as_log().line)).expect("a file");
         let mut command = program();
-        command.args(["witness", "serve", "--listen", "127.0.0.1:0", "--data"]);
+        command.args(["witness", "serve", "--plain-http", "--listen", "127.0.0.1:0", "--data"]);
         command.arg(self.at("witness")).arg("--logs").arg(&logs);
         Server::run(command).expect("the witness starts")
     }
@@ -166,7 +166,7 @@ fn format(place: &Place) -> (i32, i32) {
 }
 
 fn serving(place: &Place) -> Command {
-    let mut serve = place.command(&["serve", "--listen", "127.0.0.1:0"]);
+    let mut serve = place.command(&["serve", "--plain-http", "--listen", "127.0.0.1:0"]);
     serve.arg("--anchor").arg(place.at("log.anchor"));
     serve
 }

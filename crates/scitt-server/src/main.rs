@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::fmt::{Display, Formatter, Write as _};
 use std::fs::File;
 use std::io::Write as _;
-use std::net::{SocketAddr, TcpListener};
+use std::net::{Ipv6Addr, SocketAddr, TcpListener};
 use std::num::NonZeroU32;
 use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
@@ -38,6 +38,26 @@ A log has no witnesses unless its policy names them (--witnesses): without \
 them nothing shows that everybody sees the same log. This version cannot remove \
 a statement.";
 
+/// Why a start without TLS is refused, and what to do. After it comes one of the
+/// two below.
+const NO_CERTIFICATE: &str = "\
+there is no certificate for TLS, and plain HTTP is off by default, on this machine too: while the \
+server is down, any local program can take its port and answer in its place.
+For a first try, make a certificate, and add it to this command:
+  scitt-server cert create --name localhost --dir ./tls
+  --tls-cert ./tls/cert.pem --tls-key ./tls/key.pem
+";
+
+const FOR_A_PROXY_HERE: &str = "\
+Behind a proxy with TLS on this machine, add this instead, with the port that the proxy uses. The \
+default port was 8080 in 0.1.0, and is 8443 now:
+  --plain-http --listen 127.0.0.1:8080";
+
+const FOR_A_PROXY_ELSEWHERE: &str = "\
+Behind a proxy with TLS that reaches this address over a network, add this instead. Anybody on the \
+way to it can read and change everything:
+  --insecure-plain-http-on-network";
+
 const WITNESS_LIMITS: &str = "\
 A witness that the operator of the log runs adds nothing. A witness does not \
 judge what is in a log. Never start one from a backup of its directory: it \
@@ -59,9 +79,15 @@ enum Command {
         /// The directory of the log. It must be empty or not exist.
         #[arg(long)]
         data: PathBuf,
-        /// The address at which clients reach the service.
-        #[arg(long)]
+        #[arg(
+            long,
+            help = "The address at which clients reach the service, for example \
+                https://localhost:8443. It is in its answers and cannot be changed"
+        )]
         url: String,
+        /// Take an http URL, for localhost and loopback addresses only.
+        #[arg(long)]
+        allow_http: bool,
         /// The name of the log in its receipts, a URI, for ever [default: the URL]
         #[arg(long)]
         name: Option<String>,
@@ -171,6 +197,32 @@ enum Command {
     /// it extends the last one signed for the same log.
     #[command(after_help = WITNESS_LIMITS, subcommand)]
     Witness(WitnessCommand),
+    /// Make a certificate for TLS, for a first try or a private network.
+    #[command(subcommand)]
+    Cert(CertCommand),
+}
+
+#[derive(Debug, Subcommand)]
+enum CertCommand {
+    /// Write cert.pem and key.pem for --tls-cert and --tls-key, and ca.pem, which
+    /// clients take with --ca. Nobody else trusts the certificate: a public
+    /// service needs one of a public certificate authority. The key that signed
+    /// it is not kept. It is classical (ECDSA with P-256). The key exchange of
+    /// TLS is post-quantum all the same (ML-KEM, FIPS 203).
+    Create {
+        /// The name or the IP address of the host in the URL of the service.
+        /// Can be repeated. With localhost the certificate is for the loopback
+        /// addresses too, of IPv4 and IPv6.
+        #[arg(long, required = true)]
+        name: Vec<String>,
+        /// The directory for the two files. It is made if it is not there. A
+        /// file in it is never written over.
+        #[arg(long)]
+        dir: PathBuf,
+        /// For how many days the certificate is good, at most 397.
+        #[arg(long, default_value_t = 90)]
+        days: u16,
+    },
 }
 
 const RESTORE_LIMITS: &str = "\
@@ -213,6 +265,9 @@ struct Trust {
     /// Ask the log over TLS without ML-KEM too, and over TLS 1.2.
     #[arg(long)]
     allow_classical_tls_to_log: bool,
+    /// Ask a log with an http URL too, on a loopback address only.
+    #[arg(long)]
+    allow_http_to_log: bool,
 }
 
 #[derive(Debug, Args)]
@@ -440,11 +495,12 @@ impl FromStr for LimitOf {
 #[derive(Debug, Args)]
 struct Doors {
     /// The address and port to listen on.
-    #[arg(long, default_value = "127.0.0.1:8080")]
+    #[arg(long, default_value = "127.0.0.1:8443")]
     listen: SocketAddr,
     /// A PEM file with the certificate of the service, and those between it
-    /// and the root. With it the service speaks TLS. It is read again at a
-    /// SIGHUP.
+    /// and the root. `scitt-server cert create` makes one for a first try. The
+    /// service does not start without one, unless --plain-http or
+    /// --insecure-plain-http-on-network is there. It is read again at a SIGHUP.
     #[arg(long, value_name = "FILE", requires = "tls_key")]
     tls_cert: Option<PathBuf>,
     /// A PEM file with the private key of the certificate.
@@ -455,13 +511,18 @@ struct Doors {
     /// quantum computer can break elliptic curves.
     #[arg(long, requires = "tls_cert")]
     allow_classical_tls: bool,
-    /// Serve numbers about the service at /metrics on this loopback address.
+    /// Serve numbers about the service at /metrics on this loopback address,
+    /// over plain HTTP. No statement and no key is in them.
     #[arg(long, value_name = "ADDRESS")]
     metrics: Option<SocketAddr>,
-    /// Listen on an address that is not loopback although nothing is
-    /// encrypted: anybody on the way can read and change every request and
-    /// every answer.
+    /// Listen without TLS on a loopback address, for a proxy with TLS on this
+    /// machine. While the service is down, any local program can take its port
+    /// and answer in its place.
     #[arg(long, conflicts_with = "tls_cert")]
+    plain_http: bool,
+    /// Listen without TLS on any address: anybody on the way can read and
+    /// change every request and every answer.
+    #[arg(long, conflicts_with_all = ["tls_cert", "plain_http"])]
     insecure_plain_http_on_network: bool,
 }
 
@@ -520,6 +581,9 @@ struct WitnessServeOptions {
     /// Ask logs over TLS without ML-KEM too, and over TLS 1.2.
     #[arg(long)]
     allow_classical_tls_to_logs: bool,
+    /// Ask logs with an http URL too, on a loopback address only.
+    #[arg(long)]
+    allow_http_to_logs: bool,
     /// Take the clock of this machine for right, after you have looked at it.
     /// Needed once if a log was silent for more than 366 days.
     #[arg(long)]
@@ -787,6 +851,7 @@ fn main() -> ExitCode {
         Command::Init {
             data,
             url,
+            allow_http,
             name,
             anchor,
             algorithm,
@@ -798,6 +863,9 @@ fn main() -> ExitCode {
             witnesses,
         } => {
             let mut setup = Setup::new(&url).algorithm(algorithm.into());
+            if allow_http {
+                setup = setup.allow_http();
+            }
             if classical_receipt_key {
                 setup = setup.classical_receipt_key();
             }
@@ -824,6 +892,9 @@ fn main() -> ExitCode {
         Command::Search(options) => search(&options),
         Command::Export { data, out } => export(&data, &out),
         Command::Restore(options) => restore(&options),
+        Command::Cert(CertCommand::Create { name, dir, days }) => {
+            create_certificate(&dir, &name, days)
+        }
         Command::Backup { data, out } => backup(&data, &out),
         Command::Policy(PolicyCommand::Next { data, issuers, remove_issuer, witnesses }) => {
             next_policy(&data, &issuers, &remove_issuer, &witnesses)
@@ -928,7 +999,64 @@ fn init(
         "Move {data}/operator-key.pem off this machine and keep it. The service does not need it;\n\
          whoever has it can speak for the log."
     );
-    say!("Start the service with: scitt-server serve --data {data}");
+    let listen = listen_option(service.url());
+    if is_http(&service) {
+        eprintln!("PLAIN HTTP: {} is the address of this log for ever.", service.url());
+        say!("Start the service with: scitt-server serve --data {data} --plain-http{listen}");
+    } else {
+        say!(
+            "Start the service with:\n\
+             scitt-server serve --data {data} --tls-cert cert.pem --tls-key key.pem{listen}\n\
+             scitt-server cert create makes these files for a first try."
+        );
+    }
+    Ok(())
+}
+
+/// The option `--listen` for a service on this machine, if it has to be there.
+fn listen_option(url: &str) -> String {
+    let (scheme, rest) = url.split_once("://").unwrap_or_default();
+    let authority = rest.split('/').next().unwrap_or_default();
+    let usual = if scheme == "https" { ":443" } else { ":80" };
+    let numbers = match authority.strip_prefix("localhost") {
+        Some(port) => format!("127.0.0.1{port}"),
+        None => authority.to_owned(),
+    };
+    let address: Option<SocketAddr> =
+        numbers.parse().or_else(|_| format!("{numbers}{usual}").parse()).ok();
+    match address {
+        Some(address) if address.ip().is_loopback() && address.port() != 8443 => {
+            format!(" --listen {address}")
+        }
+        _ => String::new(),
+    }
+}
+
+/// True if the clients are told to come over plain HTTP.
+fn is_http(service: &Service) -> bool {
+    service.url().starts_with("http://")
+}
+
+fn create_certificate(directory: &Path, names: &[String], days: u16) -> Outcome {
+    let end = scitt_server::make_certificate(directory, names, days)?;
+    let directory = directory.display();
+    let is_ipv6 = names[0].parse::<Ipv6Addr>().is_ok();
+    let host = if is_ipv6 { format!("[{}]", names[0]) } else { names[0].clone() };
+    say!("The certificate for {} is good until {end}.", names.join(", "));
+    say!(
+        "Start:  scitt-server serve --tls-cert {directory}/cert.pem --tls-key {directory}/key.pem ..."
+    );
+    say!("Client: scitt-client ... --url https://{host}:8443 --ca {directory}/ca.pem");
+    say!("Give ca.pem to the clients, and key.pem to nobody.");
+    say!(
+        "Renew:  before {end}, make a new one in a new directory. Add its ca.pem to the file of\n\
+         --ca of each client. Then copy its cert.pem and key.pem over the old ones, and send the\n\
+         service a SIGHUP."
+    );
+    say!(
+        "It is a classical certificate (ECDSA with P-256). The key exchange is post-quantum all \
+         the same (ML-KEM, FIPS 203)."
+    );
     Ok(())
 }
 
@@ -1187,19 +1315,27 @@ fn check_network(network: &Doors) -> Result<Option<Tls>, String> {
     let tls = network.tls_cert.as_ref().zip(network.tls_key.as_ref());
     let tls = tls.map(|(cert, key)| Tls::new(cert, key));
     let tls = if network.allow_classical_tls { tls.map(Tls::allow_classical) } else { tls };
-    if tls.is_none() && !address.ip().is_loopback() {
-        if !network.insecure_plain_http_on_network {
-            let text = "is not a loopback address. Use TLS (--tls-cert, --tls-key), or listen on \
-                127.0.0.1 behind a proxy with TLS, or accept that anybody on the way can read \
-                and change everything, with --insecure-plain-http-on-network";
+    if tls.is_none() {
+        let is_loopback = address.ip().is_loopback();
+        if !(network.plain_http || network.insecure_plain_http_on_network) {
+            let proxy = if is_loopback { FOR_A_PROXY_HERE } else { FOR_A_PROXY_ELSEWHERE };
+            return Err(format!("{NO_CERTIFICATE}{proxy}"));
+        }
+        if network.plain_http && !is_loopback {
+            let text = "is not a loopback address, and --plain-http is for a proxy on this \
+                machine. Use TLS (--tls-cert, --tls-key), or accept that anybody on the way can \
+                read and change everything, with --insecure-plain-http-on-network";
             return Err(format!("{address} {text}"));
         }
-        eprintln!("INSECURE: plain HTTP on {address}: anybody on the way can change everything.");
-    }
-    if tls.is_none() {
+        if !is_loopback {
+            eprintln!(
+                "INSECURE: plain HTTP on {address}: anybody on the way can change everything."
+            );
+        }
         eprintln!(
             "Plain HTTP: a proxy in front of the service has to require a post-quantum key \
-             exchange (TLS 1.3 with ML-KEM). The service cannot see whether it does."
+             exchange (TLS 1.3 with ML-KEM). The service cannot see whether it does. While it is \
+             down, any program on this machine can take its port."
         );
     }
     if network.allow_classical_tls {
@@ -1218,6 +1354,12 @@ fn run(
     serve: impl FnOnce(TcpListener, scitt_server::Options) -> Result<(), scitt_server::Error>,
 ) -> Outcome {
     let mut more = scitt_server::Options::default().ready(say_ready);
+    if network.plain_http {
+        more = more.plain_http();
+    }
+    if network.insecure_plain_http_on_network {
+        more = more.insecure_plain_http_on_network();
+    }
     let scheme = if tls.is_some() { "https" } else { "http" };
     if let Some(tls) = tls {
         more = more.tls(tls);
@@ -1333,6 +1475,14 @@ fn serve(options: &ServeOptions) -> Outcome {
         eprintln!("READ-ONLY: {why}. Receipts are given, and nothing is registered.");
     }
     warn(&service);
+    if tls.is_some() && is_http(&service) {
+        eprintln!(
+            "WRONG ADDRESS: this log was made with the address {}, which is in its answers. Clients \
+             that come over TLS refuse it. Start with --plain-http, or make a new log with an \
+             https URL.",
+            service.url()
+        );
+    }
     let behind = service.clock_behind()?;
     if behind > 300 {
         eprintln!(
@@ -1365,7 +1515,10 @@ fn init_witness(data: &Path, name: &str, with_classical: bool) -> Outcome {
         "Give {data}/witness-public-keys.txt to the logs and to those who check their checkpoints."
     );
     say!("Never start this witness from a backup of {data}: make a new one, with another name.");
-    say!("Start it with: scitt-server witness serve --data {data} --logs FILE");
+    say!(
+        "Start it with:\n\
+         scitt-server witness serve --data {data} --logs FILE --tls-cert cert.pem --tls-key key.pem"
+    );
     Ok(())
 }
 
@@ -1380,6 +1533,9 @@ fn serve_witness(options: &WitnessServeOptions) -> Outcome {
     }
     if options.allow_classical_tls_to_logs {
         more = more.allow_classical_tls();
+    }
+    if options.allow_http_to_logs {
+        more = more.allow_http();
     }
     let witness = Witness::open(&options.data, &options.logs, &more)?;
     for warning in witness.warnings() {
@@ -1449,6 +1605,13 @@ fn public_log(from: &str, trust: &Trust) -> Result<PublicLog, Box<dyn std::error
     }
     if trust.allow_classical_tls_to_log {
         log = log.allow_classical_tls();
+    }
+    if trust.allow_http_to_log {
+        eprintln!(
+            "PLAIN HTTP TO A LOG: while the log is down, any program on this machine can take \
+             its port and answer in its place (--allow-http-to-log)."
+        );
+        log = log.allow_http();
     }
     Ok(log)
 }

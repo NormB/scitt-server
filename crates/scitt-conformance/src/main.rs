@@ -28,16 +28,17 @@ const AFTER_HELP: &str = "\
 What it does to the log: without a statement it registers nothing. With one it makes
 1 entry, or 2 if the service answers with 202 and does not know a statement again. The
 other statements it sends are ones that a service has to refuse: each that is
-registered all the same is one more entry, which the report calls WRONG ENTRY.
+registered all the same is one more entry, which the report calls WRONG ENTRY. With
+--key, up to 3 of them have a good signature and lack a header of RFC 9943 section 6.
 
 Exit status:
    0  No requirement is broken, as far as it was tested: look at NOT-TESTED, too
    1  A requirement is broken (with --strict also a SHOULD)
    2  The command line is wrong
-   3  A file cannot be used
+   3  A file or the URL cannot be used
    4  The service did not answer
-   5  No requirement is broken, but the service gave no receipt for the statement, so
-      a part was not tested";
+   5  No requirement is broken, but a part was not tested: the service gave no receipt
+      for the statement, or was too busy";
 
 /// Tests a SCITT transparency service from outside against RFC 10103 (SCRAPI), and
 /// the receipts against RFC 9942 and RFC 9943. Use it on a service of yours, or with
@@ -46,7 +47,7 @@ Exit status:
 #[command(version, after_help = AFTER_HELP)]
 #[expect(clippy::struct_excessive_bools, reason = "each is an option of its own")]
 struct Cli {
-    /// The service: https, or http for one on this machine
+    /// The service: https; http needs an option
     #[arg(long, required_unless_present = "list")]
     url: Option<String>,
 
@@ -83,6 +84,9 @@ struct Cli {
     /// Allow TLS without ML-KEM (FIPS 203), and TLS 1.2
     #[arg(long)]
     allow_classical_tls: bool,
+    /// Allow http, without any protection, to a loopback address only
+    #[arg(long)]
+    allow_http: bool,
     /// Allow http to another machine. The check transport then fails
     #[arg(long)]
     insecure_plain_http_on_network: bool,
@@ -166,17 +170,30 @@ fn print(text: &str, status: u8) -> ExitCode {
 
 fn test(cli: &Cli, url: &str) -> Result<Report, Failure> {
     let base = |url: &str| Base::read(url).map_err(Failure::File);
+    let service = base(url)?;
     let settings = Settings {
-        base: base(url)?,
+        on_this_machine: service.is_loopback(),
+        base: service,
         public: cli.public_url.as_deref().map(base).transpose()?,
         query: cli.query.clone(),
         token: cli.token_file.as_deref().map(read_text).transpose()?.map(|t| t.trim().to_owned()),
         classical_tls: cli.allow_classical_tls,
     };
-    let secure = settings.base.is_https() || settings.base.is_loopback();
-    if !secure && !cli.insecure_plain_http_on_network {
-        let message = "http to another machine needs --insecure-plain-http-on-network";
-        return Err(Failure::File(message.to_owned()));
+    if !settings.base.is_https() {
+        let (allowed, message) = if settings.on_this_machine {
+            (cli.allow_http, "http to this machine needs --allow-http")
+        } else {
+            let message = "http to another machine needs --insecure-plain-http-on-network";
+            (cli.insecure_plain_http_on_network, message)
+        };
+        if !allowed {
+            return Err(Failure::File(message.to_owned()));
+        }
+        eprintln!(
+            "scitt-conformance: WARNING: plain HTTP to {}: whoever is on the way can read and \
+             change everything",
+            printable(url)
+        );
     }
     let site = Site::new(settings, cli.ca.as_deref()).map_err(Failure::File)?;
     let issuer = cli.key.as_deref().map(|key| read_issuer(cli, key)).transpose()?;

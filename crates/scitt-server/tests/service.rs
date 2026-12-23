@@ -22,7 +22,8 @@ use scitt::receipt::{Receipt, SubjectMatch, TrustedLog};
 use scitt::signer::SigningKey;
 use scitt::statement::{Draft, Statement};
 use scitt_server::{
-    Change, PolicyChanges, WitnessAccess, next_policy, read_private_key, sign_change,
+    Change, PolicyChanges, Service, WitnessAccess, next_policy, read_private_key, serve,
+    sign_change,
 };
 
 /// Runs a registration of the library's client against `server`.
@@ -564,8 +565,22 @@ fn refused(log: &Log, options: &[&str]) -> String {
 #[test]
 fn plain_http_stays_on_this_machine_unless_the_risk_is_named() {
     let log = Log::new(Algorithm::MlDsa65);
-    let error = refused(&log, &["--listen", "0.0.0.0:0"]);
+    for listen in ["127.0.0.1:0", "[::1]:0", "0.0.0.0:0"] {
+        let error = refused(&log, &["--listen", listen]);
+        for way in ["scitt-server cert create", "--tls-cert ./tls/cert.pem"] {
+            assert!(error.contains(way), "{listen}: {error}");
+        }
+        // The way for a proxy is one that this address can go.
+        let is_network = listen.starts_with("0.0.0.0");
+        let here = "  --plain-http --listen 127.0.0.1:8080";
+        assert_eq!(error.contains(here), !is_network, "{listen}: {error}");
+        let elsewhere = "  --insecure-plain-http-on-network";
+        assert_eq!(error.contains(elsewhere), is_network, "{listen}: {error}");
+    }
+    let error = refused(&log, &["--listen", "0.0.0.0:0", "--plain-http"]);
     assert!(error.contains("not a loopback address"), "{error}");
+    let both = ["--plain-http", "--tls-cert", "cert.pem", "--tls-key", "key.pem"];
+    assert!(refused(&log, &both).contains("cannot be used with"));
     let mut command = program();
     command.arg("serve").arg("--data").arg(log.path());
     // An address of documentation: it is allowed, and then cannot be had.
@@ -576,6 +591,29 @@ fn plain_http_stays_on_this_machine_unless_the_risk_is_named() {
     assert!(!error.contains("not a loopback address"), "{error}");
 }
 
+/// SRV-410, for a program that uses the library.
+#[test]
+fn the_library_serves_plain_http_only_if_it_is_named() {
+    let log = Log::new(Algorithm::MlDsa65);
+    let plain = || scitt_server::Options::default().plain_http();
+    let refused = |address: &str, options: scitt_server::Options| {
+        let service = Service::open(log.path()).expect("a service");
+        let listener = TcpListener::bind(address).expect("a port");
+        // One that starts all the same is not waited for.
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || sender.send(serve(service, listener, options)));
+        let ended = receiver.recv_timeout(Duration::from_secs(20)).expect("it ends");
+        ended.expect_err("no start").to_string()
+    };
+    let error = refused("127.0.0.1:0", scitt_server::Options::default());
+    assert!(error.contains("no certificate"), "{error}");
+    let error = refused("0.0.0.0:0", plain());
+    assert!(error.contains("loopback address only"), "{error}");
+    let metrics = TcpListener::bind("0.0.0.0:0").expect("a port");
+    let error = refused("127.0.0.1:0", plain().metrics(metrics));
+    assert!(error.contains("metrics are served on a loopback address"), "{error}");
+}
+
 /// SRV-902.
 #[test]
 fn a_wrong_setting_stops_the_start() {
@@ -583,7 +621,10 @@ fn a_wrong_setting_stops_the_start() {
     let start = |options: &[&str]| {
         let errors = log.beside("errors");
         let mut command = program();
-        command.args(["serve", "--listen", "127.0.0.1:0", "--data"]).arg(log.path()).args(options);
+        command
+            .args(["serve", "--plain-http", "--listen", "127.0.0.1:0", "--data"])
+            .arg(log.path())
+            .args(options);
         let file = std::fs::File::create(&errors).expect("a file");
         // One that starts all the same is stopped, and not waited for.
         let started = Server::run_with(command, file.into()).is_ok();
@@ -615,7 +656,7 @@ fn a_wrong_setting_stops_the_start() {
 fn a_second_process_does_not_start() {
     let log = Log::new(Algorithm::MlDsa65);
     let server = log.start();
-    let error = refused(&log, &["--listen", "127.0.0.1:0"]);
+    let error = refused(&log, &["--plain-http", "--listen", "127.0.0.1:0"]);
     assert!(error.contains("another process"), "{error}");
     drop(server);
     log.start();
@@ -629,12 +670,12 @@ fn the_key_file_must_be_private_and_the_right_one() {
     let mode = |mode| std::fs::set_permissions(&path, Permissions::from_mode(mode)).expect("mode");
     for open in [0o640, 0o604, 0o620, 0o644] {
         mode(open);
-        let error = refused(&log, &["--listen", "127.0.0.1:0"]);
+        let error = refused(&log, &["--plain-http", "--listen", "127.0.0.1:0"]);
         assert!(error.contains("chmod 600"), "{open:o}: {error}");
     }
     mode(0o600);
     std::fs::copy(log.path().join("operator-key.pem"), &path).expect("another key");
-    let error = refused(&log, &["--listen", "127.0.0.1:0"]);
+    let error = refused(&log, &["--plain-http", "--listen", "127.0.0.1:0"]);
     assert!(error.contains("the private key of") && error.contains("is missing"), "{error}");
 }
 
@@ -645,8 +686,7 @@ fn a_failed_write_ends_the_service() {
     let log = Log::new(Algorithm::MlDsa65);
     let mut command = Command::new("sh");
     // 512 or 1024 bytes a block, whichever shell it is.
-    let script =
-        "trap '' XFSZ; ulimit -f 400; exec \"$0\" serve --data \"$1\" --listen 127.0.0.1:0";
+    let script = "trap '' XFSZ; ulimit -f 400; exec \"$0\" serve --data \"$1\" --plain-http --listen 127.0.0.1:0";
     command.args(["-c", script, env!("CARGO_BIN_EXE_scitt-server")]).arg(log.path());
     let mut server = Server::run(command).expect("it starts");
     let mut acknowledged = 0;
@@ -685,7 +725,7 @@ fn the_program_says_what_it_is() {
     let data = directory.path().join("log");
     let init = || {
         let mut command = program();
-        command.args(["init", "--url", "http://127.0.0.1:8080", "--name", "https://log.example"]);
+        command.args(["init", "--url", "https://localhost:8443", "--name", "https://log.example"]);
         command.args(["--issuer", ISSUER]).arg(&file);
         command.arg("--data").arg(&data).output().expect("it ends")
     };

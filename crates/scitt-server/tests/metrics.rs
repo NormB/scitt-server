@@ -9,7 +9,15 @@ use scitt::key::Algorithm;
 
 fn start(log: &Log, options: &[&str]) -> Server {
     let mut command = program();
-    command.args(["serve", "--listen", "127.0.0.1:0", "--metrics", "127.0.0.1:0", "--data"]);
+    command.args([
+        "serve",
+        "--plain-http",
+        "--listen",
+        "127.0.0.1:0",
+        "--metrics",
+        "127.0.0.1:0",
+        "--data",
+    ]);
     command.arg(log.path()).args(options);
     Server::run(command).expect("it starts")
 }
@@ -53,7 +61,8 @@ fn the_numbers_are_right_and_name_nobody() {
     assert!(value("scitt_commit_seconds_sum").is_some_and(|sum| sum > 0.0), "{text}");
     assert!(value("scitt_disk_free_bytes{disk=\"log\"}").is_some_and(|free| free > 0.0), "{text}");
     assert!(value("scitt_disk_free_bytes{disk=\"anchor\"}").is_some(), "{text}");
-    for name in ["alice", ISSUER, "127.0.0.1"] {
+    // It has no certificate.
+    for name in ["alice", ISSUER, "127.0.0.1", "scitt_tls_certificate_end_seconds"] {
         assert!(!text.contains(name), "{name} in\n{text}");
     }
     // One line of help and one of type before the lines of each metric.
@@ -71,7 +80,15 @@ fn the_metrics_have_an_address_of_their_own() {
     assert_eq!(reply.status, 404, "nothing else there");
     drop(server);
     let mut command = program();
-    command.args(["serve", "--listen", "127.0.0.1:0", "--metrics", "0.0.0.0:0", "--data"]);
+    command.args([
+        "serve",
+        "--plain-http",
+        "--listen",
+        "127.0.0.1:0",
+        "--metrics",
+        "0.0.0.0:0",
+        "--data",
+    ]);
     let output = command.arg(log.path()).output().expect("it ends");
     assert!(!output.status.success(), "on a loopback address only");
 }
@@ -88,7 +105,15 @@ fn a_clock_behind_the_log_is_reported() {
     let place = common::Directory::new();
     let errors = place.path().join("errors");
     let mut command = program();
-    command.args(["serve", "--listen", "127.0.0.1:0", "--metrics", "127.0.0.1:0", "--data"]);
+    command.args([
+        "serve",
+        "--plain-http",
+        "--listen",
+        "127.0.0.1:0",
+        "--metrics",
+        "127.0.0.1:0",
+        "--data",
+    ]);
     command.arg(log.path());
     let file = std::fs::File::create(&errors).expect("a file");
     let server = Server::run_with(command, file.into()).expect("it starts");

@@ -16,7 +16,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_rustls::LazyConfigAcceptor;
 use tokio_rustls::server::TlsStream;
 
-use crate::{Error, files};
+use crate::{Error, certificate, files};
 
 /// The files with the certificate of the service and its key, for
 /// [`serve`](crate::serve). They are read at the start and at each SIGHUP.
@@ -49,8 +49,9 @@ impl Tls {
         self.allow_classical
     }
 
-    /// Reads the files.
-    pub(crate) fn load(&self) -> Result<Arc<ServerConfig>, Error> {
+    /// Reads the files. With the configuration comes the time when the certificate
+    /// of the service ends, in seconds since 1970, if it can be read.
+    pub(crate) fn load(&self) -> Result<(Arc<ServerConfig>, Option<u64>), Error> {
         let of_file = |path: &Path| {
             let place = path.display().to_string();
             move |error: String| Error::new(error).within(&place)
@@ -58,6 +59,7 @@ impl Tls {
         let certificates = CertificateDer::pem_file_iter(&self.certificates)
             .and_then(Iterator::collect::<Result<Vec<_>, _>>)
             .map_err(|error| of_file(&self.certificates)(error.to_string()))?;
+        let end = certificates.first().and_then(|own| certificate::end_of(own));
         let pem = files::read_private(&self.key)?;
         let key = PrivateKeyDer::from_pem_slice(pem.as_bytes())
             .map_err(|error| of_file(&self.key)(error.to_string()))?;
@@ -68,7 +70,7 @@ impl Tls {
             .with_single_cert(certificates, key);
         let mut config = config.map_err(|error| of_file(&self.certificates)(error.to_string()))?;
         config.alpn_protocols = vec![b"http/1.1".to_vec()];
-        Ok(Arc::new(config))
+        Ok((Arc::new(config), end))
     }
 }
 
@@ -206,7 +208,7 @@ const fn has_ml_kem(group: NamedGroup) -> bool {
 /// ML-KEM-768. Every key exchange has ML-KEM, unless the operator allows
 /// classical ones too.
 #[cfg(feature = "aws-lc")]
-fn provider(allow_classical: bool) -> CryptoProvider {
+pub(crate) fn provider(allow_classical: bool) -> CryptoProvider {
     use rustls::crypto::aws_lc_rs::{cipher_suite, default_provider, kx_group};
 
     let mut kx_groups =
@@ -231,7 +233,7 @@ fn provider(allow_classical: bool) -> CryptoProvider {
 /// The same with OpenSSL, but for the key exchanges of ML-KEM with P-256 and
 /// P-384, which `rustls-openssl` does not have.
 #[cfg(all(feature = "openssl", not(feature = "aws-lc")))]
-fn provider(allow_classical: bool) -> CryptoProvider {
+pub(crate) fn provider(allow_classical: bool) -> CryptoProvider {
     use rustls_openssl::{cipher_suite, custom_provider, kx_group};
 
     let mut kx_groups = vec![kx_group::X25519MLKEM768];

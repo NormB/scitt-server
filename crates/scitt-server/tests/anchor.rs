@@ -62,7 +62,15 @@ fn an_older_copy_registers_nothing() {
     copy(old.path(), log.path());
 
     let mut command = program();
-    command.args(["serve", "--listen", "127.0.0.1:0", "--metrics", "127.0.0.1:0", "--data"]);
+    command.args([
+        "serve",
+        "--plain-http",
+        "--listen",
+        "127.0.0.1:0",
+        "--metrics",
+        "127.0.0.1:0",
+        "--data",
+    ]);
     command.arg(log.path());
     let server = Server::run(command).expect("it starts");
     let reply = server.post(&log.statement("urn:example:9"));
@@ -283,7 +291,7 @@ fn a_log_whose_anchor_file_cannot_grow_can_be_read() {
     assert!(last > 40_960, "longer than the limit below");
     let mut command = std::process::Command::new("bash");
     // No file may grow over 40 KiB.
-    let script = "trap '' XFSZ; ulimit -f 40; exec \"$0\" serve --data \"$1\" --listen 127.0.0.1:0";
+    let script = "trap '' XFSZ; ulimit -f 40; exec \"$0\" serve --data \"$1\" --plain-http --listen 127.0.0.1:0";
     command.args(["-c", script, env!("CARGO_BIN_EXE_scitt-server")]).arg(log.path());
     let server = Server::run(command).expect("it starts");
     let id = log.entry(2);

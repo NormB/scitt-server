@@ -95,6 +95,7 @@ fn run(place: &Place, script: &str) -> (bool, Vec<Value>, String) {
         .current_dir(place.path(""))
         .env("PATH", format!("{}:{}:{path}", own.display(), tools.display()))
         .env("COSIGN_PASSWORD", "a password")
+        .env("SSL_CERT_FILE", place.path("roots.pem"))
         .output()
         .expect("a shell");
     let printed = String::from_utf8(output.stdout).expect("a text");
@@ -105,10 +106,10 @@ fn run(place: &Place, script: &str) -> (bool, Vec<Value>, String) {
     (output.status.success(), answers, String::from_utf8_lossy(&output.stderr).into_owned())
 }
 
-fn service() -> Server {
+fn service(place: &Place) -> Server {
     let log = Log::new(KeyType::MlDsa65);
     let set = log.key_set();
-    Server::start(move |request, _| match request.path.as_str() {
+    place.serve(move |request, _| match request.path.as_str() {
         "/keys" => answer("404 Not Found", &[], b""),
         "/.well-known/scitt-keys" => answer("200 OK", &["Content-Type: application/cbor"], &set),
         _ => log.created(&request.body),
@@ -117,13 +118,13 @@ fn service() -> Server {
 
 #[test]
 fn every_recipe_works() {
-    let server = service();
     let place = Place::new();
+    let server = service(&place);
     place.write("release.tar.gz", b"a release");
     let line = "SERVICE=https://log.example\n";
     let script = blocks().concat();
     assert!(script.contains(line), "the line that a reader changes");
-    let script = script.replace(line, &format!("SERVICE={}\n", server.url()));
+    let script = script.replace(line, &format!("SERVICE={}\n", server.https_url()));
     let (ended, answers, errors) = run(&place, &script);
     assert!(ended, "{errors}\n{answers:?}");
 
@@ -142,10 +143,10 @@ fn every_recipe_works() {
 /// What the text says about an image that is not the registered one.
 #[test]
 fn the_check_of_an_image_fails_for_another_one() {
-    let server = service();
     let place = Place::new();
+    let server = service(&place);
     let blocks = blocks();
-    let service = format!("SERVICE={}\n", server.url());
+    let service = format!("SERVICE={}\n", server.https_url());
     let first = blocks[0].replace("SERVICE=https://log.example\n", &service);
     let other = "DIGEST=sha256:$(echo other | sha256sum | cut -d ' ' -f 1)\n";
     let (ended, answers, errors) = run(&place, &[&first, blocks[1], other, blocks[2]].concat());
