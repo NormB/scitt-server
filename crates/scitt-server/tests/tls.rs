@@ -170,19 +170,24 @@ fn a_key_exchange_without_ml_kem_is_refused_unless_it_is_allowed() {
         assert_eq!(offer(vec![hybrid], chacha, TLS_13), None, "nor is ChaCha20");
         assert!(common::send(server.address, "GET", "/", &[], b"").is_err(), "plain HTTP");
 
-        let metrics = server.metrics.expect("an address");
-        let metrics = common::send(metrics, "GET", "/metrics", &[], b"").expect("the metrics");
-        let metrics = String::from_utf8(metrics.body).expect("a text");
         let post_quantum = if cfg!(feature = "aws-lc") { 4 } else { 2 };
         let (classical, refused) = if allowed { (2, 1) } else { (0, 3) };
-        for line in [
+        let lines = [
             format!("scitt_tls_handshakes_total{{result=\"post-quantum\"}} {post_quantum}"),
             format!("scitt_tls_handshakes_total{{result=\"classical\"}} {classical}"),
             format!("scitt_tls_handshakes_total{{result=\"refused-without-ml-kem\"}} {refused}"),
             "scitt_tls_handshakes_total{result=\"failed\"} 2".to_owned(),
             format!("scitt_classical_tls_allowed {}", u8::from(allowed)),
-        ] {
-            assert!(metrics.contains(&line), "{line} in\n{metrics}");
+        ];
+        // A client can see its refusal before the server has counted it.
+        let address = server.metrics.expect("an address");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let metrics = common::send(address, "GET", "/metrics", &[], b"").expect("the metrics");
+            let metrics = String::from_utf8(metrics.body).expect("a text");
+            let Some(line) = lines.iter().find(|line| !metrics.contains(*line)) else { break };
+            assert!(Instant::now() < deadline, "{line} in\n{metrics}");
+            std::thread::sleep(Duration::from_millis(20));
         }
         drop(server);
         let output = std::fs::read_to_string(&output).expect("the output");

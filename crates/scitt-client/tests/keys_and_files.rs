@@ -188,8 +188,16 @@ fn verify_says_what_is_proven_and_what_is_not() {
     let all = verify(&[&["--file", "file"], &receipt[..], &["--service-name", NAME]].concat());
     let json = place.ok(&all);
     assert_eq!(words(&json, "proven"), ["issuer-signature", "file", "registered"]);
-    let not_proven =
-        ["issuer-identity", "truth", "service-identity", "time", "position", "one-log", "newest"];
+    let not_proven = [
+        "issuer-identity",
+        "truth",
+        "service-identity",
+        "time",
+        "position",
+        "one-log",
+        "newest",
+        "key-state",
+    ];
     assert_eq!(words(&json, "not_proven"), not_proven);
     assert_eq!(json["service"]["name"], NAME);
     assert_eq!(json["service"]["registered_at"], 1_798_000_000);
@@ -372,15 +380,23 @@ fn a_wrong_command_line_ends_with_2_and_the_help_says_the_rest() {
         &["keygen", "--algorithm", "rs256", "--out", "k"][..],
         &verify(&["--receipt", "statement"]),
         &verify(&["--service-key", "key.pub"]),
+        &verify(&["--operator-key", "key.pub"]),
+        &verify(&["--known-statement", "statement"]),
         &[],
     ] {
         assert_eq!(place.output(arguments).status.code(), Some(2), "{arguments:?}");
     }
     let help = command(&place.path("")).arg("--help").output().expect("the help").stdout;
     let help = String::from_utf8(help).expect("a text");
-    for word in
-        ["Experimental", "Not in this version", "Exit status", "\n  12  ", "FIPS 203", "FIPS 204"]
-    {
+    for word in [
+        "Experimental",
+        "Not in this version",
+        "Exit status",
+        "\n  12  ",
+        "\n  13  ",
+        "FIPS 203",
+        "FIPS 204",
+    ] {
         assert!(help.contains(word), "{word:?} is in the help");
     }
 }

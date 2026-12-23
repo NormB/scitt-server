@@ -55,6 +55,23 @@ pub enum Error {
     /// taken back. [`Settings::allow_classical_receipts`](crate::Settings)
     /// allows it.
     NoPostQuantumKey,
+    /// Every key of the trusted log that could sign a receipt that is good
+    /// enough is one of [`Settings::withdrawn_keys`](crate::Settings), so no
+    /// receipt could prove anything. Nothing was sent, because an entry cannot
+    /// be taken back.
+    OnlyWithdrawnKeys,
+    /// The receipt that came verifies, but under one of
+    /// [`Settings::withdrawn_keys`](crate::Settings) alone, and no better one
+    /// came. Somebody else can have that key. **Nothing shows that the statement
+    /// is registered, but there may be an entry.**
+    WithdrawnKey {
+        /// The thumbprint of the withdrawn key.
+        key: [u8; 32],
+        /// Where the service says that a receipt is.
+        location: Option<String>,
+        /// Why there is no receipt under another key.
+        cause: String,
+    },
     /// **The statement is registered**, and the service gave a classical
     /// receipt only.
     ClassicalReceipt {
@@ -87,6 +104,12 @@ pub enum Error {
     KeysStatus(u16),
     /// The answer is not a set of public keys.
     Keys(scitt::Error),
+    /// The service answered the request for its `keys` statement with this
+    /// status. It does not say whether it has one.
+    KeysStatementStatus(u16),
+    /// The answer to the request for the `keys` statement is not a signed
+    /// statement, or is too long.
+    KeysStatement(scitt::Error),
 }
 
 impl fmt::Display for Error {
@@ -121,6 +144,15 @@ impl fmt::Display for Error {
                 "a post-quantum receipt needs an ML-DSA-65 or ML-DSA-87 key (FIPS 204) of the \
                  service, and such an algorithm if one is named, so nothing was sent",
             ),
+            Self::OnlyWithdrawnKeys => f.write_str(
+                "every key of the service that could sign the receipt is withdrawn, so no receipt \
+                 could prove anything, and nothing was sent",
+            ),
+            Self::WithdrawnKey { cause, .. } => write!(
+                f,
+                "the receipt verifies, but rests on a withdrawn key alone, so nothing is proven, \
+                 but there may be an entry; another receipt did not come: {cause}"
+            ),
             Self::ClassicalReceipt { cause, .. } => write!(
                 f,
                 "the statement is registered, but the service gave no post-quantum receipt \
@@ -142,6 +174,14 @@ impl fmt::Display for Error {
                 write!(f, "the service answered the request for its keys with the status {status}")
             }
             Self::Keys(error) => write!(f, "the service did not send a set of keys: {error}"),
+            Self::KeysStatementStatus(status) => write!(
+                f,
+                "the service answered the request for its signed statement about its keys with the \
+                 status {status}"
+            ),
+            Self::KeysStatement(error) => {
+                write!(f, "the service did not send a signed statement about its keys: {error}")
+            }
         }
     }
 }

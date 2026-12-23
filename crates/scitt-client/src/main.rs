@@ -10,6 +10,7 @@ compile_error!(
 
 mod commands;
 mod files;
+mod keys;
 mod report;
 
 use std::process::ExitCode;

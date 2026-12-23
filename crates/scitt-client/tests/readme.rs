@@ -7,8 +7,10 @@ mod common;
 
 use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use common::{Log, Place, Server, answer, words};
+use common::{Log, Place, Server, active, answer, keys_json, signed, withdrawn, words};
 use scitt::key::KeyType;
 use serde_json::Value;
 
@@ -20,12 +22,71 @@ fn blocks(language: &str) -> Vec<&'static str> {
     blocks.map(|rest| rest.split("```").next().expect("an end")).collect()
 }
 
+/// Runs lines of a shell, up to the first command that fails. Returns its
+/// status and what the commands printed.
+fn run(place: &Place, server: &Server, script: &str) -> (Option<i32>, Vec<Value>) {
+    let program = Path::new(env!("CARGO_BIN_EXE_scitt-client"));
+    let directory = program.parent().expect("a directory").display();
+    let path = format!("{directory}:{}", std::env::var("PATH").expect("a path"));
+    let output = Command::new("sh")
+        .args(["-euc", script])
+        .current_dir(place.path(""))
+        .env("PATH", path)
+        .env("SERVICE", server.url())
+        .output()
+        .expect("a shell");
+    let printed = serde_json::Deserializer::from_slice(&output.stdout).into_iter::<Value>();
+    (output.status.code(), printed.collect::<Result<_, _>>().expect("JSON"))
+}
+
+/// CLI-108, CLI-109: the commands for later, after the key was withdrawn.
+#[test]
+fn the_commands_for_later_say_that_a_key_was_withdrawn() {
+    let [operator, old, new] = [(); 3].map(|()| Log::new(KeyType::MlDsa65));
+    let first = signed(&keys_json(1, None, &[(&old, active())]), &operator);
+    let keys = [(&new, active()), (&old, withdrawn(1_700_000_000, "stolen"))];
+    let second = signed(&keys_json(2, Some(&first), &keys), &operator);
+    let sets = [Log::key_set_of(&[&old]), Log::key_set_of(&[&new, &old])];
+    let place = Place::new();
+    place.write("release.tar.gz", b"a release");
+    place.write("operator.pem", operator.0.public_key().to_pem().as_bytes());
+    let later = Arc::new(AtomicBool::new(false));
+    let is_later = Arc::clone(&later);
+    let server = Server::start(move |request, _| {
+        let now = usize::from(is_later.load(Ordering::SeqCst));
+        match request.path.as_str() {
+            "/keys" => {
+                answer("200 OK", &["Content-Type: application/cose"], [&first, &second][now])
+            }
+            "/.well-known/scitt-keys" => answer("200 OK", &[], &sets[now]),
+            _ => old.created(&request.body),
+        }
+    });
+    let example = blocks("sh")[1].replace("SERVICE=https://log.example\n", "");
+    let (status, printed) = run(&place, &server, &example);
+    assert_eq!(status, Some(0), "{printed:?}");
+    later.store(true, Ordering::SeqCst);
+
+    let (status, printed) = run(&place, &server, blocks("sh")[2]);
+    let commands: Vec<&str> = printed.iter().filter_map(|json| json["command"].as_str()).collect();
+    assert_eq!(commands, ["fetch-keys", "verify"]);
+    let last = &printed[1];
+    assert_eq!((status, last["error"].as_str()), (Some(13), Some("withdrawn-key")), "{last}");
+    assert_eq!(last["service"]["key_state"]["in_doubt_since"], 1_700_000_000);
+    assert_eq!(last["keys_statement"]["operator_signature"], "verified");
+    let message = last["message"].as_str().expect("a message");
+    for text in ["in doubt since 1700000000", "A fresh receipt settles it"] {
+        assert!(message.contains(text), "{message}");
+    }
+}
+
 #[test]
 fn the_example_works_and_its_output_is_the_one_shown() {
     let log = Log::new(KeyType::MlDsa65);
     let set = log.key_set();
-    let server = Server::start(move |request, _| match request.method.as_str() {
-        "GET" => answer("200 OK", &["Content-Type: application/cbor"], &set),
+    let server = Server::start(move |request, _| match request.path.as_str() {
+        "/keys" => answer("404 Not Found", &[], b""),
+        "/.well-known/scitt-keys" => answer("200 OK", &["Content-Type: application/cbor"], &set),
         _ => log.created(&request.body),
     });
     let place = Place::new();
@@ -35,19 +96,8 @@ fn the_example_works_and_its_output_is_the_one_shown() {
     let service = "SERVICE=https://log.example\n";
     assert!(example.contains(service), "the one line that a reader changes");
     let script = example.replace(service, &format!("SERVICE={}\n", server.url()));
-    let program = Path::new(env!("CARGO_BIN_EXE_scitt-client"));
-    let directory = program.parent().expect("a directory").display();
-    let path = format!("{directory}:{}", std::env::var("PATH").expect("a path"));
-    let output = Command::new("sh")
-        .args(["-euc", &script])
-        .current_dir(place.path(""))
-        .env("PATH", path)
-        .output()
-        .expect("a shell");
-    assert!(output.status.success(), "{output:?}");
-
-    let printed = serde_json::Deserializer::from_slice(&output.stdout).into_iter::<Value>();
-    let printed: Vec<Value> = printed.collect::<Result<_, _>>().expect("JSON");
+    let (status, printed) = run(&place, &server, &script);
+    assert_eq!(status, Some(0), "{printed:?}");
     let commands: Vec<&str> = printed.iter().filter_map(|json| json["command"].as_str()).collect();
     assert_eq!(commands, ["keygen", "fetch-keys", "sign", "register", "verify"]);
     let shown: Value = serde_json::from_str(blocks("json")[0]).expect("JSON");

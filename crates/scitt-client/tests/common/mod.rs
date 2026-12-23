@@ -10,20 +10,22 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use rustls::crypto::SupportedKxGroup;
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{NamedGroup, ServerConfig, ServerConnection, StreamOwned, SupportedProtocolVersion};
-use scitt::key::{Algorithm, KeyType};
+use scitt::checkpoint::{KeyLine, SignatureType};
+use scitt::key::{Algorithm, KeyType, PublicKey};
 use scitt::receipt::{InclusionProof, LogClaims, UnsignedReceipt};
 use scitt::signer::SigningKey;
+use scitt::statement::Draft;
 use scitt::statement::Statement;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// What the server got.
 #[derive(Debug, Clone)]
@@ -277,10 +279,95 @@ impl Log {
         answer("201 Created", &headers, &self.receipt(statement))
     }
 
+    /// The key set with the keys of these services.
+    pub fn key_set_of(logs: &[&Self]) -> Vec<u8> {
+        let count = u8::try_from(logs.len()).ok().filter(|count| *count < 24);
+        let mut set = vec![0x80 + count.expect("a few keys")];
+        for log in logs {
+            set.extend(log.0.public_key().to_cose_key());
+        }
+        set
+    }
+
     /// The key set with this one key.
     pub fn key_set(&self) -> Vec<u8> {
-        [&[0x81], self.0.public_key().to_cose_key().as_slice()].concat()
+        Self::key_set_of(&[self])
     }
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes.iter().fold(String::new(), |mut out, byte| {
+        write!(out, "{byte:02x}").expect("a text takes it");
+        out
+    })
+}
+
+/// The origin of the log's checkpoints, the subject of its own statements.
+pub const ORIGIN: &str = "log.example/tlog/1";
+
+/// The key line for checkpoints of the log `origin`, always with the same key.
+pub fn checkpoint_line(origin: &str) -> String {
+    static KEY: OnceLock<PublicKey> = OnceLock::new();
+    let key = KEY.get_or_init(|| Log::new(KeyType::MlDsa44).0.public_key().clone());
+    let line = KeyLine::new(origin, SignatureType::MlDsa44Cosignature, key.clone());
+    line.expect("a key line").to_string()
+}
+
+/// The JSON of a `keys` statement. Each key is with its state, for example
+/// `{"state": "active"}`.
+pub fn keys_json(number: u64, previous: Option<&[u8]>, keys: &[(&Log, Value)]) -> Value {
+    let entry = |bytes: &[u8]| {
+        let statement = Statement::read_within(bytes, usize::MAX).expect("a statement");
+        let entry = statement.cose().entry();
+        hex(&entry)
+    };
+    let key = |(log, state): &(&Log, Value)| {
+        let key = log.0.public_key();
+        let algorithm = match key.key_type() {
+            KeyType::P256 => Algorithm::Es256,
+            KeyType::MlDsa65 => Algorithm::MlDsa65,
+            KeyType::MlDsa87 => Algorithm::MlDsa87,
+            other => panic!("no service has a key of the type {other:?} here"),
+        };
+        let mut out = state.clone();
+        out["alg"] = algorithm.number().into();
+        out["key"] = URL_SAFE_NO_PAD.encode(key.to_cose_key()).into();
+        out
+    };
+    json!({
+        "type": "keys", "version": 1, "number": number, "previous": previous.map(entry),
+        "name": NAME, "origin": ORIGIN,
+        "receipt_keys": keys.iter().map(key).collect::<Vec<_>>(),
+        "checkpoint_keys": [checkpoint_line(ORIGIN)],
+    })
+}
+
+pub fn active() -> Value {
+    json!({ "state": "active" })
+}
+
+pub fn retired() -> Value {
+    json!({ "state": "retired" })
+}
+
+pub fn withdrawn(at: u64, reason: &str) -> Value {
+    json!({ "state": "withdrawn", "at": at, "reason": reason })
+}
+
+/// The statement of the log that `json` names, with this content, signed by
+/// `operator`, an ML-DSA-65 key.
+pub fn signed_as(json: &Value, content: Vec<u8>, operator: &Log) -> Vec<u8> {
+    let text = |name: &str| json[name].as_str().expect("a text");
+    Draft::with_content(text("name"), text("origin"), "application/json", content)
+        .and_then(|draft| draft.key(operator.0.public_key()).prepare(Algorithm::MlDsa65))
+        .and_then(|unsigned| unsigned.sign(&operator.0))
+        .expect("a statement")
+}
+
+/// [`signed_as`] with the JSON itself.
+pub fn signed(json: &Value, operator: &Log) -> Vec<u8> {
+    signed_as(json, json.to_string().into_bytes(), operator)
 }
 
 /// How the command ended.
