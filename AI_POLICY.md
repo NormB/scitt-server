@@ -6,16 +6,18 @@ in scitt-server's development. scitt-server follows
 
 ## AI agents in this project
 
-- The maintainer uses AI coding agents to write code, tests and documentation
-  for scitt-server.
-- The maintainer reviews their work before it reaches `main`.
+- The maintainer sets the project's direction, its rules and its quality
+  standards, and decides what is built.
+- AI coding agents write code, tests and documentation, and review each
+  other's work. A change is merged only when it has passed every gate below.
+- The maintainer does not read every change before it reaches `main`.
 - Commits, pull requests and files do not name the agent that wrote them. This
   file is the statement that agents take part in the work, for every change.
 
 ## Who is responsible
 
-The maintainer listed in [MAINTAINERS.md](MAINTAINERS.md) takes responsibility
-for everything merged into `main`, whoever wrote it.
+The maintainer listed in [MAINTAINERS.md](MAINTAINERS.md) takes full
+responsibility for everything merged into `main`, whoever wrote it.
 
 ## The gates every change passes
 

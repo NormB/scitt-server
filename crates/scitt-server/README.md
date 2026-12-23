@@ -432,4 +432,7 @@ Independent open-source software, not a product of the IETF. Report a security
 problem as
 [SECURITY.md](https://github.com/NormB/scitt-server/blob/main/SECURITY.md) says.
 
+[AI_POLICY.md](https://github.com/NormB/scitt-server/blob/main/AI_POLICY.md) says how
+AI coding agents take part in the work.
+
 Minimum Rust version: 1.99. License: MIT or Apache-2.0, at your choice.

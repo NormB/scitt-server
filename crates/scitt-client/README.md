@@ -368,4 +368,7 @@ follows are in the
 [specification](https://github.com/NormB/scitt-server/blob/main/docs/spec.md),
 sections 7 and 20.
 
+[AI_POLICY.md](https://github.com/NormB/scitt-server/blob/main/AI_POLICY.md) says how
+AI coding agents take part in the work.
+
 Minimum Rust version: 1.85. License: MIT or Apache-2.0, at your choice.

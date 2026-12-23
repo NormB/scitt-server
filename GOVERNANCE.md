@@ -4,7 +4,7 @@
 
 | Role | Who | What they do |
 |---|---|---|
-| Maintainer | The accounts in [MAINTAINERS.md](MAINTAINERS.md): today one | Reviews and merges pull requests, handles security reports, enforces the [Code of Conduct](CODE_OF_CONDUCT.md) |
+| Maintainer | The accounts in [MAINTAINERS.md](MAINTAINERS.md): today one | Decides what is built and by which rules changes are merged, handles security reports, enforces the [Code of Conduct](CODE_OF_CONDUCT.md) |
 | Committer | Nobody besides the maintainer today | Merges reviewed pull requests |
 | Contributor | Anyone whose pull request is merged | Follows [CONTRIBUTING.md](CONTRIBUTING.md): the test first, the hooks turned on, each commit signed and signed off |
 

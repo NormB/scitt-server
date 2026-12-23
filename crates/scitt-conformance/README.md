@@ -114,3 +114,6 @@ it reads 1 MiB, and of a key set 256 keys. The report says when there was more.
 The rules are in the [specification](../../docs/spec.md), section 22. In the CI of
 this project the program runs against `scitt-server`, against a service with a fault
 for each check, and against scitt-ccf-ledger in a container.
+
+[AI_POLICY.md](https://github.com/NormB/scitt-server/blob/main/AI_POLICY.md) says how
+AI coding agents take part in the work.
