@@ -3,7 +3,7 @@ title = "A tamper-evident log for signed statements"
 template = "index.html"
 
 [extra]
-eyebrow = "Open source · Written in Rust · One program, one SQLite file"
+eyebrow = "Open source · Written in Rust · Post-quantum by default"
 lead = "scitt-server answers each statement with a receipt that anyone can check offline. A change or a removal in the log shows to whoever kept a receipt or a checkpoint. It follows SCITT, the IETF architecture for the transparency of supply chains."
 pq_line = "**Post-quantum by default:** key exchange with ML-KEM and signatures with ML-DSA (FIPS 203 and 204) are required. Whatever is weaker is an option that says so. See [post-quantum](@/docs/post-quantum.md)."
 
@@ -29,7 +29,7 @@ weaker = "`--allow-classical-tls`, for the service and for the client"
 [[extra.pq]]
 where = "Receipts"
 default = "ML-DSA-65, or ML-DSA-87"
-weaker = "None in the service. The client takes one of another service with `--allow-classical-receipt`"
+weaker = "A second key for ES256, with `init --classical-receipt-key`. It signs only for a client that asks for it"
 
 [[extra.pq]]
 where = "Checkpoints"
@@ -83,7 +83,7 @@ link_text = "Policy and issuers"
 [[extra.features]]
 title = "The policy is in the log"
 icon = "policy"
-body = "Who may register is an entry of the log, signed with a key that is not on the server. Each change is one too, so everybody can see it."
+body = "Who may register, and which keys sign, are entries of the log, signed with a key that is not on the server. Each change is one too, so everybody can see it."
 link = "@/docs/policy.md"
 link_text = "Policy and issuers"
 
@@ -95,6 +95,13 @@ link = "@/docs/backup.md"
 link_text = "Backup and the anchor file"
 
 [[extra.features]]
+title = "A witness for others"
+icon = "log"
+body = "The same program signs the checkpoints of other logs, and never two versions of one. So operators can watch over each other."
+link = "@/docs/witness.md"
+link_text = "Be a witness"
+
+[[extra.features]]
 title = "One program to run"
 icon = "program"
 body = "No database server and no queue. TLS, backup, a check of the whole log and numbers for Prometheus are built in."
@@ -104,19 +111,19 @@ link_text = "Run it under systemd"
 
 ## Known limitations
 
-Of scitt-server 0.1.0-alpha.3; [status](@/docs/status.md) has the whole list.
+Of scitt-server 0.1.0; [status](@/docs/status.md) has the whole list.
 
-- **No witnesses.** An operator can show different logs to different people, and
-  nobody notices unless users compare checkpoints.
+- **The log does not use witnesses yet.** An operator can show different logs to
+  different people, and nobody notices unless users compare checkpoints.
 - **No certificates of issuers.** The policy lists each issuer with its keys.
 - **No rate limits**, only limits on size, time, connections and waiting requests.
-- **No way to change the keys of a log**, or to repair one that lost entries.
+- **No way to repair a log** that lost entries, or to remove a statement.
 
 ## What it will not do
 
 - **Store your content.** The log is permanent, so it takes digests only.
 - **Tell you that a statement is true.** A receipt shows that the statement was
-  recorded, and that it has not changed since.
+  recorded, and that it has not changed since. The time is the operator's word.
 - **Prove on its own that everyone sees the same log.** That takes independent
   witnesses, which the [design](@/docs/design.md) includes.
 

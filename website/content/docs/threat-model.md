@@ -1,14 +1,14 @@
 +++
 title = "Threat model and limits"
-description = "What a service protects against, what it does not, and whom you have to trust today."
+description = "What a service protects against, what it does not, and what you have to trust its operator for."
 weight = 34
 
 [extra]
 group = "concepts"
 +++
 
-In this version **the users of a service have to trust its operator**. The table
-says for what. The [design](@/docs/design.md) has the longer version, with what is
+The users of a service have to trust its operator for some things. The table says
+for what. The [design](@/docs/design.md) has the longer version, with what is
 planned.
 
 ## Whom to trust for what
@@ -31,8 +31,10 @@ planned.
 | A listed issuer | Registers false statements, or text dressed as a digest | It is signed in its name, for ever; the policy can remove it | What is registered stays |
 | Somebody with the database | Changes, removes or reorders entries | Each start and `verify` find it | **A changed time is not found**: it is not in the tree |
 | A careless operator | Restores an old backup | The [anchor file](@/docs/backup.md) | A copy elsewhere, with an anchor file of its own |
-| A dishonest operator | Shows two versions of the log, or backdates | Kept checkpoints prove it, if somebody compares them | **No witnesses**, so nobody has to notice |
-| A thief of the receipt key | Forges receipts | | Whoever checks receipts only |
+| A dishonest operator | Shows two versions of the log, or backdates | Kept checkpoints prove it, if somebody compares them | **The log does not send its checkpoints to witnesses yet**, so nobody has to notice |
+| A thief of the receipt key | Forges receipts | The operator [withdraws the key](@/docs/change-keys.md#if-a-receipt-key-was-stolen), and `scitt-client` refuses its receipts | Whoever does not fetch the statement about the keys |
+| A thief of the operator key | Admits issuers, names other keys | Each change is an entry that everybody can read, and has to be applied on the server | A thief who has the server too |
+| An operator who runs a [witness](@/docs/witness.md) for a log | Helps that log to show two versions | | A quorum of one: whoever needs more asks several witnesses that know nothing of each other |
 
 ## What a receipt shows
 
@@ -45,11 +47,13 @@ planned.
 | The holder of the service's key signed a log with this statement in it | When it was registered, and at which place in the log |
 | | That everybody sees the same log |
 | | That there is no newer statement about the same subject |
+| | That the key of the service was not withdrawn, if you gave no statement about the keys |
 
 ## Personal data
 
-A log cannot forget. Its entries are public, and there is no command to remove
-one.
+A log does not forget. Its entries are public, and this version has no command to
+remove one. A log made without [`--allow-removal`](@/docs/policy.md#removal) can never
+remove one.
 
 - Never put a name, a number or an address in the issuer or the subject.
 - A digest of something that can be guessed is not anonymous: whoever tries all

@@ -7,7 +7,7 @@
 {% set x = section.extra %}
 {# What each crate is today; website/data/crates.toml explains the states. #}
 {% set today = load_data(path="data/crates.toml") %}
-{% set labels = {"planned": "Not started", "building": "Being built", "alpha": "Experimental alpha", "released": "Released"} %}
+{% set labels = {"planned": "Not started", "building": "Being built", "released": "Released"} %}
 <section class="hero">
   <img class="hero-mark" src="{{ get_url(path='favicon.svg') }}" alt="" width="88" height="88">
   <p class="eyebrow">{{ x.eyebrow }}</p>

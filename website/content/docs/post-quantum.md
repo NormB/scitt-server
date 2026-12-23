@@ -14,7 +14,7 @@ that has a name and can be seen. The reasons are in
 | Where | Default | The weaker choice |
 |---|---|---|
 | **Connections** | TLS 1.3 with ML-KEM only | `--allow-classical-tls`, of `scitt-server serve` and of the client |
-| **Receipts** | ML-DSA-65, or ML-DSA-87 with `init --algorithm ml-dsa-87` | None in the service. `scitt-client register --allow-classical-receipt` takes one of another service |
+| **Receipts** | ML-DSA-65, or ML-DSA-87 with `init --algorithm ml-dsa-87` | `init --classical-receipt-key` adds an ES256 key, which signs only for clients that ask for it. `scitt-client register --allow-classical-receipt` takes such a receipt |
 | **Checkpoints** | ML-DSA-44 | `init --classical-checkpoint-key` adds Ed25519 beside it |
 | **Operator key** | ML-DSA-65 or ML-DSA-87, as the receipts | None |
 | **Issuers** | ML-DSA-65 or ML-DSA-87 | `--classical-issuer`, of `init` and `policy next`, for one issuer |
@@ -56,14 +56,15 @@ be checked after that needs ML-DSA.
 - The [metrics](@/docs/monitoring.md) count entries and TLS connections of both
   kinds.
 
-The algorithm of a log is fixed at `init`: this version has no way to change it.
+The algorithm of the receipts can be changed with a [new key](@/docs/change-keys.md). That
+of the checkpoints is always ML-DSA-44.
 
 ## Older peers, and what they cost
 
 | Peer | By default | What lets it in, and the cost |
 |---|---|---|
 | A TLS client without ML-KEM, such as one on OpenSSL before 3.5 | Refused. The service says so on standard error | `scitt-server serve --allow-classical-tls`. Its traffic can be recorded now and read later. The service warns at every start |
-| A client that knows no ML-DSA | Cannot check the receipts | Nothing yet. A second, classical receipt for such clients comes with a later version |
+| A client that knows no ML-DSA | Cannot check the receipts | `init --classical-receipt-key`, or [later](@/docs/change-keys.md#a-key-for-clients-that-do-not-know-ml-dsa). The client asks with `?alg=-7`. Whoever trusts that key trusts a classical signature |
 | An issuer that signs with ES256, for example | Refused | [`--classical-issuer`](@/docs/policy.md#an-issuer-without-ml-dsa). The policy is in the log, so everybody sees it |
 | A service without ML-KEM or ML-DSA | `scitt-client` sends it nothing | `--allow-classical-tls` and `--allow-classical-receipt`, for one call |
 

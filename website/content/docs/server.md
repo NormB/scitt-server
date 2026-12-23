@@ -22,7 +22,10 @@ Makes a new log: database, keys, and a policy that names the issuers.
 | `--name` | The URL | The name of the log in its receipts, a URI, for ever |
 | `--anchor` | Beside the directory of the log, with `.anchor` added to its name | Where to keep the [anchor file](@/docs/backup.md#the-anchor-file), best on another disk |
 | `--algorithm` | `ml-dsa-65` | The algorithm that signs the receipts and the statements of the operator: `ml-dsa-65` or `ml-dsa-87` |
+| `--operator-key` | None | A file with the public key of one more [operator](@/docs/keys.md#several-operators), for ML-DSA in PEM. Can be repeated |
+| `--classical-receipt-key` | Off | Make a receipt key for ES256 too. It signs only for clients that ask for it |
 | `--classical-checkpoint-key` | Off | Sign checkpoints with Ed25519 too, for readers that do not know ML-DSA-44 |
+| `--allow-removal` | Off | Announce that statements may be [removed](@/docs/policy.md#removal) one day. Without it that is never possible, and this version cannot do it yet |
 | `--issuer` | One issuer at least | Who may register: a name and a file with its public key for ML-DSA in PEM. Can be repeated |
 | `--classical-issuer` | None | The same for an issuer that [cannot use ML-DSA yet](@/docs/policy.md#an-issuer-without-ml-dsa) |
 
@@ -93,6 +96,50 @@ Logs a signed policy. The service must be stopped.
 | `--data` | Required | The directory of the log |
 | `--anchor` | Where it was at `init` | The anchor file |
 
+## scitt-server keys make
+
+Makes a private key, and beside it a file with the public one, with `.pub` added to its
+name. [Change the keys](@/docs/change-keys.md) uses this and the next three commands.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--algorithm` | `ml-dsa-65` | `ml-dsa-65` or `ml-dsa-87` for receipts and for an operator, `es256` for receipts, `ed25519` for checkpoints |
+| `--out` | Required | Where to write the private key. In the directory of the log its name begins with `receipt-key` or `checkpoint-key` and ends with `.pem` |
+
+## scitt-server keys next
+
+Prints the keys in force as JSON, with the number of the next statement, to be edited.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--data` | Required | The directory of the log |
+| `--add` | None | A file with a new public key for ML-DSA. It signs the receipts from then on |
+| `--classical-receipt-key` | None | The same for a classical key. It signs only for clients that ask for its algorithm |
+| `--retire` | None | The thumbprint of a key that signs no more. Its receipts stay good |
+| `--withdraw` | None | The thumbprint of a key that was stolen or may have been, since when in seconds since 1970, and why. This cannot be taken back |
+| `--classical-checkpoint-key` | None | A file with a public Ed25519 key that signs checkpoints too, in place of the one that the log has |
+| `--no-classical-checkpoint-key` | Off | Sign checkpoints with ML-DSA-44 only |
+
+## scitt-server keys sign
+
+Signs the JSON of the keys, and shows what it says. It needs neither the log nor a
+network.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--key` | Required | The file with the operator's private key |
+| `--out` | Required | Where to write the signed statement. An existing file is not written over |
+
+## scitt-server keys apply
+
+Logs the signed keys. The service must be stopped, and signs with them from its next
+start on. Nothing is written if a private key is missing.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--data` | Required | The directory of the log |
+| `--anchor` | Where it was at `init` | The anchor file |
+
 ## scitt-server override next
 
 Prints the JSON for the state that the log has now, and why nothing confirms it.
@@ -118,6 +165,44 @@ Logs a signed override, and starts a new anchor file. The service must be stoppe
 |---|---|---|
 | `--data` | Required | The directory of the log |
 | `--anchor` | Where it was at `init` | The anchor file |
+
+## scitt-server witness init
+
+Makes a new [witness](@/docs/witness.md): its keys, and an empty state.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--data` | Required | The directory of the witness. It must be empty or not exist |
+| `--name` | Required | Its name for ever, such as `witness.example/w1`: a domain name of yours, without `https://` |
+| `--classical-witness-key` | Off | Sign with Ed25519 too, for logs and users that do not know ML-DSA-44 |
+
+## scitt-server witness serve
+
+Runs the witness, until it gets SIGINT or SIGTERM.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--data` | Required | The directory of the witness |
+| `--logs` | Required | A file with the logs that it knows, at most 32 lines of [tlog-policy](https://c2sp.org/tlog-policy): `log`, the key line of the log, and its URL |
+| `--listen` | `127.0.0.1:8080` | The address and port to listen on |
+| `--tls-cert` | None | As for `serve` |
+| `--tls-key` | None | As for `serve` |
+| `--allow-classical-tls` | Off | As for `serve` |
+| `--metrics` | Off | Serves numbers at `/metrics` on this loopback address |
+| `--insecure-plain-http-on-network` | Off | As for `serve` |
+| `--ca` | The authorities of the system | Trust only the certificate authorities in this PEM file when a log is asked |
+| `--allow-classical-tls-to-logs` | Off | Ask logs without ML-KEM too, and over TLS 1.2 |
+| `--confirm-clock` | Off | Take the clock of this machine for right, after you have looked at it. Needed once if a log was silent for more than 366 days |
+
+## scitt-server witness evidence
+
+Prints what the witness keeps of logs that showed two versions of themselves, and the
+checkpoints that came with a wrong proof. The witness can run meanwhile.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--data` | Required | The directory of the witness |
+| `--log` | All | Only that of the log with this name |
 
 ## Exit status
 

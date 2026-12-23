@@ -122,6 +122,27 @@ Apply it as in step 3. The policy is in the log, so everybody sees the exception
 Each start names the issuer, and `scitt-server verify` says how many such entries it
 has. `init` takes `--classical-issuer` too.
 
+## Removal
+
+This version cannot remove a statement. If a law or a court could one day ask for it,
+decide before you make the log:
+
+```sh
+scitt-server init --data ./other --url https://other.example --allow-removal \
+  --issuer https://issuer.example issuer.pem.pub >/dev/null
+scitt-server policy next --data ./other | jq .removal
+```
+
+```text
+true
+```
+
+- The first policy then announces it to everybody who registers something. The option
+  only keeps the way open: the command that removes comes with a later version.
+- **A log made without it can never remove a statement**, with any version. A later policy
+  that turns `removal` on is refused, by the service and by `verify`.
+- To turn it off for good, change it to `false` in the JSON, then sign and apply that.
+
 ## What a policy can say
 
 | Member | Default | Meaning |
@@ -131,12 +152,14 @@ has. `init` takes `--classical-issuer` too.
 | `hash_algorithms` | -16, -43, -44 | SHA-256, SHA-384 and SHA-512 |
 | `limits` | 49,152 bytes; 512; 256; 4 | Length of a statement, characters of issuer and of subject, certificates |
 | `operator_keys` | The one of `init` | Who may sign the next change |
-| `runs_until` | None | How long the operator means to run the log. It is a statement, and the program does not act on it |
+| `runs_until` | None | How long the operator means to run the log. A day such as `"2036-12-31"`, or `null`; any other text is refused. The program does not act on it |
+| `removal` | `false` | Whether statements may be [removed](#removal) one day. `true` only with `init --allow-removal` |
+| `entry_rule`, `receipt_profile` | One value each | How to check a receipt of this log: how an entry is made from a statement, and the tree. They cannot change |
 | `name`, `origin` | From `init` | The identity of the log. They cannot change |
 
 These members are there for later versions, and this one refuses any other value
-than the default: `extra_headers`, `witnesses`, `receipt_after_quorum`,
-`removal`, `order`, and `roots` of an issuer.
+than the default: `extra_headers`, `witnesses`, `receipt_after_quorum`, `order`, and
+`roots` of an issuer.
 
 ## Rules that no policy changes
 

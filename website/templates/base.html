@@ -60,10 +60,6 @@
     </div>
   </header>
   <main id="main" tabindex="-1">
-    {# On every page, first under the header; its words are in
-       data/crates.toml, which changes with each release. #}
-    {% set today = load_data(path="data/crates.toml") %}
-    <p class="warn-strip" role="note" aria-label="Experimental">{{ <icon name="alert" /> }}<span><strong class="warn-strip-label">Experimental:</strong> {{ today.warning }} <a href="{{ get_url(path='@/docs/status.md') }}">What is built</a>.</span></p>
     <div class="page">
     {# Cloudflare would show `crate@version` as "[email protected]" without
        these two marks. #}

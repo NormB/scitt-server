@@ -10,8 +10,8 @@ group = "start"
 This page makes a log and starts the service on one machine, without TLS. Work in
 an empty directory, and use the same one for the pages after it.
 
-Messages that go to standard error, such as the warning that this is
-experimental, are left out here.
+Messages that go to standard error, such as the warning that the log has one operator
+key only, are left out here.
 
 ## Make a key for an issuer
 
@@ -57,6 +57,8 @@ Start the service with: scitt-server serve --data ./log
 - The receipts are signed with ML-DSA-65. `--algorithm ml-dsa-87` takes the larger
   one.
 - `--issuer` names who may register, and with which key. It can be repeated.
+- Decide now whether a statement may ever be [removed](@/docs/policy.md#removal):
+  without `--allow-removal` the log can never do it.
 - The URL is also the name of the log in its receipts, for ever. `--name` gives
   it another one.
 

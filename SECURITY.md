@@ -27,10 +27,9 @@ These are targets, not guarantees: the project has one maintainer.
 
 ## Supported versions
 
-Only experimental alphas of `scitt`, `scitt-server` and `scitt-client` are
-published. They are not for real use. A fix is made on `main` and ships in the
-next alpha of the crate; no older version gets one. Reports about the design and
-about the code on `main` are welcome now, while changes are cheap.
+The newest 0.x version of `scitt`, `scitt-server` and `scitt-client` is supported. A fix
+is made on `main` and ships in the next version of the crate; no older version gets one.
+Reports about the design and about the code on `main` are welcome too.
 
 No independent audit of the project has been made.
 
@@ -57,7 +56,7 @@ A report that somebody can do one of these is in scope:
 Out of scope, because they are known and documented:
 
 - A dishonest operator who shows different logs to different people. The log
-  does not use witnesses yet.
+  does not send its checkpoints to witnesses yet.
 - A changed time of registration in the database. The time is not in the tree.
 - A copy of the log that runs elsewhere with a copy of its anchor file.
 - A flood of requests. There are no rate limits yet.

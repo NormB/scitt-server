@@ -84,7 +84,8 @@ entry = SHA-256(the signed statement)      its identifier, 64 hexadecimal digits
 leaf  = SHA-256(0x00 || entry)             its place in the tree
 ```
 
-So whoever has a statement can compute its entry, before it is sent and without
+The signed statement is hashed with an empty unprotected header. The policy of the log
+names this rule as `entry_rule`. So whoever has a statement can compute its entry, before it is sent and without
 asking anybody. The time of registration is **not** in the tree: it is in the
 receipt, and it is what the clock of the service said.
 
@@ -96,5 +97,5 @@ checkpoints of the same size with different roots prove it, but somebody has to
 compare them.
 
 Independent witnesses are the answer: they sign a checkpoint only if it extends
-the one that they saw before. They are in the
-[design](@/docs/design.md) and not in this version.
+the one that they saw before. scitt-server can [be such a witness](@/docs/witness.md) for
+other logs. It does not send the checkpoints of its own log to witnesses yet.

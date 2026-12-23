@@ -13,12 +13,13 @@ group = "reference"
 | [`scitt-client`](https://docs.rs/scitt-client) | Registering over HTTPS. It blocks the calling thread | HTTPS |
 | [`scitt-server`](https://docs.rs/scitt-server) | Running the service inside a program or a test | A directory, and a listener that you give |
 
-They are alphas: each version can change the interface, so depend on one exactly.
+They follow Cargo's rules for 0.x: a change that breaks a caller needs 0.2.0. The feature
+`ccf` is an exception, because a draft without an assigned number defines its format.
 
 ```toml
 [dependencies]
-scitt = "=0.1.0-alpha.4"
-scitt-client = { version = "=0.1.0-alpha.3", default-features = false, features = ["aws-lc"] }
+scitt = "0.1.0"
+scitt-client = { version = "0.1.0", default-features = false, features = ["aws-lc"] }
 ```
 
 ## Check a receipt
@@ -74,13 +75,14 @@ to send next, and you send it.
 | `receipt` | Writes, reads and checks receipts |
 | `checkpoint` | Signed checkpoints and the cosignatures of witnesses |
 | `policy` | Which logs and witnesses a caller trusts, and how many are enough |
+| `witness` | Whether a witness signs a checkpoint |
 | `log_proof` | One file that proves an entry and its position |
 | `post_quantum` | Whether every signature of an entry is ML-DSA |
 | `client` | The rules of a registration, without a connection |
 | `tree`, `tile` | The Merkle tree, its proofs, and the files that a log serves |
 | `key` | Public keys and algorithms |
 | `signer` | Private keys. Only with the feature `signer` |
-| `ccf` | Receipts of Microsoft's scitt-ccf-ledger. Only with the feature `experimental-ccf` |
+| `ccf` | Receipts of Microsoft's scitt-ccf-ledger. Only with the feature `ccf` |
 
 ## Features
 
@@ -89,7 +91,7 @@ to send next, and you send it.
 | All | `aws-lc` | On | Cryptography from AWS-LC |
 | All | `openssl` | Off | Cryptography from the OpenSSL of the system. Needs the default features off |
 | `scitt` | `signer` | Off | Private keys |
-| `scitt` | `experimental-ccf` | Off | Receipts of scitt-ccf-ledger |
+| `scitt` | `ccf` | Off | Receipts of scitt-ccf-ledger |
 | `scitt-client` | `cli` | On | The command. Without it the crate is the library alone |
 
 Minimum Rust: 1.85 for `scitt` and `scitt-client`, 1.99 for `scitt-server`.

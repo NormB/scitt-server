@@ -3,32 +3,27 @@
 #
 #   planned     nothing exists yet
 #   building    code exists, nothing is on crates.io
-#   alpha       `version` is on crates.io, as an experiment
-#   released    `version` is on crates.io, for use
+#   released    `version` is on crates.io
 #
 # The website workflow fails while a `version` here is not on crates.io.
-# `warning` is the line under the header of every page. README.md and SECURITY.md
-# say the same in their own words.
-
-warning = "Do not use it for anything real. It will change, nobody outside the project has reviewed it, and its users have to trust the operator."
 
 [[crates]]
 name = "scitt"
 what = "Library"
-state = "alpha"
-version = "0.1.0-alpha.4"
+state = "released"
+version = "0.1.0"
 text = "Makes and checks statements, receipts, checkpoints and proofs. Opens no socket and no file."
 
 [[crates]]
 name = "scitt-server"
 what = "Server"
-state = "alpha"
-version = "0.1.0-alpha.3"
-text = "The transparency service: one program and one SQLite file, with TLS. It has no witnesses yet, so its users have to trust its operator."
+state = "released"
+version = "0.1.0"
+text = "The transparency service, with TLS. It can be a witness for the logs of others, and does not send its own checkpoints to witnesses yet."
 
 [[crates]]
 name = "scitt-client"
 what = "Client"
-state = "alpha"
-version = "0.1.0-alpha.3"
+state = "released"
+version = "0.1.0"
 text = "A command that signs a statement about a file, registers it and checks the receipt. The file stays where it is."

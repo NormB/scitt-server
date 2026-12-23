@@ -59,9 +59,9 @@ UNTOUCHED = re.compile(r"<!--email_off-->.*?<!--/email_off-->", re.S)
 ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 LINK = re.compile(r"(\]\(|^\[[^\]]+\]:\s*)([^)\s]+)", re.M)
 # A crate with its version, as in a command, a sentence, an address or a manifest:
-# `scitt-server@0.1.0-alpha.2`, `scitt = "=0.1.0-alpha.3"`.
+# `scitt-server@0.1.0-alpha.2`, `scitt = "0.1.0"`.
 VERSIONED = re.compile(
-    r"\b(scitt(?:-server|-client)?)(?:[@/ -]|-v| = (?:\{ version = )?(?:\"|&quot;)=)(\d+\.\d+\.\d+(?:-[a-z]+\.\d+)?)"
+    r"\b(scitt(?:-server|-client)?)(?:[@/ -]|-v| = (?:\{ version = )?(?:\"|&quot;)=?)(\d+\.\d+\.\d+(?:-[a-z]+\.\d+)?)"
 )
 EXPIRES = re.compile(r"^Expires: (\S+)$", re.M)
 
@@ -152,7 +152,7 @@ def llms_txt(root):
     config = tomllib.loads((root / "website/config.toml").read_text(encoding="utf-8"))
     crates = tomllib.loads((root / "website/data/crates.toml").read_text(encoding="utf-8"))
     pages = documentation(root)
-    lines = ["# scitt-server", "", f"> {config['description']}", "", f"Experimental. {crates['warning']}", ""]
+    lines = ["# scitt-server", "", f"> {config['description']}", ""]
     lines += [f"- {c['name']} {c.get('version', '')}: {c['text']}" for c in crates["crates"]]
     for group, heading in config["extra"]["docs_groups"]:
         lines += ["", f"## {heading}", ""]
@@ -287,8 +287,8 @@ def unpublished(crates, has):
     whether crates.io has a version of a crate."""
     for crate in crates:
         name, version = crate["name"], crate.get("version")
-        if (crate["state"] in ("alpha", "released")) != (version is not None):
-            yield f"{name}: the states alpha and released need a version, and no other state has one"
+        if (crate["state"] == "released") != (version is not None):
+            yield f"{name}: the state released needs a version, and no other state has one"
         elif version is not None and not has(name, version):
             yield f"{name} {version} is not on crates.io"
 

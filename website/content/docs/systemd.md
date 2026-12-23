@@ -10,7 +10,8 @@ group = "how-to"
 This page sets up a service on a Linux host with systemd. A test runs it from top
 to bottom on Ubuntu 24.04. It needs `sudo` and
 [both programs](@/docs/install.md), and uses the name `log.example.com`: write
-your own.
+your own. Each independent log needs a host name of its own, because clients fetch the
+keys at the root of the host.
 
 ## A user and its directories
 
