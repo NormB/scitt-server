@@ -144,7 +144,7 @@ No type of either library is in the interface of this one.
 
 ```toml
 [dependencies]
-scitt = "0.1.0"
+scitt = "0.2.0"
 ```
 
 The interface follows Cargo's rules for 0.x: a change that breaks a caller needs the next 0.x

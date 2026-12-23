@@ -1,7 +1,7 @@
 [package]
 name = "scitt-client"
 description = "Signs statements about files, registers them with a SCITT transparency service, and checks the receipts offline. A command and a library."
-version = "0.1.0"
+version = "0.2.0"
 edition.workspace = true
 rust-version = "1.85"
 license.workspace = true
@@ -40,7 +40,7 @@ rustix = { version = "1.1.7", features = ["process"], optional = true }
 rustls = { version = "0.23.49", default-features = false, features = ["std", "tls12"] }
 rustls-native-certs = "0.8.5"
 rustls-openssl = { version = "0.4.2", default-features = false, features = ["tls12"], optional = true }
-scitt = { path = "../scitt", version = "=0.1.0", default-features = false }
+scitt = { path = "../scitt", version = "=0.2.0", default-features = false }
 serde = { version = "1.0.230", features = ["derive"], optional = true }
 serde_json = { version = "1.0.154", optional = true }
 # The provider and the certificates that it trusts are given to it, so none of

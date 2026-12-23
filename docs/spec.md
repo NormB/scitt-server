@@ -1,6 +1,6 @@
 # Specification of scitt and scitt-server
 
-State: 23 December 2026, with 0.1.0. It says exactly what the library `scitt`
+State: 23 December 2026, with 0.2.0. It says exactly what the library `scitt`
 and the program `scitt-server` do. The reasons are in [design.md](design.md),
 the choices in [decisions.md](decisions.md).
 

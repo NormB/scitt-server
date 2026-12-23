@@ -1,6 +1,6 @@
 # What the service was measured to handle
 
-State: 23 December 2026, for the version after 0.1.0. "Before" is commit `80515be`,
+State: 23 December 2026, for 0.2.0. "Before" is commit `80515be`,
 which has the service of 0.1.0.
 
 **The machine:** 14 ARM processors at 2.6 GHz, 122 GB of memory, one NVMe SSD, Linux

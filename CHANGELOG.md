@@ -11,38 +11,81 @@ an older, shorter form.
 
 ### Added
 
-- **`scitt-client fetch-proof`: one file shows that a statement is in a log that witnesses signed.**
-  - Effect: `verify --proof` checks it without a network, by a `--witness-policy` of yours. Status 14 is a quorum that is not reached.
-  - Do: Choose the witnesses yourself. `fetch-witness-policy` shows those that the log proposes, and refuses an older policy than yours.
-  - Limit: A witness says nothing about entries, policy or times. `witnesses_for_a_second_log` tells how many dishonest ones hide a second log.
-  - Docs: [Proofs with witnesses](crates/scitt-client/README.md#proofs-with-witnesses)
-- **`scitt-client`: a proof from before the doubt settles a receipt under a withdrawn key.**
-  - Effect: `verify` ends with status 0 and not 13, if enough witnesses signed before that time.
+- **`scitt-conformance`: a new program tests any transparency service against RFC 10103.**
+  - Effect: 39 checks, each with its section and MUST or SHOULD, as text and JSON, with an exit status for CI.
+  - Do: Give it a statement or an issuer key that the service accepts. It makes one entry, or two after a 202.
+  - Limit: That RFC waits for its publication. The program is not on crates.io: `cargo install --git` takes it. An `http` URL needs `--allow-http`.
+  - Docs: [Conformance](crates/scitt-conformance/README.md)
+
+## [scitt-server 0.2.0] - 2026-12-24
+
+### Changed
+
+- **`scitt-server`: breaking: the first start converts the log, and 0.1.0 cannot open it any more.**
+  - Effect: The first `serve`, or the first command that changes the log, converts a log of 0.1.0 at once. Commands that read take both formats.
+  - Do: Run `scitt-server backup` before. Only that copy opens in 0.1.0 again, and only until the log has a new entry.
+  - Limit: A log that is read-only because nothing confirms it is not converted.
+  - Docs: [Versions](crates/scitt-server/README.md#versions)
+- **`scitt-server`: breaking: `serve` and `witness serve` need a certificate, on loopback too.**
+  - Was: Without one they spoke plain HTTP on a loopback address.
+  - Effect: `--plain-http` allows a loopback address, and warns at each start. The default port is 8443, not 8080.
+  - Do: Give `--tls-cert` and `--tls-key`. Behind a proxy, add `--plain-http --listen 127.0.0.1:8080`.
+  - Limit: `--insecure-plain-http-on-network` is still enough for any address, as in a container.
+  - Docs: [Decision D22](docs/decisions.md)
+- **`scitt-server`: breaking: `init --url` takes `http` only with `--allow-http`.**
+  - Was: Any `http` address was taken. In the library, `Setup::allow_http` allows it.
+  - Effect: Only `localhost` and loopback addresses are taken. A log made before opens as it is.
+  - Do: Serve a log with an `http` address with `--plain-http`: the address stays in its answers. For `https`, make a new log.
+- **`scitt-server`: breaking: a witness asks logs over `http` only with `--allow-http-to-logs`.**
+  - Was: A loopback address needed no option.
+  - Effect: `witness serve` ends if the file of logs has an `http` URL.
+- **`scitt-server`: breaking: in the library, plain HTTP has to be named in `Options`.**
+  - Was: `serve` without `tls` spoke plain HTTP on any address.
+  - Effect: It is an error. So is a listener for `metrics` that is not on a loopback address.
+  - Do: Set `Options::tls`, `plain_http` for a loopback address, or `insecure_plain_http_on_network`.
+- **`scitt-server`: signals work while a service starts, which can take long.**
+  - Was: A SIGHUP during the check of the log ended the program. As the first process of a container it ignored SIGTERM.
+  - Effect: A SIGHUP no longer ends it, and SIGTERM and SIGINT end it with status 0. The library has `Options::ready`.
+- **`scitt-server`: `/tlog/1/checkpoint` waits for the witnesses that the policy names.**
+  - Effect: It is 404 until enough have signed one. Without witnesses in the policy it stays the newest.
+  - Do: Read `/tlog/1/checkpoint/newest` for the newest of all.
+- **`scitt-server`: in the library, `apply` takes a `WitnessAccess`.**
+  - Effect: `Service::read_only` returns a `String`, because a witness can change it while the service runs.
+  - Do: Pass `&WitnessAccess::default()` for a log without witnesses.
+- **`scitt-server`: in the library, `Registered::receipt` returns an `Option`.**
+  - Effect: It is `None` while the receipt waits for witnesses. Without `receipt_after_quorum` in the policy it is always there.
+  - Do: Without `serve`, call `Service::send_checkpoint`, and then `Service::receipt`.
+- **`scitt-server verify` checks the stored signatures of witnesses.**
+  - Effect: One that does not verify is an error, if the policy in force names the witness.
+- **`scitt-server serve`: 4,096 connections and 4,096 waiting requests, in place of 256 and 128.**
+  - Effect: Thousands of clients get their answers, where most got 503. Requests no longer wait for each other to read, prove or sign.
+  - Do: Set others with `--max-connections` and `--max-waiting`.
+  - Docs: [Capacity](docs/capacity.md)
+- **`scitt-server serve`: a start no longer reads the whole log.**
+  - Was: Every entry was compared first, which took minutes for a long log.
+  - Effect: The newest 65,536 are. The others follow while it runs, and damage stops the service.
+  - Limit: The first start after 0.1.0, after `restore` or from a `backup` compares everything first, which can take minutes for a long log.
+  - Do: `--check-all` compares all of them first, as before. Watch `scitt_unchecked_entries`.
+  - Docs: [How much it handles](crates/scitt-server/README.md#how-much-it-handles)
+- **`scitt-server`: a program built for musl has the allocator mimalloc.**
+  - Effect: With that of musl some requests took more than twice the processor time.
+  - Limit: A program that only uses the library keeps its own allocator.
+- **`scitt-server verify`: it uses all processors.**
+  - Effect: One million entries took 19 to 22 seconds in place of 85 to 102.
+  - Docs: [Capacity](docs/capacity.md)
+- **`scitt-server`: in the library, `sign_change` takes any `Signer`.**
+  - Was: It took a `SigningKey`. That still works.
+  - Effect: The signature is checked before it is given back.
+
+### Added
+
 - **`scitt-server`: `/entries/{id}/tlog-proof` answers with a proof file.**
   - Effect: It is for the checkpoint that the witnesses signed. Before that the status is 204, for an unknown entry 404.
   - Docs: [Witnesses of the log](crates/scitt-server/README.md#witnesses-of-the-log)
-- **`scitt`: `certificate::is_valid_at` says whether a certificate is valid at a time.**
-  - Effect: A program can refuse one that has ended, before it signs with it.
-  - Limit: It looks at the dates of that one certificate, and at nothing else.
-- **`scitt`: a policy says how many dishonest witnesses a second log needs.**
-  - Effect: `Policy::witnesses_for_a_second_log` gives the number, also for groups of groups.
-- **`scitt-client`: the library fetches proofs and the signed policy.**
-  - Effect: `Client::fetch_log_proof` and `fetch_policy_statement` are new, and `Error` has three more variants for them.
 - **`scitt-server`: witnesses sign the checkpoints of a log.**
   - Effect: `--witnesses` of `init` and `policy next` names them. `serve` sends them each new checkpoint and stores the signatures it has checked.
   - Limit: Receipts wait for them only if the policy says so.
   - Docs: [Witnesses of the log](crates/scitt-server/README.md#witnesses-of-the-log)
-- **`scitt`: a policy with a name in two groups is refused.**
-  - Was: One witness could count in two ways, against the text of tlog-policy.
-  - Effect: `Policy::read` gives `Category::Note` for a name that is a member of a group more than once.
-  - Do: Give each witness and each group one place.
-- **`scitt-client mcp`: an AI agent can check and register statements.**
-  - Effect: A server for the Model Context Protocol with five tools that read. Trusted keys and certificates come from you, at the start.
-  - Do: Give `--allow-register` only if the agent may sign in your name. It has limits for subjects and entries.
-  - Limit: An entry is for ever. A search shows the newest part of a log, unchecked.
-  - Docs: [Tools for an AI agent](docs/mcp/README.md)
-- **`scitt-client`: `Client::get` fetches a statement, a receipt or a checkpoint.**
-  - Effect: `Resource` names what to fetch. Nothing in the answer is checked. `Error` has `Status`, `TooLong` and `EntryId` for it.
 - **`scitt-server` and `scitt-client`: each release has programs that need no compiler.**
   - Effect: Static ones for Linux on x86_64 and aarch64, with checksums, an attestation and an SBOM.
   - Limit: On other systems, such as macOS, `cargo install` stays the way.
@@ -87,15 +130,6 @@ an older, shorter form.
   - Docs: [Witnesses of the log](crates/scitt-server/README.md#witnesses-of-the-log)
 - **`scitt-server`: metrics for each witness, and a warning if signatures are missing.**
   - Effect: `scitt_cosignature_size`, `scitt_cosignature_timestamp_seconds` and `scitt_quorum_missing_seconds` are there if the policy names witnesses.
-- **`scitt`: a policy with two keys of one name and one key id is refused.**
-  - Effect: A signature line could not say which of the two made it.
-- **`scitt`: `Policy::is_enough` says whether some of the witnesses satisfy the quorum.**
-  - Effect: It needs no signatures, so a caller can ask before there are any.
-- **`scitt-conformance`: a new program tests any transparency service against RFC 10103.**
-  - Effect: 39 checks, each with its section and MUST or SHOULD, as text and JSON, with an exit status for CI.
-  - Do: Give it a statement or an issuer key that the service accepts. It makes one entry, or two after a 202.
-  - Limit: That RFC waits for its publication. The program is not on crates.io: `cargo install --git` takes it. An `http` URL needs `--allow-http`.
-  - Docs: [Conformance](crates/scitt-conformance/README.md)
 - **`scitt-server`: the public keys of the operators are in a file to hand out.**
   - Effect: `init` and each start write `operator-public-key.pem`, for `scitt-client verify --operator-key`. `policy operator-keys` prints the same.
   - Do: Start an older log once with this version, or use the command.
@@ -118,30 +152,8 @@ an older, shorter form.
   - Effect: With `--require-post-quantum-certificate`, for the server's own connections `-of-log`, `-of-logs` or `-of-witnesses`, nothing is sent to a server without ML-DSA.
   - Limit: Off by default. Without it, trusting a classical authority too leaves room for whoever can break its signatures.
   - Docs: [Certificates](crates/scitt-server/README.md#certificates)
-- **`scitt`: `certificate::ml_dsa` gives rustls the ML-DSA of FIPS 204.**
-  - Effect: ML-DSA-44, ML-DSA-65 and ML-DSA-87, checked by the library that the build has.
 - **`scitt-server`: a warning before a certificate of the service ends.**
   - Effect: From 14 days before, each start, each SIGHUP and each day say so. `scitt_tls_certificate_end_timestamp_seconds` in the metrics is the end of each.
-- **`scitt`: the trait `signer::Signer` is for a key that is somewhere else.**
-  - Effect: `sign_with` of a statement or a receipt takes one, and checks the signature first. `ecdsa_from_der` converts what most devices give.
-- **`scitt-client attach`: a statement and its receipts in one file.**
-  - Effect: `verify` reads the receipts in it, also of several services and of scitt-ccf-ledger, and says of each whose it is and what it proves.
-  - Limit: 64 receipts at most, and none with the tree MMR. Whether two services belong to one operator, no program can tell.
-  - Docs: [Statements with receipts](crates/scitt-client/README.md#statements-with-receipts)
-- **`scitt-client verify --require-receipts`: ask for the receipts of several services.**
-  - Effect: `--service-key` can be there once for each service, and two receipts of one service count once.
-  - Docs: [Statements with receipts](crates/scitt-client/README.md#statements-with-receipts)
-- **`scitt-client`: `sign` and `verify` take a digest in place of the file.**
-  - Effect: `--digest sha256:...` is enough for a container image. The output says that no file was read.
-  - Docs: [Recipes](crates/scitt-client/RECIPES.md)
-- **`scitt-client verify --allow-nonconforming`: check statements that break a rule of RFC 9943.**
-  - Effect: The signature of the working group's example can be checked. The output names the rule, here a time in a CBOR tag.
-  - Docs: [Statements of others](crates/scitt-client/README.md#statements-of-others)
-- **`scitt`: signatures with PS384 and PS512 can be checked.**
-  - Effect: `Algorithm` has both, for statements. A policy of `scitt-server` can name them for an issuer.
-  - Limit: The library does not sign with them, and refuses them in receipts.
-- **`scitt`: `CoseStatement` gives the claims and the digest of a statement.**
-  - Effect: `claims`, `hash_envelope` and `has_tagged_time` are new, and `VerifiedCose` has `hash_envelope`. Both kinds of receipt have `stated_key_id` and `stated_log_name`.
 - **`scitt-server serve`: requests are limited by address, and new entries by issuer.**
   - Effect: Over 12000 requests a minute from an address, or 6000 new entries of an issuer, the answer is 429 with `Retry-After`.
   - Do: Set your own with `--requests-per-minute` and `--entries-per-minute`, also for one network or issuer, or `none`. Name your proxies with `--trusted-proxy`.
@@ -156,98 +168,120 @@ an older, shorter form.
   - Effect: With `--issuer-root`, a statement registers if its certificates lead to that root, are valid and name the issuer.
   - Limit: Certificates need ML-DSA (FIPS 204), unless `--classical-issuer-root` allows others. Older versions refuse such a policy. Any authority below the root can name the issuer.
   - Docs: [Certificates of issuers](crates/scitt-server/README.md#certificates-of-issuers)
-- **`scitt-client`: sign with a certificate, and verify with a root.**
-  - Effect: `sign --certificates` puts them into the statement. `verify --issuer-root` checks them at the time of registration that the receipt shows.
-  - Limit: Without a receipt the time is now. Whether a certificate was revoked is not checked.
-  - Docs: [Certificates](crates/scitt-client/README.md#certificates)
-- **`scitt`: the module `certificate` checks the certificates of an issuer.**
-  - Effect: `Statement::verify_with_certificates` needs trusted certificates, rules and a time. `Category` has three more variants, and `Part` has `Certificates`.
-  - Limit: Paths need ML-DSA (FIPS 204) unless `PathRules::allow_classical` is set.
-  - Docs: [Library](crates/scitt/README.md)
+
+## [scitt-client 0.2.0] - 2026-12-24
 
 ### Changed
 
-- **`scitt-server`: signals work while a service starts, which can take long.**
-  - Was: A SIGHUP during the check of the log ended the program. As the first process of a container it ignored SIGTERM.
-  - Effect: A SIGHUP no longer ends it, and SIGTERM and SIGINT end it with status 0. The library has `Options::ready`.
-- **`scitt-server`: breaking: the first start converts the log, and 0.1.0 cannot open it any more.**
-  - Effect: The first `serve`, or the first command that changes the log, converts a log of 0.1.0 at once. Commands that read take both formats.
-  - Do: Run `scitt-server backup` before. Only that copy opens in 0.1.0 again, and only until the log has a new entry.
-  - Limit: A log that is read-only because nothing confirms it is not converted.
-  - Docs: [Versions](crates/scitt-server/README.md#versions)
-- **`scitt-server`: `/tlog/1/checkpoint` waits for the witnesses that the policy names.**
-  - Effect: It is 404 until enough have signed one. Without witnesses in the policy it stays the newest.
-  - Do: Read `/tlog/1/checkpoint/newest` for the newest of all.
-- **`scitt-server`: in the library, `apply` takes a `WitnessAccess`.**
-  - Effect: `Service::read_only` returns a `String`, because a witness can change it while the service runs.
-  - Do: Pass `&WitnessAccess::default()` for a log without witnesses.
-- **`scitt-server`: in the library, `Registered::receipt` returns an `Option`.**
-  - Effect: It is `None` while the receipt waits for witnesses. Without `receipt_after_quorum` in the policy it is always there.
-  - Do: Without `serve`, call `Service::send_checkpoint`, and then `Service::receipt`.
-- **`scitt-server verify` checks the stored signatures of witnesses.**
-  - Effect: One that does not verify is an error, if the policy in force names the witness.
-- **`scitt-server serve`: 4,096 connections and 4,096 waiting requests, in place of 256 and 128.**
-  - Effect: Thousands of clients get their answers, where most got 503. Requests no longer wait for each other to read, prove or sign.
-  - Do: Set others with `--max-connections` and `--max-waiting`.
-  - Docs: [Capacity](docs/capacity.md)
-- **`scitt-server serve`: a start no longer reads the whole log.**
-  - Was: Every entry was compared first, which took minutes for a long log.
-  - Effect: The newest 65,536 are. The others follow while it runs, and damage stops the service.
-  - Limit: The first start after 0.1.0, after `restore` or from a `backup` compares everything first: seconds for a million entries, minutes for ten.
-  - Do: `--check-all` compares all of them first, as before. Watch `scitt_unchecked_entries`.
-  - Docs: [How much it handles](crates/scitt-server/README.md#how-much-it-handles)
-- **`scitt-client`: `mcp` is a new default feature, and `cli` turns on `scitt/ccf`.**
-  - Effect: The command reads receipts of scitt-ccf-ledger, and has `rustix` as a new dependency. The library alone needs neither.
-  - Do: Build without `mcp` with `--no-default-features --features aws-lc,cli`.
-- **`scitt-server`: a program built for musl has the allocator mimalloc.**
-  - Effect: With that of musl some requests took more than twice the processor time.
-  - Limit: A program that only uses the library keeps its own allocator.
-- **`scitt-server verify`: it uses all processors.**
-  - Effect: One million entries took 19 to 22 seconds in place of 85 to 102.
-  - Docs: [Capacity](docs/capacity.md)
 - **`scitt-client verify`: breaking: a classical signature no longer counts by itself.**
   - Was: Without `--require-post-quantum`, `verify` ended with status 0 for ES256 and others.
   - Effect: It ends with status 11, for the issuer and for a receipt that is needed.
   - Do: Give `--allow-classical-signatures` where you accept them. Leave out `--require-post-quantum`, which does nothing now.
   - Docs: [Post-quantum](crates/scitt-client/README.md#post-quantum)
-- **`scitt-client verify`: breaking: the output has a list of receipts.**
-  - Was: `service` and `keys_statement` were one object each.
-  - Do: Read `receipts[0].service` and `keys_statements[0]`. `register` still has the old members.
-  - Docs: [Statements with receipts](crates/scitt-client/README.md#statements-with-receipts)
-- **`scitt-client verify`: receipts inside a statement are read, and a wrong one fails.**
-  - Was: They were ignored.
-  - Effect: With a service key, the status is 4 for a wrong receipt of that service, also beside a good one.
-- **`scitt`: a time in a CBOR tag is another error now.**
-  - Was: `Statement::read` gave `Category::Encoding`.
-  - Effect: It gives `Category::Claims`, and `CoseStatement::read` takes such a statement.
-- **`scitt-server`: breaking: `serve` and `witness serve` need a certificate, on loopback too.**
-  - Was: Without one they spoke plain HTTP on a loopback address.
-  - Effect: `--plain-http` allows a loopback address, and warns at each start. The default port is 8443, not 8080.
-  - Do: Give `--tls-cert` and `--tls-key`. Behind a proxy, add `--plain-http --listen 127.0.0.1:8080`.
-  - Limit: `--insecure-plain-http-on-network` is still enough for any address, as in a container.
-  - Docs: [Decision D22](docs/decisions.md)
-- **`scitt-server`: breaking: in the library, plain HTTP has to be named in `Options`.**
-  - Was: `serve` without `tls` spoke plain HTTP on any address.
-  - Effect: It is an error. So is a listener for `metrics` that is not on a loopback address.
-  - Do: Set `Options::tls`, `plain_http` for a loopback address, or `insecure_plain_http_on_network`.
-- **`scitt-server`: breaking: `init --url` takes `http` only with `--allow-http`.**
-  - Was: Any `http` address was taken. In the library, `Setup::allow_http` allows it.
-  - Effect: Only `localhost` and loopback addresses are taken. A log made before opens as it is.
-  - Do: Serve a log with an `http` address with `--plain-http`: the address stays in its answers. For `https`, make a new log.
-- **`scitt-server`: breaking: a witness asks logs over `http` only with `--allow-http-to-logs`.**
-  - Was: A loopback address needed no option.
-  - Effect: `witness serve` ends if the file of logs has an `http` URL.
 - **`scitt-client`: breaking: an `http` URL needs `--allow-http`, for this machine too.**
   - Was: A loopback address needed no option, and `localhost` was refused.
   - Effect: Each call warns. `localhost` is taken if all its addresses are loopback ones. In the library, `Settings::allow_http` allows it.
   - Do: Use `https`, with `--ca` for a certificate of your own.
+- **`scitt-client verify`: breaking: the output has a list of receipts.**
+  - Was: `service` and `keys_statement` were one object each.
+  - Do: Read `receipts[0].service` and `keys_statements[0]`. `register` still has the old members.
+  - Docs: [Statements with receipts](crates/scitt-client/README.md#statements-with-receipts)
+- **`scitt-client`: `mcp` is a new default feature, and `cli` turns on `scitt/ccf`.**
+  - Effect: The command reads receipts of scitt-ccf-ledger, and has `rustix` as a new dependency. The library alone needs neither.
+  - Do: Build without `mcp` with `--no-default-features --features aws-lc,cli`.
+- **`scitt-client verify`: receipts inside a statement are read, and a wrong one fails.**
+  - Was: They were ignored.
+  - Effect: With a service key, the status is 4 for a wrong receipt of that service, also beside a good one.
+
+### Added
+
+- **`scitt-client fetch-proof`: one file shows that a statement is in a log that witnesses signed.**
+  - Effect: `verify --proof` checks it without a network, by a `--witness-policy` of yours. Status 14 is a quorum that is not reached.
+  - Do: Choose the witnesses yourself. `fetch-witness-policy` shows those that the log proposes, and refuses an older policy than yours.
+  - Limit: A witness says nothing about entries, policy or times. `witnesses_for_a_second_log` tells how many dishonest ones hide a second log.
+  - Docs: [Proofs with witnesses](crates/scitt-client/README.md#proofs-with-witnesses)
+- **`scitt-client`: a proof from before the doubt settles a receipt under a withdrawn key.**
+  - Effect: `verify` ends with status 0 and not 13, if enough witnesses signed before that time.
+- **`scitt-client`: the library fetches proofs and the signed policy.**
+  - Effect: `Client::fetch_log_proof` and `fetch_policy_statement` are new, and `Error` has three more variants for them.
+- **`scitt-client mcp`: an AI agent can check and register statements.**
+  - Effect: A server for the Model Context Protocol with five tools that read. Trusted keys and certificates come from you, at the start.
+  - Do: Give `--allow-register` only if the agent may sign in your name. It has limits for subjects and entries.
+  - Limit: An entry is for ever. A search shows the newest part of a log, unchecked.
+  - Docs: [Tools for an AI agent](docs/mcp/README.md)
+- **`scitt-client`: `Client::get` fetches a statement, a receipt or a checkpoint.**
+  - Effect: `Resource` names what to fetch. Nothing in the answer is checked. `Error` has `Status`, `TooLong` and `EntryId` for it.
+- **`scitt-server` and `scitt-client`: each release has programs that need no compiler.**
+  - Effect: Static ones for Linux on x86_64 and aarch64, with checksums, an attestation and an SBOM.
+  - Limit: On other systems, such as macOS, `cargo install` stays the way.
+  - Docs: [Without a compiler](crates/scitt-server/README.md#without-a-compiler)
+- **`scitt-client` and `scitt-server`: sign with a key in a KMS, HSM or smart card.**
+  - Effect: `--signer-command` starts a program that gets the bytes and gives the signature. It works for `sign`, `policy sign`, `keys sign` and `override sign`.
+  - Do: Write such a program, or take an example. Give its public key as `--public-key`: every signature is checked with it.
+  - Limit: The keys of the service for receipts and checkpoints stay in files. The examples for cloud services were not run against them.
+  - Docs: [Signers](docs/signers/README.md)
+- **`scitt-client`, `scitt-server`, `scitt-conformance`: demand a post-quantum certificate.**
+  - Effect: With `--require-post-quantum-certificate`, for the server's own connections `-of-log`, `-of-logs` or `-of-witnesses`, nothing is sent to a server without ML-DSA.
+  - Limit: Off by default. Without it, trusting a classical authority too leaves room for whoever can break its signatures.
+  - Docs: [Certificates](crates/scitt-server/README.md#certificates)
+- **`scitt-client attach`: a statement and its receipts in one file.**
+  - Effect: `verify` reads the receipts in it, also of several services and of scitt-ccf-ledger, and says of each whose it is and what it proves.
+  - Limit: 64 receipts at most, and none with the tree MMR. Whether two services belong to one operator, no program can tell.
+  - Docs: [Statements with receipts](crates/scitt-client/README.md#statements-with-receipts)
+- **`scitt-client verify --require-receipts`: ask for the receipts of several services.**
+  - Effect: `--service-key` can be there once for each service, and two receipts of one service count once.
+  - Docs: [Statements with receipts](crates/scitt-client/README.md#statements-with-receipts)
+- **`scitt-client`: `sign` and `verify` take a digest in place of the file.**
+  - Effect: `--digest sha256:...` is enough for a container image. The output says that no file was read.
+  - Docs: [Recipes](crates/scitt-client/RECIPES.md)
+- **`scitt-client verify --allow-nonconforming`: check statements that break a rule of RFC 9943.**
+  - Effect: The signature of the working group's example can be checked. The output names the rule, here a time in a CBOR tag.
+  - Docs: [Statements of others](crates/scitt-client/README.md#statements-of-others)
+- **`scitt-client`: sign with a certificate, and verify with a root.**
+  - Effect: `sign --certificates` puts them into the statement. `verify --issuer-root` checks them at the time of registration that the receipt shows.
+  - Limit: Without a receipt the time is now. Whether a certificate was revoked is not checked.
+  - Docs: [Certificates](crates/scitt-client/README.md#certificates)
+
+## [scitt 0.2.0] - 2026-12-24
+
+### Changed
+
+- **`scitt`: a time in a CBOR tag is another error now.**
+  - Was: `Statement::read` gave `Category::Encoding`.
+  - Effect: It gives `Category::Claims`, and `CoseStatement::read` takes such a statement.
 - **`scitt`: a statement or a receipt is signed only with the key that it names.**
   - Was: `sign` took any key of the same type. Nobody could verify the result.
   - Effect: Another key is an error of the category `key`.
   - Limit: A `kid` that the caller chose with `key_id`, and certificates, are not compared.
-- **`scitt-server`: in the library, `sign_change` takes any `Signer`.**
-  - Was: It took a `SigningKey`. That still works.
-  - Effect: The signature is checked before it is given back.
+- **`scitt`: a policy with a name in two groups is refused.**
+  - Was: One witness could count in two ways, against the text of tlog-policy.
+  - Effect: `Policy::read` gives `Category::Note` for a name that is a member of a group more than once.
+  - Do: Give each witness and each group one place.
+- **`scitt`: a policy with two keys of one name and one key id is refused.**
+  - Effect: A signature line could not say which of the two made it.
+
+### Added
+
+- **`scitt`: the module `certificate` checks the certificates of an issuer.**
+  - Effect: `Statement::verify_with_certificates` needs trusted certificates, rules and a time. `Category` has three more variants, and `Part` has `Certificates`.
+  - Limit: Paths need ML-DSA (FIPS 204) unless `PathRules::allow_classical` is set.
+  - Docs: [Library](crates/scitt/README.md)
+- **`scitt`: `certificate::is_valid_at` says whether a certificate is valid at a time.**
+  - Effect: A program can refuse one that has ended, before it signs with it.
+  - Limit: It looks at the dates of that one certificate, and at nothing else.
+- **`scitt`: a policy says how many dishonest witnesses a second log needs.**
+  - Effect: `Policy::witnesses_for_a_second_log` gives the number, also for groups of groups.
+- **`scitt`: `Policy::is_enough` says whether some of the witnesses satisfy the quorum.**
+  - Effect: It needs no signatures, so a caller can ask before there are any.
+- **`scitt`: `certificate::ml_dsa` gives rustls the ML-DSA of FIPS 204.**
+  - Effect: ML-DSA-44, ML-DSA-65 and ML-DSA-87, checked by the library that the build has.
+- **`scitt`: the trait `signer::Signer` is for a key that is somewhere else.**
+  - Effect: `sign_with` of a statement or a receipt takes one, and checks the signature first. `ecdsa_from_der` converts what most devices give.
+- **`scitt`: signatures with PS384 and PS512 can be checked.**
+  - Effect: `Algorithm` has both, for statements. A policy of `scitt-server` can name them for an issuer.
+  - Limit: The library does not sign with them, and refuses them in receipts.
+- **`scitt`: `CoseStatement` gives the claims and the digest of a statement.**
+  - Effect: `claims`, `hash_envelope` and `has_tagged_time` are new, and `VerifiedCose` has `hash_envelope`. Both kinds of receipt have `stated_key_id` and `stated_log_name`.
 
 ## [scitt-server 0.1.0] - 2026-12-23
 

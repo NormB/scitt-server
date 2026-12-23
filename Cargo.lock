@@ -846,7 +846,7 @@ checksum = "9d6a5ee0111f29595ffb95fc780133e0761a4482075b081b45b35a75aa526078"
 
 [[package]]
 name = "scitt"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aws-lc-rs",
  "base64",
@@ -863,7 +863,7 @@ dependencies = [
 
 [[package]]
 name = "scitt-client"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "clap",
@@ -900,7 +900,7 @@ dependencies = [
 
 [[package]]
 name = "scitt-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "ciborium",
