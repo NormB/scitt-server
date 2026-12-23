@@ -510,7 +510,8 @@ impl<'a> VerifiedReceipt<'a> {
         &self.key
     }
 
-    /// The algorithm of the signature.
+    /// The algorithm under which the signature verified, as the protected
+    /// header states it.
     #[must_use]
     pub const fn algorithm(&self) -> Algorithm {
         self.algorithm

@@ -512,6 +512,7 @@ fn a_payload_kept_apart_is_given_for_the_check() {
     assert_eq!(passes(apart.verify_detached(&key, &[7; 32])), Ok(()), "with the payload");
     let payload = [7; 32];
     let verified = apart.verify_detached(&key, &payload).expect("the payload");
+    assert_eq!(verified.algorithm(), Algorithm::Es256, "its algorithm");
     assert_eq!(verified.hash_envelope(), Ok(Some((SHA256, &payload[..]))), "its digest");
     assert_eq!(category(apart.hash_envelope()), Some(Category::Header), "without the payload");
     let wrong = apart.cose().verify_detached(&key, &[8; 32]);

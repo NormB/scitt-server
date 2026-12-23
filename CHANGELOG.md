@@ -4,30 +4,13 @@ Changes that somebody who uses the project would notice. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions will
 follow [Semantic Versioning](https://semver.org/). Each crate has its own
 versions. An entry says what changed, then the effect, what to do, the limits and
-where to read more; sections up to 23 December 2026 have an older, shorter form.
+where to read more. The section scitt-server 0.1.0-alpha.2 and those below it have
+an older, shorter form.
 
 ## [Unreleased]
 
 ### Added
 
-- **`scitt`: `is_post_quantum` says whether a signature is ML-DSA (FIPS 204).**
-  - Effect: key types, algorithms and the signature types of checkpoints have
-    it, so a program needs no list of its own.
-  - Do: Nothing.
-  - Limit: The library still reads and checks classical signatures.
-  - Docs: [Library](crates/scitt/README.md)
-- **`scitt`: `SignatureCheck` says whether every signature of an entry is post-quantum.**
-  - Effect: it takes a checked statement, its receipt, a checkpoint and the
-    witnesses, and names the parts signed with classical algorithms only (FIPS 204).
-  - Do: Nothing.
-  - Limit: The answer is about signatures, not about whether the checkpoint
-    covers the entry.
-  - Docs: [Library](crates/scitt/README.md)
-- **`scitt`: checked statements and receipts say which algorithm signed them.**
-  - Effect: both have `algorithm()`, `Receipt` has `algorithm_number()`, and a
-    trusted log shows its keys.
-  - Do: Nothing.
-  - Docs: [Library](crates/scitt/README.md)
 - **`scitt-client verify`: each signature is named, and whether it is post-quantum.**
   - Effect: `signatures` in the output lists statement and receipt; `--require-post-quantum` ends with status 11 if one is not ML-DSA (FIPS 204).
   - Docs: [Post-quantum](crates/scitt-client/README.md#post-quantum)
@@ -95,6 +78,29 @@ where to read more; sections up to 23 December 2026 have an older, shorter form.
     one. The start and the metrics say so.
 - **`scitt-server`: a policy can be longer than 65,536 bytes.**
   - Was: about 20 issuers with ML-DSA keys were the most.
+
+## [scitt 0.1.0-alpha.4] - 2026-12-23
+
+### Added
+
+- **`scitt`: `is_post_quantum` says whether a signature is ML-DSA (FIPS 204).**
+  - Effect: key types, algorithms and the signature types of checkpoints have
+    it, so a program needs no list of its own.
+  - Do: Nothing.
+  - Limit: The library still reads and checks classical signatures.
+  - Docs: [Library](crates/scitt/README.md)
+- **`scitt`: `SignatureCheck` says whether every signature of an entry is post-quantum.**
+  - Effect: it takes a checked statement, its receipt, a checkpoint and the
+    witnesses, and names the parts that have no ML-DSA signature (FIPS 204).
+  - Do: Nothing.
+  - Limit: The answer is about signatures, not about whether the checkpoint
+    covers the entry.
+  - Docs: [Library](crates/scitt/README.md)
+- **`scitt`: checked statements and receipts say which algorithm signed them.**
+  - Effect: both have `algorithm()`, `Receipt` has `algorithm_number()`, and a
+    trusted log shows its keys.
+  - Do: Nothing.
+  - Docs: [Library](crates/scitt/README.md)
 
 ## [scitt-server 0.1.0-alpha.2] - 2026-12-23
 
