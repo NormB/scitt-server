@@ -46,8 +46,9 @@ all of them. The check of the test vectors needs the Python package
    `scripts/fuzz.sh` runs them all, with a nightly Rust and cargo-fuzz; CI does
    so every night.
 
-4. If somebody who uses the project would notice the change, add a line under
-   `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md).
+4. If somebody who uses the project would notice the change, add an
+   [entry](#changelog-entries) under `[Unreleased]` in
+   [CHANGELOG.md](CHANGELOG.md).
 5. Commit with a signature and a sign-off (below), and open a pull request
    against `main`.
 
@@ -60,6 +61,29 @@ What the reviewer looks for:
 - `unsafe` code is refused, and clippy's pedantic lints pass.
 - Comments and documentation say what the code does now, in plain words.
 - A claim about a standard names the document and the section.
+
+## Changelog entries
+
+An entry is an outline for somebody who decides whether to take a new version:
+
+```markdown
+### Added
+
+- **`scitt-server`: a signed checkpoint can be fetched by its size.**
+  - Effect: `GET /tlog/1/checkpoint/{size}` answers with it.
+  - Do: Nothing.
+  - Limit: Only sizes that the log had after a registration.
+  - Docs: [Server](crates/scitt-server/README.md)
+```
+
+- The lead is one bold sentence of at most 15 words, and names the crate.
+- The labels are `Was`, `Effect`, `Do`, `Limit` and `Docs`, each at most once,
+  with at most 25 words. `Effect` or `Was` is always there.
+- The headings are `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed` and
+  `Security`.
+
+`scripts/check_changelog.py` checks this. Sections of versions that were released
+in an older form stay as they are.
 
 ## The website
 
@@ -107,6 +131,8 @@ bot accounts such as Dependabot. In the owner's own clone the commit hook is tol
 `git config dco.exempt true`.
 
 ## What a commit may hold
+
+[AI_POLICY.md](AI_POLICY.md) says how AI coding agents take part in the work.
 
 `scripts/scan_forbidden.py` reads every file, commit message and pull request
 text. It refuses:

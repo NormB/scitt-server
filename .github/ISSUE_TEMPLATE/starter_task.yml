@@ -1,0 +1,37 @@
+name: Starter task
+description: A small, self-contained change for a first contribution.
+labels: ["good first issue"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        A starter task is small enough for a first pull request.
+        CONTRIBUTING.md says how to make one. Use reserved test data only, such
+        as example.com and the addresses of RFC 5737.
+  - type: textarea
+    id: what
+    attributes:
+      label: What to change
+      description: The behavior or the text that changes, in one or two sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: where
+    attributes:
+      label: Where
+      description: The files, functions or pages that the change touches.
+    validations:
+      required: true
+  - type: textarea
+    id: test-first
+    attributes:
+      label: How to test it first
+      description: The test that fails before the change, and how to run it.
+    validations:
+      required: true
+  - type: textarea
+    id: done-when
+    attributes:
+      label: Done when
+    validations:
+      required: true

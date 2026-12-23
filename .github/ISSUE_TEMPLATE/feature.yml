@@ -1,0 +1,23 @@
+name: Request for a feature
+description: Something the project should do and does not.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you want to do
+      description: The use, and what is hard or impossible today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What the project would do
+      description: Options, output, requests and answers, as far as you know them.
+    validations:
+      required: true
+  - type: input
+    id: standard
+    attributes:
+      label: The standard, if there is one
+      placeholder: RFC 9942, section 5.2.1

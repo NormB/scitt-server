@@ -2,7 +2,9 @@
 
 Changes that somebody who uses the project would notice. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions will
-follow [Semantic Versioning](https://semver.org/).
+follow [Semantic Versioning](https://semver.org/). Each crate has its own
+versions. An entry says what changed, then the effect, what to do, the limits and
+where to read more; sections up to 23 December 2026 have an older, shorter form.
 
 ## [Unreleased]
 
