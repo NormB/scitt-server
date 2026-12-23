@@ -177,8 +177,8 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Those of [`register`](Self::register), and [`Error::Url`] if the
-    /// location is not on the host of the service.
+    /// Those of [`register`](Self::register), [`Error::Unanswered`], and
+    /// [`Error::Url`] if the location is not on the host of the service.
     pub fn resume(
         &self,
         statement: &[u8],
@@ -277,6 +277,13 @@ impl Client {
             options.deadline = options.deadline.saturating_sub(start.elapsed());
             match self.fetch(entry, location, algorithm, log, &options) {
                 Ok(registered) => return Ok(registered),
+                // The first receipt says more about the entry than these do.
+                Err(Error::Unanswered { cause: reason, .. }) => {
+                    cause = format!("the request for one had no answer: {reason}");
+                }
+                Err(Error::NoPostQuantumTls { cause: reason, .. }) => {
+                    cause = Error::NoPostQuantumTls { cause: reason, location: None }.to_string();
+                }
                 Err(error) => cause = error.to_string(),
             }
         }
@@ -297,6 +304,9 @@ impl Client {
         };
         let mut cause = None;
         let mut sent = false;
+        // Whether an answer of this run shows that the service has the entry.
+        let mut accepted = false;
+        let mut refused = false;
         let mut action = registration.handle(Event::Start, now());
         loop {
             action = match action {
@@ -304,6 +314,7 @@ impl Client {
                     Ok(answer) => {
                         cause = None;
                         sent = true;
+                        accepted |= answer.status < 400;
                         let response = Response::new(answer.status, &answer.body)
                             .location(answer.location.as_deref())
                             .retry_after(answer.retry_after.as_deref())
@@ -311,17 +322,22 @@ impl Client {
                         registration.handle(Event::Response(response), now())
                     }
                     Err(failure) => {
-                        let unsent_post =
-                            request.method == Method::Post && !failure.maybe_sent && !repeatable;
                         // To try again would not change the TLS of the service.
                         // But once a request got through, there may be an
                         // entry, and only the registration knows what to say.
-                        if unsent_post || (failure.no_post_quantum_tls && !sent) {
+                        refused = failure.no_post_quantum_tls && !sent;
+                        let posted = request.method == Method::Post;
+                        if posted && (refused || !(failure.maybe_sent || repeatable)) {
                             return Err(failure.into_error());
                         }
                         sent |= failure.maybe_sent;
                         cause = Some(failure.cause);
-                        registration.handle(Event::Error, now())
+                        let mut now = now();
+                        if refused {
+                            // The time is over, so that it ends here.
+                            now.elapsed = Duration::MAX;
+                        }
+                        registration.handle(Event::Error, now)
                     }
                 },
                 Action::Wait(time) => {
@@ -330,6 +346,17 @@ impl Client {
                 }
                 Action::End(Outcome::Registered { receipt, location }) => {
                     return Ok((receipt, location));
+                }
+                // Only a run that began with a location gets here.
+                Action::End(Outcome::Pending { location, last_problem }) if !accepted => {
+                    let cause = cause
+                        .or_else(|| last_problem.map(|problem| problem.to_string()))
+                        .unwrap_or_else(|| "there was no time to ask".to_owned());
+                    return Err(if refused {
+                        Error::NoPostQuantumTls { cause, location: Some(location) }
+                    } else {
+                        Error::Unanswered { location, cause }
+                    });
                 }
                 Action::End(outcome) => return Err(Error::Ended { outcome, cause }),
             };

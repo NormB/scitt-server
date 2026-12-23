@@ -40,7 +40,7 @@ where to read more; sections up to 23 December 2026 have an older, shorter form.
 
 - **`scitt-client`: a service without post-quantum TLS is refused.**
   - Was: The key exchange with ML-KEM (FIPS 203) was tried first, and a classical one was taken.
-  - Effect: Over `https` nothing is sent without TLS 1.3 and ML-KEM, with `--resume` and `fetch-keys` too. The status is 7.
+  - Effect: Over `https` nothing is sent without TLS 1.3 and ML-KEM, with `--resume` and `fetch-keys` too. The status is 7, with `--resume` 8.
   - Do: For an older service add `--allow-classical-tls` to the call.
   - Limit: `http`, which is for an address of this machine only, has no TLS and gives no warning.
   - Docs: [Post-quantum](crates/scitt-client/README.md#post-quantum)
@@ -85,6 +85,11 @@ where to read more; sections up to 23 December 2026 have an older, shorter form.
 
 ### Fixed
 
+- **`scitt-client register --resume`: without an answer nothing is said to be accepted.**
+  - Was: The status was 6, as if the service had accepted the statement.
+  - Effect: The status is 8 and `error` is `no-answer`. `location` is for the next try.
+- **`scitt-client register`: a receipt that cannot be saved leaves its location.**
+  - Effect: The output has `location`, `entry` and the warnings, so that `--resume` can fetch the receipt again.
 - **`scitt-server`: the time of an entry never goes back.**
   - Effect: with a clock that is behind, new entries get the time of the newest
     one. The start and the metrics say so.

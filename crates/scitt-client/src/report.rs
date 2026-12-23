@@ -78,7 +78,13 @@ impl From<Error> for Failure {
             Error::Url(_) | Error::PlainHttp => (Exit::Input, Category::Url.as_str(), None),
             Error::Roots(_) => (Exit::Input, "certificate-authority", None),
             Error::Statement(_) => (Exit::Input, "statement", None),
-            Error::NoPostQuantumTls { .. } => (Exit::NotRegistered, "no-post-quantum-tls", None),
+            Error::NoPostQuantumTls { location: None, .. } => {
+                (Exit::NotRegistered, "no-post-quantum-tls", None)
+            }
+            Error::NoPostQuantumTls { location, .. } => {
+                (Exit::Unknown, "no-post-quantum-tls", location)
+            }
+            Error::Unanswered { location, .. } => (Exit::Unknown, "no-answer", Some(location)),
             Error::NoPostQuantumKey => (Exit::Input, "no-post-quantum-key", None),
             Error::ClassicalReceipt { registered, .. } => (
                 Exit::ClassicalReceipt,

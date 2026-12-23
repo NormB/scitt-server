@@ -50,7 +50,7 @@ impl Failure {
     /// As an error of a request of which nothing was sent.
     pub(crate) fn into_error(self) -> Error {
         if self.no_post_quantum_tls {
-            Error::NoPostQuantumTls { cause: self.cause }
+            Error::NoPostQuantumTls { cause: self.cause, location: None }
         } else {
             Error::NoConnection { cause: self.cause }
         }

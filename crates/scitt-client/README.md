@@ -133,10 +133,10 @@ No private key is ever printed. A wrong command line gives a text and no JSON.
 | 2 | The command line is wrong |
 | 3 | An input is malformed or breaks a rule |
 | 4 | A check failed: signature, receipt or file |
-| 5 | The service refused the statement |
+| 5 | The service refused the statement, or a receipt for it |
 | 6 | The service accepted the statement, and no receipt came in time. `location` is for `--resume` |
-| 7 | Nothing was registered now: no connection, none with ML-KEM, or the service is too busy. With `--resume` this says nothing about an earlier run |
-| 8 | Unknown whether it is registered: the answer was lost |
+| 7 | Nothing was registered now: no connection, none with ML-KEM, or the service is too busy |
+| 8 | Unknown whether it is registered: the answer was lost, or `--resume` got none that says it. After `--resume`, `location` is for the next try |
 | 9 | The service does not keep to the protocol |
 | 10 | No receipt under the algorithm of `--algorithm`. This says nothing about whether the statement is registered |
 | 11 | Only with `verify --require-post-quantum`: every check passed, and a signature is classical |

@@ -35,11 +35,11 @@ Exit status:
    2  The command line is wrong (no JSON)
    3  An input is malformed or breaks a rule
    4  A check failed: signature, receipt or file
-   5  The service refused the statement
+   5  The service refused the statement, or a receipt for it
    6  The service accepted the statement, and no receipt came in time
    7  Nothing was registered now: no connection, none with ML-KEM, or the service is
-      too busy. With --resume this says nothing about an earlier run
-   8  Unknown whether it is registered: the answer was lost
+      too busy
+   8  Unknown whether it is registered: the answer was lost, or --resume got none
    9  The service does not keep to the protocol
   10  No receipt under the algorithm of --algorithm. This says nothing about whether
       the statement is registered
@@ -474,8 +474,15 @@ fn register(options: &Register) -> Result<Members, Failure> {
     let wrong = |error| warned(Failure::check("the receipt", error));
     let receipt = Receipt::read(registered.receipt()).map_err(wrong)?;
     let receipt = receipt.verify(&entry, &log).map_err(wrong)?;
-    file.write(registered.receipt()).map_err(warned)?;
-    file.keep().map_err(warned)?;
+    // The statement is registered, and the receipt can be fetched again.
+    let unsaved = |failure: Failure| {
+        warned(failure)
+            .with("saved", false)
+            .with("entry", hex(&entry))
+            .with("location", registered.location())
+    };
+    file.write(registered.receipt()).map_err(unsaved)?;
+    file.keep().map_err(unsaved)?;
 
     let mut claims = Claims::default();
     claims.not_proven("issuer-signature", "Not checked here: verify does it.");

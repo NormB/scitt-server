@@ -462,8 +462,13 @@ fn a_resume_and_the_keys_need_ml_kem_too_and_are_refused_at_once() {
     for (number, command) in [&resume[..], &by_algorithm, &["fetch-keys"]].into_iter().enumerate() {
         let usual = ["--url", &url, "--ca", "ca.pem", "--out", "out"];
         let ended = place.run(&[command, &usual].concat());
-        let expected = (7, Some("no-post-quantum-tls"));
+        // Nothing is known about an entry that a resume could not ask for.
+        let resumed = command[0] == "register";
+        let expected = (if resumed { 8 } else { 7 }, Some("no-post-quantum-tls"));
         assert_eq!((ended.status, ended.json["error"].as_str()), expected, "{ended:?}");
+        let location = format!("{url}/entries/7");
+        assert_eq!(ended.json["location"].as_str(), resumed.then_some(location.as_str()));
+        assert_eq!(ended.stderr.contains("the state of the entry is unknown"), resumed);
         assert!(ended.stderr.contains("nothing was sent"), "{}", ended.stderr);
         let output = ended.json.to_string() + &ended.stderr;
         for word in ["registered", "accepted"] {
@@ -484,6 +489,93 @@ fn a_resume_and_the_keys_need_ml_kem_too_and_are_refused_at_once() {
     assert!(matches!(ended, Err(Error::NoPostQuantumTls { .. })), "{ended:?}");
     assert_eq!(server.connections(), 4);
     assert!(server.requests().is_empty(), "nothing was sent");
+}
+
+#[test]
+fn a_resume_without_an_answer_says_that_the_state_is_unknown() {
+    let place = place(&Log::new(KeyType::MlDsa65));
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").and_then(|found| found.local_addr());
+    let closed = format!("http://{}", closed.expect("a port that was free"));
+    let (address, _connection) = silent();
+    let cut = Server::start(|_, _| Vec::new());
+    // An answer that does not say whether there is an entry.
+    let busy = Server::start(|_, _| answer("503 Busy", &["Retry-After: 0"], b""));
+    place.write("ca.pem", tls(&[]).0.as_bytes());
+    for (url, more) in [
+        (closed.clone(), &[][..]),
+        (closed, &["--algorithm", "ml-dsa-65"]),
+        ("https://no-such-host.invalid".to_owned(), &["--ca", "ca.pem"]),
+        (format!("http://{address}"), &[]),
+        (cut.url(), &[]),
+        (busy.url(), &[]),
+    ] {
+        let ended = register(&place, &url, &[RESUME, &["--timeout", "2"], more].concat());
+        let expected = (8, Some("no-answer"));
+        assert_eq!((ended.status, ended.json["error"].as_str()), expected, "{ended:?}");
+        assert_eq!(ended.json["location"], format!("{url}/entries/7"));
+        assert!(ended.stderr.contains("the state of the entry is unknown"), "{}", ended.stderr);
+        for word in ["accepted", "registered"] {
+            assert!(!ended.stderr.contains(word), "nobody knows that here: {}", ended.stderr);
+        }
+        assert!(!place.has("receipt"));
+    }
+
+    // One answer that it is on its way is enough to say so.
+    let accepts = Server::start(|_, number| match number {
+        0 => answer("202 Accepted", &["Location: /entries/7", "Retry-After: 0"], b""),
+        _ => Vec::new(),
+    });
+    let ended = register(&place, &accepts.url(), &[RESUME, &["--timeout", "2"]].concat());
+    assert_eq!((ended.status, ended.json["error"].as_str()), (6, Some("pending")), "{ended:?}");
+
+    // And a refusal is told as one, not as the end of an accepted statement.
+    let none = Server::start(|_, _| answer("404 Not Found", &[], b""));
+    let ended = register(&place, &none.url(), RESUME);
+    assert_eq!((ended.status, ended.json["error"].as_str()), (5, Some("failed")), "{ended:?}");
+    assert!(!ended.stderr.contains("accepted"), "{}", ended.stderr);
+}
+
+#[test]
+fn a_registered_statement_stays_so_if_the_second_request_has_no_answer() {
+    let lost = |_: &Log, _: &Log, _: &[u8]| Vec::new();
+    let more = ["--timeout", "3"];
+    let (ended, place, _server) =
+        register_with_classical_first(BOTH, &more, "Location: /entries/7", lost);
+    let expected = (12, Some("classical-receipt"));
+    assert_eq!((ended.status, ended.json["error"].as_str()), expected, "{ended:?}");
+    assert!(ended.stderr.contains("the request for one had no answer"), "{}", ended.stderr);
+    assert!(!ended.stderr.contains("unknown"), "it is registered: {}", ended.stderr);
+    assert!(place.has("receipt"));
+}
+
+#[test]
+fn a_receipt_that_cannot_be_saved_is_told_with_its_location_and_the_warnings() {
+    let log = Log::new(KeyType::MlDsa65);
+    let place = place(&log);
+    let (certificate, config) = tls_of(&[kx_group::SECP256R1], &[&TLS13]);
+    place.write("ca.pem", certificate.as_bytes());
+    let server = Server::start_tls(config, move |request, _| log.created(&request.body));
+    let url = format!("https://{}", server.address);
+    // No file may grow, as on a full disk. The signal that would end the
+    // program is ignored, so that the write fails.
+    let output = std::process::Command::new("sh")
+        .args(["-c", "trap '' XFSZ; ulimit -f 0; exec \"$@\"", "sh"])
+        .arg(env!("CARGO_BIN_EXE_scitt-client"))
+        .args(["register", "--url", &url, "--ca", "ca.pem", "--allow-classical-tls"])
+        .args(["--service-key", "service.pem", "--out", "receipt", "statement"])
+        .current_dir(place.path(""))
+        .output()
+        .expect("a shell");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    assert_eq!(server.requests().len(), 1, "it was registered");
+    assert!(stderr.contains("warning: --allow-classical-tls"), "{stderr}");
+    assert_eq!(json["warnings"].as_array().map(Vec::len), Some(1));
+    assert_eq!(json["saved"], false);
+    assert_eq!(json["location"], format!("{url}/entries/1"));
+    assert_eq!(json["entry"].as_str().map(str::len), Some(64));
+    assert!(!place.has("receipt"), "no empty file is left");
 }
 
 #[test]
