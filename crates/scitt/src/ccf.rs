@@ -33,7 +33,7 @@
 
 use crate::cbor::{self, Value};
 use crate::cose::{Sign1, VDP};
-use crate::key::PublicKey;
+use crate::key::{Algorithm, PublicKey};
 use crate::receipt::{self, Claims, TrustedLog};
 use crate::statement::VerifiedStatement;
 use crate::tree::Hash;
@@ -175,8 +175,8 @@ impl Receipt {
         let [root] = roots[..] else {
             return Err(proof_error("the proofs lead to different roots"));
         };
-        let (key, _) = log.signer_of(&self.cose, &[root])?;
-        Ok(VerifiedReceipt { receipt: self, entry: *entry, root, key: key.clone() })
+        let (key, algorithm, _) = log.signer_of(&self.cose, &[root])?;
+        Ok(VerifiedReceipt { receipt: self, entry: *entry, root, key: key.clone(), algorithm })
     }
 
     /// Checks that `log` registered `statement`, whose issuer's signature is
@@ -203,6 +203,7 @@ pub struct VerifiedReceipt<'a> {
     entry: Hash,
     root: Hash,
     key: PublicKey,
+    algorithm: Algorithm,
 }
 
 impl<'a> VerifiedReceipt<'a> {
@@ -222,6 +223,12 @@ impl<'a> VerifiedReceipt<'a> {
     #[must_use]
     pub const fn key(&self) -> &PublicKey {
         &self.key
+    }
+
+    /// The algorithm of the signature.
+    #[must_use]
+    pub const fn algorithm(&self) -> Algorithm {
+        self.algorithm
     }
 
     /// The name of the log (`iss`), if the receipt has one.

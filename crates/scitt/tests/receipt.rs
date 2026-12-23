@@ -113,7 +113,7 @@ fn a_written_receipt_is_that_of_the_vector() {
 }
 
 /// Statement and receipt can be signed with different algorithms: a classic
-/// one with one against quantum computers, and the reverse.
+/// one with a post-quantum one, and the reverse.
 #[test]
 fn every_statement_algorithm_goes_with_every_receipt_algorithm() {
     let issuers = STATEMENT_ALGORITHMS.map(|algorithm| (algorithm, key_pair(algorithm)));

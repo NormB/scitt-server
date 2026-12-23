@@ -124,6 +124,17 @@ fn accepted_vectors_list_their_witnesses_and_quorum() {
     assert_eq!(signed_by("log-only"), both[..1], "the log signed with one key");
     let only_pq = read(note(&file, "log-only")).verify(&[pq], &[]);
     assert_eq!(category(only_pq), Some(Category::Signature), "the ML-DSA signature is missing");
+    for case in cases(&file, "accept_ml_dsa") {
+        let name = text(case, "name");
+        let signed = read(text(case, "note"));
+        assert_eq!(signed.to_string(), text(case, "note"), "{name}: written again");
+        let verified = signed.verify(&both, &witnesses).expect(name);
+        assert_eq!(verified.log_keys(), &both[1..], "{name}: the ML-DSA key alone");
+        assert_eq!(verified.checkpoint().root().as_slice(), bytes(case, "root"), "{name}: root");
+        assert_eq!(verified.cosignatures(), [], "{name}: no witness");
+        let ed25519 = signed.verify(&both[..1], &[]);
+        assert_eq!(category(ed25519), Some(Category::Signature), "{name}: without that key");
+    }
     let extension = read(note(&file, "extension-line"));
     assert_eq!(extension.checkpoint().extensions(), ["extension"], "the extension line is shown");
 }
