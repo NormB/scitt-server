@@ -12,7 +12,10 @@ use rustls::crypto::SupportedKxGroup;
 use rustls::crypto::aws_lc_rs::kx_group;
 use rustls::version::{TLS12, TLS13};
 use rustls::{NamedGroup, SupportedProtocolVersion};
+use scitt::client::Options;
 use scitt::key::{KeyType, PublicKey};
+use scitt::receipt::TrustedLog;
+use scitt_client::{Client, Error, Roots, Settings};
 
 /// A place with a statement and the public key of `log`.
 fn place(log: &Log) -> Place {
@@ -334,10 +337,16 @@ fn fetched_keys_are_said_to_be_unchecked() {
     assert_eq!(shown["keys"], ended.json["keys"], "the thumbprint to compare");
     assert_eq!(register(&place, &server.url(), &[]).status, 0);
 
-    let classical = Log::new(KeyType::P256).key_set();
-    let server = Server::start(move |_, _| answer("200 OK", &[], &classical));
-    let ended = place.run(&["fetch-keys", "--url", &server.url(), "--out", "classical.pem"]);
-    assert!(ended.stderr.contains("has no ML-DSA key"), "{}", ended.stderr);
+    // An ML-DSA-44 key signs checkpoints and no receipts.
+    let [classical, checkpoints] =
+        [KeyType::P256, KeyType::MlDsa44].map(|kind| Log::new(kind).key_set());
+    let both = [&[0x82], &classical[1..], &checkpoints[1..]].concat();
+    for (name, set, kinds) in [("one.pem", classical, 1), ("two.pem", both, 2)] {
+        let server = Server::start(move |_, _| answer("200 OK", &[], &set));
+        let ended = place.run(&["fetch-keys", "--url", &server.url(), "--out", name]);
+        assert_eq!(ended.json["keys"].as_array().map(Vec::len), Some(kinds), "{ended:?}");
+        assert!(ended.stderr.contains("has no ML-DSA-65 or ML-DSA-87 key"), "{}", ended.stderr);
+    }
 
     for (status, body) in [("200 OK", &b"\x80"[..]), ("200 OK", b"?"), ("404 Not Found", b"")] {
         let server = Server::start(move |_, _| answer(status, &[], body));
@@ -420,7 +429,9 @@ fn classical_tls_is_refused_unless_it_is_allowed_by_name() {
         let (ended, server) = register_with_tls(groups, versions, &[]);
         let expected = (7, Some("no-post-quantum-tls"));
         assert_eq!((ended.status, ended.json["error"].as_str()), expected, "{ended:?}");
-        assert!(ended.stderr.contains("ML-KEM"), "the reason: {}", ended.stderr);
+        let known = "TLS 1.3 with ML-KEM (FIPS 203) could not be agreed on, so nothing was sent";
+        assert!(ended.stderr.contains(known), "{}", ended.stderr);
+        assert!(ended.stderr.contains("Probably the service has no ML-KEM"), "{}", ended.stderr);
         assert!(server.requests().is_empty(), "nothing was sent");
 
         let (ended, _server) = register_with_tls(groups, versions, &["--allow-classical-tls"]);
@@ -432,19 +443,103 @@ fn classical_tls_is_refused_unless_it_is_allowed_by_name() {
     let x25519: &[&dyn SupportedKxGroup] = &[kx_group::X25519];
     let (ended, server) = register_with_tls(x25519, &[&TLS13], &["--allow-classical-tls"]);
     assert_eq!((ended.status, ended.json["error"].as_str()), (7, Some("no-connection")));
+    let message = ended.json["message"].as_str().expect("a message");
+    assert!(!message.contains("ML-KEM"), "that is not the reason: {message}");
     assert!(server.requests().is_empty(), "nothing was sent");
+}
+
+#[test]
+fn a_resume_and_the_keys_need_ml_kem_too_and_are_refused_at_once() {
+    let log = Log::new(KeyType::MlDsa65);
+    let place = place(&log);
+    let (certificate, config) = tls_of(&[kx_group::SECP256R1], &[&TLS13]);
+    place.write("ca.pem", certificate.as_bytes());
+    let server = Server::start_tls(config, |_, _| answer("404 Not Found", &[], b""));
+    let url = format!("https://{}", server.address);
+    let resume =
+        ["register", "--service-key", "service.pem", "statement", "--resume", "/entries/7"];
+    let by_algorithm = [&resume[..], &["--algorithm", "ml-dsa-65"]].concat();
+    for (number, command) in [&resume[..], &by_algorithm, &["fetch-keys"]].into_iter().enumerate() {
+        let usual = ["--url", &url, "--ca", "ca.pem", "--out", "out"];
+        let ended = place.run(&[command, &usual].concat());
+        let expected = (7, Some("no-post-quantum-tls"));
+        assert_eq!((ended.status, ended.json["error"].as_str()), expected, "{ended:?}");
+        assert!(ended.stderr.contains("nothing was sent"), "{}", ended.stderr);
+        let output = ended.json.to_string() + &ended.stderr;
+        for word in ["registered", "accepted"] {
+            assert!(!output.contains(word), "nobody knows that here: {output}");
+        }
+        assert!(!place.has("out"));
+        assert_eq!(server.connections(), number + 1, "one try and no more");
+    }
+
+    // Nor does the library try again if its caller lets it repeat the POST.
+    let mut settings = Settings::default();
+    settings.roots = Roots::Pem(certificate);
+    let client = Client::new(&url, &settings).expect("a client");
+    let mut options = Options::default();
+    options.repeatable = true;
+    let log = TrustedLog::with_key(log.0.public_key().clone());
+    let ended = client.register(place.read("statement"), &log, &options);
+    assert!(matches!(ended, Err(Error::NoPostQuantumTls { .. })), "{ended:?}");
+    assert_eq!(server.connections(), 4);
+    assert!(server.requests().is_empty(), "nothing was sent");
+}
+
+#[test]
+fn a_statement_that_was_accepted_stays_so_if_tls_gets_classical() {
+    let place = place(&Log::new(KeyType::MlDsa65));
+    let (first, good) = tls_of(&[POST_QUANTUM[0]], &[&TLS13]);
+    let (then, classical) = tls_of(&[kx_group::SECP256R1], &[&TLS13]);
+    place.write("ca.pem", (first + &then).as_bytes());
+    let server = Server::start_changing_tls(good, classical, |_, _| {
+        answer("202 Accepted", &["Location: /entries/7", "Retry-After: 0"], b"")
+    });
+    let url = format!("https://{}", server.address);
+    let ended = register(&place, &url, &["--ca", "ca.pem", "--timeout", "5"]);
+    assert_eq!((ended.status, ended.json["error"].as_str()), (6, Some("pending")), "{ended:?}");
+    assert_eq!(ended.json["location"], format!("{url}/entries/7"));
+    assert_eq!(server.requests().len(), 1, "no GET got through");
+    assert!(server.connections() > 1, "and one was tried");
+}
+
+#[test]
+fn fetch_keys_warns_of_classical_tls_if_it_fails_too() {
+    let place = Place::new();
+    let (certificate, config) = tls_of(&[kx_group::SECP256R1], &[&TLS13]);
+    place.write("ca.pem", certificate.as_bytes());
+    let set = Log::new(KeyType::MlDsa65).key_set();
+    for (status, body, exit) in
+        [("200 OK", set, 0), ("200 OK", vec![0x80], 9), ("404 Not Found", Vec::new(), 9)]
+    {
+        let server = Server::start_tls(config.clone(), move |_, _| answer(status, &[], &body));
+        let url = format!("https://{}", server.address);
+        let usual = ["fetch-keys", "--url", &url, "--ca", "ca.pem", "--out", "keys"];
+        let ended = place.run(&[&usual[..], &["--allow-classical-tls"]].concat());
+        assert_eq!(ended.status, exit, "{ended:?}");
+        assert!(ended.stderr.contains("warning: --allow-classical-tls"), "{}", ended.stderr);
+        let first = ended.json["warnings"][0].as_str().expect("a warning");
+        assert!(first.starts_with("--allow-classical-tls"), "{first}");
+        let _ = std::fs::remove_file(place.path("keys"));
+    }
 }
 
 #[test]
 fn nothing_is_sent_if_no_key_can_give_a_post_quantum_receipt() {
     let log = Log::new(KeyType::P256);
     let place = place(&log);
+    // An ML-DSA-44 key signs checkpoints and no receipts.
+    let checkpoints = Log::new(KeyType::MlDsa44).0.public_key().to_pem();
+    let both = log.0.public_key().to_pem() + &checkpoints;
     let server = Server::start(move |request, _| log.created(&request.body));
-    for more in [&[][..], &["--resume", "/entries/7"]] {
-        let ended = register(&place, &server.url(), more);
-        let expected = (3, Some("no-post-quantum-key"));
-        assert_eq!((ended.status, ended.json["error"].as_str()), expected);
-        assert!(!place.has("receipt"));
+    for keys in [place.read("service.pem"), checkpoints.into_bytes(), both.into_bytes()] {
+        place.write("service.pem", &keys);
+        for more in [&[][..], &["--resume", "/entries/7"]] {
+            let ended = register(&place, &server.url(), more);
+            let expected = (3, Some("no-post-quantum-key"));
+            assert_eq!((ended.status, ended.json["error"].as_str()), expected);
+            assert!(!place.has("receipt"));
+        }
     }
     assert!(server.requests().is_empty(), "an entry cannot be taken back");
 
@@ -457,13 +552,20 @@ fn nothing_is_sent_if_no_key_can_give_a_post_quantum_receipt() {
 }
 
 /// Registers with a service whose first receipt is classical. `second` answers
-/// the request for another. The user has the keys named in `keys`.
+/// the request for another. The user has the keys named in `keys`, and gives
+/// the options in `more`, for example to resume.
 fn register_with_classical_first(
     keys: &[KeyType],
+    more: &[&str],
     location: &'static str,
     second: impl Fn(&Log, &Log, &[u8]) -> Vec<u8> + Send + 'static,
 ) -> (Ended, Place, Server) {
-    let (first, other) = (Log::new(KeyType::P256), Log::new(KeyType::MlDsa65));
+    let (kind, asked) = if keys.contains(&KeyType::MlDsa87) {
+        (KeyType::MlDsa87, "/entries/7?alg=-50")
+    } else {
+        (KeyType::MlDsa65, "/entries/7?alg=-49")
+    };
+    let (first, other) = (Log::new(KeyType::P256), Log::new(kind));
     let place = Place::with_statement();
     let pem = [&first, &other].into_iter().map(|log| log.0.public_key());
     let pem: String =
@@ -473,30 +575,106 @@ fn register_with_classical_first(
     let server = Server::start(move |request, number| {
         let cose = "Content-Type: application/cose";
         if number == 0 {
-            return answer("201 Created", &[cose, location], &first.receipt(&statement));
+            let status = if request.method == "POST" { "201 Created" } else { "200 OK" };
+            return answer(status, &[cose, location], &first.receipt(&statement));
         }
-        assert_eq!(request.path, "/entries/7?alg=-49");
+        assert_eq!(request.path, asked);
         second(&first, &other, &statement)
     });
-    let ended = register(&place, &server.url(), &[]);
+    let ended = register(&place, &server.url(), more);
     (ended, place, server)
 }
+
+const RESUME: &[&str] = &["--resume", "/entries/7"];
 
 const BOTH: &[KeyType] = &[KeyType::P256, KeyType::MlDsa65];
 const COSE: &[&str] = &["Content-Type: application/cose"];
 
 #[test]
 fn after_a_classical_receipt_a_post_quantum_one_is_asked_for() {
-    for keys in [BOTH, &[KeyType::MlDsa65]] {
-        let second = |_: &Log, other: &Log, statement: &[u8]| {
-            answer("200 OK", COSE, &other.receipt(statement))
-        };
-        let (ended, _place, server) =
-            register_with_classical_first(keys, "Location: /entries/7", second);
-        assert_eq!(ended.status, 0, "{ended:?}");
-        assert_eq!(ended.json["signatures"][0]["algorithm"], "ML-DSA-65");
-        assert_eq!(ended.json["location"], format!("{}/entries/7", server.url()));
+    for (keys, name) in [
+        (BOTH, "ML-DSA-65"),
+        (&[KeyType::MlDsa65], "ML-DSA-65"),
+        (&[KeyType::P256, KeyType::MlDsa87], "ML-DSA-87"),
+    ] {
+        for (more, method) in [(&[][..], "POST"), (RESUME, "GET")] {
+            let second = |_: &Log, other: &Log, statement: &[u8]| {
+                answer("200 OK", COSE, &other.receipt(statement))
+            };
+            let (ended, _place, server) =
+                register_with_classical_first(keys, more, "Location: /entries/7", second);
+            assert_eq!(ended.status, 0, "{ended:?}");
+            assert_eq!(ended.json["signatures"][0]["algorithm"], name);
+            assert_eq!(ended.json["location"], format!("{}/entries/7", server.url()));
+            let requests = server.requests();
+            assert_eq!((requests.len(), requests[0].method.as_str()), (2, method));
+        }
+    }
+}
+
+#[test]
+fn a_post_quantum_receipt_is_asked_for_under_each_ml_dsa_key() {
+    let logs = [KeyType::P256, KeyType::MlDsa65, KeyType::MlDsa87].map(Log::new);
+    let place = Place::with_statement();
+    let keys: String = logs.iter().map(|log| log.0.public_key().to_pem()).collect();
+    place.write("service.pem", keys.as_bytes());
+    let statement = place.read("statement");
+    let server = Server::start(move |request, _| match request.path.as_str() {
+        "/entries" => logs[0].created(&request.body),
+        "/entries/1?alg=-49" => answer("404 Not Found", &[], b""),
+        _ => answer("200 OK", COSE, &logs[2].receipt(&statement)),
+    });
+    let ended = register(&place, &server.url(), &[]);
+    assert_eq!(ended.status, 0, "{ended:?}");
+    assert_eq!(ended.json["signatures"][0]["algorithm"], "ML-DSA-87");
+    let paths: Vec<String> = server.requests().into_iter().map(|request| request.path).collect();
+    assert_eq!(paths, ["/entries", "/entries/1?alg=-49", "/entries/1?alg=-50"]);
+}
+
+#[test]
+fn both_requests_for_a_receipt_share_one_deadline() {
+    let (first, other) = (Log::new(KeyType::P256), Log::new(KeyType::MlDsa65));
+    let place = Place::with_statement();
+    let keys = first.0.public_key().to_pem() + &other.0.public_key().to_pem();
+    place.write("service.pem", keys.as_bytes());
+    let statement = place.read("statement");
+    // Of 20 seconds at most 17 are left for the second receipt, too few to wait
+    // for 18. With 20 of its own it would be asked for again.
+    let server = Server::start(move |request, _| match request.path.as_str() {
+        "/entries" => answer("202 Accepted", &["Location: /entries/7", "Retry-After: 3"], b""),
+        "/entries/7" => answer("200 OK", COSE, &first.receipt(&statement)),
+        _ => answer("202 Accepted", &["Location: /entries/7", "Retry-After: 18"], b""),
+    });
+    let ended = register(&place, &server.url(), &["--timeout", "20"]);
+    assert_eq!(server.requests().len(), 3, "{ended:?}");
+    let expected = (12, Some("classical-receipt"));
+    assert_eq!((ended.status, ended.json["error"].as_str()), expected, "{ended:?}");
+    assert!(ended.stderr.contains("no receipt came in time"), "{}", ended.stderr);
+    assert!(place.has("receipt"), "the classical one is kept");
+}
+
+#[test]
+fn a_first_receipt_under_an_unknown_algorithm_is_not_judged_at_once() {
+    for (status, exit, error) in [("200 OK", 0, None), ("404 Not Found", 4, Some("unsupported"))] {
+        let log = Log::new(KeyType::MlDsa65);
+        let place = place(&log);
+        let statement = place.read("statement");
+        let mut unknown = Log::new(KeyType::P256).receipt(&statement);
+        // The header `alg`, 1: -7 for ES256. No signature has the number -12.
+        let at = unknown.windows(2).position(|found| found == [0x01, 0x26]).expect("ES256");
+        unknown[at + 1] = 0x2b;
+        let server = Server::start(move |request, number| {
+            if number == 0 {
+                let headers = ["Content-Type: application/cose", "Location: /entries/7"];
+                return answer("201 Created", &headers, &unknown);
+            }
+            assert_eq!(request.path, "/entries/7?alg=-49");
+            answer(status, COSE, &log.receipt(&statement))
+        });
+        let ended = register(&place, &server.url(), &[]);
+        assert_eq!((ended.status, ended.json["error"].as_str()), (exit, error), "{ended:?}");
         assert_eq!(server.requests().len(), 2);
+        assert_eq!(place.has("receipt"), exit == 0);
     }
 }
 
@@ -508,17 +686,27 @@ fn a_classical_receipt_alone_is_saved_and_said() {
     let forges = |_: &Log, _: &Log, statement: &[u8]| {
         answer("200 OK", COSE, &Log::new(KeyType::MlDsa65).receipt(statement))
     };
+    // Signed with the right key, for a statement that is not the user's.
+    let another = Place::with_statement().read("statement");
+    let of_another =
+        move |_: &Log, other: &Log, _: &[u8]| answer("200 OK", COSE, &other.receipt(&another));
+    let location = "Location: /entries/7";
+    let with_87: &[KeyType] = &[KeyType::P256, KeyType::MlDsa87];
     for (ended, place, _server) in [
-        register_with_classical_first(BOTH, "Location: /entries/7", ignores),
-        register_with_classical_first(BOTH, "Location: /entries/7", has_none),
-        register_with_classical_first(BOTH, "Location: /entries/7", forges),
-        register_with_classical_first(BOTH, "X-No: location", has_none),
+        register_with_classical_first(BOTH, &[], location, ignores),
+        register_with_classical_first(BOTH, &[], location, has_none),
+        register_with_classical_first(BOTH, &[], location, forges),
+        register_with_classical_first(BOTH, &[], location, of_another),
+        register_with_classical_first(BOTH, &[], "X-No: location", has_none),
+        register_with_classical_first(BOTH, RESUME, location, has_none),
+        register_with_classical_first(with_87, &[], location, has_none),
     ] {
         let expected = (12, Some("classical-receipt"));
         assert_eq!((ended.status, ended.json["error"].as_str()), expected, "{ended:?}");
         assert!(ended.stderr.contains("the statement is registered"), "{}", ended.stderr);
         assert_eq!(words(&ended.json, "proven"), ["registered"]);
         assert_eq!(ended.json["saved"], true);
+        assert_eq!(ended.json["signatures"][0]["algorithm"], "ES256");
         place.ok(&[
             "verify",
             "--statement",
@@ -534,10 +722,35 @@ fn a_classical_receipt_alone_is_saved_and_said() {
 }
 
 #[test]
+fn a_classical_receipt_over_classical_tls_is_told_in_full() {
+    let (first, other) = (Log::new(KeyType::P256), Log::new(KeyType::MlDsa65));
+    let place = Place::with_statement();
+    let keys = first.0.public_key().to_pem() + &other.0.public_key().to_pem();
+    place.write("service.pem", keys.as_bytes());
+    let (certificate, config) = tls_of(&[kx_group::SECP256R1], &[&TLS13]);
+    place.write("ca.pem", certificate.as_bytes());
+    let server = Server::start_tls(config, move |request, _| match request.path.as_str() {
+        "/entries" => first.created(&request.body),
+        _ => answer("404 Not Found", &[], b""),
+    });
+    let url = format!("https://{}", server.address);
+    let ended = register(&place, &url, &["--ca", "ca.pem", "--allow-classical-tls"]);
+    let expected = (12, Some("classical-receipt"));
+    assert_eq!((ended.status, ended.json["error"].as_str()), expected, "{ended:?}");
+    assert_eq!(ended.json["result"], "error");
+    assert_eq!(ended.json["location"], format!("{url}/entries/1"));
+    assert_eq!(ended.json["entry"].as_str().map(str::len), Some(64));
+    assert_eq!(ended.json["receipt"], "receipt");
+    assert_eq!(ended.json["signatures"][0]["post_quantum"], false);
+    assert_eq!(ended.json["warnings"].as_array().map(Vec::len), Some(1));
+    assert!(ended.stderr.contains("warning: --allow-classical-tls"), "{}", ended.stderr);
+}
+
+#[test]
 fn a_receipt_that_cannot_be_checked_is_not_called_a_registration() {
     let has_none = |_: &Log, _: &Log, _: &[u8]| answer("404 Not Found", &[], b"");
     let (ended, place, _server) =
-        register_with_classical_first(&[KeyType::MlDsa65], "Location: /entries/7", has_none);
+        register_with_classical_first(&[KeyType::MlDsa65], &[], "Location: /entries/7", has_none);
     assert_eq!((ended.status, ended.json["error"].as_str()), (4, Some("key")), "{ended:?}");
     assert!(ended.stderr.contains("nothing is proven, but there may be an entry"));
     assert!(!ended.stderr.contains("is registered"), "{}", ended.stderr);

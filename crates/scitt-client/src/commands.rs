@@ -14,7 +14,7 @@ use scitt::signer::SigningKey;
 use scitt::statement::{
     self, CoseStatement, Draft, HashAlgorithm, HashOnlyProfile, ProfileError, Statement,
 };
-use scitt_client::{Client, Error, Roots, Settings};
+use scitt_client::{Client, Error, Roots, Settings, signs_post_quantum_receipts};
 use serde_json::{Value, json};
 
 use crate::files::{self, NewFile};
@@ -37,7 +37,8 @@ Exit status:
    4  A check failed: signature, receipt or file
    5  The service refused the statement
    6  The service accepted the statement, and no receipt came in time
-   7  Not registered: no connection, or the service is too busy
+   7  Nothing was registered now: no connection, none with ML-KEM, or the service is
+      too busy. With --resume this says nothing about an earlier run
    8  Unknown whether it is registered: the answer was lost
    9  The service does not keep to the protocol
   10  No receipt under the algorithm of --algorithm. This says nothing about whether
@@ -54,7 +55,8 @@ independent has reviewed the program. Not in this version: certificates, proxies
 access tokens, checkpoints and witnesses, statements with receipts inside.";
 
 /// Signs statements about files, registers them with a SCITT transparency
-/// service, and checks the receipts. Post-quantum by default. Experimental
+/// service, and checks the receipts. Post-quantum by default: ML-KEM (FIPS 203)
+/// and ML-DSA (FIPS 204). Experimental
 #[derive(Parser)]
 #[command(version, after_help = AFTER_HELP)]
 pub(crate) struct Cli {
@@ -85,6 +87,7 @@ pub(crate) enum Command {
 #[derive(Args)]
 pub(crate) struct Keygen {
     /// The kind of key. es256 is classical: its signatures are not post-quantum
+    /// (ML-DSA, FIPS 204)
     #[arg(long, default_value = "ml-dsa-65")]
     algorithm: NewKey,
     /// The file for the private key
@@ -234,7 +237,7 @@ pub(crate) struct Register {
     /// keys. The key for it has to be in the file of --service-key
     #[arg(long, requires = "resume")]
     algorithm: Option<ReceiptAlgorithm>,
-    /// Take a receipt whose signature is not post-quantum (ML-DSA)
+    /// Take a receipt whose signature is not post-quantum (ML-DSA, FIPS 204)
     #[arg(long)]
     allow_classical_receipt: bool,
     /// The file for the receipt
@@ -289,7 +292,7 @@ pub(crate) struct Verify {
     /// Require that the receipt names this service (iss)
     #[arg(long, value_name = "NAME", requires = "receipt")]
     service_name: Option<String>,
-    /// Fail if any signature is not post-quantum (ML-DSA)
+    /// Fail if any signature is not post-quantum (ML-DSA, FIPS 204)
     #[arg(long)]
     require_post_quantum: bool,
 }
@@ -405,24 +408,24 @@ fn fetch_keys(options: &FetchKeys) -> Result<Members, Failure> {
     const NOT_CHECKED: &str = "These keys were NOT checked. Whoever could forge a receipt could \
         also have sent them. Compare each thumbprint with one that the operator of the service \
         gave you another way, before you use the file as --service-key.";
-    const NO_ML_DSA: &str = "This service has no ML-DSA key (FIPS 204), so it can give no \
-        post-quantum receipt. register refuses it without --allow-classical-receipt.";
+    const NO_ML_DSA: &str = "This service has no ML-DSA-65 or ML-DSA-87 key (FIPS 204), so it can \
+        give no post-quantum receipt. register refuses it without --allow-classical-receipt.";
     let client = options.service.client(false)?;
     let mut file = NewFile::create(&options.out)?;
-    let fetched = client.fetch_keys()?;
+    let warned = |failure: Failure| failure.with("warnings", json!(options.service.warnings()));
+    let fetched = client.fetch_keys().map_err(|error| warned(error.into()))?;
     let keys = fetched.untrusted();
     if keys.is_empty() {
         let message = "the service has no key of a type that this program knows";
-        return Err(
-            Failure::new(Exit::Protocol, "no-keys", message).with("skipped", fetched.skipped())
-        );
+        let failure = Failure::new(Exit::Protocol, "no-keys", message);
+        return Err(warned(failure).with("skipped", fetched.skipped()));
     }
     let pem: String = keys.iter().map(PublicKey::to_pem).collect();
-    file.write(pem.as_bytes())?;
-    file.keep()?;
+    file.write(pem.as_bytes()).map_err(warned)?;
+    file.keep().map_err(warned)?;
     let mut warnings = options.service.warnings();
     warnings.push(NOT_CHECKED);
-    if !keys.iter().any(|key| key.key_type().is_post_quantum()) {
+    if !keys.iter().any(signs_post_quantum_receipts) {
         warnings.push(NO_ML_DSA);
     }
     Ok(members(json!({
@@ -454,7 +457,7 @@ fn register(options: &Register) -> Result<Members, Failure> {
             client.resume_with_algorithm(&statement, location, algorithm.into(), &log, &limits)
         }
     };
-    let warnings = json!(options.service.warnings());
+    let warned = |failure: Failure| failure.with("warnings", json!(options.service.warnings()));
     let (registered, failure) = match ended {
         Ok(registered) => (registered, None),
         Err(Error::ClassicalReceipt { registered, cause }) => {
@@ -463,17 +466,16 @@ fn register(options: &Register) -> Result<Members, Failure> {
         }
         Err(error) => {
             let not_saved = matches!(error, Error::Receipt { .. });
-            let failure =
-                Failure::from(error).with("entry", hex(&entry)).with("warnings", warnings);
+            let failure = warned(Failure::from(error)).with("entry", hex(&entry));
             return Err(if not_saved { failure.with("saved", false) } else { failure });
         }
     };
 
-    let wrong = |error| Failure::check("the receipt", error);
+    let wrong = |error| warned(Failure::check("the receipt", error));
     let receipt = Receipt::read(registered.receipt()).map_err(wrong)?;
     let receipt = receipt.verify(&entry, &log).map_err(wrong)?;
-    file.write(registered.receipt())?;
-    file.keep()?;
+    file.write(registered.receipt()).map_err(warned)?;
+    file.keep().map_err(warned)?;
 
     let mut claims = Claims::default();
     claims.not_proven("issuer-signature", "Not checked here: verify does it.");
@@ -484,7 +486,7 @@ fn register(options: &Register) -> Result<Members, Failure> {
     out.insert("entry".to_owned(), hex(&entry).into());
     out.insert("location".to_owned(), registered.location().into());
     out.insert("service".to_owned(), service_to_json(&receipt));
-    out.insert("warnings".to_owned(), warnings);
+    out.insert("warnings".to_owned(), json!(options.service.warnings()));
     match failure {
         None => Ok(out),
         Some(mut failure) => {
@@ -519,7 +521,11 @@ fn verify(options: &Verify) -> Result<Members, Failure> {
     let mut out = claims.into_members();
     match checked {
         Ok((more, _)) => {
-            out.append(&mut statement_to_json(&statement));
+            let mut said = statement_to_json(&statement);
+            // `signatures` says it of each. Here it would look like the answer
+            // for all of them.
+            said.remove("post_quantum");
+            out.append(&mut said);
             out.extend(more);
             if classical.is_empty() || !options.require_post_quantum {
                 return Ok(out);

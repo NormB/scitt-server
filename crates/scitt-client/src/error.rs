@@ -28,14 +28,17 @@ pub enum Error {
         /// What went wrong.
         cause: String,
     },
-    /// The service has no TLS 1.3 with a key exchange that has ML-KEM
-    /// ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)). Nothing was
-    /// sent. [`Settings::allow_classical_tls`](crate::Settings) allows others.
+    /// TLS 1.3 with a key exchange that has ML-KEM
+    /// ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)) could not be
+    /// agreed on, probably because the service has none. Nothing was sent.
+    /// After [`resume`](crate::Client::resume) this **says nothing about
+    /// whether the statement is registered**.
+    /// [`Settings::allow_classical_tls`](crate::Settings) allows others.
     NoPostQuantumTls {
         /// What the two sides said.
         cause: String,
     },
-    /// The trusted log has no key for ML-DSA
+    /// The trusted log has no key for ML-DSA-65 or ML-DSA-87
     /// ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)), or a classical
     /// receipt was asked for. Nothing was sent, because an entry cannot be
     /// taken back. [`Settings::allow_classical_receipts`](crate::Settings)
@@ -90,16 +93,18 @@ impl fmt::Display for Error {
             }
             Self::NoPostQuantumTls { cause } => write!(
                 f,
-                "no agreement with the service on TLS 1.3 with a post-quantum key exchange \
-                 (ML-KEM, FIPS 203), so nothing was sent: {cause}"
+                "TLS 1.3 with ML-KEM (FIPS 203) could not be agreed on, so nothing was sent on \
+                 this connection: {cause}. Probably the service has no ML-KEM, but TLS does not \
+                 say so"
             ),
             Self::NoPostQuantumKey => f.write_str(
-                "a post-quantum receipt needs an ML-DSA key (FIPS 204) of the service, and \
-                 ML-DSA as the algorithm if one is named, so nothing was sent",
+                "a post-quantum receipt needs an ML-DSA-65 or ML-DSA-87 key (FIPS 204) of the \
+                 service, and such an algorithm if one is named, so nothing was sent",
             ),
             Self::ClassicalReceipt { cause, .. } => write!(
                 f,
-                "the statement is registered, but the service gave no post-quantum receipt: {cause}"
+                "the statement is registered, but the service gave no post-quantum receipt \
+                 (ML-DSA, FIPS 204): {cause}"
             ),
             Self::Ended { outcome, cause } => {
                 write_outcome(f, outcome)?;

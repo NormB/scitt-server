@@ -247,8 +247,12 @@ fn verify_says_of_each_signature_whether_it_is_post_quantum() {
             place.write("receipt", &log.receipt(&place.read("statement")));
             place.write("service.pem", log.0.public_key().to_pem().as_bytes());
 
+            let alone = place.run(&verify(&["--require-post-quantum"]));
+            assert_eq!(alone.status, if issuer == "es256" { 11 } else { 0 }, "{alone:?}");
+
             let all = verify(&["--receipt", "receipt", "--service-key", "service.pem"]);
             let json = place.ok(&all);
+            assert_eq!(json.get("post_quantum"), None, "one word for two signatures");
             let found: Vec<_> = json["signatures"].as_array().expect("a list").iter().collect();
             let expected = [("statement", issuer_name), ("receipt", service_name)];
             assert_eq!(found.len(), expected.len());
@@ -268,6 +272,10 @@ fn verify_says_of_each_signature_whether_it_is_post_quantum() {
             }
             let every = issuer_name != "ES256" && service_name != "ES256";
             assert_eq!(ended.status, if every { 0 } else { 11 }, "{ended:?}");
+            let error = (!every).then_some("classical-signature");
+            assert_eq!(ended.json["error"].as_str(), error);
+            assert_eq!(ended.json["signatures"], json["signatures"]);
+            assert_eq!(ended.json.get("post_quantum"), None);
             assert_eq!(words(&ended.json, "proven"), ["issuer-signature", "registered"]);
         }
     }

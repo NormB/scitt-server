@@ -66,6 +66,18 @@ use scitt::statement::CoseStatement;
 /// The longest wait for the public keys of a service.
 const KEYS_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The algorithms of a post-quantum receipt, in the order in which they are
+/// asked for.
+const POST_QUANTUM: [Algorithm; 2] = [Algorithm::MlDsa65, Algorithm::MlDsa87];
+
+/// Whether `key` can sign a post-quantum receipt: true for ML-DSA-65 and
+/// ML-DSA-87 ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)). An
+/// ML-DSA-44 key signs checkpoints only.
+#[must_use]
+pub fn signs_post_quantum_receipts(key: &PublicKey) -> bool {
+    POST_QUANTUM.iter().any(|algorithm| algorithm.key_type() == key.key_type())
+}
+
 /// Which certificate authorities may vouch for the service.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -228,8 +240,7 @@ impl Client {
 
     /// Refuses a log that can give no post-quantum receipt.
     fn check_keys(&self, log: &TrustedLog) -> Result<(), Error> {
-        let one = |key: &PublicKey| key.key_type().is_post_quantum();
-        if self.allow_classical_receipts || log.keys().iter().any(one) {
+        if self.allow_classical_receipts || log.keys().iter().any(signs_post_quantum_receipts) {
             Ok(())
         } else {
             Err(Error::NoPostQuantumKey)
@@ -246,17 +257,20 @@ impl Client {
         let start = Instant::now();
         let (receipt, location) = self.run(registration, options.repeatable)?;
         let first = check(&receipt, location.clone(), entry, log);
-        let classical = match &first {
-            Ok(registered) => !registered.algorithm.is_post_quantum(),
-            // It can be under a key that the caller does not have.
-            Err(Error::Receipt { error, .. }) if error.category() == Category::Key => true,
-            Err(_) => false,
-        };
-        if self.allow_classical_receipts || !classical {
+        // It can be under a key that the caller does not have, or under an
+        // algorithm that is not known here. Then it is no failure yet.
+        let no_key = matches!(
+            &first,
+            Err(Error::Receipt { error, .. }) if error.category() == Category::Key
+        );
+        let other_algorithm = receipt.read().is_ok_and(|read| {
+            POST_QUANTUM.iter().all(|algorithm| algorithm.number() != read.algorithm_number())
+        });
+        if self.allow_classical_receipts || !(no_key || other_algorithm) {
             return first;
         }
         let mut cause = "it did not say where to ask for another".to_owned();
-        for algorithm in [Algorithm::MlDsa65, Algorithm::MlDsa87] {
+        for algorithm in POST_QUANTUM {
             let of_log = log.keys().iter().any(|key| key.key_type() == algorithm.key_type());
             let (true, Some(location)) = (of_log, &location) else { continue };
             let mut options = options.clone();
@@ -282,12 +296,14 @@ impl Client {
             random: random_byte(),
         };
         let mut cause = None;
+        let mut sent = false;
         let mut action = registration.handle(Event::Start, now());
         loop {
             action = match action {
                 Action::Send(request) => match self.http.send(&request) {
                     Ok(answer) => {
                         cause = None;
+                        sent = true;
                         let response = Response::new(answer.status, &answer.body)
                             .location(answer.location.as_deref())
                             .retry_after(answer.retry_after.as_deref())
@@ -295,10 +311,15 @@ impl Client {
                         registration.handle(Event::Response(response), now())
                     }
                     Err(failure) => {
-                        let posted = request.method == Method::Post;
-                        if posted && !failure.maybe_sent && !repeatable {
+                        let unsent_post =
+                            request.method == Method::Post && !failure.maybe_sent && !repeatable;
+                        // To try again would not change the TLS of the service.
+                        // But once a request got through, there may be an
+                        // entry, and only the registration knows what to say.
+                        if unsent_post || (failure.no_post_quantum_tls && !sent) {
                             return Err(failure.into_error());
                         }
+                        sent |= failure.maybe_sent;
                         cause = Some(failure.cause);
                         registration.handle(Event::Error, now())
                     }

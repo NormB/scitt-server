@@ -109,7 +109,7 @@ impl From<Error> for Failure {
         };
         // The option by which the user can choose the weaker way.
         let message = match word {
-            "no-post-quantum-tls" => message + " (--allow-classical-tls allows it)",
+            "no-post-quantum-tls" => message + " (--allow-classical-tls allows TLS without it)",
             "no-post-quantum-key" => message + " (--allow-classical-receipt allows it)",
             _ => message,
         };

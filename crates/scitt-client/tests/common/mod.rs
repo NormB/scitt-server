@@ -8,6 +8,7 @@ use std::io::{self, BufRead as _, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -49,13 +50,14 @@ pub fn answer(status: &str, headers: &[&str], body: &[u8]) -> Vec<u8> {
 pub struct Server {
     pub address: SocketAddr,
     pub requests: Arc<Mutex<Vec<Request>>>,
+    connections: Arc<AtomicUsize>,
     groups: Receiver<NamedGroup>,
 }
 
 impl Server {
     /// Plain HTTP. `handler` gets each request and its number, from 0.
     pub fn start(handler: impl Fn(&Request, usize) -> Vec<u8> + Send + 'static) -> Self {
-        Self::run(None, handler)
+        Self::run(Vec::new(), handler)
     }
 
     /// HTTPS with this configuration.
@@ -63,25 +65,40 @@ impl Server {
         config: ServerConfig,
         handler: impl Fn(&Request, usize) -> Vec<u8> + Send + 'static,
     ) -> Self {
-        Self::run(Some(Arc::new(config)), handler)
+        Self::run(vec![config], handler)
     }
 
+    /// HTTPS with `first` for the first connection, and `then` for the others.
+    pub fn start_changing_tls(
+        first: ServerConfig,
+        then: ServerConfig,
+        handler: impl Fn(&Request, usize) -> Vec<u8> + Send + 'static,
+    ) -> Self {
+        Self::run(vec![first, then], handler)
+    }
+
+    /// Each connection takes the next of the configurations, and the last one
+    /// is for all that follow. Without any it is plain HTTP.
     fn run(
-        tls: Option<Arc<ServerConfig>>,
+        tls: Vec<ServerConfig>,
         handler: impl Fn(&Request, usize) -> Vec<u8> + Send + 'static,
     ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
         let address = listener.local_addr().expect("an address");
         let requests = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&requests);
+        let connections = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&connections);
         let (send_group, groups) = channel();
+        let tls: Vec<_> = tls.into_iter().map(Arc::new).collect();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
+                let number = count.fetch_add(1, Ordering::SeqCst);
                 let limit = Some(Duration::from_secs(20));
                 stream.set_read_timeout(limit).expect("a time limit");
                 // A client that goes away in the middle is not the server's
                 // fault; the test looks at the client.
-                let _ = if let Some(config) = &tls {
+                let _ = if let Some(config) = tls.get(number).or(tls.last()) {
                     let connection = ServerConnection::new(Arc::clone(config)).expect("TLS");
                     let mut stream = StreamOwned::new(connection, stream);
                     let served = serve(&mut stream, &seen, &handler);
@@ -96,7 +113,7 @@ impl Server {
                 };
             }
         });
-        Self { address, requests, groups }
+        Self { address, requests, connections, groups }
     }
 
     pub fn url(&self) -> String {
@@ -105,6 +122,11 @@ impl Server {
 
     pub fn requests(&self) -> Vec<Request> {
         self.requests.lock().expect("the requests").clone()
+    }
+
+    /// How many connections came, with those that ended in the handshake.
+    pub fn connections(&self) -> usize {
+        self.connections.load(Ordering::SeqCst)
     }
 
     /// The key exchange of the next connection that got that far.
