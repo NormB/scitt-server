@@ -22,8 +22,8 @@ use crate::anchor::{Anchor, Finding};
 use crate::batch::Place;
 use crate::checkpoint::{self, Signer};
 use crate::metrics::LogNumbers;
-use crate::policy::{Policy, Rules};
-use crate::reader::{Published, State};
+use crate::policy::{Era, Rules};
+use crate::reader::{Published, State, States};
 use crate::scan::{self, Rest, Scan};
 use crate::state::{Kept, Known, Progress, Seal};
 use crate::tiles::{self, HASHES, Tree};
@@ -192,6 +192,17 @@ struct Quorum {
     newest: Option<State>,
     /// The size of the last checkpoint that each signed, by its key line.
     last: HashMap<String, u64>,
+    /// If receipts wait for witnesses.
+    waits: Option<Waits>,
+}
+
+/// For what receipts are given although the witnesses of now have not signed it.
+#[derive(Debug, Clone, Copy)]
+struct Waits {
+    /// The last checkpoint from before receipts had to wait.
+    before: Option<State>,
+    /// The newest checkpoint that had a quorum since, whoever had to sign it then.
+    signed: Option<State>,
 }
 
 /// Who makes an entry.
@@ -756,11 +767,21 @@ impl Store {
         }
     }
 
+    /// The newest state for which receipts are given. New witnesses, or the rule
+    /// that receipts wait, never take back one that was given.
+    fn released(&self) -> Option<State> {
+        let quorum = self.quorum.as_ref()?;
+        let Waits { before, signed } = quorum.waits?;
+        let all = [before, signed, quorum.newest];
+        all.into_iter().flatten().max_by_key(|state| state.size)
+    }
+
     /// Lets the others read what is on the disk now.
     fn publish(&self) -> Result<(), Error> {
         let witnessed = self.witnessed();
         self.numbers.set_quorum(witnessed.map_or(0, |state| state.size), self.size);
-        self.published.set(self.state(), witnessed)
+        let released = self.released();
+        self.published.set(States { newest: self.state(), witnessed, released })
     }
 
     /// The root of the log when it had `size` entries.
@@ -780,10 +801,11 @@ impl Store {
     /// witness, with the size of the checkpoint.
     pub(crate) fn set_witnesses(
         &mut self,
-        policy: &Policy,
+        rules: &Rules,
         log: &KeyLine,
         mut each: impl FnMut(&Cosignature, u64),
     ) -> Result<(), Error> {
+        let policy = &rules.policy;
         let keys = policy.witness_keys().to_vec();
         if keys.is_empty() {
             return Ok(());
@@ -818,9 +840,12 @@ impl Store {
         }
         // The quorum can be that of another policy than the one that was in force
         // when the last one was reached.
+        let newest_first = |sizes: &mut Vec<u64>| {
+            sizes.sort_unstable_by(|a, b| b.cmp(a));
+            sizes.dedup();
+        };
         let mut sizes: Vec<u64> = valid.values().copied().chain(quorum).collect();
-        sizes.sort_unstable_by(|a, b| b.cmp(a));
-        sizes.dedup();
+        newest_first(&mut sizes);
         let policy = policy.witnesses();
         let is_needed = !policy.is_enough(|_| false);
         let mut newest = None;
@@ -831,9 +856,21 @@ impl Store {
                 break;
             }
         }
+        let waits = match rules.receipts_wait() {
+            None => None,
+            Some((first, eras)) => {
+                // Also those of witnesses that the policy no longer names.
+                let mut sizes: Vec<u64> = last.values().copied().chain(quorum).collect();
+                newest_first(&mut sizes);
+                Some(Waits {
+                    before: last_checkpoint(&self.db, first, log)?,
+                    signed: last_with_quorum(&self.db, sizes, eras, log)?,
+                })
+            }
+        };
         let policy = policy.clone();
-        self.quorum =
-            Some(Quorum { policy, keys, log: log.clone(), is_needed, newest, last: valid });
+        let log = log.clone();
+        self.quorum = Some(Quorum { policy, keys, log, is_needed, newest, last: valid, waits });
         self.publish()
     }
 
@@ -906,11 +943,14 @@ impl Store {
         for (key, size) in &last {
             set_cosigned(&transaction, key, *size)?;
         }
-        if let Some(State { size, .. }) = newest {
+        // That of earlier witnesses stays if it is newer: receipts are given for it.
+        let earlier = quorum.waits.and_then(|waits| waits.signed);
+        let with_quorum = [newest, earlier].into_iter().flatten().map(|state| state.size).max();
+        if let Some(size) = with_quorum {
             set_quorum(&transaction, size)?;
         }
         if let Some(kept) = &mut self.kept {
-            kept.cosign(&last, newest.map(|state| state.size));
+            kept.cosign(&last, with_quorum);
             kept.write(&transaction)?;
         }
         transaction.commit()?;
@@ -1180,8 +1220,9 @@ pub(crate) fn cosigned(db: &Connection) -> Result<(BTreeMap<String, u64>, Option
 }
 
 /// Checks that each checkpoint that these tables name is there, and has a
-/// signature by the key of its row. `log` is the key of the log for ML-DSA.
-pub(crate) fn check_cosigned(db: &Connection, log: &KeyLine) -> Result<(), Error> {
+/// signature by the key of its row. `rules` are those in force.
+pub(crate) fn check_cosigned(db: &Connection, rules: &Rules) -> Result<(), Error> {
+    let log = &rules.keys.checkpoint[0];
     let (last, quorum) = cosigned(db)?;
     let wrong =
         |size| Error::new(format!("the tables of the witnesses are wrong about checkpoint {size}"));
@@ -1194,8 +1235,41 @@ pub(crate) fn check_cosigned(db: &Connection, log: &KeyLine) -> Result<(), Error
             return Err(wrong(size));
         }
     }
-    // Which policy the quorum was for is not known.
-    quorum.map_or(Ok(()), |size| note(size).map(|_| ()))
+    let Some(size) = quorum else { return Ok(()) };
+    let note = SignedCheckpoint::read(&note(size)?)?;
+    if rules.eras().iter().any(|era| era.has_quorum(&note, log)) {
+        Ok(())
+    } else {
+        Err(wrong(size))
+    }
+}
+
+/// The newest checkpoint of at most `size` entries.
+fn last_checkpoint(db: &Connection, size: u64, log: &KeyLine) -> Result<Option<State>, Error> {
+    let sql = "SELECT note FROM checkpoint WHERE size <= ?1 ORDER BY size DESC LIMIT 1";
+    let note: Option<Vec<u8>> = db.query_row(sql, [size], |row| row.get(0)).optional()?;
+    let Some(note) = note else { return Ok(None) };
+    let note = SignedCheckpoint::read(&note)?.verify(std::slice::from_ref(log), &[])?;
+    Ok(Some(state_of(&note)))
+}
+
+/// The first checkpoint of these `sizes` that had a quorum in one of the `eras`.
+/// The sizes only say where to look: the signatures and the policies of the
+/// operator decide.
+fn last_with_quorum(
+    db: &Connection,
+    sizes: Vec<u64>,
+    eras: &[Era],
+    log: &KeyLine,
+) -> Result<Option<State>, Error> {
+    for size in sizes {
+        let Some(note) = checkpoint_of(db, Some(size))? else { continue };
+        let note = SignedCheckpoint::read(&note)?;
+        if eras.iter().any(|era| era.has_quorum(&note, log)) {
+            return Ok(Some(state_of(&note.verify(std::slice::from_ref(log), &[])?)));
+        }
+    }
+    Ok(None)
 }
 
 /// The rules in force: what the statements of the service itself say, one after
@@ -1216,7 +1290,8 @@ pub(crate) fn rules(db: &Connection) -> Result<Rules, Error> {
             let size = entry.index;
             Ok((size, Tree::new(db, size).root()?))
         };
-        next.and_then(|statement| rules.next(&statement, state)).map_err(|e| e.within(&place))?;
+        next.and_then(|statement| rules.next(entry.index, &statement, state))
+            .map_err(|e| e.within(&place))?;
     }
     Ok(rules)
 }

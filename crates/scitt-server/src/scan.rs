@@ -320,6 +320,7 @@ mod tests {
 
     use super::*;
     use crate::checkpoint::{Role, Signer};
+    use crate::reader::States;
     use crate::state::{Known, Seal};
     use crate::store::{Entry, Maker, New, Store};
     use crate::{
@@ -604,7 +605,8 @@ mod tests {
         let sql = "UPDATE tile SET hashes = ?1 WHERE level = 0 AND number = 1";
         assert_eq!(db.execute(sql, [&wrong]), Ok(1));
         let store = Store::open(&log.0.join(files::DATABASE)).expect("the log");
-        let readers = crate::reader::Readers::new(&log.0.join(files::DATABASE), store.published());
+        let readers =
+            crate::reader::Readers::new(&log.0.join(files::DATABASE), store.published(), false);
         let id = |index: u64| -> Hash {
             HashAlgorithm::Sha256.digest(&index.to_be_bytes()).try_into().expect("a hash")
         };
@@ -628,7 +630,8 @@ mod tests {
         assert!(roots.expect("the database").is_some(), "a checkpoint of 302 entries");
         let root = tiles::Tree::new(store_db(&log), 302).root().expect("a root");
         let old = Arc::new(Published::new(crate::reader::State { size: 302, root }));
-        let readers = crate::reader::Readers::new(&log.0.join(files::DATABASE), Arc::clone(&old));
+        let readers =
+            crate::reader::Readers::new(&log.0.join(files::DATABASE), Arc::clone(&old), false);
         let id = |index: u64| -> Hash {
             HashAlgorithm::Sha256.digest(&index.to_be_bytes()).try_into().expect("a hash")
         };
@@ -648,7 +651,8 @@ mod tests {
             (true, Some(false), false, true, false, false),
             "at 302 entries"
         );
-        old.set(whole, Some(whole)).expect("the newer state");
+        old.set(States { newest: whole, witnessed: Some(whole), released: Some(whole) })
+            .expect("the newer state");
         assert_eq!(seen(&readers), (true, Some(true), true, true, true, true), "at the end");
         old.fail(Error::new("a failed write"));
         assert!(readers.checkpoint(None).is_err(), "and nothing after a failure");

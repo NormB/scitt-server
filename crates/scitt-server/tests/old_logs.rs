@@ -95,7 +95,7 @@ impl Place {
         assert_eq!(service.read_only(), None, "it registers");
         let statement = sign(key, draft(issuer, subject).key(key.public_key()));
         let done = service.register(&statement).expect("a registration");
-        (statement, done.receipt().to_vec())
+        (statement, done.receipt().expect("a receipt").to_vec())
     }
 
     /// The log as somebody sees it who asks a witness.

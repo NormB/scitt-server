@@ -7,6 +7,7 @@
 //! The witness of this program, for the logs of others, is in
 //! [`witness`](crate::witness).
 
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -158,6 +159,10 @@ pub(crate) struct Cosigners {
     pub(crate) access: WitnessAccess,
     caller: Option<Arc<Caller>>,
     warnings: Vec<String>,
+    /// The size of the checkpoint that was sent last to all, and when.
+    sent: Mutex<Option<(u64, Instant)>>,
+    /// Receipts wait for them.
+    receipts_wait: bool,
 }
 
 /// What a witness has of this log: a checkpoint, or nothing.
@@ -175,6 +180,27 @@ enum Verdict {
     Contradicts,
     /// It has to be asked again.
     Unusable(String),
+}
+
+/// The longest time after which a client is told to ask again for a receipt.
+const LONGEST_RETRY: u64 = 60;
+
+/// `sent` says of the last checkpoint whether it covers the entry, and how long
+/// ago it was sent.
+///
+/// If the next one has to wait, each client is told the whole interval and not the
+/// rest of it: those who come one after the other then ask one after the other,
+/// and not all at once. `missing` is the time without a quorum. It counts when it
+/// is longer than healthy witnesses need.
+fn seconds_to_wait(sent: Option<(bool, Duration)>, interval: Duration, missing: Duration) -> u64 {
+    let least = match sent {
+        Some((true, ago)) => ago,
+        Some((false, ago)) if ago < interval => interval,
+        _ => Duration::ZERO,
+    };
+    let time = if missing > interval + TIME { least.max(missing) } else { least };
+    let seconds = u64::try_from(time.as_millis().div_ceil(1000)).unwrap_or(LONGEST_RETRY);
+    seconds.clamp(1, LONGEST_RETRY)
 }
 
 fn failure(why: impl Into<String>) -> Result<(), String> {
@@ -212,6 +238,15 @@ impl Cosigners {
                 notice: Mutex::new(None),
             });
         }
+        let mut warnings = policy::quorum_warnings(rules.policy.witnesses());
+        let receipts_wait = rules.policy.receipt_after_quorum();
+        if receipts_wait {
+            warnings.push(
+                "RECEIPTS WAIT FOR WITNESSES: no statement gets a receipt before enough witnesses \
+                 have signed a checkpoint with its entry."
+                    .to_owned(),
+            );
+        }
         Ok(Self {
             origin: rules.policy.origin().to_owned(),
             policy: rules.policy.witnesses().clone(),
@@ -220,13 +255,23 @@ impl Cosigners {
             others,
             access: WitnessAccess::default(),
             caller: None,
-            warnings: policy::quorum_warnings(rules.policy.witnesses()),
+            warnings,
+            sent: Mutex::new(None),
+            receipts_wait,
         })
     }
 
     /// Whether there is somebody to ask.
     pub(crate) const fn can_ask(&self) -> bool {
         !self.peers.is_empty()
+    }
+
+    /// In how many seconds a client should ask again for the receipt of the entry
+    /// at `index`, if no checkpoint got a quorum for the time `missing`.
+    pub(crate) fn retry_after(&self, index: u64, missing: Duration) -> u64 {
+        let sent = self.sent.lock().map_or(None, |sent| *sent);
+        let sent = sent.map(|(size, start)| (size > index, start.elapsed()));
+        seconds_to_wait(sent, self.access.interval, missing)
     }
 
     /// Before anybody is asked.
@@ -300,7 +345,7 @@ impl Cosigners {
 
     /// Takes the witnesses and what they have signed from the log.
     pub(crate) fn load(&self, store: &mut Store, rules: &Rules) -> Result<(), Error> {
-        store.set_witnesses(&rules.policy, &self.log[0], |found, size| self.count(found, size))
+        store.set_witnesses(rules, &self.log[0], |found, size| self.count(found, size))
     }
 
     /// The numbers of all keys.
@@ -340,6 +385,7 @@ impl Cosigners {
             keys,
             are_asked: matches!(standing, Standing::Unasked(_)),
             contradict: self.has_contradiction(standing),
+            waiting: None,
         })
     }
 
@@ -639,6 +685,22 @@ impl Peer {
     }
 }
 
+/// A service that a task can keep.
+trait Held: Deref<Target = Service> + Clone + Send + Sync + 'static {}
+impl<T: Deref<Target = Service> + Clone + Send + Sync + 'static> Held for T {}
+
+/// The one that answers requests.
+#[derive(Clone)]
+struct Serving(Arc<Shared<Service>>);
+
+impl Deref for Serving {
+    type Target = Service;
+
+    fn deref(&self) -> &Service {
+        &self.0.site
+    }
+}
+
 /// How a round with one witness ended: it signed, or why not.
 type Round = Result<Result<(), String>, Error>;
 
@@ -662,13 +724,65 @@ impl Service {
         self.has_settled()
     }
 
+    /// Sends the newest checkpoint once to each witness of the policy that has not
+    /// signed it, and keeps the signatures that come back. Returns whether enough
+    /// have signed it then. This takes ten seconds at most, and ten more if they
+    /// have not been [asked](Self::ask_witnesses) yet.
+    ///
+    /// [`serve`](crate::serve) does this by itself. A program that registers without
+    /// it needs this call if receipts wait for the witnesses: one call after many
+    /// statements is enough for all of them.
+    ///
+    /// This is not for a thread that runs asynchronous code.
+    ///
+    /// ```no_run
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// use std::{path::Path, sync::Arc};
+    /// # let statement: &[u8] = &[];
+    ///
+    /// let service = Arc::new(scitt_server::Service::open(Path::new("log"))?);
+    /// service.ask_witnesses()?;
+    /// let registered = service.register(statement)?;
+    /// let receipt = match registered.receipt() {
+    ///     Some(receipt) => Some(receipt.to_vec()),
+    ///     None if service.send_checkpoint()? => service.receipt(registered.id())?,
+    ///     None => None, // Too few have signed. Try again later.
+    /// };
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] if the log cannot be read or written. That a witness does not
+    /// sign is no error.
+    pub fn send_checkpoint(self: &Arc<Self>) -> Result<bool, Error> {
+        self.ask_witnesses()?;
+        if self.cosigners.can_ask() && self.can_keep_signatures()? {
+            let caller = self.cosigners.caller()?;
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
+            let runtime = runtime.map_err(|error| Error::new(format!("threads: {error}")))?;
+            let done = runtime.block_on(round(self, &caller, self.numbers.entries(), true));
+            // A name server that does not answer must not hold this up.
+            runtime.shutdown_background();
+            done?;
+        }
+        self.has_quorum()
+    }
+
+    /// A log that is read-only writes nothing, so it can keep no signature.
+    fn can_keep_signatures(&self) -> Result<bool, Error> {
+        Ok(self.standing()? == Standing::Confirmed && !self.disks().too_low)
+    }
+
     /// What is done with the witnesses while the service runs. It does not end.
     pub(crate) async fn follow_witnesses(shared: &Arc<Shared<Self>>) {
         if !shared.site.cosigners.can_ask() {
             return std::future::pending().await;
         }
+        let serving = Serving(Arc::clone(shared));
         let ended = tokio::select! {
-            ended = rounds(shared) => ended,
+            ended = rounds(&serving) => ended,
             () = watch_quorum(&shared.site) => Ok(()),
         };
         if let Err(error) = ended {
@@ -680,35 +794,29 @@ impl Service {
 
 /// Uses the log, on a thread that may block.
 async fn with_store<T: Send + 'static>(
-    shared: &Arc<Shared<Service>>,
+    service: &impl Held,
     work: impl FnOnce(&Service, &mut Store) -> Result<T, Error> + Send + 'static,
 ) -> Result<T, Error> {
-    let shared = Arc::clone(shared);
-    let done = tokio::task::spawn_blocking(move || {
-        let service = &shared.site;
-        work(service, &mut *service.store.lock()?)
-    });
+    let service = service.clone();
+    let done = tokio::task::spawn_blocking(move || work(&service, &mut *service.store.lock()?));
     done.await.unwrap_or_else(|_| Err(Error::new("the work with a witness panicked")))
 }
 
 /// Sends the newest checkpoint to all witnesses, again and again. All get the
 /// same one, because a quorum needs signatures on one checkpoint.
-async fn rounds(shared: &Arc<Shared<Service>>) -> Result<(), Error> {
-    let service = &shared.site;
+async fn rounds(service: &Serving) -> Result<(), Error> {
     let caller = service.cosigners.caller()?;
     if matches!(service.standing()?, Standing::Unasked(_)) {
         let answers = service.cosigners.ask_all(&caller).await?;
-        with_store(shared, move |service, store| {
+        with_store(service, move |service, store| {
             service.cosigners.settle(store, &service.anchor, &answers)
         })
         .await?;
-        let settled = Arc::clone(shared);
-        let written = tokio::task::spawn_blocking(move || settled.site.has_settled());
+        let settled = service.clone();
+        let written = tokio::task::spawn_blocking(move || settled.has_settled());
         written.await.unwrap_or_else(|_| Err(Error::new("the start panicked")))?;
         if let Some(why) = service.standing()?.read_only() {
-            eprintln!(
-                "scitt-server: READ-ONLY: {why}. Receipts are given, and nothing is registered."
-            );
+            eprintln!("scitt-server: READ-ONLY: {why}. {}", service.what_read_only_means());
         }
     }
     let interval = service.cosigners.access.interval;
@@ -719,19 +827,7 @@ async fn rounds(shared: &Arc<Shared<Service>>) -> Result<(), Error> {
             return std::future::pending().await;
         }
         let (start, size) = (tokio::time::Instant::now(), service.numbers.entries());
-        // A log that is read-only writes nothing, so it can keep no signature.
-        let can_write = standing == Standing::Confirmed && !service.disks().too_low;
-        let mut round = JoinSet::new();
-        for number in 0..service.cosigners.peers.len() {
-            let (shared, caller) = (Arc::clone(shared), Arc::clone(&caller));
-            round.spawn(consult(shared, caller, number, size, can_write));
-        }
-        let mut all_well = can_write;
-        while let Some(done) = round.join_next().await {
-            // A fault in this program that an answer finds must not stop the log
-            // either. One in the storage stops it anyway.
-            all_well &= done.unwrap_or(Ok(false))?;
-        }
+        let all_well = round(service, &caller, size, service.can_keep_signatures()?).await?;
         let grown = async {
             while service.numbers.entries() == size {
                 service.grown.notified().await;
@@ -751,16 +847,40 @@ async fn rounds(shared: &Arc<Shared<Service>>) -> Result<(), Error> {
     }
 }
 
+/// One round with all witnesses. Returns whether all are done with the checkpoint
+/// of `size` entries.
+async fn round(
+    service: &impl Held,
+    caller: &Arc<Caller>,
+    size: u64,
+    can_write: bool,
+) -> Result<bool, Error> {
+    if can_write && let Ok(mut sent) = service.cosigners.sent.lock() {
+        *sent = Some((size, Instant::now()));
+    }
+    let mut round = JoinSet::new();
+    for number in 0..service.cosigners.peers.len() {
+        round.spawn(consult(service.clone(), Arc::clone(caller), number, size, can_write));
+    }
+    let mut all_well = can_write;
+    while let Some(done) = round.join_next().await {
+        // A fault in this program that an answer finds must not stop the log
+        // either. One in the storage stops it anyway.
+        all_well &= done.unwrap_or(Ok(false))?;
+    }
+    Ok(all_well)
+}
+
 /// One round with one witness, which takes a limited time. Returns whether it is
 /// done with the checkpoint of `size` entries.
 async fn consult(
-    shared: Arc<Shared<Service>>,
+    service: impl Held,
     caller: Arc<Caller>,
     number: usize,
     size: u64,
     can_write: bool,
 ) -> Result<bool, Error> {
-    let peer = Arc::clone(&shared.site.cosigners.peers[number]);
+    let peer = Arc::clone(&service.cosigners.peers[number]);
     // What it has shown at the start stays right while the log only grows.
     let is_open = !peer.has_shown();
     let both = async {
@@ -769,7 +889,7 @@ async fn consult(
         tokio::join!(
             async {
                 if is_open || !can_write {
-                    show(&shared, &caller, number).await
+                    show(&service, &caller, number).await
                 } else {
                     Ok(Ok(()))
                 }
@@ -777,7 +897,7 @@ async fn consult(
             async {
                 // One that shows nothing says by a signature where it is.
                 if can_write && (is_open || !peer.has_signed(size)) {
-                    submit(&shared, &caller, number, size).await
+                    submit(&service, &caller, number, size).await
                 } else {
                     Ok(Ok(()))
                 }
@@ -807,10 +927,10 @@ async fn consult(
 
 /// Asks a witness for the checkpoint that it signed last, and takes what follows
 /// from it.
-async fn show(shared: &Arc<Shared<Service>>, caller: &Caller, number: usize) -> Round {
-    let peer = &shared.site.cosigners.peers[number];
-    let answer = peer.ask(caller, &monitoring_path(&shared.site.cosigners.origin)).await;
-    with_store(shared, move |service, store| {
+async fn show(service: &impl Held, caller: &Caller, number: usize) -> Round {
+    let peer = &service.cosigners.peers[number];
+    let answer = peer.ask(caller, &monitoring_path(&service.cosigners.origin)).await;
+    with_store(service, move |service, store| {
         let cosigners = &service.cosigners;
         let (peer, anchor) = (&cosigners.peers[number], &service.anchor);
         let shown = match cosigners.judge(store, anchor, peer, &answer)? {
@@ -840,25 +960,20 @@ async fn show(shared: &Arc<Shared<Service>>, caller: &Caller, number: usize) -> 
 
 /// Sends the checkpoint of `size` entries to a witness, and keeps its signature.
 /// If the proof has to begin at another size, it is sent once more (SRV-604).
-async fn submit(
-    shared: &Arc<Shared<Service>>,
-    caller: &Caller,
-    number: usize,
-    mut size: u64,
-) -> Round {
-    let peer = &shared.site.cosigners.peers[number];
+async fn submit(service: &impl Held, caller: &Caller, number: usize, mut size: u64) -> Round {
+    let peer = &service.cosigners.peers[number];
     let mut older = peer.signed.load(Relaxed).min(size);
     let mut is_second = false;
     loop {
         let request =
-            with_store(shared, move |_, store| Cosigners::request(store, size, older)).await?;
+            with_store(service, move |_, store| Cosigners::request(store, size, older)).await?;
         let (status, body) = match caller.post(&peer.submission, "/add-checkpoint", request).await {
             Ok(answer) => answer,
             Err(why) => return Ok(Err(why)),
         };
         match status {
             StatusCode::OK => {
-                return with_store(shared, move |service, store| {
+                return with_store(service, move |service, store| {
                     let cosigners = &service.cosigners;
                     if store.standing()? != Standing::Confirmed {
                         return Ok(failure("the log is read-only"));
@@ -871,10 +986,10 @@ async fn submit(
                 let Ok(known) = read_conflict(&body) else {
                     return Ok(failure("it answers 409 without a size"));
                 };
-                let newest = shared.site.numbers.entries();
+                let newest = service.numbers.entries();
                 if known > newest {
                     // The number alone proves nothing.
-                    let _ = show(shared, caller, number).await?;
+                    let _ = show(service, caller, number).await?;
                     return Ok(failure(
                         "it claims to have signed more entries than the log has, and the log goes \
                          on unless it shows them",
@@ -891,7 +1006,7 @@ async fn submit(
             }
             // The proof is right, so it has another tree than this log.
             StatusCode::UNPROCESSABLE_ENTITY => {
-                let shown = show(shared, caller, number).await?;
+                let shown = show(service, caller, number).await?;
                 let shown = shown.err().unwrap_or_else(|| "what it shows fits".to_owned());
                 return Ok(Err(format!("it refuses the proof of the log. {shown}")));
             }
@@ -910,9 +1025,14 @@ async fn watch_quorum(service: &Service) {
             Some(time) if time >= limit => {
                 if last.is_none_or(|last| last.elapsed() >= WARNING_TIME) {
                     last = Some(Instant::now());
+                    let receipts = if service.cosigners.receipts_wait {
+                        " Their statements get no receipt until one has."
+                    } else {
+                        ""
+                    };
                     eprintln!(
                         "scitt-server: NO QUORUM: for {} seconds no checkpoint has got the \
-                         signatures of enough witnesses, and the log has newer entries.",
+                         signatures of enough witnesses, and the log has newer entries.{receipts}",
                         time.as_secs()
                     );
                 }
@@ -923,5 +1043,30 @@ async fn watch_quorum(service: &Service) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// SRV-515.
+    #[test]
+    fn who_waits_for_a_receipt_asks_seldom_and_not_all_at_once() {
+        let time = Duration::from_millis;
+        let wait = |sent: Option<(bool, u64)>, interval, missing| {
+            let sent = sent.map(|(covers, ago)| (covers, time(ago)));
+            seconds_to_wait(sent, time(interval), time(missing))
+        };
+        assert_eq!(wait(None, 10_000, 0), 1, "nothing was sent yet");
+        assert_eq!(wait(Some((false, 10_000)), 10_000, 0), 1, "it is sent at once");
+        assert_eq!(wait(Some((true, 500)), 10_000, 9000), 1, "a busy log and good witnesses");
+        assert_eq!(wait(Some((true, 3000)), 10_000, 13_000), 3, "slower ones");
+        assert_eq!(wait(Some((false, 9999)), 10_000, 3000), 10, "not the rest of the interval");
+        assert_eq!(wait(Some((false, 0)), 1500, 0), 2, "whole seconds");
+        assert_eq!(wait(Some((true, 500)), 10_000, 25_000), 25, "longer than they need");
+        assert_eq!(wait(Some((true, 0)), 10_000, 3_600_000), 60, "the witnesses are away");
+        assert_eq!(wait(Some((false, 0)), 3_600_000, 0), 60);
+        assert_eq!(wait(Some((false, 0)), 0, 0), 1);
     }
 }

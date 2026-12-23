@@ -217,6 +217,11 @@ old version must stay readable for as long as the log.
 ask again.
 **Cost later:** low.
 
+*Added 23 December 2026:* the setting is `receipt_after_quorum` in the policy, so
+everybody can see it. `POST` answers 202 at once and does not wait two seconds
+first, as planned before: the next checkpoint can be ten seconds away, and with
+thousands of entries a second the open connections would be the limit.
+
 ## D14. Limits of the library
 
 *Working assumption, 22 December 2026.*

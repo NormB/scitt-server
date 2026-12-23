@@ -171,7 +171,7 @@ fn check_entries(db: &Connection, known: &[Vec<u8>]) -> Result<Verified, Error> 
                 if !rules.policy.is_own(&statement) {
                     return Err(wrong_list());
                 }
-                rules.next(&statement, || Ok((index, roots.check.root())))?;
+                rules.next(index, &statement, || Ok((index, roots.check.root())))?;
                 Ok(id)
             };
             let id = take().map_err(|error| error.within(&place))?;
@@ -208,7 +208,7 @@ fn check_entries(db: &Connection, known: &[Vec<u8>]) -> Result<Verified, Error> 
         next = following?;
     }
     roots.finish(db)?;
-    store::check_cosigned(db, &rules.keys.checkpoint[0])?;
+    store::check_cosigned(db, &rules)?;
     Ok(Verified {
         size: roots.check.size(),
         root: roots.check.root(),

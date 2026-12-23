@@ -512,7 +512,9 @@ aim for 3 of 4.
 Cosignatures arrive after the first receipt. Once a checkpoint with a quorum
 covers an entry, `GET /entries/{id}` answers with a receipt at that size.
 A witness never delays an entry, and what it says stops the log only with a
-signature of the log itself under it.
+signature of the log itself under it. If the policy says `receipt_after_quorum`,
+there is no receipt before that checkpoint. Nothing has to remember who waits:
+an entry waits while the newest checkpoint with a quorum does not cover it.
 
 | Client holds, offline | It can detect | It cannot detect |
 |---|---|---|

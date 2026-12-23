@@ -515,7 +515,8 @@ its file.
 While `serve` runs, it sends the newest checkpoint to each witness that has a URL,
 checks the signature that comes back, and stores it.
 
-- **Nobody waits for a witness.** `POST /entries` answers with a receipt at once.
+- **Nobody waits for a witness**, unless the policy [says so](#receipts-that-wait-for-witnesses).
+  `POST /entries` answers with a receipt at once.
   Later `GET /entries/{id}` gives a receipt for the newest checkpoint that enough
   witnesses have signed.
 - `/tlog/1/checkpoint` is the newest checkpoint with enough signatures, and 404 before
@@ -555,9 +556,52 @@ The metrics have the size and the time of the last signature of each witness
 hide a second log: one with 2 of 3, two with 3 of 4, and none at all with half or fewer.
 A witness that you run yourself adds nothing, and one that is named twice counts twice:
 `policy sign` warns about that. A witness does not check the entries, the policy or the
-times, and a receipt is given before any witness has signed. A reader has to check the
-signatures, and to choose which witnesses to believe: a dishonest log would name those
-that suit it.
+times. A receipt does not say who has signed: a reader has to check the signatures under
+the checkpoints, and to choose which witnesses to believe, because a dishonest log would
+name those that suit it.
+
+### Receipts that wait for witnesses
+
+By default a receipt can come before any witness has signed. If the log is then lost and
+an older copy goes on, somebody holds a receipt of a state that no witness ever saw. The
+policy can exclude that:
+
+```sh
+scitt-server init ... --witnesses witnesses.txt --receipt-after-quorum true
+scitt-server policy next --data log --receipt-after-quorum true > policy.json
+```
+
+The service then gives no receipt before enough witnesses have signed a checkpoint with
+the entry. `POST /entries` registers the statement and answers 202 with its `Location`,
+and `GET` there answers 204 until the receipt is ready. `Retry-After` says when to ask
+again. `scitt-client register` does that by itself, for at most 60 seconds (`--timeout`).
+Then it ends with status 6 and the location, for `--resume`.
+
+What it costs:
+
+- **Time.** Checkpoints go out every 10 seconds (`--witness-interval`), so on a busy log a
+  receipt takes about that long, and one more request for each statement.
+- **Without a quorum no new statement gets a receipt.** Statements are registered all the
+  same, and older receipts are still given. Set an alarm on
+  `scitt_receipts_waiting_seconds`, the age of the oldest entry that waits: over 60
+  seconds something is wrong. Choose a quorum that one lost witness does not break, such
+  as 2 of 3.
+
+`scitt_receipts_waiting` is the number of entries that wait. Any number can: they take no
+memory and no connections, and one checkpoint serves all of them. A restart changes
+nothing. The same statement again is the same entry.
+
+**A new policy takes no receipt back.** If it names other witnesses, only the entries that
+the old ones had not covered wait for the new ones. If it lets receipts wait for the first
+time, entries from before it do not wait. So a wrong URL in a new policy stops new
+receipts only.
+
+A program that uses the library without `serve` calls `Service::send_checkpoint` to get
+the signatures.
+
+What it does not do: tiles, statements and `/tlog/1/checkpoint/newest` show new entries
+before any witness has signed. The service keeps this rule, and a receipt alone does
+not prove that it did: whoever holds the receipt key can sign without it.
 
 ## Witness
 
@@ -624,7 +668,6 @@ the start is refused. A log that is taken out of the file and put back keeps its
 
 ## What it does not do yet
 
-- No receipt waits for witnesses: the policy member `receipt_after_quorum` is refused.
 - `scitt-client` does not check the signatures of witnesses. The library does.
 - A log from which entries are lost for good can only be read: there is no way yet to
   start a successor.

@@ -42,8 +42,15 @@ an older, shorter form.
   - Docs: [Get lost entries back](crates/scitt-server/README.md#get-lost-entries-back)
 - **`scitt-server`: witnesses sign the checkpoints of a log.**
   - Effect: `--witnesses` of `init` and `policy next` names them. `serve` sends them each new checkpoint and stores the signatures it has checked.
-  - Limit: No receipt waits for them. `scitt-client` does not check their signatures.
+  - Limit: `scitt-client` does not check their signatures.
   - Docs: [Witnesses of the log](crates/scitt-server/README.md#witnesses-of-the-log)
+- **`scitt-server`: `scitt_errors_total` counts numbers of the metrics that could not be read.**
+  - Effect: It is 0 in a healthy log. Such a number is missing from the metrics.
+- **`scitt-server`: a policy can let receipts wait for the witnesses.**
+  - Effect: With `--receipt-after-quorum true`, `POST /entries` answers 202, and the receipt comes once enough witnesses have signed a checkpoint with the entry.
+  - Do: Set an alarm on `scitt_receipts_waiting_seconds`: while signatures are missing, no new statement gets a receipt.
+  - Limit: On a busy log a receipt takes about ten seconds. The default stays false.
+  - Docs: [Receipts that wait for witnesses](crates/scitt-server/README.md#receipts-that-wait-for-witnesses)
 - **`scitt-server`: a witness that knows a newer state stops an older copy.**
   - Effect: Each start asks the witnesses, for ten seconds at most. If one shows what the log signed and does not have, nothing is registered.
   - Do: Keep the anchor file on another disk all the same.
@@ -128,6 +135,9 @@ an older, shorter form.
 - **`scitt-server`: in the library, `apply` takes a `WitnessAccess`.**
   - Effect: `Service::read_only` returns a `String`, because a witness can change it while the service runs.
   - Do: Pass `&WitnessAccess::default()` for a log without witnesses.
+- **`scitt-server`: in the library, `Registered::receipt` returns an `Option`.**
+  - Effect: It is `None` while the receipt waits for witnesses. Without `receipt_after_quorum` in the policy it is always there.
+  - Do: Without `serve`, call `Service::send_checkpoint`, and then `Service::receipt`.
 - **`scitt-server verify` checks the stored signatures of witnesses.**
   - Effect: One that does not verify is an error, if the policy in force names the witness.
 - **`scitt-server serve`: 4,096 connections and 4,096 waiting requests, in place of 256 and 128.**

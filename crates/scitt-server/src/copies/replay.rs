@@ -227,7 +227,9 @@ impl Replay {
             if next_own.is_some() {
                 let found = &statements[at];
                 let state = || Ok((self.tree.size(), self.tree.root()));
-                rules.next(&found.statement, state).map_err(|error| error.within(&place(at)))?;
+                rules
+                    .next(self.tree.size(), &found.statement, state)
+                    .map_err(|error| error.within(&place(at)))?;
                 self.go_on(&found.entry).map_err(|error| error.within(&place(at)))?;
                 own.push(at);
                 at += 1;
