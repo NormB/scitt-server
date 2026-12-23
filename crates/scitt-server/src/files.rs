@@ -16,9 +16,8 @@ pub(crate) const DATABASE: &str = "log.sqlite";
 pub(crate) const RECEIPT_KEY: &str = "receipt-key.pem";
 pub(crate) const RECEIPT_PUBLIC_KEY: &str = "receipt-public-key.pem";
 pub(crate) const OPERATOR_KEY: &str = "operator-key.pem";
-/// With Ed25519, and with ML-DSA-44 if the log has such a key.
-pub(crate) const CHECKPOINT_KEYS: [&str; 2] =
-    ["checkpoint-key.pem", "checkpoint-key-ml-dsa-44.pem"];
+/// With ML-DSA-44, and with Ed25519 if the log has such a key.
+pub(crate) const CHECKPOINT_KEYS: [&str; 2] = ["checkpoint-key.pem", "checkpoint-key-ed25519.pem"];
 pub(crate) const CHECKPOINT_PUBLIC_KEYS: &str = "checkpoint-public-keys.txt";
 const LOCK: &str = "lock";
 

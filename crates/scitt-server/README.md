@@ -29,6 +29,21 @@ peers that do not know the algorithms yet.
 [Post-quantum](https://scitt-server.com/docs/post-quantum/) says how to use them
 now and how to serve older peers.
 
+From 0.1.0-alpha.3 every exception is an option that says so:
+
+| Option | What it lets in | Where it is seen |
+|---|---|---|
+| `serve --allow-classical-tls` | TLS clients without ML-KEM that have secp256r1 or secp384r1, and TLS 1.2 | A warning at each start, and the metrics |
+| `init` and `policy next` with `--classical-issuer` | One issuer that cannot use ML-DSA yet | The signed policy in the log and each start name it. The metrics count classical entries and name no issuer; `verify` names each issuer that has some |
+| `init --classical-checkpoint-key` | A signature with Ed25519 beside that of ML-DSA-44, for readers that know nothing else | A second private key, `checkpoint-key-ed25519.pem`, and a second line in `checkpoint-public-keys.txt` |
+
+Whoever trusts the Ed25519 key trusts a classical signature; whoever wants
+post-quantum checkpoints takes only the first line of
+`checkpoint-public-keys.txt`. The certificate of the service stays a classical
+one, because no public authority issues ML-DSA certificates yet. Behind a proxy
+it is the proxy that has to require ML-KEM: the service cannot see whether it
+does.
+
 ## Try it
 
 It needs Linux or another Unix, and a C compiler to build it. The command
@@ -61,7 +76,7 @@ scitt-client register --url http://127.0.0.1:8080 \
 | Log | One SQLite file. An answer with a receipt is sent only after the entry is on the disk | [Checkpoints and tiles](https://scitt-server.com/docs/checkpoints/) |
 | Reading it | A signed checkpoint for each commit, the tree as tiles, and every statement, for everybody | [Checkpoints and tiles](https://scitt-server.com/docs/checkpoints/) |
 | Old copies | Each start compares the log with an anchor file on another disk. If that knows a newer state, nothing is registered | [Backup](https://scitt-server.com/docs/backup/) |
-| Network | TLS 1.3 and 1.2, with a renewal at a SIGHUP | [TLS](https://scitt-server.com/docs/tls/) |
+| Network | TLS, with a renewal at a SIGHUP | [TLS](https://scitt-server.com/docs/tls/) |
 | Operation | Backup while it runs, `verify` offline, numbers for Prometheus, a limit for free disk | [Monitoring](https://scitt-server.com/docs/monitoring/) |
 | systemd | A hardened unit, tested | [Run it under systemd](https://scitt-server.com/docs/systemd/) |
 

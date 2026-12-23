@@ -18,14 +18,14 @@ static SERVICE: LazyLock<(Service, String)> = LazyLock::new(|| {
     let directory = std::env::temp_dir().join(format!("scitt-fuzz-request-{}", std::process::id()));
     std::fs::create_dir(&directory).expect("a directory");
     let log = directory.join("log");
-    let key = SigningKey::generate(KeyType::P256).expect("a key");
-    let setup = Setup::new("https://log.example", Algorithm::Es256);
+    let key = SigningKey::generate(KeyType::MlDsa65).expect("a key");
+    let setup = Setup::new("https://log.example");
     init(&log, &setup.issuer("urn:issuer", key.public_key().clone())).expect("a log");
     let service = Service::open(&log).expect("the log");
     let sha256 = HashAlgorithm::Sha256;
     let draft = Draft::hash_envelope("urn:issuer", "urn:subject", sha256, &[1; 32]);
     let draft = draft.expect("a statement").key(key.public_key());
-    let statement = draft.prepare(Algorithm::Es256).expect("a statement");
+    let statement = draft.prepare(Algorithm::MlDsa65).expect("a statement");
     let statement = statement.sign(&key).expect("a signature");
     let entry = service.register(&statement).expect("a registration");
     let id = entry.id().iter().fold(String::new(), |mut id, byte| {

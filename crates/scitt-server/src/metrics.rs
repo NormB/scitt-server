@@ -27,6 +27,8 @@ const BUCKETS: [(&str, Duration); 9] = [
 #[derive(Debug, Default)]
 pub(crate) struct LogNumbers {
     entries: AtomicU64,
+    /// Those that their issuers signed without ML-DSA.
+    classical: AtomicU64,
     commits: AtomicU64,
     commit_micros: AtomicU64,
     /// Commits that took at most the time of each bucket.
@@ -34,8 +36,9 @@ pub(crate) struct LogNumbers {
 }
 
 impl LogNumbers {
-    pub(crate) fn set_entries(&self, entries: u64) {
-        self.entries.store(entries, Relaxed);
+    pub(crate) fn add_entries(&self, entries: u64, classical: u64) {
+        self.entries.fetch_add(entries, Relaxed);
+        self.classical.fetch_add(classical, Relaxed);
     }
 
     pub(crate) fn add_commit(&self, time: Duration) {
@@ -47,6 +50,16 @@ impl LogNumbers {
             }
         }
     }
+}
+
+/// How TLS connections were made.
+#[derive(Debug, Default)]
+pub(crate) struct TlsNumbers {
+    pub(crate) post_quantum: AtomicU64,
+    pub(crate) classical: AtomicU64,
+    /// Refused, because the client offered no key exchange with ML-KEM.
+    pub(crate) without_ml_kem: AtomicU64,
+    pub(crate) failed: AtomicU64,
 }
 
 /// How often a request was refused, by the first word of the detail.
@@ -85,8 +98,17 @@ pub(crate) struct Now {
     pub(crate) unconfirmed: bool,
 }
 
+/// What the HTTP side counts.
+#[derive(Debug, Default)]
+pub(crate) struct Counts {
+    pub(crate) refusals: Refusals,
+    pub(crate) tls: TlsNumbers,
+    /// The operator allows TLS without ML-KEM.
+    pub(crate) classical_tls_allowed: bool,
+}
+
 /// The whole text.
-pub(crate) fn text(log: &LogNumbers, refusals: &Refusals, now: Now) -> String {
+pub(crate) fn text(log: &LogNumbers, counts: &Counts, now: Now) -> String {
     let mut out = String::new();
     let mut metric = |name: &str, kind: &str, help: &str, lines: &[(String, String)]| {
         // Writing to a string does not fail.
@@ -98,8 +120,30 @@ pub(crate) fn text(log: &LogNumbers, refusals: &Refusals, now: Now) -> String {
     let one = |value: String| [(String::new(), value)];
     let version = (format!("{{version=\"{}\"}}", env!("CARGO_PKG_VERSION")), "1".to_owned());
     metric("build_info", "gauge", "The version of the program.", &[version]);
-    let entries = log.entries.load(Relaxed).to_string();
-    metric("entries", "gauge", "Entries in the log.", &one(entries));
+    let entries = log.entries.load(Relaxed);
+    metric("entries", "gauge", "Entries in the log.", &one(entries.to_string()));
+    let classical = log.classical.load(Relaxed);
+    let kinds = [("post-quantum", entries.saturating_sub(classical)), ("classical", classical)];
+    let line =
+        |(kind, count): (&str, u64)| (format!("{{signature=\"{kind}\"}}"), count.to_string());
+    let help = "Entries by the signature of the issuer: ML-DSA, or a classical algorithm.";
+    metric("entries_by_signature", "gauge", help, &kinds.map(line));
+
+    let tls = &counts.tls;
+    let kinds = [
+        ("post-quantum", &tls.post_quantum),
+        ("classical", &tls.classical),
+        ("refused-without-ml-kem", &tls.without_ml_kem),
+        ("failed", &tls.failed),
+    ];
+    let line = |(kind, count): (&str, &AtomicU64)| {
+        (format!("{{result=\"{kind}\"}}"), count.load(Relaxed).to_string())
+    };
+    let help = "TLS handshakes, by the key exchange or the reason of the refusal.";
+    metric("tls_handshakes_total", "counter", help, &kinds.map(line));
+    let allowed = u8::from(counts.classical_tls_allowed).to_string();
+    let help = "1 if clients without a post-quantum key exchange are let in.";
+    metric("classical_tls_allowed", "gauge", help, &one(allowed));
 
     let commits = log.commits.load(Relaxed);
     let mut lines: Vec<(String, String)> = BUCKETS
@@ -114,10 +158,10 @@ pub(crate) fn text(log: &LogNumbers, refusals: &Refusals, now: Now) -> String {
     let help = "Time to write a batch of entries and sync it to the disk.";
     metric("commit_seconds", "histogram", help, &lines);
 
-    if let Ok(counts) = refusals.0.lock() {
+    if let Ok(refusals) = counts.refusals.0.lock() {
         let line =
             |(word, count): (&String, &u64)| (format!("{{reason=\"{word}\"}}"), count.to_string());
-        let lines: Vec<_> = counts.iter().map(line).collect();
+        let lines: Vec<_> = refusals.iter().map(line).collect();
         let help = "Requests refused, by the first word of the detail.";
         metric("refusals_total", "counter", help, &lines);
     }

@@ -16,13 +16,14 @@ const NAME: &str = "https://log.example";
 
 #[test]
 fn a_statement_goes_to_the_service_and_its_receipt_comes_back() {
-    for algorithm in [Algorithm::Es256, Algorithm::MlDsa65] {
+    for algorithm in [Algorithm::MlDsa65, Algorithm::MlDsa87] {
         let place = Place::with_statement();
         let issuer = String::from_utf8(place.read("key.pub")).expect("a text");
         let issuer = PublicKey::from_pem(&issuer).expect("a public key");
         let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
         let url = format!("http://{}", listener.local_addr().expect("an address"));
-        let setup = Setup::new(&url, algorithm).name(NAME).issuer(ISSUER, issuer);
+        let setup = Setup::new(&url).algorithm(algorithm).name(NAME);
+        let setup = setup.classical_issuer(ISSUER, issuer);
         scitt_server::init(&place.path("log"), &setup).expect("a log");
         let service = Service::open(&place.path("log")).expect("a service");
         let operator_says = service.receipt_key().to_pem();
@@ -61,7 +62,7 @@ fn a_statement_goes_to_the_service_and_its_receipt_comes_back() {
         for asked in ["es256", "ml-dsa-65"] {
             let more = ["--resume", &location, "--algorithm", asked, "statement"];
             let ended = register(asked, &more);
-            let has_it = (asked == "es256") == (algorithm == Algorithm::Es256);
+            let has_it = asked == "ml-dsa-65" && algorithm == Algorithm::MlDsa65;
             assert_eq!(ended.status, if has_it { 0 } else { 10 }, "{ended:?}");
         }
         // And the same statement twice is one entry.

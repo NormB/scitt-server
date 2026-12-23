@@ -52,9 +52,14 @@ pub struct Log {
 
 impl Log {
     pub fn new(algorithm: Algorithm) -> Self {
+        Self::with(|setup| setup.algorithm(algorithm))
+    }
+
+    /// A log that `change` makes different from the usual one.
+    pub fn with(change: impl FnOnce(Setup) -> Setup) -> Self {
         let directory = Directory::new();
-        let issuer = SigningKey::generate(KeyType::Ed25519).expect("a key");
-        let setup = Setup::new(LOG, algorithm).issuer(ISSUER, issuer.public_key().clone());
+        let issuer = SigningKey::generate(KeyType::MlDsa65).expect("a key");
+        let setup = change(Setup::new(LOG).issuer(ISSUER, issuer.public_key().clone()));
         let data = directory.path().join("log");
         scitt_server::init(&data, &setup).expect("a new log");
         Self { directory, data, issuer }
@@ -78,7 +83,15 @@ impl Log {
         self.path().join("log.sqlite")
     }
 
-    /// A statement that the policy lets in.
+    /// The identifier of an entry, as an address has it.
+    pub fn entry(&self, number: u64) -> String {
+        let db = rusqlite::Connection::open(self.database()).expect("the database");
+        let sql = "SELECT id FROM entry WHERE number = ?1";
+        let id: [u8; 32] = db.query_row(sql, [number], |row| row.get(0)).expect("the entry");
+        hex::encode(id)
+    }
+
+    /// A statement that the policy lets in. Each has another signature.
     pub fn statement(&self, subject: &str) -> Vec<u8> {
         sign(&self.issuer, draft(ISSUER, subject).key(self.issuer.public_key()))
     }
@@ -93,9 +106,13 @@ pub fn draft(issuer: &str, subject: &str) -> Draft {
     Draft::hash_envelope(issuer, subject, HashAlgorithm::Sha256, &digest).expect("a statement")
 }
 
-/// `draft`, signed with an Ed25519 key.
+/// `draft`, signed with a key for ML-DSA-65 or Ed25519.
 pub fn sign(key: &SigningKey, draft: Draft) -> Vec<u8> {
-    let unsigned: Unsigned = draft.prepare(Algorithm::Ed25519).expect("a statement");
+    let algorithm = match key.public_key().key_type() {
+        KeyType::MlDsa65 => Algorithm::MlDsa65,
+        _ => Algorithm::Ed25519,
+    };
+    let unsigned: Unsigned = draft.prepare(algorithm).expect("a statement");
     unsigned.sign(key).expect("a signature")
 }
 
@@ -118,8 +135,13 @@ impl Server {
         Self::run(command)
     }
 
-    pub fn run(mut command: Command) -> std::io::Result<Self> {
-        let mut child = command.stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    pub fn run(command: Command) -> std::io::Result<Self> {
+        Self::run_with(command, Stdio::null())
+    }
+
+    /// The same, with a place for what it writes to standard error.
+    pub fn run_with(mut command: Command, errors: Stdio) -> std::io::Result<Self> {
+        let mut child = command.stdout(Stdio::piped()).stderr(errors).spawn()?;
         let output = child.stdout.take().ok_or(ErrorKind::BrokenPipe)?;
         let mut metrics = None;
         for line in BufReader::new(output).lines() {

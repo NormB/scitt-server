@@ -30,7 +30,7 @@ fn metrics(server: &Server) -> (String, impl Fn(&str) -> Option<f64>) {
 /// SRV-904, SRV-903.
 #[test]
 fn the_numbers_are_right_and_name_nobody() {
-    let log = Log::new(Algorithm::Es256);
+    let log = Log::new(Algorithm::MlDsa65);
     let server = start(&log, &[]);
     for number in 0..3 {
         assert_eq!(server.post(&log.statement(&format!("urn:alice:{number}"))).status, 201);
@@ -63,7 +63,7 @@ fn the_numbers_are_right_and_name_nobody() {
 
 #[test]
 fn the_metrics_have_an_address_of_their_own() {
-    let log = Log::new(Algorithm::Es256);
+    let log = Log::new(Algorithm::MlDsa65);
     let server = start(&log, &[]);
     assert_eq!(server.get("/metrics").status, 404, "not for everybody");
     let address = server.metrics.expect("an address");
@@ -79,7 +79,7 @@ fn the_metrics_have_an_address_of_their_own() {
 /// SRV-307.
 #[test]
 fn with_little_free_disk_the_log_is_read_only() {
-    let log = Log::new(Algorithm::Es256);
+    let log = Log::new(Algorithm::MlDsa65);
     let statement = log.statement("urn:example:1");
     let server = start(&log, &[]);
     let reply = server.post(&statement);

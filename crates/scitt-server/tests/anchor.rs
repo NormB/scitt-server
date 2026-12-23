@@ -10,7 +10,8 @@ use std::process::Stdio;
 use common::{Directory, Log, Server, program};
 use scitt::key::Algorithm;
 use scitt_server::{
-    Change, Error, Service, backup, next_policy, read_private_key, sign_change, verify,
+    Change, Error, PolicyChanges, Service, backup, next_policy, read_private_key, sign_change,
+    verify,
 };
 
 fn register(log: &Log, subjects: std::ops::Range<u32>) {
@@ -46,7 +47,7 @@ fn read_only(log: &Log) -> String {
 /// SRV-702, SRV-701: receipts are given, and nothing else.
 #[test]
 fn an_older_copy_registers_nothing() {
-    let log = Log::new(Algorithm::Es256);
+    let log = Log::new(Algorithm::MlDsa65);
     register(&log, 0..2);
     let old = Directory::new();
     copy(log.path(), old.path());
@@ -59,8 +60,7 @@ fn an_older_copy_registers_nothing() {
     let server = Server::run(command).expect("it starts");
     let reply = server.post(&log.statement("urn:example:9"));
     assert_eq!((reply.status, reply.word().as_str()), (503, "read-only"), "a new statement");
-    let first = scitt::statement::Statement::read(&log.statement("urn:example:0"));
-    let id = hex::encode(first.expect("a statement").cose().entry());
+    let id = log.entry(2);
     assert_eq!(server.get(&format!("/entries/{id}")).status, 200, "a receipt");
     let metrics = server.metrics.expect("an address");
     let metrics = common::send(metrics, "GET", "/metrics", &[], b"").expect("the metrics");
@@ -69,7 +69,7 @@ fn an_older_copy_registers_nothing() {
     drop(server);
 
     assert!(read_only(&log).contains("entries are lost"), "{}", read_only(&log));
-    let policy = next_policy(log.path(), &[], &[]).expect("a policy");
+    let policy = next_policy(log.path(), &PolicyChanges::default()).expect("a policy");
     assert!(apply(&log, Change::Policy, &policy).is_err(), "no new policy");
     let error = next_override(&log).expect_err("the operator cannot go on either").to_string();
     assert!(error.contains("entries are lost"), "and hears why: {error}");
@@ -95,7 +95,7 @@ fn an_older_copy_registers_nothing() {
 /// SRV-704.
 #[test]
 fn a_line_that_a_crash_took_is_added() {
-    let log = Log::new(Algorithm::Es256);
+    let log = Log::new(Algorithm::MlDsa65);
     register(&log, 0..3);
     let whole = std::fs::read_to_string(log.anchor()).expect("the anchor file");
     let lines: Vec<&str> = whole.split_inclusive('\n').collect();
@@ -131,7 +131,7 @@ fn an_operator_overrides_a_lost_anchor_file() {
     assert!(next_override(&log).is_err(), "nothing is to be overridden");
     std::fs::write(log.anchor(), "").expect("an empty file");
     let json = next_override(&log).expect("an override");
-    let policy = next_policy(log.path(), &[], &[]).expect("a policy");
+    let policy = next_policy(log.path(), &PolicyChanges::default()).expect("a policy");
     assert!(apply(&log, Change::Policy, &policy).is_err(), "no other change");
     assert!(apply(&log, Change::Override, &policy).is_err(), "nor under another name");
     let smaller = json.replace("\"size\": 4", "\"size\": 3");
@@ -149,7 +149,7 @@ fn an_operator_overrides_a_lost_anchor_file() {
 /// SRV-705.
 #[test]
 fn a_backup_of_a_running_service_is_a_whole_log() {
-    let log = Log::new(Algorithm::Es256);
+    let log = Log::new(Algorithm::MlDsa65);
     let server = log.start();
     let place = Directory::new();
     std::thread::scope(|scope| {
@@ -194,7 +194,7 @@ fn a_backup_of_a_running_service_is_a_whole_log() {
 /// Two copies of a directory name one anchor file, and one process has it.
 #[test]
 fn a_copied_directory_does_not_start_beside_the_log() {
-    let log = Log::new(Algorithm::Es256);
+    let log = Log::new(Algorithm::MlDsa65);
     register(&log, 0..2);
     let copied = Directory::new();
     copy(log.path(), copied.path());
@@ -217,7 +217,7 @@ fn a_copied_directory_does_not_start_beside_the_log() {
 /// The anchor file belongs on another disk, so it can be moved there.
 #[test]
 fn an_anchor_file_can_be_moved() {
-    let log = Log::new(Algorithm::Es256);
+    let log = Log::new(Algorithm::MlDsa65);
     register(&log, 0..2);
     let moved = log.beside("moved.anchor");
     std::fs::rename(log.anchor(), &moved).expect("another place");
@@ -245,7 +245,7 @@ fn a_change_of_the_anchor_file_stops_the_service() {
         ("no file", |path| std::fs::remove_file(path).expect("it is gone")),
     ];
     for (what, harm) in harms {
-        let log = Log::new(Algorithm::Es256);
+        let log = Log::new(Algorithm::MlDsa65);
         let mut server = log.start();
         assert_eq!(server.post(&log.statement("urn:example:0")).status, 201, "{what}: before");
         harm(&log.anchor());
@@ -260,7 +260,7 @@ fn a_change_of_the_anchor_file_stops_the_service() {
 /// A disk without room for the line: receipts are given all the same.
 #[test]
 fn a_log_whose_anchor_file_cannot_grow_can_be_read() {
-    let log = Log::new(Algorithm::Es256);
+    let log = Log::new(Algorithm::MlDsa65);
     register(&log, 0..700);
     let whole = std::fs::read_to_string(log.anchor()).expect("the anchor file");
     let last = whole.trim_end().rfind('\n').expect("a line") + 1;
@@ -271,8 +271,7 @@ fn a_log_whose_anchor_file_cannot_grow_can_be_read() {
     let script = "trap '' XFSZ; ulimit -f 40; exec \"$0\" serve --data \"$1\" --listen 127.0.0.1:0";
     command.args(["-c", script, env!("CARGO_BIN_EXE_scitt-server")]).arg(log.path());
     let server = Server::run(command).expect("it starts");
-    let first = scitt::statement::Statement::read(&log.statement("urn:example:0"));
-    let id = hex::encode(first.expect("a statement").cose().entry());
+    let id = log.entry(2);
     assert_eq!(server.get(&format!("/entries/{id}")).status, 200, "a receipt");
     let reply = server.post(&log.statement("urn:example:700"));
     assert_eq!((reply.status, reply.word().as_str()), (503, "read-only"), "a new statement");
@@ -283,7 +282,7 @@ fn a_log_whose_anchor_file_cannot_grow_can_be_read() {
 /// A file that an override puts aside is what shows a loss later.
 #[test]
 fn an_override_never_writes_over_an_older_anchor_file() {
-    let log = Log::new(Algorithm::Es256);
+    let log = Log::new(Algorithm::MlDsa65);
     register(&log, 0..3);
     let whole = std::fs::read_to_string(log.anchor()).expect("the anchor file");
     let short: String = whole.split_inclusive('\n').take(2).collect();

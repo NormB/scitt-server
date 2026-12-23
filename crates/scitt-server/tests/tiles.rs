@@ -13,7 +13,7 @@ use scitt::receipt::{Receipt, TrustedLog};
 use scitt::statement::Statement;
 use scitt::tile::{Content, Tile, encode_entries};
 use scitt::tree::{self, Hash, leaf_hash};
-use scitt_server::Service;
+use scitt_server::{Service, Setup};
 
 fn get(server: &Server, path: &str) -> Vec<u8> {
     let reply = server.get(path);
@@ -34,8 +34,7 @@ fn tiles(server: &Server, content: Content, size: u64) -> Vec<u8> {
     all.flat_map(|tile| get(server, &format!("/tlog/1/{}", tile.path()))).collect()
 }
 
-fn read_log(algorithm: Algorithm, keys: usize) {
-    let log = Log::new(algorithm);
+fn read_log(log: &Log, keys: usize) {
     let service = Service::open(log.path()).expect("the log");
     // Over the end of a tile, with one more entry that comes over HTTP.
     let mut statements: Vec<Vec<u8>> = Vec::new();
@@ -112,10 +111,10 @@ fn read_log(algorithm: Algorithm, keys: usize) {
 
 #[test]
 fn everybody_can_read_and_check_the_log() {
-    read_log(Algorithm::Es256, 1);
+    read_log(&Log::new(Algorithm::MlDsa65), 1);
 }
 
 #[test]
-fn a_post_quantum_log_signs_checkpoints_with_two_keys() {
-    read_log(Algorithm::MlDsa65, 2);
+fn a_log_can_sign_checkpoints_with_a_classical_key_too() {
+    read_log(&Log::with(Setup::classical_checkpoint_key), 2);
 }

@@ -143,11 +143,11 @@ impl Anchor {
     }
 
     /// Compares the file with a log, and changes nothing. `root_of` gives the
-    /// root of the checkpoint of a size, if the log has one; `newest` is the
+    /// root of the checkpoint of a size in base64, if the log has one; `newest` is the
     /// size of the newest, and `before` that of the one before it.
     pub(crate) fn compare(
         &mut self,
-        root_of: impl Fn(u64) -> Result<Option<Hash>, Error>,
+        root_of: impl Fn(u64) -> Result<Option<Vec<u8>>, Error>,
         newest: u64,
         before: Option<u64>,
     ) -> Result<Finding, Error> {
@@ -177,7 +177,7 @@ impl Anchor {
                      entries are lost, this is an older copy"
                 )));
             }
-            if root_of(size)? != Some(root) {
+            if root_of(size)?.is_none_or(|own| own != root.as_bytes()) {
                 return Ok(Finding::Contradicted(format!(
                     "{place} has another checkpoint of {size} entries than the log"
                 )));
@@ -216,11 +216,12 @@ impl Anchor {
     }
 }
 
-fn read_line(line: &[u8]) -> Option<(u64, Hash)> {
+/// The size and the root, which is 32 bytes in base64.
+fn read_line(line: &[u8]) -> Option<(u64, &str)> {
     let line = std::str::from_utf8(line).ok()?.strip_suffix('\n')?;
     let mut parts = line.split(' ');
     let (size, root, time) = (parts.next()?, parts.next()?, parts.next()?);
     let _: u64 = time.parse().ok()?;
-    let root = STANDARD.decode(root).ok()?.try_into().ok()?;
+    let _: Hash = STANDARD.decode(root).ok()?.try_into().ok()?;
     parts.next().is_none().then_some((size.parse().ok()?, root))
 }

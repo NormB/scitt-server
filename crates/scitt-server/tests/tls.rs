@@ -4,6 +4,7 @@
 
 mod common;
 
+use std::fs::File;
 use std::io::{Read as _, Write as _};
 use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
@@ -128,35 +129,73 @@ fn get(
 const TLS_13: &[&rustls::SupportedProtocolVersion] = &[&rustls::version::TLS13];
 const TLS_12: &[&rustls::SupportedProtocolVersion] = &[&rustls::version::TLS12];
 
+/// D19: a client needs a key exchange with ML-KEM, unless the operator allows
+/// others by an option that is seen in the output and in the metrics.
 #[test]
-fn the_key_exchange_is_post_quantum_if_the_client_can() {
-    let log = Log::new(Algorithm::Es256);
-    let files = Directory::new();
-    let root = certificate(files.path());
-    let server = Server::run(command(&log, files.path())).expect("it starts");
+fn a_key_exchange_without_ml_kem_is_refused_unless_it_is_allowed() {
     let any = |_: CipherSuite| true;
     let chacha = |suite| suite == CipherSuite::TLS13_CHACHA20_POLY1305_SHA256;
     let (hybrid, p256, x25519): (&dyn SupportedKxGroup, &dyn SupportedKxGroup, _) =
         (kx_group::X25519MLKEM768, kx_group::SECP256R1, kx_group::X25519);
-    let offer = |groups, suites, versions| {
-        get(server.address, &root, Offer { groups, suites, versions }).ok()
-    };
-    let hybrid_name = Some((NamedGroup::X25519MLKEM768, ProtocolVersion::TLSv1_3));
-    assert_eq!(offer(vec![hybrid, p256], any, TLS_13), hybrid_name, "a new client");
-    assert_eq!(offer(vec![p256, hybrid], any, TLS_13), hybrid_name, "whatever it likes best");
-    let classic = Some((NamedGroup::secp256r1, ProtocolVersion::TLSv1_3));
-    assert_eq!(offer(vec![p256], any, TLS_13), classic, "an old client");
-    let old = Some((NamedGroup::secp256r1, ProtocolVersion::TLSv1_2));
-    assert_eq!(offer(vec![p256], any, TLS_12), old, "TLS 1.2");
-    assert_eq!(offer(vec![x25519], any, TLS_13), None, "X25519 alone is not one of NIST");
-    assert_eq!(offer(vec![p256], chacha, TLS_13), None, "nor is ChaCha20");
-    assert!(common::send(server.address, "GET", "/", &[], b"").is_err(), "plain HTTP");
+    for allowed in [false, true] {
+        let log = Log::new(Algorithm::MlDsa65);
+        let files = Directory::new();
+        let root = certificate(files.path());
+        let output = files.path().join("stderr");
+        let mut command = command(&log, files.path());
+        command.args(["--metrics", "127.0.0.1:0"]);
+        if allowed {
+            command.arg("--allow-classical-tls");
+        }
+        let server = Server::run_with(command, File::create(&output).expect("a file").into());
+        let server = server.expect("it starts");
+        let offer = |groups, suites, versions| {
+            get(server.address, &root, Offer { groups, suites, versions }).ok()
+        };
+        let hybrid_name = Some((NamedGroup::X25519MLKEM768, ProtocolVersion::TLSv1_3));
+        assert_eq!(offer(vec![hybrid, p256], any, TLS_13), hybrid_name, "a new client");
+        assert_eq!(offer(vec![p256, hybrid], any, TLS_13), hybrid_name, "whatever it likes best");
+        #[cfg(feature = "aws-lc")]
+        for group in [kx_group::SECP256R1MLKEM768, kx_group::SECP384R1MLKEM1024] {
+            let found = offer(vec![group], any, TLS_13).map(|(name, _)| name);
+            assert_eq!(found, Some(group.name()), "with a curve of NIST");
+        }
+
+        let if_allowed = |version| allowed.then_some((NamedGroup::secp256r1, version));
+        let old = offer(vec![p256], any, TLS_13);
+        assert_eq!(old, if_allowed(ProtocolVersion::TLSv1_3), "an old client");
+        let older = offer(vec![p256], any, TLS_12);
+        assert_eq!(older, if_allowed(ProtocolVersion::TLSv1_2), "TLS 1.2");
+        assert_eq!(offer(vec![x25519], any, TLS_13), None, "X25519 alone is not one of NIST");
+        assert_eq!(offer(vec![hybrid], chacha, TLS_13), None, "nor is ChaCha20");
+        assert!(common::send(server.address, "GET", "/", &[], b"").is_err(), "plain HTTP");
+
+        let metrics = server.metrics.expect("an address");
+        let metrics = common::send(metrics, "GET", "/metrics", &[], b"").expect("the metrics");
+        let metrics = String::from_utf8(metrics.body).expect("a text");
+        let post_quantum = if cfg!(feature = "aws-lc") { 4 } else { 2 };
+        let (classical, refused) = if allowed { (2, 1) } else { (0, 3) };
+        for line in [
+            format!("scitt_tls_handshakes_total{{result=\"post-quantum\"}} {post_quantum}"),
+            format!("scitt_tls_handshakes_total{{result=\"classical\"}} {classical}"),
+            format!("scitt_tls_handshakes_total{{result=\"refused-without-ml-kem\"}} {refused}"),
+            "scitt_tls_handshakes_total{result=\"failed\"} 2".to_owned(),
+            format!("scitt_classical_tls_allowed {}", u8::from(allowed)),
+        ] {
+            assert!(metrics.contains(&line), "{line} in\n{metrics}");
+        }
+        drop(server);
+        let output = std::fs::read_to_string(&output).expect("the output");
+        assert_eq!(output.contains("CLASSICAL TLS ALLOWED"), allowed, "{output}");
+        let notices = output.matches("offers no post-quantum key exchange").count();
+        assert_eq!(notices, 1, "why, and not for every client: {output}");
+    }
 }
 
 /// The files are read again at a SIGHUP, and wrong ones change nothing.
 #[test]
 fn a_new_certificate_is_taken_without_a_restart() {
-    let log = Log::new(Algorithm::Es256);
+    let log = Log::new(Algorithm::MlDsa65);
     let files = Directory::new();
     let old = certificate(files.path());
     let server = Server::run(command(&log, files.path())).expect("it starts");
@@ -182,7 +221,7 @@ fn a_new_certificate_is_taken_without_a_restart() {
 
 #[test]
 fn wrong_files_stop_the_start() {
-    let log = Log::new(Algorithm::Es256);
+    let log = Log::new(Algorithm::MlDsa65);
     let files = Directory::new();
     let other = Directory::new();
     certificate(files.path());

@@ -13,7 +13,7 @@ use scitt_server::{ErrorKind, Service, Setup, init, verify};
 
 /// A log with four statements, so six entries.
 fn filled() -> Log {
-    let log = Log::new(Algorithm::Es256);
+    let log = Log::new(Algorithm::MlDsa65);
     let service = Service::open(log.path()).expect("the log");
     for number in 0..4 {
         let statement = log.statement(&format!("urn:example:{number}"));
@@ -36,6 +36,12 @@ fn a_change_is_found() {
     for (what, sql, place, at_start) in [
         ("an identifier", flip("entry", "id", "number = 3"), "entry 3", true),
         ("a statement", flip("entry", "statement", "number = 4"), "entry 4", true),
+        (
+            "a mark for a classical signature",
+            "UPDATE entry SET classical = 1 WHERE number = 3".into(),
+            "entry 3",
+            false,
+        ),
         ("the policy", flip("entry", "statement", "number = 0"), "entry 0", true),
         ("the keys", flip("entry", "statement", "number = 1"), "entry 1", true),
         ("an entry is gone", "DELETE FROM entry WHERE number = 2".into(), "entry 2", true),
@@ -96,7 +102,7 @@ fn an_entry_against_the_policy_is_found() {
     let foreign = filled().statement("urn:example:9");
     let read = scitt::statement::Statement::read(&foreign).expect("a statement");
     let db = Connection::open(log.database()).expect("the database");
-    let sql = "INSERT INTO entry (number, id, time, statement) VALUES (6, ?1, 1, ?2)";
+    let sql = "INSERT INTO entry VALUES (6, ?1, 1, ?2, 0)";
     db.execute(sql, (read.cose().entry(), &foreign)).expect("a new entry");
     drop(db);
     let error = verify(log.path(), &[]).expect_err("a foreign key").to_string();
@@ -159,15 +165,18 @@ fn a_log_can_be_checked_while_it_is_written() {
 
 #[test]
 fn a_setup_with_a_wrong_value_makes_no_log() {
-    let key = SigningKey::generate(KeyType::P256).expect("a key").public_key().clone();
-    let good = Setup::new(LOG, Algorithm::Es256).issuer(ISSUER, key.clone());
+    let key = SigningKey::generate(KeyType::MlDsa65).expect("a key").public_key().clone();
+    let classical = SigningKey::generate(KeyType::P256).expect("a key").public_key().clone();
+    let good = Setup::new(LOG).issuer(ISSUER, key.clone());
     for (what, setup) in [
-        ("no issuer", Setup::new(LOG, Algorithm::Es256)),
+        ("no issuer", Setup::new(LOG)),
         ("the issuer is the log", good.clone().issuer(LOG, key.clone())),
         ("an issuer without a name", good.clone().issuer("", key.clone())),
         ("a name that is no URI", good.clone().name("log")),
-        ("no URL", Setup::new("log.example", Algorithm::Es256).issuer(ISSUER, key.clone())),
-        ("another algorithm", Setup::new(LOG, Algorithm::Ed25519).issuer(ISSUER, key.clone())),
+        ("no URL", Setup::new("log.example").issuer(ISSUER, key.clone())),
+        ("a classical algorithm", good.clone().algorithm(Algorithm::Es256)),
+        ("ML-DSA as a classical key", good.clone().classical_issuer("urn:a", key.clone())),
+        ("a classical key", good.clone().issuer("urn:a", classical)),
     ] {
         let directory = Directory::new();
         assert!(init(&directory.path().join("log"), &setup).is_err(), "{what}");

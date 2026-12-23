@@ -21,3 +21,8 @@ unwrap_used = "deny"
 exhaustive_enums = "deny"
 exhaustive_structs = "deny"
 allow_attributes_without_reason = "deny"
+
+# The C code of the cryptographic library is slow without optimization, and the
+# tests sign and check a lot.
+[profile.dev.package.aws-lc-sys]
+opt-level = 3

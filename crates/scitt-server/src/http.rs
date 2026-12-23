@@ -6,8 +6,9 @@ use std::convert::Infallible;
 use std::fmt::Write as _;
 use std::net::TcpListener;
 use std::pin::pin;
-use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -27,8 +28,9 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{Notify, Semaphore, watch};
 use tokio_rustls::TlsAcceptor;
 
-use crate::metrics::Refusals;
+use crate::metrics::Counts;
 use crate::store::Entry;
+use crate::tls::Handshake;
 use crate::{Error, Refusal, RegisterError, Service, Tls, tiles};
 
 /// The most requests at a time that use the log. Others get 503.
@@ -36,6 +38,9 @@ const MAX_QUEUE: usize = 128;
 
 /// Those that read the metrics have places of their own.
 const MAX_METRICS_CONNECTIONS: usize = 8;
+
+/// The time between two notices about refused TLS clients.
+const NOTICE_TIME: Duration = Duration::from_secs(60);
 
 /// What one client can take from the others.
 #[derive(Debug, Clone, Copy)]
@@ -91,7 +96,8 @@ pub struct Options {
 }
 
 impl Options {
-    /// Speaks TLS 1.3 or 1.2. At a SIGHUP the files are read again. If they are
+    /// Speaks TLS 1.3 with a post-quantum key exchange, and refuses clients that
+    /// have none, unless [`Tls::allow_classical`] is set. At a SIGHUP the files are read again. If they are
     /// wrong then, the service goes on with the ones it has and says so on
     /// standard error.
     #[must_use]
@@ -124,6 +130,7 @@ impl Options {
 pub fn serve(service: Service, listener: TcpListener, options: Options) -> Result<(), Error> {
     let Options { tls, metrics } = options;
     let config = tls.as_ref().map(Tls::load).transpose()?;
+    let classical_tls_allowed = tls.as_ref().is_some_and(Tls::allows_classical);
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build();
     let runtime = runtime.map_err(|error| Error::new(format!("threads: {error}")))?;
     runtime.block_on(async {
@@ -147,7 +154,8 @@ pub fn serve(service: Service, listener: TcpListener, options: Options) -> Resul
                 }
             }
         };
-        run(service, listener, metrics, config, LIMITS, stop).await
+        let doors = Doors { listener, metrics, tls: config, classical_tls_allowed };
+        run(service, doors, LIMITS, stop).await
     })
 }
 
@@ -156,19 +164,28 @@ struct Shared {
     service: Service,
     read_time: Duration,
     queue: Arc<Semaphore>,
-    refusals: Refusals,
+    counts: Counts,
+    /// When clients without ML-KEM were last written about.
+    last_notice: Mutex<Option<Instant>>,
     failure: OnceLock<Error>,
     failed: Notify,
 }
 
-async fn run(
-    service: Service,
+/// Where the service listens, and how.
+struct Doors {
     listener: TcpListener,
     metrics: Option<TcpListener>,
     tls: watch::Receiver<Option<Arc<ServerConfig>>>,
+    classical_tls_allowed: bool,
+}
+
+async fn run(
+    service: Service,
+    doors: Doors,
     limits: Limits,
     stop: impl Future<Output = ()>,
 ) -> Result<(), Error> {
+    let Doors { listener, metrics, tls, classical_tls_allowed } = doors;
     let open = |listener: TcpListener| {
         listener.set_nonblocking(true)?;
         tokio::net::TcpListener::from_std(listener)
@@ -178,7 +195,8 @@ async fn run(
         service,
         read_time: limits.read_time,
         queue: Arc::new(Semaphore::new(MAX_QUEUE)),
-        refusals: Refusals::default(),
+        counts: Counts { classical_tls_allowed, ..Counts::default() },
+        last_notice: Mutex::new(None),
         failure: OnceLock::new(),
         failed: Notify::new(),
     });
@@ -245,8 +263,11 @@ impl Door {
                 if let Some(tls) = tls {
                     let hello = TlsAcceptor::from(tls).accept(stream);
                     // An error is a client that speaks something else.
-                    if let Ok(Ok(stream)) = tokio::time::timeout(limits.read_time, hello).await {
-                        connection(shared, resources, stream, limits, end).await;
+                    if let Ok(done) = tokio::time::timeout(limits.read_time, hello).await {
+                        shared.count(Handshake::of(done.as_ref().map(|tls| tls.get_ref().1)));
+                        if let Ok(stream) = done {
+                            connection(shared, resources, stream, limits, end).await;
+                        }
                     }
                 } else {
                     connection(shared, resources, stream, limits, end).await;
@@ -472,9 +493,34 @@ impl Shared {
     async fn answer(self: Arc<Self>, request: Request<Incoming>) -> Answer {
         let answer = Arc::clone(&self).route(request).await;
         if let Some(Word(word)) = answer.extensions().get() {
-            self.refusals.add(word);
+            self.counts.refusals.add(word);
         }
         answer
+    }
+
+    /// Counts a TLS handshake. The operator reads why clients are refused, once
+    /// a minute at most.
+    fn count(&self, handshake: Handshake) {
+        let tls = &self.counts.tls;
+        let count = match handshake {
+            Handshake::PostQuantum => &tls.post_quantum,
+            Handshake::Classical => &tls.classical,
+            Handshake::WithoutMlKem => &tls.without_ml_kem,
+            Handshake::Failed => &tls.failed,
+        };
+        let refused = count.fetch_add(1, Relaxed) + 1;
+        if handshake != Handshake::WithoutMlKem {
+            return;
+        }
+        let Ok(mut last) = self.last_notice.lock() else { return };
+        if last.is_none_or(|last| last.elapsed() >= NOTICE_TIME) {
+            *last = Some(Instant::now());
+            eprintln!(
+                "scitt-server: refused a TLS client that offers no post-quantum key exchange \
+                 (TLS 1.3 with ML-KEM), {refused} so far. It has to be updated; \
+                 --allow-classical-tls would let it in."
+            );
+        }
     }
 
     fn metrics(&self, request: &Request<Incoming>) -> Answer {
@@ -482,7 +528,7 @@ impl Shared {
             return not_found("path: there is only GET /metrics here");
         }
         let queue = MAX_QUEUE - self.queue.available_permits();
-        let text = self.service.metrics(&self.refusals, queue);
+        let text = self.service.metrics(&self.counts, queue);
         respond(StatusCode::OK, "text/plain; version=0.0.4", text)
     }
 
@@ -666,9 +712,8 @@ fn receipt_answer(
 mod tests {
     use std::io::{ErrorKind, Read as _, Write as _};
     use std::net::TcpStream;
-    use std::time::Instant;
 
-    use scitt::key::{Algorithm, KeyType};
+    use scitt::key::KeyType;
     use scitt::signer::SigningKey;
 
     use super::*;
@@ -679,8 +724,8 @@ mod tests {
     #[test]
     fn a_client_that_does_not_read_is_cut_off() {
         let directory = std::env::temp_dir().join(format!("scitt-server-{}", std::process::id()));
-        let key = SigningKey::generate(KeyType::P256).expect("a key").public_key().clone();
-        let setup = Setup::new("https://log.example", Algorithm::Es256).issuer("urn:x", key);
+        let key = SigningKey::generate(KeyType::MlDsa65).expect("a key").public_key().clone();
+        let setup = Setup::new("https://log.example").issuer("urn:x", key);
         std::fs::create_dir(&directory).expect("a directory");
         init(&directory.join("log"), &setup).expect("a log");
         let service = Service::open(&directory.join("log")).expect("the log");
@@ -698,9 +743,12 @@ mod tests {
             let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build();
             runtime.expect("threads").block_on(run(
                 service,
-                listener,
-                None,
-                watch::channel(None).1,
+                Doors {
+                    listener,
+                    metrics: None,
+                    tls: watch::channel(None).1,
+                    classical_tls_allowed: false,
+                },
                 limits,
                 stopped.notified(),
             ))

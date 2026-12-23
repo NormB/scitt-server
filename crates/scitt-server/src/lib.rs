@@ -21,8 +21,8 @@
 //! # let parent = std::env::temp_dir().join(format!("scitt-server-doc-{}", std::process::id()));
 //! # std::fs::create_dir(&parent)?;
 //! # let directory = parent.join("log");
-//! let issuer = SigningKey::generate(KeyType::P256)?;
-//! let setup = Setup::new("https://log.example", Algorithm::Es256)
+//! let issuer = SigningKey::generate(KeyType::MlDsa65)?;
+//! let setup = Setup::new("https://log.example")
 //!     .issuer("https://issuer.example", issuer.public_key().clone());
 //! scitt_server::init(&directory, &setup)?;
 //! let service = Service::open(&directory)?;
@@ -31,7 +31,7 @@
 //! let digest = hash.digest(b"the content, which stays here");
 //! let unsigned = Draft::hash_envelope("https://issuer.example", "urn:example:1", hash, &digest)?
 //!     .key(issuer.public_key())
-//!     .prepare(Algorithm::Es256)?;
+//!     .prepare(Algorithm::MlDsa65)?;
 //! let statement = unsigned.sign(&issuer)?;
 //! let registered = service.register(&statement)?;
 //!
@@ -66,6 +66,9 @@ pub use files::read_private_key;
 pub use http::status_of_get;
 pub use http::{Options, serve};
 pub use policy::Change;
-pub use service::{Registered, Service, Setup, Signed, backup, init, next_policy, sign_change};
+pub use service::{
+    PolicyChanges, Registered, Service, Setup, Signed, backup, classical_issuers, init,
+    next_policy, sign_change,
+};
 pub use tls::Tls;
 pub use verify::{Verified, verify};

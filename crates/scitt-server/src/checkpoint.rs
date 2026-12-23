@@ -11,8 +11,9 @@ use scitt::tree::Hash;
 
 use crate::{Error, files};
 
-/// Signs each state of the log. It has a key with Ed25519, which witnesses
-/// ask for, and can have one with ML-DSA-44.
+/// Signs each state of the log with ML-DSA-44, the ML-DSA that the C2SP formats
+/// have. It can also have a classical key with Ed25519, for readers that know
+/// nothing else.
 #[derive(Debug)]
 pub(crate) struct Signer {
     origin: String,
@@ -21,10 +22,10 @@ pub(crate) struct Signer {
 
 impl Signer {
     /// New keys for the log `origin`.
-    pub(crate) fn generate(origin: &str, post_quantum: bool) -> Result<Self, Error> {
-        let mut keys = vec![SigningKey::generate(KeyType::Ed25519)?];
-        if post_quantum {
-            keys.push(SigningKey::generate(KeyType::MlDsa44)?);
+    pub(crate) fn generate(origin: &str, with_classical: bool) -> Result<Self, Error> {
+        let mut keys = vec![SigningKey::generate(KeyType::MlDsa44)?];
+        if with_classical {
+            keys.push(SigningKey::generate(KeyType::Ed25519)?);
         }
         Self::new(origin, keys)
     }
