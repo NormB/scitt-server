@@ -31,12 +31,13 @@ base64 = "0.23.1"
 ciborium = { version = "0.2.2", default-features = false, features = ["std"] }
 clap = { version = "4.6.10", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
 http-body-util = "0.1.5"
-hyper = { version = "1.13.1", features = ["http1", "server"] }
+hyper = { version = "1.13.1", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1.22", features = ["tokio"] }
 memchr = "2.8.4"
 rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "fallible_uint"] }
 rustix = { version = "1.1.7", features = ["fs"] }
 rustls = { version = "0.23.49", default-features = false, features = ["std", "tls12"] }
+rustls-native-certs = "0.8.5"
 rustls-openssl = { version = "0.4.2", default-features = false, features = ["tls12"], optional = true }
 scitt = { path = "../scitt", version = "=0.1.0-alpha.4", default-features = false, features = ["signer"] }
 serde = { version = "1.0.230", features = ["derive"] }

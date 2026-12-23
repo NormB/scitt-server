@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The scitt-server contributors
-//! The directory of a log.
+//! The directory of a log or of a witness.
 
 use std::fs::{DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Read as _, Write as _};
@@ -30,6 +30,12 @@ pub(crate) const CHECKPOINT_KEYS: [&str; 2] = ["checkpoint-key.pem", "checkpoint
 pub(crate) const RECEIPT_KEY_NAMES: &str = "receipt-key";
 pub(crate) const CHECKPOINT_KEY_NAMES: &str = "checkpoint-key";
 pub(crate) const CHECKPOINT_PUBLIC_KEYS: &str = "checkpoint-public-keys.txt";
+
+pub(crate) const WITNESS_DATABASE: &str = "witness.sqlite";
+pub(crate) const WITNESS_KEY: &str = "witness-key.pem";
+pub(crate) const CLASSICAL_WITNESS_KEY: &str = "witness-key-ed25519.pem";
+pub(crate) const WITNESS_KEY_NAMES: &str = "witness-key";
+pub(crate) const WITNESS_PUBLIC_KEYS: &str = "witness-public-keys.txt";
 const LOCK: &str = "lock";
 
 /// The most bytes of a key file. One with an ML-DSA-87 key has under 7,000.
@@ -129,7 +135,7 @@ pub fn make_key(path: &Path, key_type: KeyType) -> Result<PublicKey, Error> {
     Ok(key.public_key().clone())
 }
 
-/// The private keys of one use in the directory of a log.
+/// The private keys of one use in the directory of a log or a witness.
 #[derive(Debug)]
 pub(crate) struct PrivateKeys {
     /// Where they were looked for.
@@ -230,8 +236,9 @@ fn read_pem(file: File) -> std::io::Result<Zeroizing<String>> {
     Ok(pem)
 }
 
-/// The right to write to a log, which one process has at a time. The system
-/// takes it back when the process ends, however that happens.
+/// The right to write to a log or to the state of a witness, which one process
+/// has at a time. The system takes it back when the process ends, however that
+/// happens.
 #[derive(Debug)]
 pub(crate) struct WriteLock {
     file: File,
@@ -254,7 +261,7 @@ impl WriteLock {
         match file.try_lock() {
             Ok(()) => Ok(Self { file }),
             Err(TryLockError::WouldBlock) => Err(Error::new(format!(
-                "{}: another process writes to this log. If that is the service, stop it first",
+                "{}: another process uses this directory. If that is the service, stop it first",
                 directory.display()
             ))),
             Err(TryLockError::Error(error)) => Err(Error::file(&path)(error)),

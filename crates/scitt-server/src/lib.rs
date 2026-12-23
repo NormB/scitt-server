@@ -8,8 +8,8 @@
 //!
 //! [`init`] makes a log in a directory, [`Service`] registers statements and
 //! gives receipts, [`serve`] offers a service over HTTP, and [`verify`] checks
-//! a whole log. The README of the crate says what this version can do and
-//! what it cannot do yet.
+//! a whole log. [`witness`] signs the checkpoints of other logs. The README of
+//! the crate says what this version can do and what it cannot do yet.
 //!
 //! ```
 //! use scitt::key::{Algorithm, KeyType};
@@ -59,12 +59,13 @@ mod store;
 mod tiles;
 mod tls;
 mod verify;
+pub mod witness;
 
 pub use error::{Error, ErrorKind, Refusal, RegisterError};
 pub use files::{make_key, read_private_key};
 #[doc(hidden)]
 pub use http::status_of_get;
-pub use http::{Options, serve};
+pub use http::{Options, serve, serve_witness};
 pub use policy::{Change, KeyState, ReceiptKey};
 pub use service::{
     Applied, DraftKeys, KeyChanges, PolicyChanges, Registered, Service, Setup, Signed, apply,

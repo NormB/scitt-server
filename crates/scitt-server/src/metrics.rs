@@ -2,12 +2,13 @@
 // SPDX-FileCopyrightText: The scitt-server contributors
 //! Numbers about the service for its operator, in the text format of
 //! [Prometheus](https://prometheus.io/docs/instrumenting/exposition_formats/).
-//! No issuer, no subject and no address is in them.
+//! No issuer, no subject and no address is in them. Those of a witness name the
+//! logs that its operator listed.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 
 /// The upper ends of the ranges in which commit times are counted.
@@ -120,43 +121,140 @@ pub(crate) struct Counts {
     pub(crate) classical_tls_allowed: bool,
 }
 
-/// The whole text.
-pub(crate) fn text(log: &LogNumbers, counts: &Counts, now: Now) -> String {
-    let mut out = String::new();
-    let mut metric = |name: &str, kind: &str, help: &str, lines: &[(String, String)]| {
+/// What a witness has done for one log.
+#[derive(Debug, Default)]
+pub(crate) struct WitnessNumbers {
+    /// The size of the last checkpoint that it signed.
+    pub(crate) size: AtomicU64,
+    /// The time of that signature, 0 if there is none.
+    pub(crate) time: AtomicU64,
+    /// Checkpoints signed since the start.
+    pub(crate) signed: AtomicU64,
+    /// Requests since the start that showed a fork.
+    pub(crate) forks: AtomicU64,
+    pub(crate) fork_kept: AtomicBool,
+    /// Checkpoints that are kept because their proof was wrong.
+    pub(crate) suspects: AtomicU64,
+    /// The log has not shown its checkpoint since the start.
+    pub(crate) unanswered: AtomicBool,
+    /// The log has shown that the state of the witness is an older copy.
+    pub(crate) old_copy: AtomicBool,
+}
+
+/// One metric after the other.
+struct Text(String);
+
+fn one(value: &impl ToString) -> [(String, String); 1] {
+    [(String::new(), value.to_string())]
+}
+
+impl Text {
+    fn new() -> Self {
+        let mut text = Self(String::new());
+        let version = (format!("{{version=\"{}\"}}", env!("CARGO_PKG_VERSION")), "1".to_owned());
+        text.metric("build_info", "gauge", "The version of the program.", &[version]);
+        text
+    }
+
+    fn metric(&mut self, name: &str, kind: &str, help: &str, lines: &[(String, String)]) {
         // Writing to a string does not fail.
-        let _ = writeln!(out, "# HELP scitt_{name} {help}\n# TYPE scitt_{name} {kind}");
+        let _ = writeln!(self.0, "# HELP scitt_{name} {help}\n# TYPE scitt_{name} {kind}");
         for (suffix, value) in lines {
-            let _ = writeln!(out, "scitt_{name}{suffix} {value}");
+            let _ = writeln!(self.0, "scitt_{name}{suffix} {value}");
         }
+    }
+
+    fn tls(&mut self, counts: &Counts) {
+        let tls = &counts.tls;
+        let kinds = [
+            ("post-quantum", &tls.post_quantum),
+            ("classical", &tls.classical),
+            ("refused-without-ml-kem", &tls.without_ml_kem),
+            ("failed", &tls.failed),
+        ];
+        let line = |(kind, count): (&str, &AtomicU64)| {
+            (format!("{{result=\"{kind}\"}}"), count.load(Relaxed).to_string())
+        };
+        let help = "TLS handshakes, by the key exchange or the reason of the refusal.";
+        self.metric("tls_handshakes_total", "counter", help, &kinds.map(line));
+        let help = "1 if clients without a post-quantum key exchange are let in.";
+        let allowed = u8::from(counts.classical_tls_allowed);
+        self.metric("classical_tls_allowed", "gauge", help, &one(&allowed));
+    }
+
+    fn refusals(&mut self, counts: &Counts, help: &str) {
+        let Ok(refusals) = counts.refusals.0.lock() else { return };
+        let line =
+            |(word, count): (&String, &u64)| (format!("{{reason=\"{word}\"}}"), count.to_string());
+        let lines: Vec<_> = refusals.iter().map(line).collect();
+        self.metric("refusals_total", "counter", help, &lines);
+    }
+
+    fn queue(&mut self, queue: usize) {
+        self.metric("queue", "gauge", "Requests that use the log or wait for it.", &one(&queue));
+    }
+}
+
+/// The text of a witness, with the name of each log.
+pub(crate) fn witness_text<'a>(
+    logs: impl Iterator<Item = (&'a str, &'a WitnessNumbers)>,
+    counts: &Counts,
+    queue: usize,
+) -> String {
+    let label = |origin: &str| origin.replace('\\', "\\\\").replace('"', "\\\"");
+    let logs: Vec<_> = logs.map(|(origin, numbers)| (label(origin), numbers)).collect();
+    let of_each = |value: fn(&WitnessNumbers) -> u64| -> Vec<(String, String)> {
+        let line = |(log, numbers): &(String, &WitnessNumbers)| {
+            (format!("{{log=\"{log}\"}}"), value(numbers).to_string())
+        };
+        logs.iter().map(line).collect()
     };
-    let one = |value: String| [(String::new(), value)];
-    let version = (format!("{{version=\"{}\"}}", env!("CARGO_PKG_VERSION")), "1".to_owned());
-    metric("build_info", "gauge", "The version of the program.", &[version]);
+    let mut out = Text::new();
+    let help = "Entries of the last checkpoint that the witness signed.";
+    out.metric("witness_size", "gauge", help, &of_each(|log| log.size.load(Relaxed)));
+    let help = "Time of its last signature, in seconds since 1970, or 0.";
+    let lines = of_each(|log| log.time.load(Relaxed));
+    out.metric("witness_last_signature_seconds", "gauge", help, &lines);
+    let help = "Checkpoints that the witness signed.";
+    out.metric("witness_signed_total", "counter", help, &of_each(|log| log.signed.load(Relaxed)));
+    let help = "Requests that showed two versions of a log.";
+    out.metric("witness_forks_total", "counter", help, &of_each(|log| log.forks.load(Relaxed)));
+    let help = "1 if two versions of the log are kept as evidence.";
+    let lines = of_each(|log| log.fork_kept.load(Relaxed).into());
+    out.metric("witness_fork_kept", "gauge", help, &lines);
+    let help = "Checkpoints kept because their proof was wrong. This proves nothing.";
+    out.metric("witness_suspects", "gauge", help, &of_each(|log| log.suspects.load(Relaxed)));
+    let lines: Vec<_> = logs
+        .iter()
+        .flat_map(|(log, numbers)| {
+            [("no-answer", &numbers.unanswered), ("old-copy", &numbers.old_copy)].map(
+                |(reason, holds)| {
+                    let labels = format!("{{log=\"{log}\",reason=\"{reason}\"}}");
+                    (labels, u8::from(holds.load(Relaxed)).to_string())
+                },
+            )
+        })
+        .collect();
+    let help = "1 if nothing is signed for the log, and why.";
+    out.metric("witness_not_signing", "gauge", help, &lines);
+    out.tls(counts);
+    out.refusals(counts, "Requests refused, by the reason.");
+    out.queue(queue);
+    out.0
+}
+
+/// The whole text of a log.
+pub(crate) fn text(log: &LogNumbers, counts: &Counts, now: Now) -> String {
+    let mut out = Text::new();
     let entries = log.entries.load(Relaxed);
-    metric("entries", "gauge", "Entries in the log.", &one(entries.to_string()));
+    out.metric("entries", "gauge", "Entries in the log.", &one(&entries));
     let classical = log.classical.load(Relaxed);
     let kinds = [("post-quantum", entries.saturating_sub(classical)), ("classical", classical)];
     let line =
         |(kind, count): (&str, u64)| (format!("{{signature=\"{kind}\"}}"), count.to_string());
     let help = "Entries by the signature of the issuer: ML-DSA, or a classical algorithm.";
-    metric("entries_by_signature", "gauge", help, &kinds.map(line));
-
-    let tls = &counts.tls;
-    let kinds = [
-        ("post-quantum", &tls.post_quantum),
-        ("classical", &tls.classical),
-        ("refused-without-ml-kem", &tls.without_ml_kem),
-        ("failed", &tls.failed),
-    ];
-    let line = |(kind, count): (&str, &AtomicU64)| {
-        (format!("{{result=\"{kind}\"}}"), count.load(Relaxed).to_string())
-    };
-    let help = "TLS handshakes, by the key exchange or the reason of the refusal.";
-    metric("tls_handshakes_total", "counter", help, &kinds.map(line));
-    let allowed = u8::from(counts.classical_tls_allowed).to_string();
-    let help = "1 if clients without a post-quantum key exchange are let in.";
-    metric("classical_tls_allowed", "gauge", help, &one(allowed));
+    out.metric("entries_by_signature", "gauge", help, &kinds.map(line));
+    out.tls(counts);
 
     let commits = log.commits.load(Relaxed);
     let mut lines: Vec<(String, String)> = BUCKETS
@@ -169,28 +267,21 @@ pub(crate) fn text(log: &LogNumbers, counts: &Counts, now: Now) -> String {
     let time = Duration::from_micros(log.commit_micros.load(Relaxed));
     lines.push(("_sum".to_owned(), time.as_secs_f64().to_string()));
     let help = "Time to write a batch of entries and sync it to the disk.";
-    metric("commit_seconds", "histogram", help, &lines);
+    out.metric("commit_seconds", "histogram", help, &lines);
 
-    if let Ok(refusals) = counts.refusals.0.lock() {
-        let line =
-            |(word, count): (&String, &u64)| (format!("{{reason=\"{word}\"}}"), count.to_string());
-        let lines: Vec<_> = refusals.iter().map(line).collect();
-        let help = "Requests refused, by the first word of the detail.";
-        metric("refusals_total", "counter", help, &lines);
-    }
+    out.refusals(counts, "Requests refused, by the first word of the detail.");
     let help = "Seconds that the newest entry is ahead of the clock. New entries get its time.";
-    metric("clock_behind_seconds", "gauge", help, &one(log.ahead_of(now.time).to_string()));
-    let help = "Requests that use the log or wait for it.";
-    metric("queue", "gauge", help, &one(now.queue.to_string()));
+    out.metric("clock_behind_seconds", "gauge", help, &one(&log.ahead_of(now.time)));
+    out.queue(now.queue);
     let free = [("log", now.disks.log), ("anchor", now.disks.anchor)];
     let line = |(disk, free): (&str, Option<u64>)| {
         Some((format!("{{disk=\"{disk}\"}}"), free?.to_string()))
     };
     let free: Vec<_> = free.into_iter().filter_map(line).collect();
-    metric("disk_free_bytes", "gauge", "Free space for the log and its anchor file.", &free);
+    out.metric("disk_free_bytes", "gauge", "Free space for the log and its anchor file.", &free);
     let reasons = [("disk", now.disks.too_low), ("anchor", now.unconfirmed)];
     let reasons = reasons
         .map(|(reason, holds)| (format!("{{reason=\"{reason}\"}}"), u8::from(holds).to_string()));
-    metric("read_only", "gauge", "1 if nothing is registered, and why.", &reasons);
-    out
+    out.metric("read_only", "gauge", "1 if nothing is registered, and why.", &reasons);
+    out.0
 }

@@ -8,7 +8,10 @@ use rustls::crypto::{CryptoProvider, SupportedKxGroup};
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::{Acceptor, ClientHello};
-use rustls::{NamedGroup, PeerIncompatible, ServerConfig, ServerConnection};
+use rustls::{
+    ClientConfig, NamedGroup, PeerIncompatible, RootCertStore, ServerConfig, ServerConnection,
+    SupportedProtocolVersion,
+};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_rustls::LazyConfigAcceptor;
 use tokio_rustls::server::TlsStream;
@@ -58,11 +61,8 @@ impl Tls {
         let pem = files::read_private(&self.key)?;
         let key = PrivateKeyDer::from_pem_slice(pem.as_bytes())
             .map_err(|error| of_file(&self.key)(error.to_string()))?;
-        // The groups with ML-KEM are defined for TLS 1.3 only.
-        let (all, new_only) = (rustls::ALL_VERSIONS, &[&rustls::version::TLS13][..]);
-        let versions = if self.allow_classical { all } else { new_only };
         let config = ServerConfig::builder_with_provider(Arc::new(provider(self.allow_classical)))
-            .with_protocol_versions(versions)
+            .with_protocol_versions(versions(self.allow_classical))
             .map_err(|error| Error::new(format!("TLS: {error}")))?
             .with_no_client_auth()
             .with_single_cert(certificates, key);
@@ -70,6 +70,52 @@ impl Tls {
         config.alpn_protocols = vec![b"http/1.1".to_vec()];
         Ok(Arc::new(config))
     }
+}
+
+/// The groups with ML-KEM are defined for TLS 1.3 only.
+const fn versions(allow_classical: bool) -> &'static [&'static SupportedProtocolVersion] {
+    const NEW_ONLY: &[&SupportedProtocolVersion] = &[&rustls::version::TLS13];
+    if allow_classical { rustls::ALL_VERSIONS } else { NEW_ONLY }
+}
+
+/// The other side: how this program connects to a server. It trusts the
+/// certificate authorities in the PEM file `authorities` alone, or those of the
+/// system.
+pub(crate) fn client(
+    authorities: Option<&Path>,
+    allow_classical: bool,
+) -> Result<Arc<ClientConfig>, Error> {
+    let mut roots = RootCertStore::empty();
+    if let Some(path) = authorities {
+        let of_file = |error: String| Error::new(error).within(&path.display().to_string());
+        let found = CertificateDer::pem_file_iter(path).map_err(|error| of_file(error.to_string()));
+        for certificate in found? {
+            let certificate = certificate.map_err(|error| of_file(error.to_string()))?;
+            roots.add(certificate).map_err(|error| of_file(error.to_string()))?;
+        }
+        if roots.is_empty() {
+            return Err(of_file("there is no certificate in it".to_owned()));
+        }
+    } else {
+        let found = rustls_native_certs::load_native_certs();
+        // Systems have some that nobody can read.
+        roots.add_parsable_certificates(found.certs);
+        if roots.is_empty() {
+            return Err(Error::new("this system has no certificate authorities"));
+        }
+    }
+    let mut config = ClientConfig::builder_with_provider(Arc::new(provider(allow_classical)))
+        .with_protocol_versions(versions(allow_classical))
+        .map_err(|error| Error::new(format!("TLS: {error}")))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok(Arc::new(config))
+}
+
+/// Whether a configuration of [`client`] has key exchanges without ML-KEM.
+pub(crate) fn client_allows_classical(config: &ClientConfig) -> bool {
+    config.crypto_provider().kx_groups.iter().any(|group| !has_ml_kem(group.name()))
 }
 
 /// How a TLS handshake ended.

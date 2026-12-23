@@ -60,7 +60,7 @@ their work, not the service's.
 by person or subject; issuing certificates; a cluster with several writers;
 trusted hardware; payment or accounts.
 
-The program will also be a witness for the logs of other operators
+The program is also a witness for the logs of other operators
 ([specification](spec.md), section 21), so that two operators can witness each
 other. It judges only that a log grows, not what is in it.
 
@@ -428,7 +428,7 @@ old. That needs a query to the log, a witness or a follower.
 ## 9. Operation
 
 One program: `init`, `serve`, `policy`, `backup`, `restore`, `verify`,
-`follow`, `export`. One TOML file for what is local:
+`follow`, `export`, `witness`. One TOML file for what is local:
 
 ```toml
 [server]

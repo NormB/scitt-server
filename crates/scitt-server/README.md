@@ -29,13 +29,18 @@ peers that do not know the algorithms yet.
 [Post-quantum](https://scitt-server.com/docs/post-quantum/) says how to serve older
 peers.
 
-Every exception is an option that says so:
+Every exception but one is an option that says so:
 
 | Option | What it lets in | Where it is seen |
 |---|---|---|
 | `serve --allow-classical-tls` | TLS clients without ML-KEM that have secp256r1 or secp384r1, and TLS 1.2 | A warning at each start, and the metrics |
 | `init` and `policy next` with `--classical-issuer` | One issuer that cannot use ML-DSA yet | The signed policy in the log and each start name it. The metrics count classical entries and name no issuer; `verify` names each issuer that has some |
 | `init --classical-checkpoint-key` | A signature with Ed25519 beside that of ML-DSA-44, for readers that know nothing else | A second private key, `checkpoint-key-ed25519.pem`, and a second line in `checkpoint-public-keys.txt` |
+| `witness init --classical-witness-key` | A second signature of the witness with Ed25519 | A warning at each start, and a second line in `witness-public-keys.txt` |
+| `witness serve --allow-classical-tls-to-logs` | Logs without ML-KEM, when the witness asks them for their checkpoints | A warning at each start |
+
+The one without an option: the file of logs of a [witness](#witness) can have a log
+with an Ed25519 key alone. The witness signs for it, and each start warns and names it.
 
 Whoever trusts the Ed25519 key trusts a classical signature; whoever wants
 post-quantum checkpoints takes only the first line of
@@ -80,6 +85,7 @@ A log made with 0.1.0-alpha.2 is refused: make a new one.
 | Reading it | A signed checkpoint for each commit, the tree as tiles, and every statement, for everybody | [Checkpoints and tiles](https://scitt-server.com/docs/checkpoints/) |
 | Old copies | Each start compares the log with an anchor file on another disk. If that knows a newer state, nothing is registered | [Backup](https://scitt-server.com/docs/backup/) |
 | Network | TLS, with a renewal at a SIGHUP | [TLS](https://scitt-server.com/docs/tls/) |
+| Witness | Signs the checkpoints of the logs of other operators | [Witness](#witness) |
 | Operation | Backup while it runs, `verify` offline, numbers for Prometheus, a limit for free disk | [Monitoring](https://scitt-server.com/docs/monitoring/) |
 | systemd | A hardened unit, tested | [Run it under systemd](https://scitt-server.com/docs/systemd/) |
 
@@ -136,11 +142,71 @@ Then start the service, and delete the old private key.
 `/policy` and `/keys` answer with the signed statements in force. After a change
 of keys, take new copies of the private keys: they are not in a backup.
 
+## Witness
+
+`scitt-server witness` signs the checkpoints of the logs of other operators, by
+[tlog-witness](https://c2sp.org/tlog-witness@v1.1.0). It signs one only if that
+extends the last one that it signed for the same log. So a log cannot get its
+signature on two versions of itself.
+
+```sh
+scitt-server witness init --data ./witness --name witness.example/w1
+
+# One line for each log: its key line, which its operator gives you, and its URL.
+echo "log $(head -n 1 checkpoint-public-keys.txt) https://log.example/tlog/1" > logs
+scitt-server witness serve --data ./witness --logs logs
+```
+
+Give `witness/witness-public-keys.txt` to the logs. A log sends its checkpoints to
+`POST /add-checkpoint`. Everybody can read the last one signed at
+`/<SHA-256 of the name of the log>/checkpoint`. The options for TLS, the address and
+the metrics are those of `serve`. The key is one for ML-DSA-44.
+
+**What it is worth**
+
+- A witness that the operator of the log runs adds nothing.
+- If two operators witness each other, each log has a quorum of 1 of 1. The other
+  operator alone can then help to hide a second log.
+- A witness does not judge what is in a log. It does not even see it.
+
+**Never start a witness from a backup or an older copy of its directory.** It has
+forgotten what it signed since, and could sign a second version of a log. Make a new
+witness instead, with another name.
+
+- At each start the witness asks every log that has a URL for its checkpoint. If that
+  carries a newer signature of the witness than the state has, nothing is signed for
+  this log any more. This finds only what the log shows: one that wants to hide a
+  second version shows nothing. If a log shows its checkpoint without any signature of
+  the witness, although it has signed for it, the start warns, and the log is signed for
+  all the same.
+- **A log that does not answer gets no signature until it does.** The witness reports it
+  on standard error and in the metrics, and asks again, first after a second and later
+  about once a minute. For a log without a URL each start says that it is not asked, and
+  its checkpoints are signed.
+
+**The clock.** Each signature has a time, which never goes back. Checkpoints of a log
+are refused with 503 while the clock is behind the last signature for it, or more than
+366 days after it. If a log was silent for that long and the clock is right, start once
+with `--confirm-clock`. If the clock was wrong and a time that is too late was signed,
+wait until it has passed, or make a new witness with another name. Do not edit the
+state.
+
+**Evidence.** If a log shows two versions of itself, the witness keeps the first two
+checkpoints that prove it for good. `scitt-server witness evidence --data ./witness`
+prints them. It also prints the last 16 checkpoints of each log that came with a wrong
+proof. These prove nothing: anybody can send a good checkpoint so.
+
+If the state cannot be stored, or if somebody else has changed it, the witness gives no
+signature and stops. If it cannot
+be read, or if a stored checkpoint does not verify with the keys in the file of logs,
+the start is refused. A log that is taken out of the file and put back keeps its state.
+
 ## What it does not do yet
 
-- **No witnesses.** An operator can show different logs to different people.
-  Two checkpoints that contradict each other prove it, but nobody compares them
-  unless the users do.
+- **The log does not use witnesses.** It sends its checkpoints to none, so an
+  operator can show different logs to different people. Two checkpoints that
+  contradict each other prove it, but nobody compares them unless the users do.
+  The program can be a [witness](#witness) for other logs.
 - No way to repair a log from which entries are lost, and none to start a
   successor. It can only be read.
 - **A changed time of registration is not found.** The time is in the signed

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The scitt-server contributors
-//! The SCITT Reference APIs over HTTP.
+//! What the log and the witness share of HTTP, and the SCITT Reference APIs.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -31,6 +31,7 @@ use tokio::sync::{Notify, Semaphore, watch};
 use crate::metrics::Counts;
 use crate::store::Entry;
 use crate::tls::{self, Handshake};
+use crate::witness::Witness;
 use crate::{Change, Error, ReceiptKey, Refusal, RegisterError, Service, Tls, tiles};
 
 /// The most requests at a time that use the log. Others get 503.
@@ -67,7 +68,7 @@ const COSE: &str = "application/cose";
 const CBOR: &str = "application/cbor";
 const PROBLEM: &str = "application/concise-problem-details+cbor";
 
-const NOTE: &str = "text/plain; charset=utf-8";
+pub(crate) const NOTE: &str = "text/plain; charset=utf-8";
 
 const START_PAGE: &str = "\
 scitt-server: a SCITT transparency service
@@ -92,7 +93,7 @@ GET  /tlog/1/keys                   the same as /keys
 GET  /tlog/1/policy                 the same as /policy
 ";
 
-/// What [`serve`] does besides the SCITT Reference APIs over plain HTTP.
+/// What [`serve`] and [`serve_witness`] do besides plain HTTP on one address.
 #[derive(Debug, Default)]
 pub struct Options {
     tls: Option<Tls>,
@@ -132,6 +133,50 @@ impl Options {
 /// written or read: the service has then stopped, because it does not know
 /// what is on the disk.
 pub fn serve(service: Service, listener: TcpListener, options: Options) -> Result<(), Error> {
+    serve_site(service, listener, options)
+}
+
+/// Serves the witness protocol
+/// [tlog-witness](https://c2sp.org/tlog-witness@v1.1.0) on `listener`, until the
+/// process gets SIGINT or SIGTERM. What [`serve`] says of TLS holds here too.
+///
+/// # Errors
+///
+/// [`Error`] if the files for TLS are wrong. Or if a new state could not be
+/// stored: the witness has then stopped, because it does not know what is on the
+/// disk, and the cosignature has not left.
+pub fn serve_witness(
+    witness: Witness,
+    listener: TcpListener,
+    options: Options,
+) -> Result<(), Error> {
+    serve_site(witness, listener, options)
+}
+
+/// What a program offers over HTTP: the log, or the witness.
+pub(crate) trait Site: Send + Sync + Sized + 'static {
+    /// What a client is told when the storage has failed.
+    const FAILED: &'static str;
+
+    /// The answer to a request that is refused.
+    fn refuse(refusal: Refusal) -> Answer;
+
+    /// The answer to a request at the public address.
+    fn route(
+        shared: Arc<Shared<Self>>,
+        request: Request<Incoming>,
+    ) -> impl Future<Output = Answer> + Send;
+
+    /// Numbers for the operator.
+    fn metrics(&self, counts: &Counts, queue: usize) -> String;
+
+    /// What is done beside the answers. It does not end.
+    fn beside(_shared: &Arc<Shared<Self>>) -> impl Future<Output = ()> {
+        std::future::pending()
+    }
+}
+
+fn serve_site(site: impl Site, listener: TcpListener, options: Options) -> Result<(), Error> {
     let Options { tls, metrics } = options;
     let config = tls.as_ref().map(Tls::load).transpose()?;
     let classical_tls_allowed = tls.as_ref().is_some_and(Tls::allows_classical);
@@ -159,14 +204,14 @@ pub fn serve(service: Service, listener: TcpListener, options: Options) -> Resul
             }
         };
         let doors = Doors { listener, metrics, tls: config, classical_tls_allowed };
-        run(service, doors, LIMITS, stop).await
+        run(site, doors, LIMITS, stop).await
     })
 }
 
 /// What the requests share.
-struct Shared {
-    service: Service,
-    read_time: Duration,
+pub(crate) struct Shared<S> {
+    pub(crate) site: S,
+    pub(crate) read_time: Duration,
     queue: Arc<Semaphore>,
     counts: Counts,
     /// When clients without a key exchange that fits were last written about.
@@ -176,15 +221,15 @@ struct Shared {
 }
 
 /// Where the service listens, and how.
-struct Doors {
+pub(crate) struct Doors {
     listener: TcpListener,
     metrics: Option<TcpListener>,
     tls: watch::Receiver<Option<Arc<ServerConfig>>>,
     classical_tls_allowed: bool,
 }
 
-async fn run(
-    service: Service,
+async fn run<S: Site>(
+    site: S,
     doors: Doors,
     limits: Limits,
     stop: impl Future<Output = ()>,
@@ -196,7 +241,7 @@ async fn run(
     };
     let open = |listener| open(listener).map_err(|error| Error::new(format!("network: {error}")));
     let shared = Arc::new(Shared {
-        service,
+        site,
         read_time: limits.read_time,
         queue: Arc::new(Semaphore::new(MAX_QUEUE)),
         counts: Counts { classical_tls_allowed, ..Counts::default() },
@@ -226,6 +271,7 @@ async fn run(
                 None => std::future::pending().await,
             }
         } => {}
+        () = S::beside(&shared) => {}
         () = stop => {}
         () = shared.failed.notified() => {}
     }
@@ -252,7 +298,12 @@ struct Door {
 }
 
 impl Door {
-    async fn accept(&self, shared: &Arc<Shared>, limits: Limits, end: &watch::Receiver<()>) {
+    async fn accept<S: Site>(
+        &self,
+        shared: &Arc<Shared<S>>,
+        limits: Limits,
+        end: &watch::Receiver<()>,
+    ) {
         loop {
             let place = Arc::clone(&self.connections).acquire_owned().await;
             let Ok(place) = place else { return };
@@ -283,8 +334,8 @@ impl Door {
 }
 
 /// Answers the requests of one connection.
-async fn connection(
-    shared: Arc<Shared>,
+async fn connection<S: Site>(
+    shared: Arc<Shared<S>>,
     resources: Resources,
     stream: impl AsyncRead + AsyncWrite + Unpin,
     limits: Limits,
@@ -314,9 +365,13 @@ async fn connection(
     let _ = tokio::time::timeout(limits.end_time, connection).await;
 }
 
-type Answer = Response<Full<Bytes>>;
+pub(crate) type Answer = Response<Full<Bytes>>;
 
-fn respond(status: StatusCode, content_type: &'static str, body: impl Into<Bytes>) -> Answer {
+pub(crate) fn respond(
+    status: StatusCode,
+    content_type: &'static str,
+    body: impl Into<Bytes>,
+) -> Answer {
     let mut answer = Response::new(Full::new(body.into()));
     *answer.status_mut() = status;
     answer.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
@@ -334,20 +389,29 @@ fn encode(value: &Value) -> Vec<u8> {
 #[derive(Clone)]
 struct Word(String);
 
+/// The answer to a request that is refused, which is counted under `word`.
+pub(crate) fn refusal_answer(
+    status: u16,
+    content_type: &'static str,
+    body: impl Into<Bytes>,
+    word: &str,
+) -> Answer {
+    let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let mut answer = respond(status, content_type, body);
+    answer.extensions_mut().insert(Word(word.to_owned()));
+    if status == StatusCode::SERVICE_UNAVAILABLE {
+        answer.headers_mut().insert(RETRY_AFTER, HeaderValue::from_static("1"));
+    }
+    answer
+}
+
 impl From<Refusal> for Answer {
     fn from(refusal: Refusal) -> Self {
-        let status = StatusCode::from_u16(refusal.status());
         let problem = Value::Map(vec![
             (Value::from(-1), Value::from(refusal.title())),
             (Value::from(-2), Value::from(refusal.detail())),
         ]);
-        let status = status.unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        let mut answer = respond(status, PROBLEM, encode(&problem));
-        answer.extensions_mut().insert(Word(refusal.word().to_owned()));
-        if status == StatusCode::SERVICE_UNAVAILABLE {
-            answer.headers_mut().insert(RETRY_AFTER, HeaderValue::from_static("1"));
-        }
-        answer
+        refusal_answer(refusal.status(), PROBLEM, encode(&problem), refusal.word())
     }
 }
 
@@ -422,28 +486,54 @@ fn is_statement(content_type: Option<&HeaderValue>) -> bool {
     [COSE, "application/scitt-statement+cose"].iter().any(|known| kind.eq_ignore_ascii_case(known))
 }
 
+/// Whether the client says that the body is longer than `max` bytes.
+pub(crate) fn is_longer(request: &Request<Incoming>, max: usize) -> bool {
+    request.body().size_hint().lower() > max as u64
+}
+
+/// Why there is no body.
+pub(crate) enum Unread {
+    TooLong,
+    /// It ended too early, or has a wrong form.
+    Broken,
+    Late,
+}
+
+/// Reads a body of at most `max` bytes, which must arrive in `time`.
+pub(crate) async fn read_body(
+    request: Request<Incoming>,
+    max: usize,
+    time: Duration,
+) -> Result<Bytes, Unread> {
+    let body = Limited::new(request.into_body(), max).collect();
+    match tokio::time::timeout(time, body).await {
+        Ok(Ok(body)) => Ok(body.to_bytes()),
+        Ok(Err(error)) if error.is::<LengthLimitError>() => Err(Unread::TooLong),
+        Ok(Err(_)) => Err(Unread::Broken),
+        Err(_) => Err(Unread::Late),
+    }
+}
+
 async fn read_statement(request: Request<Incoming>, time: Duration) -> Result<Bytes, Refusal> {
     let too_long = || Refusal::new(413, "Statement Too Large", "length: the statement is too long");
     // Refused before a byte of it is read, if the client says how long it is.
-    if request.body().size_hint().lower() > statement::MAX_LEN as u64 {
+    if is_longer(&request, statement::MAX_LEN) {
         return Err(too_long());
     }
     if !is_statement(request.headers().get(CONTENT_TYPE)) {
         let detail = "media-type: a statement has the media type application/cose";
         return Err(Refusal::new(415, "Unsupported Media Type", detail));
     }
-    let body = Limited::new(request.into_body(), statement::MAX_LEN).collect();
-    match tokio::time::timeout(time, body).await {
-        Ok(Ok(body)) => Ok(body.to_bytes()),
-        Ok(Err(error)) if error.is::<LengthLimitError>() => Err(too_long()),
-        Ok(Err(_)) => {
-            Err(Refusal::new(400, "Malformed request", "encoding: the request has no whole body"))
+    read_body(request, statement::MAX_LEN, time).await.map_err(|unread| match unread {
+        Unread::TooLong => too_long(),
+        Unread::Broken => {
+            Refusal::new(400, "Malformed request", "encoding: the request has no whole body")
         }
-        Err(_) => {
+        Unread::Late => {
             let detail = "time: the statement did not arrive in time";
-            Err(Refusal::new(408, "Request Timeout", detail))
+            Refusal::new(408, "Request Timeout", detail)
         }
-    }
+    })
 }
 
 /// What a path names.
@@ -524,16 +614,28 @@ fn not_found(detail: &'static str) -> Answer {
 }
 
 /// A file of the log for everybody. One that can never change says so.
-fn log_file(content_type: &'static str, body: Vec<u8>, fixed: bool) -> Answer {
+pub(crate) fn log_file(content_type: &'static str, body: impl Into<Bytes>, fixed: bool) -> Answer {
     let mut answer = respond(StatusCode::OK, content_type, body);
     let cache = if fixed { "public, max-age=31536000, immutable" } else { "no-cache" };
     answer.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static(cache));
     answer
 }
 
-impl Shared {
+/// Refuses a request with a method that the address does not take. `allowed` is
+/// `POST`, or `GET, HEAD`.
+pub(crate) fn check_method<S: Site>(method: &Method, allowed: &'static str) -> Result<(), Answer> {
+    if allowed.split(", ").any(|allowed| allowed == method.as_str()) {
+        return Ok(());
+    }
+    let detail = "method: this address does not take the method";
+    let mut answer = S::refuse(Refusal::new(405, "Method Not Allowed", detail));
+    answer.headers_mut().insert(ALLOW, HeaderValue::from_static(allowed));
+    Err(answer)
+}
+
+impl<S: Site> Shared<S> {
     async fn answer(self: Arc<Self>, request: Request<Incoming>) -> Answer {
-        let answer = Arc::clone(&self).route(request).await;
+        let answer = S::route(Arc::clone(&self), request).await;
         if let Some(Word(word)) = answer.extensions().get() {
             self.counts.refusals.add(word);
         }
@@ -572,44 +674,88 @@ impl Shared {
 
     fn metrics(&self, request: &Request<Incoming>) -> Answer {
         if request.uri().path() != "/metrics" || request.method() != Method::GET {
-            return not_found("path: there is only GET /metrics here");
+            let detail = "path: there is only GET /metrics here";
+            return S::refuse(Refusal::new(404, "Not Found", detail));
         }
         let queue = MAX_QUEUE - self.queue.available_permits();
-        let text = self.service.metrics(&self.counts, queue);
+        let text = self.site.metrics(&self.counts, queue);
         respond(StatusCode::OK, "text/plain; version=0.0.4", text)
     }
 
-    async fn route(self: Arc<Self>, request: Request<Incoming>) -> Answer {
+    /// Runs `work`, which uses the storage, on a thread that may block.
+    pub(crate) async fn with_storage(
+        self: Arc<Self>,
+        work: impl FnOnce(&S) -> Result<Answer, Error> + Send + 'static,
+    ) -> Answer {
+        let Ok(place) = Arc::clone(&self.queue).try_acquire_owned() else {
+            let detail = "queue: too many requests wait";
+            return S::refuse(Refusal::new(503, "Service Unavailable", detail));
+        };
+        let shared = Arc::clone(&self);
+        let done = tokio::task::spawn_blocking(move || {
+            // Kept to the end of the work, also if the client goes away.
+            let _place = place;
+            work(&shared.site)
+        });
+        let done = done.await;
+        self.or_stop(done.unwrap_or_else(|_| Err(Error::new("a request panicked"))))
+    }
+
+    /// An error of the storage ends the service: after a failed write nobody
+    /// knows what is on the disk. The client is told that the end is not known,
+    /// which is what 500 says and 503 does not.
+    pub(crate) fn or_stop(&self, result: Result<Answer, Error>) -> Answer {
+        result.unwrap_or_else(|error| {
+            self.stop(error);
+            S::refuse(Refusal::new(500, "Internal Server Error", S::FAILED))
+        })
+    }
+
+    pub(crate) fn stop(&self, error: Error) {
+        let _ = self.failure.set(error);
+        self.failed.notify_one();
+    }
+}
+
+impl Site for Service {
+    const FAILED: &'static str =
+        "storage: the log failed, and the statement may or may not be in it";
+
+    fn refuse(refusal: Refusal) -> Answer {
+        refusal.into()
+    }
+
+    fn metrics(&self, counts: &Counts, queue: usize) -> String {
+        Self::metrics(self, counts, queue)
+    }
+
+    async fn route(shared: Arc<Shared<Self>>, request: Request<Incoming>) -> Answer {
         let path = request.uri().path().to_owned();
         let query = request.uri().query().unwrap_or_default().to_owned();
         let Some(resource) = Resource::of(&path) else {
             return not_found("path: there is nothing at this address");
         };
-        let (allowed, fits) = match resource {
-            Resource::Entries => ("POST", request.method() == Method::POST),
-            _ => ("GET, HEAD", matches!(*request.method(), Method::GET | Method::HEAD)),
-        };
-        if !fits {
-            let detail = "method: this address does not take the method";
-            let mut answer = Answer::from(Refusal::new(405, "Method Not Allowed", detail));
-            answer.headers_mut().insert(ALLOW, HeaderValue::from_static(allowed));
+        let allowed = if resource == Resource::Entries { "POST" } else { "GET, HEAD" };
+        if let Err(answer) = check_method::<Self>(request.method(), allowed) {
             return answer;
         }
         match resource {
-            Resource::Entries => self.register(request).await,
+            Resource::Entries => shared.register(request).await,
             Resource::Start | Resource::KeySet | Resource::Key(_) => {
-                self.or_stop(get(&self.service, &path, &query))
+                shared.or_stop(get(&shared.site, &path, &query))
             }
-            _ => self.with_log(move |service| get(service, &path, &query)).await,
+            _ => shared.with_storage(move |service| get(service, &path, &query)).await,
         }
     }
+}
 
+impl Shared<Service> {
     async fn register(self: Arc<Self>, request: Request<Incoming>) -> Answer {
         let statement = match read_statement(request, self.read_time).await {
             Ok(statement) => statement,
             Err(refusal) => return refusal.into(),
         };
-        self.with_log(move |service| match service.register(&statement) {
+        self.with_storage(move |service| match service.register(&statement) {
             Ok(registered) => {
                 receipt_answer(service, StatusCode::CREATED, registered.id(), registered.receipt())
             }
@@ -617,37 +763,6 @@ impl Shared {
             Err(RegisterError::Failed(error)) => Err(error),
         })
         .await
-    }
-
-    /// Runs `work` on a thread that may block.
-    async fn with_log(
-        self: Arc<Self>,
-        work: impl FnOnce(&Service) -> Result<Answer, Error> + Send + 'static,
-    ) -> Answer {
-        let Ok(place) = Arc::clone(&self.queue).try_acquire_owned() else {
-            let detail = "queue: too many requests wait for the log";
-            return Refusal::new(503, "Service Unavailable", detail).into();
-        };
-        let shared = Arc::clone(&self);
-        let done = tokio::task::spawn_blocking(move || {
-            // Kept to the end of the work, also if the client goes away.
-            let _place = place;
-            work(&shared.service)
-        });
-        let done = done.await;
-        self.or_stop(done.unwrap_or_else(|_| Err(Error::new("a request panicked"))))
-    }
-
-    /// An error of the log ends the service: after a failed write nobody knows
-    /// what is on the disk. The client is told that the end is not known,
-    /// which is what 500 says and 503 does not.
-    fn or_stop(&self, result: Result<Answer, Error>) -> Answer {
-        result.unwrap_or_else(|error| {
-            let _ = self.failure.set(error);
-            self.failed.notify_one();
-            let detail = "storage: the log failed, and the statement may or may not be in it";
-            Refusal::new(500, "Internal Server Error", detail).into()
-        })
     }
 }
 
@@ -765,6 +880,18 @@ fn receipt_answer(
     let mut answer = respond(status, COSE, receipt.to_vec());
     answer.headers_mut().insert(LOCATION, location);
     Ok(answer)
+}
+
+/// Serves `site` over plain HTTP until `stop` ends, for the tests of a site.
+#[cfg(test)]
+pub(crate) async fn run_until(
+    site: impl Site,
+    listener: TcpListener,
+    stop: impl Future<Output = ()>,
+) -> Result<(), Error> {
+    let tls = watch::channel(None).1;
+    let doors = Doors { listener, metrics: None, tls, classical_tls_allowed: false };
+    run(site, doors, LIMITS, stop).await
 }
 
 #[cfg(test)]

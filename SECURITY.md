@@ -54,8 +54,8 @@ A report that somebody can do one of these is in scope:
 
 Out of scope, because they are known and documented:
 
-- A dishonest operator who shows different logs to different people. There are no
-  witnesses yet.
+- A dishonest operator who shows different logs to different people. The log
+  does not use witnesses yet.
 - A changed time of registration in the database. The time is not in the tree.
 - A copy of the log that runs elsewhere with a copy of its anchor file.
 - A flood of requests. There are no rate limits yet.
