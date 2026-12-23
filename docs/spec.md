@@ -763,6 +763,7 @@ An issuer row:
 | SRV-237 | The checkpoint key of type `h'06'` MUST be the same in every `keys` statement of a log: witnesses and clients know the log by it. A line of type `h'01'` MAY be added or dropped. If the key is stolen, the log ends and a successor begins (SRV-707). | tlog-cosignature; the witness network's rule that a known log is not reconfigured | `transitions` in `service.json` |
 | SRV-238 | `init` MUST be able to take several operator keys. With only one it MUST say that nobody can change the policy or the keys any more if that key is lost. | Own (D12) | Own test |
 | SRV-239 | `init --classical-receipt-key` MUST add an ES256 receipt key after the ML-DSA one, and `keys next` MUST be able to add one later. Both MUST say what it is for: clients that know no ML-DSA. | Own (D18, D19) | Both receipts of one entry |
+| SRV-240 | A `policy` or `keys` statement MAY have up to 4,194,304 bytes: one ML-DSA key takes about 2.6 KB in a policy. For every other statement the limit of section 8 stays, also at `POST /entries`. Whoever reads the log needs the larger limit for these two (LIB-701). | Own (D19) | A policy over 65,536 bytes through signing, applying, `verify` and its receipt |
 
 ### 11.4 Changing the policy or the keys
 
@@ -797,7 +798,7 @@ well. The statement
 | No. | Requirement | Source | Test |
 |---|---|---|---|
 | SRV-220 | `scitt-server verify`, given only what is public (sections 13.3 and 13.4), MUST repeat every decision: each entry against the policy in force before it, the tree against each checkpoint given, service statements in order. It MUST name the first entry that fails. | 9943 5.1.1.2, 5.1.3 | One changed byte in each kind of data |
-| SRV-221 | The time of registration MUST be stored and published for each entry, because certificates are checked against it. | 9943 5.1.1.2, 7 | SRV-220 with an expired certificate |
+| SRV-221 | The time of registration MUST be stored and published for each entry, because certificates are checked against it. It MUST NOT be before that of the newest entry: if the clock is behind, the time of the newest entry is taken. | 9943 5.1.1.2, 7 | SRV-220 with an expired certificate |
 | SRV-222 | `verify --checkpoint FILE` MUST tell whether the log continues a checkpoint that somebody kept. The signature of the file by a checkpoint key of this log MUST be checked first; without it the answer is about the file and never `fork`. Then: if the log has at least that size, and its root at that size is another one, the answer is `fork`; if the log is smaller, `entries lost`; else the log continues it. The three answers MUST have different exit codes. | LIB-531; Own | A checkpoint of the same log, of a log restored to a smaller size, of a fork, and one with a wrong signature |
 
 ## 12. The log
@@ -919,12 +920,12 @@ the interface and do not change.
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
-| SRV-601 | Each committed batch MUST give one checkpoint, signed with ML-DSA-44, type `h'06'`, and also with Ed25519, type `h'01'`, if the log has such a key. The time in the first MUST NOT go back while the size grows. | [tlog-checkpoint][cp], [tlog-cosignature][cosig]; Own (D19) | Own test |
+| SRV-601 | Each committed batch MUST give one checkpoint, signed with ML-DSA-44, type `h'06'`, and also with Ed25519, type `h'01'`, if the log has such a key. The time in the first MUST NOT go back while the size grows: if the clock is behind, SRV-221 gives it. | [tlog-checkpoint][cp], [tlog-cosignature][cosig]; Own (D19) | Own test |
 | SRV-607 | The Ed25519 checkpoint key MUST be made only on request (`init --classical-checkpoint-key`). The reason for it: on 22 December 2026 the [witness network](https://witness-network.org/participate) asked logs for type `h'01'`. The documentation MUST say so, and that who wants post-quantum checkpoints trusts the ML-DSA key alone (LIB-507). | Own (D19) | Own test |
 | SRV-602 | The newest checkpoint MUST be sent to each witness of the policy, at most once in 10 seconds by default, with a proof from the size the witness last confirmed. | [tlog-witness][witness] | Against an outside witness |
 | SRV-603 | A cosignature MUST be checked before it is stored or served. | LIB-506 | Own test |
 | SRV-604 | On 409 with a size not above ours the service MUST send again with a proof from that size. | tlog-witness | Own test |
-| SRV-605 | On 409 with a size above ours, or if a witness shows a cosigned checkpoint that contradicts ours, the log MUST become read-only at once and say why in log and metrics. | Own (D4) | Own test |
+| SRV-605 | The log MUST become read-only at once, and say why in log and metrics, if a witness shows a checkpoint that carries a valid signature by a key of **this log** and that has a size above ours, or another root than ours at the same size. After a 409 with a size above ours the service MUST ask for that checkpoint at the witness's monitoring address. A 409 alone is a number without a signature: the service MUST report the witness and go on, because otherwise any witness could stop the log. | Own (D4) | A witness that invents a size; one that holds a newer checkpoint of this log |
 | SRV-606 | A witness that does not answer MUST NOT delay registration, except under SRV-507. | Own (D13) | Own test |
 
 ## 16. Start, backup, restore, succession
@@ -933,7 +934,7 @@ the interface and do not change.
 |---|---|---|---|
 | SRV-701 | Every start MUST be read-only until SRV-702 to SRV-704 are passed. | Own (D4) | Own test |
 | SRV-702 | If the anchor file has a line with a larger size than the database, or another root for a size the database can compute, writing MUST be refused. | Own | Restored old file |
-| SRV-703 | Each witness of the policy MUST be asked for its newest checkpoint of this log. The rule of SRV-605 applies. | tlog-witness, "Monitor Retrieval Mechanism" | Restored old file, old anchor file, witness ahead |
+| SRV-703 | Each witness of the policy MUST be asked for its newest checkpoint of this log. SRV-605 applies to what it shows. A witness that only claims a larger size confirms nothing. | tlog-witness, "Monitor Retrieval Mechanism" | Restored old file, old anchor file, witness ahead |
 | SRV-704 | Writing MUST wait until the anchor file or one witness has confirmed the database. The anchor file confirms it if its last whole line is the database's newest checkpoint or the one directly before; the second is what a crash between commit and anchor leaves, and the missing line is then added. A witness confirms it if the newest checkpoint it holds is one of ours. Without either, the operator can give a signed `override` statement for exactly this size and root; it is the next entry. It helps only when the anchor file is missing or behind. If the file or a witness knows a larger size or another root (SRV-702, SRV-703), nobody can let this log go on. `override next` MUST refuse in that case and when the log is confirmed; else it MUST say why nothing confirms it. | Own | Own test for each case |
 | SRV-709 | The path of the anchor file MUST be chosen at `init` (`--anchor`) and stored in the database, so that an older copy of the database still finds the newer file. The option `--anchor` of `serve` and of the `apply` commands names another place. The default is beside the directory of the log. If the file is on the same file system as the database, `init` and every start MUST say that one disk or one snapshot can take both. | Own (D4) | A restored older directory with the newer file in place; the warning |
 | SRV-710 | A process MUST lock the anchor file before it reads it, and keep the lock while it can write. Before each commit and before each line it MUST check that the file still is at its path and has the length it left; if not, it MUST stop. Two copies of a log name the same file, and the lock of SRV-305 does not see a copy. | Own | Two services on two copies of one directory; a line added by somebody else |
