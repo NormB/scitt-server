@@ -89,6 +89,8 @@ fn second_version(log: &Log, name: &str) -> PathBuf {
     std::fs::copy(log.anchor(), &anchor).expect("a copy");
     let db = Connection::open(data.join("log.sqlite")).expect("the database");
     db.execute("UPDATE log SET anchor = ?1", [anchor.to_str()]).expect("another place");
+    // The service would see that somebody else did this.
+    db.execute("DELETE FROM state", []).expect("no record");
     data
 }
 
