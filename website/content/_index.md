@@ -106,7 +106,7 @@ link = "@/docs/witness.md"
 link_text = "Be a witness"
 
 [[extra.features]]
-title = "One program to run"
+title = "Nothing else to run"
 icon = "program"
 body = "No database server and no queue. TLS, backup, a check of the whole log and numbers for Prometheus are built in."
 link = "@/docs/systemd.md"

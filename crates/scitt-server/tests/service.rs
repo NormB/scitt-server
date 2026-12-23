@@ -20,10 +20,10 @@ use scitt::client::{
 use scitt::key::{Algorithm, KeyType, PublicKey};
 use scitt::receipt::{Receipt, SubjectMatch, TrustedLog};
 use scitt::signer::SigningKey;
-use scitt::statement::{Draft, Statement};
+use scitt::statement::{Draft, HashAlgorithm, Statement};
 use scitt_server::{
-    Change, PolicyChanges, Service, WitnessAccess, next_policy, read_private_key, serve,
-    sign_change,
+    Change, PolicyChanges, Service, Setup, WitnessAccess, init, next_policy, read_private_key,
+    serve, sign_change,
 };
 
 /// Runs a registration of the library's client against `server`.
@@ -749,4 +749,33 @@ fn the_program_says_what_it_is() {
     let verify = program().args(["verify", "--data"]).arg(&data).output().expect("it ends");
     let text = String::from_utf8_lossy(&verify.stdout);
     assert!(text.starts_with("ok: https://log.example, 2 entries"), "{text}");
+}
+
+/// As many issuers as fit into one policy: each start and each statement finds
+/// the one it needs.
+#[test]
+fn a_policy_can_have_a_thousand_issuers() {
+    let directory = Directory::new();
+    let data = directory.path().join("log");
+    let keys: Vec<SigningKey> =
+        (0..1000).map(|_| SigningKey::generate(KeyType::MlDsa65).expect("a key")).collect();
+    let name = |number: usize| format!("https://issuer-{number}.example");
+    let setup = keys.iter().enumerate().fold(Setup::new(LOG), |setup, (number, key)| {
+        setup.issuer(&name(number), key.public_key().clone())
+    });
+    init(&data, &setup).expect("a log");
+    let service = Service::open(&data).expect("the log");
+    let statement = |number: usize, key: &SigningKey| {
+        let digest = HashAlgorithm::Sha256.digest(b"content");
+        let draft = Draft::hash_envelope(&name(number), "urn:x", HashAlgorithm::Sha256, &digest);
+        let unsigned = draft.expect("a statement").key(key.public_key());
+        unsigned.prepare(Algorithm::MlDsa65).expect("a statement").sign(key).expect("a signature")
+    };
+    for number in [0, 500, 999] {
+        service.register(&statement(number, &keys[number])).expect("a listed issuer");
+    }
+    let error = service.register(&statement(1, &keys[2])).expect_err("the key of another");
+    assert!(error.to_string().contains("key: "), "{error}");
+    let error = service.register(&statement(1000, &keys[2])).expect_err("not listed");
+    assert!(error.to_string().contains("issuer: "), "{error}");
 }

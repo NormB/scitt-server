@@ -30,12 +30,12 @@ use scitt::witness::{
 };
 use tokio::task::JoinSet;
 
-use crate::batch::lock;
 use crate::checkpoint::{Role, Signer};
 use crate::files::{self, WriteLock};
 use crate::http::{self, Answer, NOTE, Shared, Site, Unread};
 use crate::metrics::{self, Counts, WitnessNumbers};
 use crate::outgoing::{Address, Caller};
+use crate::store::lock;
 use crate::{Error, Refusal, service};
 use ask::Shown;
 use store::{MAX_SUSPECTS, Store};

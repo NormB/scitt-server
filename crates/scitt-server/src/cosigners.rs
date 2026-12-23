@@ -21,7 +21,6 @@ use scitt::policy::Policy as WitnessPolicy;
 use scitt::witness::monitoring_path;
 use tokio::task::JoinSet;
 
-use crate::batch::lock;
 use crate::checkpoint;
 use crate::http::Shared;
 use crate::metrics::{CosignerNumbers, WitnessState};
@@ -658,7 +657,7 @@ impl Service {
     pub fn ask_witnesses(&self) -> Result<(), Error> {
         if self.waits_for_witnesses() {
             let answers = self.cosigners.ask()?;
-            self.cosigners.settle(&mut *lock(&self.store)?, &self.anchor, &answers)?;
+            self.cosigners.settle(&mut *self.store.lock()?, &self.anchor, &answers)?;
         }
         self.has_settled()
     }
@@ -687,7 +686,7 @@ async fn with_store<T: Send + 'static>(
     let shared = Arc::clone(shared);
     let done = tokio::task::spawn_blocking(move || {
         let service = &shared.site;
-        work(service, &mut *lock(&service.store)?)
+        work(service, &mut *service.store.lock()?)
     });
     done.await.unwrap_or_else(|_| Err(Error::new("the work with a witness panicked")))
 }

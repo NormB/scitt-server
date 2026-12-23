@@ -45,7 +45,7 @@ Three crates are on crates.io:
 
 | Crate | What it is | Version | Documentation |
 |---|---|---|---|
-| `scitt-server` | The service: one program, today with one SQLite file | [![crates.io](https://img.shields.io/crates/v/scitt-server)](https://crates.io/crates/scitt-server) | [Server](https://scitt-server.com/docs/server/) |
+| `scitt-server` | The service, with all it needs in the program | [![crates.io](https://img.shields.io/crates/v/scitt-server)](https://crates.io/crates/scitt-server) | [Server](https://scitt-server.com/docs/server/) |
 | `scitt-client` | A command that signs, registers and checks | [![crates.io](https://img.shields.io/crates/v/scitt-client)](https://crates.io/crates/scitt-client) | [Client](https://scitt-server.com/docs/client/) |
 | `scitt` | The library under both | [![crates.io](https://img.shields.io/crates/v/scitt)](https://crates.io/crates/scitt) | [Library](https://scitt-server.com/docs/library/) |
 
@@ -60,7 +60,8 @@ Three crates are on crates.io:
 - Lost entries of a log come back only if somebody has a copy or an export of it, with
   [`restore`](crates/scitt-server/README.md#get-lost-entries-back).
 - No way to start a successor, or to remove a statement.
-- One process for each log.
+- One log for each process, and about 1,500 issuers for each log. [Capacity](docs/capacity.md)
+  has what was measured, and [the design](docs/design.md#growing-further) how both go.
 
 No independent audit has been made. A log made with 0.1.0 opens in every later version
 0.x, or that version has a command that converts it.
@@ -77,7 +78,7 @@ without trusting the person who made it.
 That works only if somebody independent runs the service. So the aim is a
 service that is easy to run:
 
-- one program, with no other server to install
+- nothing else to install: no database server and no queue
 - a log that shows if anything in it was changed or removed
 - receipts that can be checked offline
 - the interfaces of the SCITT standards, so that no one is tied to it
@@ -99,7 +100,7 @@ It is meant for any project that signs statements.
 |---|---|
 | Interface | `POST /entries`, `GET /entries/{id}` and the keys, after [draft-ietf-scitt-scrapi-11](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11) |
 | Receipts | COSE receipts ([RFC 9942](https://www.rfc-editor.org/rfc/rfc9942.html)) with ML-DSA-65 or ML-DSA-87, and with ES256 for clients that ask for it |
-| Log | A Merkle tree ([RFC 9162](https://www.rfc-editor.org/rfc/rfc9162.html)), today in one SQLite file, with a signed checkpoint for each commit |
+| Log | A Merkle tree ([RFC 9162](https://www.rfc-editor.org/rfc/rfc9162.html)), with a signed checkpoint for each commit |
 | Reading it | Everybody can read the whole log: tiles and checkpoints in the formats of [C2SP](https://c2sp.org/), statements with their times |
 | Policy | Who may register is an entry of the log, signed by an operator key that is not on the server |
 | Keys | Which keys sign is an entry too. A key can be [replaced, or withdrawn](https://scitt-server.com/docs/change-keys/) if it was stolen |
@@ -134,6 +135,7 @@ Then:
 - [Documentation](https://scitt-server.com/docs/): guides, concepts and reference
 - [Threat model and limits](https://scitt-server.com/docs/threat-model/)
 - [Other services](https://scitt-server.com/docs/comparison/), and when to take one of them
+- [Capacity](docs/capacity.md): what the service was measured to handle, and the limits
 - [Design](docs/design.md): what is planned and why
 - [Decisions](docs/decisions.md): options, choices, what a change would cost
 - [Specification](docs/spec.md): the exact rules, with

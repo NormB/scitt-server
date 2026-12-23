@@ -38,8 +38,8 @@ class Pages(unittest.TestCase):
     def test_every_page_with_commands_is_run(self):
         run = {try_it.INSTALL, *try_it.UNTESTED, *(name for guide in try_it.GUIDES + try_it.SYSTEM for name in guide)}
         with_commands = {p.stem for p in try_it.DOCS.glob("*.md") if "\n```sh\n" in p.read_text(encoding="utf-8")}
-        # Pages that website.py made have no commands to run.
-        self.assertEqual(with_commands - {"changelog"}, run)
+        # Pages that website.py made are not guides. The measurements of one take hours.
+        self.assertEqual(with_commands - {"changelog", "capacity"}, run)
         try_it.page_steps(run)  # no marker is wrong
         for name in try_it.UNTESTED:
             self.assertTrue(all(step.skip for step in try_it.page_steps([name])), name)

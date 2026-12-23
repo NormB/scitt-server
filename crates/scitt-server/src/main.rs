@@ -342,6 +342,11 @@ struct ServeOptions {
     /// the log, in MiB. Receipts are given all the same.
     #[arg(long, value_name = "MIB", default_value_t = 256)]
     min_free_disk: u32,
+    /// Compare every entry with the tree before the service starts, and not only
+    /// the newest 65,536. Without this the older ones are compared while it
+    /// runs, and it stops if one is wrong.
+    #[arg(long)]
+    check_all: bool,
     #[command(flatten)]
     witnesses: WitnessConnection,
     /// Send a checkpoint to a witness of the policy at most once in this time.
@@ -515,6 +520,15 @@ struct Doors {
     /// over plain HTTP. No statement and no key is in them.
     #[arg(long, value_name = "ADDRESS")]
     metrics: Option<SocketAddr>,
+    /// The most connections at a time. More clients wait until one is free. The
+    /// limit of open files of the process is raised for them as far as the
+    /// system lets it.
+    #[arg(long, value_name = "NUMBER", default_value = "4096")]
+    max_connections: NonZeroU32,
+    /// The most requests at a time that use the storage or wait for it. More get
+    /// the status 503.
+    #[arg(long, value_name = "NUMBER", default_value = "4096")]
+    max_waiting: NonZeroU32,
     /// Listen without TLS on a loopback address, for a proxy with TLS on this
     /// machine. While the service is down, any local program can take its port
     /// and answer in its place.
@@ -1353,7 +1367,10 @@ fn run(
     tls: Option<Tls>,
     serve: impl FnOnce(TcpListener, scitt_server::Options) -> Result<(), scitt_server::Error>,
 ) -> Outcome {
-    let mut more = scitt_server::Options::default().ready(say_ready);
+    let mut more = scitt_server::Options::default()
+        .max_connections(network.max_connections)
+        .max_waiting(network.max_waiting)
+        .ready(say_ready);
     if network.plain_http {
         more = more.plain_http();
     }
@@ -1469,8 +1486,8 @@ fn serve(options: &ServeOptions) -> Outcome {
     let access = (options.witnesses.access())
         .interval(Duration::from_secs(options.witness_interval.into()))
         .quorum_limit(Duration::from_secs(options.quorum_warning.into()));
-    let service = Service::open_with_anchor(&options.data, options.anchor.as_deref())?
-        .witness_access(&access)?;
+    let open = if options.check_all { Service::open_checked } else { Service::open_with_anchor };
+    let service = open(&options.data, options.anchor.as_deref())?.witness_access(&access)?;
     if let Some(why) = service.read_only().filter(|_| !service.waits_for_witnesses()) {
         eprintln!("READ-ONLY: {why}. Receipts are given, and nothing is registered.");
     }
@@ -1492,6 +1509,12 @@ fn serve(options: &ServeOptions) -> Outcome {
     }
     let service = service.min_free_disk(u64::from(options.min_free_disk) << 20);
     say!("log:         {}, {} entries", service.name(), service.size()?);
+    match service.unchecked() {
+        0 => say!("checked:     every entry"),
+        older => {
+            say!("checked:     all but the oldest {older} entries, which follow while it runs");
+        }
+    }
     say!("receipt key: {}", hex(&service.receipt_key().thumbprint()));
     let limits = client_limits(options, &service)?;
     run(&options.network, tls, |listener, more| {
