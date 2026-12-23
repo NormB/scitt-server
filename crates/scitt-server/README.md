@@ -78,6 +78,97 @@ scitt-client register --url http://127.0.0.1:8080 \
 [Getting started](https://scitt-server.com/docs/getting-started/) goes through this step by step.
 [Versions](#versions) says which logs open with it.
 
+## Without a compiler
+
+From 0.2.0 on, each [release on GitHub](https://github.com/NormB/scitt-server/releases)
+has the program for Linux on x86_64 and aarch64, and there is a container image for
+both. The program is static: it needs no library of the system, and so runs on any
+distribution.
+
+**The archive** also has systemd units, the licenses of everything in the program, and
+beside it a list of its crates (SBOM, CycloneDX):
+
+```sh
+gh release download scitt-server-v0.2.0 --repo NormB/scitt-server
+sha256sum -c --ignore-missing SHA256SUMS
+tar -xzf "scitt-server-0.2.0-$(uname -m)-unknown-linux-musl.tar.gz"
+sudo install "scitt-server-0.2.0-$(uname -m)-unknown-linux-musl/scitt-server" /usr/local/bin/
+```
+
+[Checking a release](https://github.com/NormB/scitt-server/blob/main/RELEASING.md#checking-a-release)
+shows which commit and which workflow the files and the image came from.
+
+**The container image** has the program, its health check and the certificates of public
+authorities, but no shell. It runs as the user 65532, or as the one that you name. The
+directory `tls` has the certificate of the service and its key:
+
+```sh
+IMAGE=ghcr.io/normb/scitt-server:0.2.0
+mkdir data
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/data:/var/lib/scitt-server" \
+  -v "$PWD/issuer.pem.pub:/issuer.pub:ro" "$IMAGE" \
+  init --data log --url https://log.example.com --issuer https://issuer.example /issuer.pub
+mv data/log/operator-key.pem .   # and then off this machine
+
+docker run -d --name scitt-log --restart on-failure:5 --stop-timeout 30 \
+  --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --user "$(id -u):$(id -g)" -v "$PWD/data:/var/lib/scitt-server" -v "$PWD/tls:/tls:ro" \
+  -p 443:8443 "$IMAGE" \
+  serve --data log --listen 0.0.0.0:8443 --tls-cert /tls/cert.pem --tls-key /tls/key.pem \
+  --metrics 127.0.0.1:9090
+```
+
+- After a renewal of the certificate: `docker kill --signal HUP scitt-log`.
+- Plain HTTP, behind a proxy with TLS or to try it on one machine, needs
+  `--insecure-plain-http-on-network` in the place of the two options for TLS, because a
+  container has to listen on an address that is not loopback. Publish the port on this
+  machine only then: `-p 127.0.0.1:8080:8443`.
+- The [limits](#limits-for-clients) for one address need the address of the client. Seen
+  from a container, a proxy on the same machine is not loopback: name its address with
+  `--trusted-proxy`. Rootless Docker hides the addresses, so all clients share one limit.
+- The private key of the certificate has to belong to the user of the container, with the
+  mode 0600: without `--user` that is `chown 65532 tls/key.pem`.
+- The health check asks for the metrics, so the container is unhealthy without
+  `--metrics 127.0.0.1:9090`. Only the same network namespace can read them. Kubernetes
+  ignores the health check of an image: give it `/usr/local/bin/scitt-health` as an `exec`
+  probe.
+- The log is in the volume `/var/lib/scitt-server`. A named volume works too, without
+  `--user`. Give the anchor file a volume on another disk, at `/var/lib/scitt-anchor`, and
+  `init` the option `--anchor /var/lib/scitt-anchor/log.anchor`.
+- Without a volume, the log and its keys are gone with the container.
+- There is no tag `latest`: choose a version.
+
+What to back up, to another machine:
+
+| What | How |
+|---|---|
+| The log | `docker exec scitt-log scitt-server backup --data log --out backup`, then copy `data/backup`. Each time to a new directory |
+| The private keys of the service | Once, and after each change of the keys: `receipt-key*.pem` and `checkpoint-key*.pem` in `data/log`. They are not in the copy that `backup` makes |
+| `operator-key.pem` | Once, when `init` has made it |
+| The directory `tls` | After each renewal, if you cannot get a new certificate |
+
+Not the anchor file: it shows that a restored log is an older one. Never the state of a
+[witness](#witness).
+
+**systemd.** The units
+[scitt-server.service](https://github.com/NormB/scitt-server/blob/main/packaging/systemd/scitt-server.service)
+and
+[scitt-witness.service](https://github.com/NormB/scitt-server/blob/main/packaging/systemd/scitt-witness.service)
+let the program write to its own directories only, and open port 443. systemd takes a log
+for started when it answers, after the check of the whole log. If the disk of the anchor
+file is not mounted, the service gives receipts and registers nothing. The user, the
+directories and the certificate that the first one needs are in
+[Run it under systemd](https://scitt-server.com/docs/systemd/). For a witness:
+
+```sh
+sudo useradd --system --user-group --no-create-home --home-dir /var/lib/scitt-witness \
+  --shell /usr/sbin/nologin scitt-witness
+sudo install -d -m 0700 -o scitt-witness -g scitt-witness /var/lib/scitt-witness
+sudo install -d -m 0755 /etc/scitt-witness   # for logs, cert.pem and tls-key.pem
+sudo -u scitt-witness scitt-server witness init --data /var/lib/scitt-witness/state \
+  --name witness.example/w1
+```
+
 ## What it does
 
 | Part | What there is | Documentation |

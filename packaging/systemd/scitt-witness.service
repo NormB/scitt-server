@@ -1,0 +1,68 @@
+# A witness for the logs of other operators. Run it on another machine than the
+# logs that it signs for. "Without a compiler" in the README of scitt-server has the
+# steps before the first start, and "Witness" what the file of logs holds.
+[Unit]
+Description=scitt-server witness, signs the checkpoints of other logs
+Documentation=https://scitt-server.com/docs/
+# Each signature has a time. time-sync.target waits for the clock if a service
+# such as systemd-time-wait-sync.service is enabled.
+After=network-online.target time-sync.target
+Wants=network-online.target time-sync.target
+RequiresMountsFor=/var/lib/scitt-witness
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=notify
+User=scitt-witness
+Group=scitt-witness
+ExecStart=/usr/local/bin/scitt-server witness serve --data /var/lib/scitt-witness/state \
+  --logs /etc/scitt-witness/logs --listen 0.0.0.0:443 --metrics 127.0.0.1:9091 \
+  --tls-cert /etc/scitt-witness/cert.pem --tls-key /etc/scitt-witness/tls-key.pem
+ExecReload=/bin/kill -HUP $MAINPID
+# If the state cannot be stored, or somebody else has changed it, the witness
+# signs nothing and stops. Each start asks every log for its checkpoint.
+Restart=on-failure
+RestartSec=5
+# Wrong options, lost entries, a fork: another start finds the same.
+RestartPreventExitStatus=2 3 4
+
+# What it may write, and nothing else.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/scitt-witness
+UMask=0077
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+
+# Port 443, and no other privilege.
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+
+KeyringMode=private
+LimitCORE=0
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+PrivateIPC=yes
+ProcSubset=pid
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+RemoveIPC=yes
+# AF_UNIX tells systemd that the service has started.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

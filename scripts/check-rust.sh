@@ -18,6 +18,7 @@ cd "$(dirname "$0")/.."
 features=(--features "scitt/ccf scitt/signer")
 
 cargo fmt --all --check
+rustfmt --edition 2024 --check packaging/health.rs
 cargo clippy --workspace --all-targets "${features[@]}" --locked -- -D warnings
 # The libraries as most programs build them, without their optional features.
 cargo clippy -p scitt --lib --locked -- -D warnings

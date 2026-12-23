@@ -82,8 +82,8 @@ else.
 ## Verifying a release
 
 Each [release on GitHub](https://github.com/NormB/scitt-server/releases) has the
-crate file, `SHA256SUMS` and a signed statement of the commit and the workflow
-that made them. [Checking a release](RELEASING.md#checking-a-release) has the
+crate file, from 0.2.0 on the programs, `SHA256SUMS` and a signed statement of the
+commit and the workflow that made them. The container image has such a statement too. [Checking a release](RELEASING.md#checking-a-release) has the
 commands.
 
 ## Disclosure
