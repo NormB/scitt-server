@@ -34,6 +34,14 @@ PRIVATE_WORDS = {
     "2572e799420e05c96454a89f1e5ae37546138611f946b4830fc374acccde4389",
 }
 WORD = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+# The SHA-256 of the lines, each whole, that publish such a word on purpose, by file:
+# the author's name and address on another site, for the website's footer.
+PUBLISHED_LINES = {
+    "website/config.toml": {
+        "0fece0996cfaffe7ab7e8d4bfe4c447de3099aa10bd5638089fd4b3f753621c2",
+        "37b91e11956569cdb91303ae33d5cbd022fe62ff05f5b93e04bd4863f8345ac3",
+    },
+}
 
 # Assistants with an ordinary meaning (an editor's cursor) are refused only
 # where they are credited: in a co-author trailer or a "generated with" line.
@@ -129,7 +137,10 @@ def scan_file(path, data):
         return
     lines = data.decode("utf-8", errors="replace").splitlines()
     for number, line in enumerate(lines, 1):
+        is_published = hashlib.sha256(line.encode()).hexdigest() in PUBLISHED_LINES.get(path, ())
         for reason, hit in scan_line(line):
+            if is_published and reason == "private name":
+                continue
             yield f"line {number}: {reason}", hit
     if (path.endswith(HEADER_SUFFIXES) or path.startswith(".githooks/")) and not any(LICENSE_ID in line for line in lines[:3]):
         yield "no license header", f"expected {LICENSE_ID!r} in the first three lines"

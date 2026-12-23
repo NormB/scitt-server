@@ -7,6 +7,10 @@ eyebrow = "Open source · Written in Rust · Post-quantum by default"
 lead = "scitt-server answers each statement with a receipt that anyone can check offline. A change or a removal in the log shows to whoever kept a receipt or a checkpoint. It follows SCITT, the IETF architecture for the transparency of supply chains."
 pq_line = "**Post-quantum by default:** key exchange with ML-KEM and signatures with ML-DSA (FIPS 203 and 204) are required. Whatever is weaker is an option that says so. See [post-quantum](@/docs/post-quantum.md)."
 
+# The notice above the headline.
+public_title = "What you register is public and stays"
+public_notice = "Issuer, subject and digest of a statement cannot be taken back. Never put personal data in them. If you run a log or register in one, you are responsible for what it holds being lawful where you are. [Personal data and the law](@/docs/personal-data.md) says what that means, with the sources. It is not legal advice."
+
 # The section on post-quantum.
 pq_title = "Post-quantum by default"
 pq_intro = "A log is meant to be checked for years, and its traffic can be recorded today. So both programs require post-quantum algorithms. Each weaker choice is an option with a name, and it can be seen."
