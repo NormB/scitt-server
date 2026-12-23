@@ -58,9 +58,6 @@ where to read more; sections up to 23 December 2026 have an older, shorter form.
 - **`scitt-client`: the library takes `Settings`.**
   - Effect: `Client::new` takes `&Settings` in place of `&Roots`, and `register` and `resume` take `&Options`.
   - Do: Put `Roots` into `Settings::roots`.
-
-### Changed
-
 - **`scitt-server`: TLS needs a post-quantum key exchange.**
   - Effect: TLS 1.3 with ML-KEM (FIPS 203) only. A client without it is refused,
     and standard error says why.
