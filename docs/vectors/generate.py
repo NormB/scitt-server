@@ -1552,12 +1552,53 @@ def service_vectors():
     case("checkpoint-key-classical-only", False, "Ed25519 alone", keys, checkpoint_keys=[old_line])
     case("checkpoint-key-other-name", False, "a key line with another name", keys,
          checkpoint_keys=[vkey("other.example", 6, CHECKPOINT_44.public)])
+    entry = sha256(b"scitt-server test vector: the keys statement before").hex()
+    transitions = []
+
+    def change(name, accept, note, before, after, lines=([line], [line])):
+        old = {**keys, "receipt_keys": before, "checkpoint_keys": lines[0]}
+        new = {**keys, "number": 2, "previous": entry, "receipt_keys": after, "checkpoint_keys": lines[1]}
+        transitions.append({"name": name, "accept": accept, "note": note, "before": json.dumps(old),
+                            "before_entry": entry, "after": json.dumps(new)})
+
+    gone, doubt = "retired", {"at": IAT, "reason": "copied by a stranger"}
+    pq, new_pq = "receipt-pq65", "receipt-pq87"
+    old = receipt_key("receipt-p256", -7)
+    change("rotate", True, "a new key first, the old one retired", [first],
+           [receipt_key(new_pq, -50), receipt_key(pq, -49, gone)])
+    change("add-classical", True, "an ES256 key added at the end", [first], [first, old])
+    change("retire-classical", True, "the ES256 key retired", [first, old], [first, receipt_key("receipt-p256", -7, gone)])
+    change("withdraw", True, "the key withdrawn, a new one first", [first],
+           [receipt_key(new_pq, -50), receipt_key(pq, -49, "withdrawn", **doubt)])
+    change("withdraw-retired", True, "a retired key withdrawn later", [receipt_key(new_pq, -50), receipt_key(pq, -49, gone)],
+           [receipt_key(new_pq, -50), receipt_key(pq, -49, "withdrawn", **doubt)])
+    change("add-ed25519-line", True, "a second checkpoint key line", [first], [first], ([line], [line, old_line]))
+    change("drop-ed25519-line", True, "the second line dropped", [first], [first], ([line, old_line], [line]))
+    change("key-left-out", False, "the old key is missing", [first], [receipt_key(new_pq, -50)])
+    change("retired-again-active", False, "a retired key active again", [receipt_key(new_pq, -50), receipt_key(pq, -49, gone)],
+           [receipt_key(new_pq, -50), first])
+    change("withdrawn-again-active", False, "a withdrawn key active again",
+           [receipt_key(new_pq, -50), receipt_key(pq, -49, "withdrawn", **doubt)], [receipt_key(new_pq, -50), first])
+    change("withdrawn-to-retired", False, "a withdrawn key only retired",
+           [receipt_key(new_pq, -50), receipt_key(pq, -49, "withdrawn", **doubt)],
+           [receipt_key(new_pq, -50), receipt_key(pq, -49, gone)])
+    change("reason-changed", False, "another reason for a withdrawn key",
+           [receipt_key(new_pq, -50), receipt_key(pq, -49, "withdrawn", **doubt)],
+           [receipt_key(new_pq, -50), receipt_key(pq, -49, "withdrawn", at=IAT, reason="lost")])
+    change("key-twice", False, "one key in two places", [first], [first, receipt_key(pq, -49, gone)])
+    change("other-checkpoint-key", False, "another ML-DSA checkpoint key", [first], [first],
+           ([line], [vkey(ORIGIN, 6, WITNESS_44.public)]))
+    change("checkpoint-key-gone", False, "no ML-DSA checkpoint key any more", [first], [first], ([line, old_line], [old_line]))
+    transitions.append({**transitions[0], "name": "wrong-number", "accept": False, "note": "number 3 after 1",
+                        "after": transitions[0]["after"].replace('"number": 2', '"number": 3')})
+    transitions.append({**transitions[0], "name": "wrong-previous", "accept": False, "note": "previous names another entry",
+                        "after": transitions[0]["after"].replace(entry, sha256(b"x").hex())})
     whole = json.dumps(policy)
     cases.append({"name": "member-twice", "accept": False, "note": "a member twice",
                   "json": '{"type": "policy", ' + whole[1:]})
     case("member-unknown", False, "a member that is not in the table", policy, colour="blue")
     case("member-missing", False, "no origin", policy, origin="absent")
-    return {"cases": cases}
+    return {"cases": cases, "transitions": transitions}
 
 
 # --- the client's state machine (spec section 7) -----------------------------
