@@ -18,6 +18,7 @@ checkpoints, beside the classical ones that others use.
 | `statement` | Writes, reads and checks signed statements and hash envelopes ([RFC 9995](https://www.rfc-editor.org/rfc/rfc9995.html)), and computes their log entry |
 | `receipt` | Writes, reads and checks receipts ([RFC 9942](https://www.rfc-editor.org/rfc/rfc9942.html)) without a network |
 | `checkpoint` | Signed checkpoints of a log and the cosignatures of its witnesses, in the [C2SP](https://c2sp.org/) formats |
+| `witness` | The decision of a witness on the request of a log ([tlog-witness](https://c2sp.org/tlog-witness@v1.1.0)): it signs a checkpoint only if that extends the last one |
 | `policy` | Which logs and witnesses a caller trusts, and how many witnesses are enough |
 | `post_quantum` | One answer to whether a statement, its receipt and its checkpoint are all signed with ML-DSA ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)) |
 | `log_proof` | One file that proves an entry and its position with a cosigned checkpoint |
