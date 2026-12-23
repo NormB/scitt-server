@@ -15,6 +15,7 @@ use memchr::memmem;
 use rusqlite::{Connection, OpenFlags, OptionalExtension as _, TransactionBehavior, params};
 use scitt::certificate::CertificatePath;
 use scitt::checkpoint::{Cosignature, KeyLine, SignedCheckpoint};
+use scitt::log_proof::LogProof;
 use scitt::policy::Policy as WitnessPolicy;
 use scitt::receipt::InclusionProof;
 use scitt::statement::{CoseStatement, HashAlgorithm, Statement};
@@ -188,6 +189,22 @@ pub(crate) fn entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
         statement: row.get(3)?,
         classical: row.get(4)?,
     })
+}
+
+/// What the service has as the proof file of an entry.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub enum EntryProof {
+    /// The file.
+    Found(Box<LogProof>),
+    /// The entry is there, and no checkpoint that enough witnesses signed covers
+    /// it yet.
+    NotYet,
+    /// There is no such entry.
+    NoEntry,
+    /// The entry is there, and the checkpoint is not, or cannot be read. The
+    /// rest of the log can be good.
+    Damaged(String),
 }
 
 /// A log that is open for writing.
@@ -642,6 +659,25 @@ impl Store {
     pub(crate) fn witnessed_checkpoint(&self) -> Result<Option<Vec<u8>>, Error> {
         self.usable()?;
         self.witnessed_size().map_or(Ok(None), |size| checkpoint_of(&self.db, Some(size)))
+    }
+
+    /// The proof file of the entry `id`, for the newest checkpoint that enough
+    /// witnesses have signed.
+    pub(crate) fn log_proof(&self, id: &Hash) -> Result<EntryProof, Error> {
+        let Some(entry) = self.find(id)? else { return Ok(EntryProof::NoEntry) };
+        let covers = |size: &u64| *size > entry.index;
+        let Some(size) = self.witnessed_size().filter(covers) else {
+            return Ok(EntryProof::NotYet);
+        };
+        let Some(note) = checkpoint_of(&self.db, Some(size))? else {
+            return Ok(EntryProof::Damaged(format!("the checkpoint of size {size} is missing")));
+        };
+        let path = Tree::new(&self.db, size).proof(entry.index)?;
+        let proof = SignedCheckpoint::read(&note).and_then(|note| LogProof::new(path, note));
+        Ok(match proof {
+            Ok(proof) => EntryProof::Found(Box::new(proof)),
+            Err(error) => EntryProof::Damaged(format!("the checkpoint of size {size}: {error}")),
+        })
     }
 
     /// The root of the log when it had `size` entries.

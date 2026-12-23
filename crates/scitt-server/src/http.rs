@@ -31,7 +31,7 @@ use tokio::sync::{Notify, Semaphore, watch};
 
 use crate::metrics::Counts;
 use crate::rates::{ClientLimits, Seat, Seats};
-use crate::store::Entry;
+use crate::store::{Entry, EntryProof};
 use crate::tls::{self, Handshake};
 use crate::witness::Witness;
 use crate::{
@@ -94,6 +94,7 @@ POST /entries                       register a signed statement
 GET  /entries/{id}                  a new receipt for an entry
 GET  /entries/{id}?alg={number}     the same, under the key with this COSE algorithm
 GET  /entries/{id}/statement        the statement as it is registered
+GET  /entries/{id}/tlog-proof       its place in the log that the witnesses signed
 GET  /.well-known/scitt-keys        every key that ever signed receipts
 GET  /.well-known/scitt-keys/{kid}  one of them
 GET  /keys                          which of them are good, signed by the operator
@@ -681,6 +682,8 @@ enum Resource<'a> {
     Entries,
     Receipt(&'a str),
     Statement(&'a str),
+    /// The proof file of an entry.
+    LogProof(&'a str),
     /// All receipt keys.
     KeySet,
     Key(&'a str),
@@ -698,9 +701,10 @@ impl<'a> Resource<'a> {
     fn of(path: &'a str) -> Option<Self> {
         let path = path.strip_prefix('/')?;
         if let Some(rest) = path.strip_prefix("entries/") {
-            return Some(match rest.strip_suffix("/statement") {
-                Some(id) => Self::Statement(id),
-                None => Self::Receipt(rest),
+            return Some(match rest.split_once('/') {
+                Some((id, "statement")) => Self::Statement(id),
+                Some((id, "tlog-proof")) => Self::LogProof(id),
+                _ => Self::Receipt(rest),
             });
         }
         if let Some(rest) = path.strip_prefix("tlog/1/") {
@@ -750,6 +754,16 @@ const NO_ENTRY: &str = "entry: there is no entry with this identifier";
 
 fn not_found(detail: &'static str) -> Answer {
     Refusal::new(404, "Not Found", detail).into()
+}
+
+/// The entry is there, and its proof is not yet: the next answer can be another
+/// one. A log asks its witnesses every 10 seconds if nothing else is said.
+fn proof_later() -> Answer {
+    let mut answer = Response::new(Full::default());
+    *answer.status_mut() = StatusCode::NO_CONTENT;
+    answer.headers_mut().insert(RETRY_AFTER, HeaderValue::from_static("10"));
+    answer.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    answer
 }
 
 /// A file of the log for everybody. One that can never change says so.
@@ -969,6 +983,21 @@ fn get(service: &Service, path: &str, query: &str) -> Result<Answer, Error> {
             let Some(id) = entry_id(id) else { return Ok(invalid_locator()) };
             let Some(statement) = service.statement(&id)? else { return Ok(not_found(NO_ENTRY)) };
             Some(cose(statement))
+        }
+        Some(Resource::LogProof(id)) => {
+            let Some(id) = entry_id(id) else { return Ok(invalid_locator()) };
+            Some(match service.log_proof(&id)? {
+                EntryProof::NoEntry => not_found(NO_ENTRY),
+                EntryProof::NotYet => proof_later(),
+                EntryProof::Damaged(_) => Refusal::new(
+                    500,
+                    "Internal Server Error",
+                    "damaged: the checkpoint for this proof cannot be read",
+                )
+                .into(),
+                // A later one is for a larger tree.
+                EntryProof::Found(proof) => log_file(NOTE, proof.to_string(), false),
+            })
         }
         Some(Resource::KeySet) => {
             Some(respond(StatusCode::OK, CBOR, service.key_set().all.clone()))

@@ -96,7 +96,8 @@ pub enum Error {
         /// Where the service says that a receipt is.
         location: Option<String>,
     },
-    /// The request for the keys had no complete answer.
+    /// A request outside a registration had no complete answer: one for the
+    /// keys, the policy, a proof or something else that is public.
     NoAnswer {
         /// What went wrong.
         cause: String,
@@ -108,11 +109,6 @@ pub enum Error {
     /// The service answered the request for its `keys` statement with this
     /// status. It does not say whether it has one.
     KeysStatementStatus(u16),
-    /// The request for something public had no complete answer.
-    NotFetched {
-        /// What went wrong.
-        cause: String,
-    },
     /// The service answered a request for something public with this status. 204
     /// says that the registration is still in progress.
     Status(u16),
@@ -123,6 +119,15 @@ pub enum Error {
     /// The answer to the request for the `keys` statement is not a signed
     /// statement, or is too long.
     KeysStatement(scitt::Error),
+    /// The service answered the request for its signed policy with this
+    /// status. It does not say whether it has one.
+    PolicyStatementStatus(u16),
+    /// The answer to the request for the signed policy is not a signed
+    /// statement, or is too long.
+    PolicyStatement(scitt::Error),
+    /// The service answered the request for a proof file with this status. It
+    /// does not say whether it has one.
+    LogProofStatus(u16),
 }
 
 impl fmt::Display for Error {
@@ -182,7 +187,7 @@ impl fmt::Display for Error {
                      there may be an entry: {error}"
                 )
             }
-            Self::NoAnswer { cause } => write!(f, "the service did not send its keys: {cause}"),
+            Self::NoAnswer { cause } => write!(f, "the service gave no complete answer: {cause}"),
             Self::KeysStatus(status) => {
                 write!(f, "the service answered the request for its keys with the status {status}")
             }
@@ -192,13 +197,22 @@ impl fmt::Display for Error {
                 "the service answered the request for its signed statement about its keys with the \
                  status {status}"
             ),
-            Self::NotFetched { cause } => write!(f, "the service gave no answer: {cause}"),
             Self::Status(204) => f.write_str("the registration is still in progress"),
             Self::Status(status) => write!(f, "the service answered with the status {status}"),
             Self::TooLong => f.write_str("the answer of the service is too long"),
             Self::EntryId => f.write_str("this is not the name of an entry"),
             Self::KeysStatement(error) => {
                 write!(f, "the service did not send a signed statement about its keys: {error}")
+            }
+            Self::PolicyStatementStatus(status) => write!(
+                f,
+                "the service answered the request for its signed policy with the status {status}"
+            ),
+            Self::PolicyStatement(error) => {
+                write!(f, "the service did not send a signed policy: {error}")
+            }
+            Self::LogProofStatus(status) => {
+                write!(f, "the service answered the request for a proof with the status {status}")
             }
         }
     }

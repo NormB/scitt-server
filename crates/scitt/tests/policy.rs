@@ -99,6 +99,56 @@ fn a_quorum_can_be_one_witness_or_nobody() {
     assert!(enough(&nobody, &[]), "nobody is needed");
 }
 
+/// LIB-524.
+#[test]
+fn a_second_log_needs_the_witnesses_that_two_quorums_share() {
+    let world = World::new();
+    let shared = |rest: &str| world.policy(rest).expect(rest).witnesses_for_a_second_log();
+    for (rest, expected) in [
+        ("quorum none", 0),
+        ("quorum w3", 1),
+        ("group g any w0 w1\nquorum g", 0),
+        ("group g 2 w0 w1 w2 w3\nquorum g", 0),
+        ("group g 2 w0 w1 w2\nquorum g", 1),
+        ("group g 3 w0 w1 w2 w3\nquorum g", 2),
+        ("group g all w0 w1 w2\nquorum g", 3),
+        // Two of three pairs: both sets have one pair, of which one is enough
+        // if any is, and both are needed if all are.
+        ("group a any w0 w1\ngroup b any w2 w3\ngroup c any w4 w5\ngroup g 2 a b c\nquorum g", 0),
+        ("group a all w0 w1\ngroup b all w2 w3\ngroup c all w4 w5\ngroup g 2 a b c\nquorum g", 2),
+        // The cheapest member is the shared one.
+        ("group a all w0 w1 w2\ngroup g 2 a w3 w4\nquorum g", 1),
+        ("group a any w0 w1\ngroup g 2 a w3 w4\nquorum g", 0),
+    ] {
+        assert_eq!(shared(rest), Some(expected), "{rest}");
+    }
+}
+
+/// LIB-524: two keys of one operator are one witness.
+#[test]
+fn witnesses_with_one_name_are_one() {
+    let line = |name: &str| party(name, SignatureType::Ed25519Cosignature).line;
+    let shared = |names: &[&str], needed: usize| {
+        let mut text = String::new();
+        for (n, name) in names.iter().enumerate() {
+            text += &format!("witness w{n} {}\n", line(name));
+        }
+        let members: String = (0..names.len()).map(|n| format!(" w{n}")).collect();
+        text += &format!("group g {needed}{members}\nquorum g\n");
+        Policy::read(text.as_bytes()).expect("a policy").witnesses_for_a_second_log()
+    };
+    assert_eq!(shared(&["a.example", "a.example"], 2), Some(1));
+    // a.example alone can be the one that two sets share, though 2 * 3 - 4 is 2.
+    assert_eq!(shared(&["a.example", "a.example", "b.example", "c.example"], 3), Some(1));
+
+    // Beyond ten names only the tree of groups gives the number.
+    let names: Vec<String> = (0..11).map(|n| format!("w{n}.example")).collect();
+    let mut names: Vec<&str> = names.iter().map(String::as_str).collect();
+    assert_eq!(shared(&names, 8), Some(5));
+    names.push("w0.example");
+    assert_eq!(shared(&names, 8), None, "not known");
+}
+
 #[test]
 fn the_log_must_be_one_of_the_policy() {
     let world = World::new();
@@ -131,6 +181,7 @@ fn files_of_another_form_are_refused() {
     let note = Err(Category::Note);
     let read = |rest: &str| world.policy(rest).map(|_| ());
     assert_eq!(read("group g 1 w0 w1\nquorum g\n"), Ok(()), "a policy");
+    assert_eq!(read("group g 1 w0 w1\nquorum w0\n"), Ok(()), "a quorum is no group");
     let first = &world.witnesses[0].line;
     let new = party("new.example", SignatureType::Ed25519Cosignature).line;
     let log = &world.log.line;
@@ -147,6 +198,19 @@ fn files_of_another_form_are_refused() {
         ("a group named none", "group none any w0\nquorum none\n".into()),
         ("a group with the name of a witness", "group w0 any w1\nquorum w0\n".into()),
         ("a member twice", "group g any w0 w0\nquorum g\n".into()),
+        (
+            "a witness in two groups",
+            "group a any w0 w1\ngroup b any w0 w2\ngroup g all a b\nquorum g\n".into(),
+        ),
+        ("a witness beside its group", "group a 2 w0 w1 w2\ngroup g all a w0\nquorum g\n".into()),
+        (
+            "a group in two groups",
+            "group a any w0 w1\ngroup b any a w2\ngroup g all a b\nquorum g\n".into(),
+        ),
+        (
+            "a witness in a group that nothing uses",
+            "group a any w0\ngroup g any w0\nquorum g\n".into(),
+        ),
         ("a group without members", "group g any\nquorum g\n".into()),
         ("0 of 2", "group g 0 w0 w1\nquorum g\n".into()),
         ("3 of 2", "group g 3 w0 w1\nquorum g\n".into()),
@@ -207,8 +271,10 @@ fn a_policy_has_at_most_262_144_bytes() {
 fn a_policy_has_at_most_32_of_a_kind() {
     let world = World::new();
     let groups = |count: usize| {
-        let lines: String = (0..count).map(|n| format!("group g{n} any w0\n")).collect();
-        world.policy(&(lines + "quorum g0\n")).map(|_| ())
+        // Each has the one before it, because a name can be in one group only.
+        let next = |n| format!("group g{n} any g{}\n", n - 1);
+        let lines: String = (1..count).map(next).collect();
+        world.policy(&format!("group g0 any w0\n{lines}quorum g0\n")).map(|_| ())
     };
     assert_eq!(groups(32), Ok(()), "32 groups");
     assert_eq!(groups(33), Err(Category::Limit), "33 groups");
@@ -222,4 +288,26 @@ fn a_policy_has_at_most_32_of_a_kind() {
     };
     assert_eq!(witnesses(32), Ok(()), "32 witnesses");
     assert_eq!(witnesses(33), Err(Category::Limit), "33 witnesses");
+}
+
+/// LIB-524: for a tree of groups the number is the size of the smallest
+/// intersection, found here by asking for every pair of sets.
+#[test]
+fn the_number_for_a_tree_of_groups_is_the_smallest_intersection() {
+    let world = World::new();
+    let numbers = (1..=3).flat_map(|a| (1..=2).flat_map(move |b| (1..=3).map(move |g| (a, b, g))));
+    for (first, second, top) in numbers {
+        let groups = format!(
+            "group a {first} w0 w1 w2\ngroup b {second} w3 w4\ngroup g {top} a b w5\nquorum g"
+        );
+        let policy = world.policy(&groups).expect("a policy");
+        let has = |set: u32, name: &str| {
+            (0..6).any(|n| set & (1 << n) != 0 && world.witnesses[n].line.name() == name)
+        };
+        let enough = |set: &u32| policy.is_enough(|witness| has(*set, witness.key.name()));
+        let sets: Vec<u32> = (0..64).filter(enough).collect();
+        let pairs = sets.iter().flat_map(|a| sets.iter().map(move |b| (a & b).count_ones()));
+        let smallest = pairs.min().map(|shared| shared as usize);
+        assert_eq!(policy.witnesses_for_a_second_log(), smallest, "{groups}");
+    }
 }

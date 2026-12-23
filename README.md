@@ -53,7 +53,7 @@ Three crates are on crates.io:
 
 - Without witnesses, which the policy of a log has to name, an operator can show
   different logs to different people, and nobody notices unless users compare
-  checkpoints. `scitt-client` does not check the signatures of witnesses yet.
+  checkpoints. `scitt-client` checks their signatures with a policy of yours.
 - Whether the certificate of an issuer was revoked is not checked.
 - The limits for clients are for each address and each issuer. They do not stop a flood from
   many addresses.

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: The scitt-server contributors
 //! The command `attach`: a statement and its receipts in one file.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::Args;
 use scitt::statement::{self, CoseStatement, Statement};
@@ -29,20 +29,28 @@ pub(crate) struct Attach {
     out: PathBuf,
 }
 
-pub(crate) fn attach(options: &Attach) -> Result<Members, Failure> {
-    let name = options.statement.display().to_string();
-    let wrong = |error| Failure::input(&name, error);
-    let bytes = files::read(&options.statement, statement::MAX_LEN)?;
+/// The bytes of a statement, and what is read of them. It can be one that breaks
+/// a rule of RFC 9943.
+pub(crate) fn read_any(path: &Path) -> Result<(Vec<u8>, CoseStatement), Failure> {
+    let name = path.display().to_string();
+    let bytes = files::read(path, statement::MAX_LEN)?;
     // Neither level reads all that the other does: only the second understands
     // more critical headers than alg.
     let cose = match Statement::read(&bytes) {
         Ok(statement) => statement.cose().clone(),
-        Err(_) => CoseStatement::read(&bytes).map_err(wrong)?,
+        Err(_) => CoseStatement::read(&bytes).map_err(|error| Failure::input(&name, error))?,
     };
     if Source::is_receipt(&cose) {
         let message = format!("{name} is a receipt, not a statement");
         return Err(Failure::new(Exit::Input, "header", message));
     }
+    Ok((bytes, cose))
+}
+
+pub(crate) fn attach(options: &Attach) -> Result<Members, Failure> {
+    let name = options.statement.display().to_string();
+    let wrong = |error| Failure::input(&name, error);
+    let (_, cose) = read_any(&options.statement)?;
     let mut all: Vec<Vec<u8>> = receipts_in(&cose)?.into_iter().map(Vec::from).collect();
     let before = all.len();
     for path in &options.receipts {

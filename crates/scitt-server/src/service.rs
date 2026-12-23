@@ -6,7 +6,7 @@ use std::net::IpAddr;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hyper::Uri;
 use scitt::Category;
@@ -31,7 +31,7 @@ use crate::policy::{
 };
 use crate::rates::{ClientLimits, Rates};
 use crate::roots;
-use crate::store::{self, Entry, Maker, New, Standing, Store};
+use crate::store::{self, Entry, EntryProof, Maker, New, Standing, Store};
 use crate::tiles::Request;
 use crate::{Error, Refusal, RegisterError};
 
@@ -818,6 +818,8 @@ pub struct Service {
     pub(crate) numbers: Arc<LogNumbers>,
     directory: PathBuf,
     min_free_disk: u64,
+    /// When the operator was last told that a checkpoint is missing.
+    last_damage_notice: Mutex<Option<Instant>>,
     /// Only a service that is offered over HTTP has limits.
     rates: Option<Rates>,
     pub(crate) anchor: PathBuf,
@@ -911,6 +913,7 @@ impl Service {
             signer,
             directory: directory.to_owned(),
             min_free_disk: MIN_FREE_DISK,
+            last_damage_notice: Mutex::new(None),
             rates: None,
             _lock: lock,
         })
@@ -1205,6 +1208,32 @@ impl Service {
     /// [`Error`] if the log cannot be read.
     pub fn witnessed_checkpoint(&self) -> Result<Option<Vec<u8>>, Error> {
         self.store()?.witnessed_checkpoint()
+    }
+
+    /// The [proof file](scitt::log_proof) of the entry with this identifier, for
+    /// the checkpoint of [`witnessed_checkpoint`](Self::witnessed_checkpoint).
+    ///
+    /// # Errors
+    ///
+    /// If the storage fails.
+    pub fn log_proof(&self, id: &Hash) -> Result<EntryProof, Error> {
+        let proof = self.store()?.log_proof(id)?;
+        if let EntryProof::Damaged(what) = &proof {
+            self.report_damage(what);
+        }
+        Ok(proof)
+    }
+
+    /// Tells the operator, once a minute at most.
+    fn report_damage(&self, what: &str) {
+        let Ok(mut last) = self.last_damage_notice.lock() else { return };
+        if last.is_none_or(|last| last.elapsed() >= Duration::from_secs(60)) {
+            *last = Some(Instant::now());
+            eprintln!(
+                "scitt-server: DAMAGED DATABASE: {what}. No proof of an entry can be given with \
+                 it. Stop the service, and check the log with `scitt-server verify`."
+            );
+        }
     }
 
     /// The keys that verify the checkpoints.

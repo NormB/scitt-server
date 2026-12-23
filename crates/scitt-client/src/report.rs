@@ -41,6 +41,7 @@ pub(crate) enum Exit {
     Classical = 11,
     ClassicalReceipt = 12,
     WithdrawnKey = 13,
+    Quorum = 14,
 }
 
 #[derive(Debug)]
@@ -134,7 +135,7 @@ impl From<Error> for Failure {
                 "classical-receipt",
                 registered.location().map(str::to_owned),
             ),
-            Error::NoConnection { .. } | Error::NoAnswer { .. } | Error::NotFetched { .. } => {
+            Error::NoConnection { .. } | Error::NoAnswer { .. } => {
                 (Exit::NotRegistered, "no-connection", None)
             }
             Error::Receipt { error, location } => {
@@ -145,6 +146,9 @@ impl From<Error> for Failure {
             Error::EntryId => (Exit::Input, "entry", None),
             Error::KeysStatementStatus(_) => (Exit::Protocol, "no-keys-statement", None),
             Error::KeysStatement(_) => (Exit::Protocol, "keys-statement", None),
+            Error::PolicyStatementStatus(_) => (Exit::Protocol, "no-policy", None),
+            Error::PolicyStatement(_) => (Exit::Protocol, "policy", None),
+            Error::LogProofStatus(_) => (Exit::Protocol, "no-proof", None),
             Error::Ended { outcome, .. } => match outcome {
                 Outcome::Pending { location, .. } => (Exit::Pending, "pending", Some(location)),
                 Outcome::Refused { .. } => (Exit::Refused, "refused", None),
