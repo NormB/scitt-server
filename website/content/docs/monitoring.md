@@ -28,11 +28,11 @@ curl -s http://127.0.0.1:9090/metrics | grep '^# TYPE'
 # TYPE scitt_build_info gauge
 # TYPE scitt_entries gauge
 # TYPE scitt_unchecked_entries gauge
-# TYPE scitt_last_complete_check_seconds gauge
+# TYPE scitt_last_complete_check_timestamp_seconds gauge
 # TYPE scitt_entries_by_signature gauge
 # TYPE scitt_tls_handshakes_total counter
 # TYPE scitt_classical_tls_allowed gauge
-# TYPE scitt_tls_certificate_end_seconds gauge
+# TYPE scitt_tls_certificate_end_timestamp_seconds gauge
 # TYPE scitt_tls_certificate_chosen_total counter
 # TYPE scitt_commit_seconds histogram
 # TYPE scitt_refusals_total counter
@@ -46,7 +46,7 @@ curl -s http://127.0.0.1:9090/metrics | grep '^# TYPE'
 # TYPE scitt_queue gauge
 # TYPE scitt_disk_free_bytes gauge
 # TYPE scitt_read_only gauge
-# TYPE scitt_errors_total counter
+# TYPE scitt_metrics_read_errors_total counter
 ```
 
 A log with [witnesses](@/docs/witnesses.md) has five more, and two more if its receipts wait for
@@ -62,21 +62,21 @@ in them.
 | `scitt_commit_seconds` | Time to write a batch of entries and sync it | It grows: the disk is slow |
 | `scitt_queue` | Requests that use the log or wait for it | It nears `--max-waiting`. More get the status 503 |
 | `scitt_unchecked_entries` | Older entries that are still compared after a start | It does not fall to 0 |
-| `scitt_last_complete_check_seconds` | When every entry had been compared last, in seconds since 1970 | It is long ago |
-| `scitt_errors_total` | Numbers that could not be read | It is over 0 |
+| `scitt_last_complete_check_timestamp_seconds` | When every entry had been compared last, in seconds since 1970 | It is long ago |
+| `scitt_metrics_read_errors_total` | Numbers that could not be read | It is over 0 |
 | `scitt_rate_limited_total` | Requests refused by a [limit](@/docs/limits.md), by `address` or `issuer` | It grows: somebody asks too often, or your limit is too low |
 | `scitt_connections_refused_total` | Connections closed because their address had too many | It grows |
 | `scitt_rate_forgotten_addresses_total` | Addresses that were forgotten too early | It grows: there are too many addresses to limit each |
 | `scitt_quorum_missing_seconds` | For how long the log grew and too few witnesses signed | It nears `--quorum-warning` |
 | `scitt_receipts_waiting`, `scitt_receipts_waiting_seconds` | How many entries [wait for witnesses](@/docs/witnesses.md#let-receipts-wait), and the age of the oldest | The age is over 60 seconds |
-| `scitt_cosignature_size`, `scitt_cosignature_seconds` | Size and time of the last signature of each `witness` | One stands still |
+| `scitt_cosignature_size`, `scitt_cosignature_timestamp_seconds` | Size and time of the last signature of each `witness` | One stands still |
 | `scitt_cosignature_failures_total` | Attempts that gave no good signature, by `witness` | It grows |
 | `scitt_refusals_total` | Refusals by the first word of the [problem](@/docs/http-api.md#errors) | `storage` is over 0, or one word jumps |
 | `scitt_entries` | Entries in the log | It stands still although statements come |
 | `scitt_entries_by_signature` | Entries by `signature`: `post-quantum` or `classical` | You wonder whether an issuer still needs a classical key |
 | `scitt_tls_handshakes_total` | TLS connections by `result`: `post-quantum`, `classical`, `refused-without-ml-kem`, `refused-without-common-signature`, `ended-by-client-unknown-ca` or `failed` | A `refused` one grows: clients are too old. Or `ended-by-client-unknown-ca`: they do not trust your certificate |
 | `scitt_tls_certificate_chosen_total` | How often each `certificate`, `ml-dsa` or `classical`, was given to a client | You wonder whether a client still needs the classical one |
-| `scitt_tls_certificate_end_seconds` | When each `certificate` ends, in seconds since 1970 | It is less than 14 days away |
+| `scitt_tls_certificate_end_timestamp_seconds` | When each `certificate` ends, in seconds since 1970 | It is less than 14 days away |
 | `scitt_classical_tls_allowed` | 1 with `serve --allow-classical-tls` | It is 1 and should not be |
 | `scitt_clock_behind_seconds` | How far the newest entry is ahead of the clock | It is over 0: the clock went back, and new entries get the time of the newest |
 | `scitt_build_info` | The version | After an upgrade |

@@ -23,7 +23,7 @@ No independent audit of the design or the code has been made. The
   state of a witness.
 - Libraries, options and exit statuses follow the
   [rules of Cargo](https://doc.rust-lang.org/cargo/reference/semver.html) for 0.x: a
-  change that breaks a caller needs 0.3.0.
+  change that breaks a caller needs the next 0.x version.
 - The entry of a statement is computed in the same way as long as a log lives. Its
   signed policy names the rule.
 

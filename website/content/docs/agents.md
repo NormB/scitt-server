@@ -55,7 +55,9 @@ has the form for other programs.
 | `scitt_about_service` | Shows the options of the start, and what the service says of itself | Yes |
 | `scitt_register_statement` | Signs and registers. Only with `--allow-register` | Yes |
 
-Each result has a `verdict`: `verified`, `not-verified` or `could-not-check`. Only keys and
+Each result has a `verdict`: `verified`, `not-verified` or `could-not-check`. If the policy
+of the log names witnesses and too few have signed yet, `scitt_find_entries` says
+`no-witnessed-checkpoint`. Only keys and
 certificates that you gave lead to `verified`.
 
 The tools check no [proofs](@/docs/proofs.md) with witnesses. For such a file the verdict is

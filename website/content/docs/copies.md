@@ -86,6 +86,9 @@ scitt-server export --data ./mirror --out ./files
 ./files has <number> entries. It holds nothing secret: any web server can serve it
 ```
 
+With [witnesses](@/docs/witnesses.md) in the policy, the export of a log ends with the checkpoint
+that the service shows at `/tlog/1/checkpoint`, and fails while there is none.
+
 Any web server that serves the directory then serves the log. That takes the readers of a
 large log away from the service that registers. A second run writes only what is new.
 Tell caches not to keep `checkpoint` and the last file in `statements/`: they change with the

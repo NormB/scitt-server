@@ -67,8 +67,8 @@ then has only the registrations and the receipts.
 - A start compares the newest 65,536 entries with the tree. The older ones follow while the
   service runs, and it stops if one is wrong. `scitt_unchecked_entries` says how many are left.
   `--check-all` compares all of them first.
-- The first start after 0.1.0 or after `restore` compares everything first. So does a start after
-  somebody else changed the database.
+- The first start after 0.1.0, after `restore` or from a `backup` compares everything
+  first. So does a start after somebody else changed the database.
 - If an entry is wrong, the service stops, and the reason is in `damage.txt` in the directory of
   the log.
 - `scitt-server verify` checks every signature, and uses all processors.

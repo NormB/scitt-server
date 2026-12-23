@@ -138,7 +138,7 @@ scitt-client fetch-keys --url https://localhost:8443 --ca tls/ca.pem \
 
 If the new files are wrong, the service goes on with the ones it has and says so
 on standard error. From 14 days before the end it warns at each start, at each SIGHUP and once a
-day. `scitt_tls_certificate_end_seconds` in the [metrics](@/docs/monitoring.md) is the end.
+day. `scitt_tls_certificate_end_timestamp_seconds` in the [metrics](@/docs/monitoring.md) is the end.
 
 ## Behind a proxy
 

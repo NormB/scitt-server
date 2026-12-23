@@ -13,8 +13,8 @@ group = "reference"
 | [`scitt-client`](https://docs.rs/scitt-client) | Registering over HTTPS. It blocks the calling thread | HTTPS |
 | [`scitt-server`](https://docs.rs/scitt-server) | Running the service inside a program or a test | A directory, and a listener that you give |
 
-They follow Cargo's rules for 0.x: a change that breaks a caller needs 0.3.0. The feature
-`ccf` is an exception, because a draft without an assigned number defines its format.
+They follow Cargo's rules for 0.x: a change that breaks a caller needs the next 0.x
+version. The feature `ccf` is an exception, because a draft without an assigned number defines its format.
 
 ```toml
 [dependencies]
