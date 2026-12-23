@@ -8,9 +8,12 @@ compile_error!(
      the library builds with --no-default-features"
 );
 
+mod attach;
 mod commands;
+mod digest;
 mod files;
 mod keys;
+mod receipts;
 mod report;
 mod signer_command;
 

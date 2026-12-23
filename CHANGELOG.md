@@ -27,9 +27,42 @@ an older, shorter form.
   - Docs: [Signers](docs/signers/README.md)
 - **`scitt`: the trait `signer::Signer` is for a key that is somewhere else.**
   - Effect: `sign_with` of a statement or a receipt takes one, and checks the signature first. `ecdsa_from_der` converts what most devices give.
+- **`scitt-client attach`: a statement and its receipts in one file.**
+  - Effect: `verify` reads the receipts in it, also of several services and of scitt-ccf-ledger, and says of each whose it is and what it proves.
+  - Limit: Whether two services belong to one operator, no program can tell. Receipts with the tree MMR are not checked.
+  - Docs: [Statements with receipts](crates/scitt-client/README.md#statements-with-receipts)
+- **`scitt-client verify --require-receipts`: ask for the receipts of several services.**
+  - Effect: `--service-key` can be there once for each service, and two receipts of one service count once.
+  - Docs: [Statements with receipts](crates/scitt-client/README.md#statements-with-receipts)
+- **`scitt-client`: `sign` and `verify` take a digest in place of the file.**
+  - Effect: `--digest sha256:...` is enough for a container image. The output says that no file was read.
+  - Docs: [Recipes](crates/scitt-client/RECIPES.md)
+- **`scitt-client verify --allow-nonconforming`: check statements that break a rule of RFC 9943.**
+  - Effect: The signature of the working group's example can be checked. The output names the rule, here a time in a CBOR tag.
+  - Docs: [Statements of others](crates/scitt-client/README.md#statements-of-others)
+- **`scitt`: signatures with PS384 and PS512 can be checked.**
+  - Effect: `Algorithm` has both, for statements. A policy of `scitt-server` can name them for an issuer.
+  - Limit: The library does not sign with them, and refuses them in receipts.
+- **`scitt`: `CoseStatement` gives the claims and the digest of a statement.**
+  - Effect: `claims`, `hash_envelope` and `has_tagged_time` are new, and `VerifiedCose` has `hash_envelope`. Both kinds of receipt have `stated_key_id` and `stated_log_name`.
 
 ### Changed
 
+- **`scitt-client verify`: breaking: a classical signature no longer counts by itself.**
+  - Was: Without `--require-post-quantum`, `verify` ended with status 0 for ES256 and others.
+  - Effect: It ends with status 11, for the issuer and for a receipt that is needed.
+  - Do: Give `--allow-classical-signatures` where you accept them. Leave out `--require-post-quantum`, which does nothing now.
+  - Docs: [Post-quantum](crates/scitt-client/README.md#post-quantum)
+- **`scitt-client verify`: breaking: the output has a list of receipts.**
+  - Was: `service` and `keys_statement` were one object each.
+  - Do: Read `receipts[0].service` and `keys_statements[0]`. `register` still has the old members.
+  - Docs: [Statements with receipts](crates/scitt-client/README.md#statements-with-receipts)
+- **`scitt-client verify`: receipts inside a statement are read, and a wrong one fails.**
+  - Was: They were ignored.
+  - Effect: With a service key, the status is 4 for a wrong receipt of that service, also beside a good one.
+- **`scitt`: a time in a CBOR tag is another error now.**
+  - Was: `Statement::read` gave `Category::Encoding`.
+  - Effect: It gives `Category::Claims`, and `CoseStatement::read` takes such a statement.
 - **`scitt`: a statement or a receipt is signed only with the key that it names.**
   - Was: `sign` took any key of the same type. Nobody could verify the result.
   - Effect: Another key is an error of the category `key`.

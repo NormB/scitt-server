@@ -16,7 +16,10 @@ include = ["/src/**/*.rs", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
 [features]
 default = ["aws-lc", "cli"]
 # The command. Without it the crate is the library alone.
-cli = ["dep:base64", "dep:clap", "dep:rustix", "dep:serde", "dep:serde_json", "dep:zeroize", "scitt/signer"]
+cli = [
+    "dep:base64", "dep:clap", "dep:rustix", "dep:serde", "dep:serde_json", "dep:zeroize",
+    "scitt/ccf", "scitt/signer",
+]
 
 # The cryptographic library, for the signatures and for TLS. A build has
 # exactly one: `scitt` stops one with none or both.

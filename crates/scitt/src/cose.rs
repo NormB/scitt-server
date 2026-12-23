@@ -11,7 +11,7 @@ pub(crate) const ALG: i64 = 1;
 pub(crate) const CRIT: i64 = 2;
 pub(crate) const CONTENT_TYPE: i64 = 3;
 pub(crate) const KID: i64 = 4;
-pub(crate) const CWT_CLAIMS: i64 = 15;
+pub(crate) const CWT_CLAIMS: i64 = cbor::CWT_CLAIMS;
 pub(crate) const TYP: i64 = 16;
 pub(crate) const X5CHAIN: i64 = 33;
 pub(crate) const X5T: i64 = 34;
@@ -41,12 +41,36 @@ pub(crate) struct Sign1 {
     pub(crate) payload: Option<Vec<u8>>,
     pub(crate) signature: Vec<u8>,
     pub(crate) alg: i64,
+    /// Whether a tag was around the claim `iat`. Only [`read_tagged_time`]
+    /// takes one.
+    ///
+    /// [`read_tagged_time`]: Self::read_tagged_time
+    pub(crate) tagged_time: bool,
 }
 
 impl Sign1 {
     /// Reads a message of at most `max_len` bytes. `understood` are the
     /// labels that `crit` may name.
     pub(crate) fn read(bytes: &[u8], max_len: usize, understood: &[i64]) -> Result<Self, Error> {
+        let untagged = |header: &[u8]| cbor::read(header).map(|header| (header, false));
+        Self::read_with(bytes, max_len, understood, untagged)
+    }
+
+    /// [`read`](Self::read), and also a message whose claim `iat` is in a tag.
+    pub(crate) fn read_tagged_time(
+        bytes: &[u8],
+        max_len: usize,
+        understood: &[i64],
+    ) -> Result<Self, Error> {
+        Self::read_with(bytes, max_len, understood, cbor::read_header)
+    }
+
+    fn read_with(
+        bytes: &[u8],
+        max_len: usize,
+        understood: &[i64],
+        read_header: impl Fn(&[u8]) -> Result<(Value, bool), Error>,
+    ) -> Result<Self, Error> {
         if bytes.len() > max_len {
             return Err(Error::new(Category::Limit, "the message is too long"));
         }
@@ -70,11 +94,11 @@ impl Sign1 {
         let Value::Bytes(signature) = signature else {
             return Err(header("the signature is not a byte string"));
         };
-        let protected = if protected_bytes.is_empty() {
-            Map::default()
+        let (protected, tagged_time) = if protected_bytes.is_empty() {
+            (Map::default(), false)
         } else {
-            match cbor::read(&protected_bytes)? {
-                Value::Map(protected) => protected,
+            match read_header(&protected_bytes)? {
+                (Value::Map(protected), tagged_time) => (protected, tagged_time),
                 _ => return Err(header("the protected header is not a map")),
             }
         };
@@ -86,7 +110,7 @@ impl Sign1 {
         };
         let alg = *alg;
         check_crit(&protected, &unprotected, understood)?;
-        Ok(Self { protected_bytes, protected, unprotected, payload, signature, alg })
+        Ok(Self { protected_bytes, protected, unprotected, payload, signature, alg, tagged_time })
     }
 
     /// Checks the signature over `payload`, and returns its algorithm.
@@ -94,6 +118,14 @@ impl Sign1 {
         let algorithm = self.algorithm()?;
         key.verify(algorithm, &to_be_signed(&self.protected_bytes, payload), &self.signature)?;
         Ok(algorithm)
+    }
+
+    /// The `kid` in the protected header.
+    pub(crate) fn key_id(&self) -> Option<&[u8]> {
+        match self.protected.get(KID) {
+            Some(Value::Bytes(id)) => Some(id),
+            _ => None,
+        }
     }
 
     pub(crate) fn algorithm(&self) -> Result<Algorithm, Error> {

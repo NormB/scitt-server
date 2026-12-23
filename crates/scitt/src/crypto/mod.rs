@@ -61,6 +61,7 @@ pub(crate) use backend::{Hasher, VerifyingKey, sha256};
 #[cfg(feature = "signer")]
 pub(crate) use signer_backend::SigningKey;
 
+use crate::statement::HashAlgorithm;
 use crate::{Category, Error};
 
 /// How a key signs.
@@ -69,8 +70,8 @@ pub(crate) enum Scheme {
     /// In the one way that keys of its type have. For ECDSA that is with the
     /// hash as long as the curve, and for ML-DSA with an empty context.
     Usual,
-    /// RSA with PSS: SHA-256, also in MGF1, and a salt of 32 bytes.
-    RsaPss,
+    /// RSA with PSS: this hash, also in MGF1, and a salt as long as it.
+    RsaPss(HashAlgorithm),
     /// RSA with PKCS #1 v1.5 and SHA-256.
     RsaPkcs1,
 }

@@ -6,7 +6,7 @@ mod common;
 
 use aws_lc_rs::encoding::{AsDer as _, PublicKeyX509Der};
 use aws_lc_rs::signature::KeyPair as _;
-use common::{STATEMENT_ALGORITHMS, Signer, bytes, cases, key_pair, text, vectors};
+use common::{RSA_ALGORITHMS, STATEMENT_ALGORITHMS, Signer, bytes, cases, key_pair, text, vectors};
 use scitt::Category;
 use scitt::key::{Algorithm, KeyType, PublicKey};
 
@@ -192,7 +192,7 @@ fn rsa_keys_have_one_form() {
 
 #[test]
 fn an_rsa_signature_belongs_to_one_scheme_and_length() {
-    let pairs = [Algorithm::Ps256, Algorithm::Rs256].map(|algorithm| {
+    let pairs = RSA_ALGORITHMS.map(|algorithm| {
         let (signer, key) = key_pair(algorithm);
         (algorithm, signer.sign(b"message"), key)
     });
@@ -430,7 +430,11 @@ fn algorithms_have_their_registered_numbers() {
     }
     assert_eq!(Algorithm::from_number(-8), Some(Algorithm::EdDsa), "the older number");
     assert_eq!(Algorithm::EdDsa.number(), -8, "the older number");
-    assert_eq!(Algorithm::from_number(-38), None, "PS384 is not one of them");
+    for (number, only_read) in [(-38, Algorithm::Ps384), (-39, Algorithm::Ps512)] {
+        assert_eq!(Algorithm::from_number(number), Some(only_read), "{number}");
+        assert_eq!(only_read.number(), number, "{only_read:?}");
+    }
+    assert_eq!(Algorithm::from_number(-48), None, "ML-DSA-44 is not one of them");
 }
 
 #[test]
@@ -448,7 +452,7 @@ fn only_ml_dsa_is_post_quantum() {
     assert!(!types.into_iter().any(KeyType::is_post_quantum), "the others");
     let numbers: Vec<i64> = STATEMENT_ALGORITHMS
         .into_iter()
-        .chain([Algorithm::EdDsa])
+        .chain([Algorithm::EdDsa, Algorithm::Ps384, Algorithm::Ps512])
         .filter(|algorithm| algorithm.is_post_quantum())
         .map(Algorithm::number)
         .collect();

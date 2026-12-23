@@ -12,6 +12,7 @@ fuzz_target!(|bytes: &[u8]| {
     // claims, and only there can crit name more than alg.
     if let Ok(statement) = Statement::read(bytes) {
         check(statement.cose(), bytes);
+        assert!(!statement.cose().has_tagged_time(), "RFC 8392 leaves that tag out");
         let again = Statement::read(&statement.cose().registered_form());
         assert!(again.is_ok(), "the registered form is a statement");
         let _ = HashOnlyProfile::default().check(&statement);
@@ -21,6 +22,8 @@ fuzz_target!(|bytes: &[u8]| {
     }
     if let Ok(cose) = CoseStatement::read(bytes) {
         check(&cose, bytes);
+        let _ = cose.claims();
+        let _ = cose.hash_envelope();
         let again = CoseStatement::read(&cose.registered_form()).expect("the registered form");
         assert_eq!(again.entry(), cose.entry(), "the entry does not depend on what is unsigned");
         if let Ok(with) = cose.with_receipts(&[b"receipt"]) {

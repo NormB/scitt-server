@@ -348,14 +348,14 @@ fn an_old_or_contradicting_keys_statement_is_refused() {
         // The same statement again is what a service sends that hides a newer one.
         let newness = if what == "the same" { "same" } else { "newer" };
         let unknown = "It is not known whether this is the newest";
-        let check_newness = |ended: &Ended| {
-            assert_eq!(ended.json["keys_statement"]["newness"], newness, "{what}");
+        let check_newness = |ended: &Ended, shown: &Value| {
+            assert_eq!(shown["newness"], newness, "{what}");
             let said = ended.stderr.contains(unknown);
             assert_eq!(said, newness == "same", "{what}: {}", ended.stderr);
             assert_eq!(ended.stderr.contains("that you have already"), said, "{what}");
         };
         if expected.0 == 0 {
-            check_newness(&ended);
+            check_newness(&ended, &ended.json["keys_statement"]);
         } else {
             no_file_is_left(&service);
         }
@@ -368,7 +368,7 @@ fn an_old_or_contradicting_keys_statement_is_refused() {
             let expected = if expected.0 == 0 { (13, Some("withdrawn-key")) } else { expected };
             assert_eq!(end(&ended), expected, "{what}: {ended:?}");
             if expected.0 == 13 {
-                check_newness(&ended);
+                check_newness(&ended, &ended.json["keys_statements"][0]);
             }
         }
     }
@@ -476,9 +476,9 @@ fn a_good_state_is_proven_by_the_operator_only() {
             }
             let not_proven = words(&ended.json, "not_proven");
             assert!(not_proven.contains(&"newest-keys-statement".to_owned()), "{not_proven:?}");
-            assert_eq!(ended.json["service"]["key_state"]["state"], name);
+            assert_eq!(ended.json["receipts"][0]["service"]["key_state"]["state"], name);
             let checked = if proven { "verified" } else { "not-checked" };
-            assert_eq!(ended.json["keys_statement"]["operator_signature"], checked);
+            assert_eq!(ended.json["keys_statements"][0]["operator_signature"], checked);
             assert_eq!(ended.stderr.contains("ONLY THE WORD OF THE SERVICE"), !proven);
             assert!(ended.stderr.contains("not known whether this is the newest"));
         }
@@ -504,7 +504,7 @@ fn a_receipt_under_a_withdrawn_key_alone_proves_no_registration() {
             assert!(words(&ended.json, "not_proven").contains(&"registered".to_owned()));
             assert_eq!(ended.json["signatures"][1]["part"], "receipt", "it verifies");
             assert_eq!(ended.json["subject"], "urn:example:1", "the rest is said as always");
-            let state = &ended.json["service"]["key_state"];
+            let state = &ended.json["receipts"][0]["service"]["key_state"];
             assert_eq!(state["state"], "withdrawn");
             assert_eq!(state["in_doubt_since"], since);
             assert_eq!(state["reason"], REASON);
@@ -526,7 +526,7 @@ fn a_receipt_under_a_withdrawn_key_alone_proves_no_registration() {
     };
     let ended = of_new(&[]);
     assert_eq!(end(&ended), (13, Some("withdrawn-key")), "{ended:?}");
-    assert_eq!(ended.json["service"]["key"]["thumbprint"], thumbprint(&service.old));
+    assert_eq!(ended.json["receipts"][0]["service"]["key"]["thumbprint"], thumbprint(&service.old));
     assert!(!words(&ended.json, "proven").contains(&"registered".to_owned()));
     for text in ["in doubt since 1700000000", "A fresh receipt settles it"] {
         assert!(ended.stderr.contains(text), "{}", ended.stderr);
@@ -565,7 +565,7 @@ fn a_withdrawn_key_counts_more_than_a_classical_one() {
     service.place.write("both.pem", pem(&[&classical]).as_bytes());
     let keys = [(&service.new, active()), (&classical, withdrawn(SINCE, "stolen"))];
     service.place.write("keys", &signed(&keys_json(1, None, &keys), &service.operator));
-    let ended = service.verify(&["--keys-statement", "keys", "--require-post-quantum"]);
+    let ended = service.verify(&["--keys-statement", "keys"]);
     assert_eq!(end(&ended), (13, Some("withdrawn-key")), "{ended:?}");
     assert_eq!(ended.json["signatures"][1]["post_quantum"], false, "that is still said");
 }
@@ -642,7 +642,7 @@ fn a_key_that_the_statement_does_not_name_is_said_to_be_unknown() {
     service.place.write("receipt", &service.new.receipt(&statement));
     let ended = service.verify(&["--keys-statement", "keys", "--operator-key", "operator.pem"]);
     assert_eq!(ended.status, 0, "{ended:?}");
-    assert_eq!(ended.json["service"]["key_state"], Value::Null);
+    assert_eq!(ended.json["receipts"][0]["service"]["key_state"], Value::Null);
     assert!(words(&ended.json, "not_proven").contains(&"key-state".to_owned()));
     let both = "Either the key is newer than the statement, or it is not a key of this log";
     assert!(ended.stderr.contains(both), "{}", ended.stderr);

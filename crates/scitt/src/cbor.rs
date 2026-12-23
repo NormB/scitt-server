@@ -20,6 +20,13 @@ const MAX_LEVEL: usize = 16;
 /// so it gets more than enough, and `convert` has the exact limit.
 const PARSER_LEVELS: usize = 32;
 
+/// The header with the CWT claims, and the claim `iat` in it.
+pub(crate) const CWT_CLAIMS: i64 = 15;
+pub(crate) const IAT: i64 = 6;
+
+/// The tag of a time in seconds since 1970.
+const EPOCH_TIME: u64 = 1;
+
 /// The key of a map: a header label or a claim name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
@@ -127,6 +134,29 @@ impl Map {
         });
     }
 
+    /// This header as [`read_header`] got it, with the tag around `iat`.
+    fn encode_with_tagged_time(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        write_head(&mut out, 5, self.len() as u64);
+        for (label, value) in self.iter() {
+            label.write(&mut out);
+            match value {
+                Value::Map(claims) if *label == Label::Int(CWT_CLAIMS) => {
+                    write_head(&mut out, 5, claims.len() as u64);
+                    for (claim, value) in claims.iter() {
+                        claim.write(&mut out);
+                        if *claim == Label::Int(IAT) {
+                            write_head(&mut out, 6, EPOCH_TIME);
+                        }
+                        value.write(&mut out);
+                    }
+                }
+                _ => value.write(&mut out),
+            }
+        }
+        out
+    }
+
     /// Refuses a key that is there twice.
     fn check_unique(&self) -> Result<(), Error> {
         if repeats(self.0.iter()) {
@@ -173,6 +203,41 @@ pub(crate) fn read_tagged(bytes: &[u8], tag: u64) -> Result<Value, Error> {
     value.write(&mut form);
     check_form(bytes, &form)?;
     Ok(value)
+}
+
+/// Reads a protected header. If the claim `iat` in it is a time in CBOR's own
+/// form, the tag 1 around an integer, the integer takes its place, and the
+/// second part of the answer is true. Some issuers write that, though
+/// [RFC 8392 section 2](https://www.rfc-editor.org/rfc/rfc8392.html#section-2)
+/// says that the tag is left out.
+pub(crate) fn read_header(bytes: &[u8]) -> Result<(Value, bool), Error> {
+    let mut item = parse(bytes)?;
+    let tagged = untag_time(&mut item).is_some();
+    let value = convert(item, 1)?;
+    let form = match &value {
+        Value::Map(header) if tagged => header.encode_with_tagged_time(),
+        _ => value.encode(),
+    };
+    check_form(bytes, &form)?;
+    Ok((value, tagged))
+}
+
+/// Takes the tag from a tagged `iat` in `header`, if there is one.
+fn untag_time(header: &mut ciborium::Value) -> Option<()> {
+    let claims = member(header, CWT_CLAIMS)?;
+    let time = member(claims, IAT)?;
+    match time {
+        ciborium::Value::Tag(EPOCH_TIME, seconds) if seconds.is_integer() => {
+            *time = std::mem::replace(seconds, ciborium::Value::Null);
+            Some(())
+        }
+        _ => None,
+    }
+}
+
+fn member(map: &mut ciborium::Value, label: i64) -> Option<&mut ciborium::Value> {
+    let label = ciborium::Value::from(label);
+    map.as_map_mut()?.iter_mut().find(|(key, _)| *key == label).map(|(_, value)| value)
 }
 
 /// Compares the input with its one accepted encoding. Lengths and numbers

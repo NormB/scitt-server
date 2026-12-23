@@ -107,7 +107,7 @@ fn the_client_follows_a_rotation_and_a_withdrawal() {
     let ended = verify("receipt", "one.pem", "two.pem.keys-statement", &known);
     assert_eq!(ended.status, 0, "{ended:?}");
     assert_eq!(words(&ended.json, "proven"), ["issuer-signature", "registered", "key-state"]);
-    assert_eq!(ended.json["service"]["key_state"]["state"], "retired");
+    assert_eq!(ended.json["receipts"][0]["service"]["key_state"]["state"], "retired");
 
     // Then it is withdrawn.
     let changes = KeyChanges::default().withdraw(&id(&old), 1_700_000_000, "copied\u{1b}[2J\n");
@@ -119,7 +119,10 @@ fn the_client_follows_a_rotation_and_a_withdrawal() {
     for keys in ["two.pem", "three.pem"] {
         let ended = verify("receipt", keys, "three.pem.keys-statement", &[]);
         assert_eq!((ended.status, ended.json["error"].as_str()), (13, Some("withdrawn-key")));
-        assert_eq!(ended.json["service"]["key_state"]["in_doubt_since"], 1_700_000_000);
+        assert_eq!(
+            ended.json["receipts"][0]["service"]["key_state"]["in_doubt_since"],
+            1_700_000_000
+        );
         assert_eq!(words(&ended.json, "proven"), ["issuer-signature"]);
     }
 
@@ -133,7 +136,7 @@ fn the_client_follows_a_rotation_and_a_withdrawal() {
     assert_eq!(ended.status, 0, "{ended:?}");
     let ended = verify("fresh", "two.pem", "three.pem.keys-statement", &[]);
     assert_eq!(ended.status, 0, "{ended:?}");
-    assert_eq!(ended.json["service"]["key"]["thumbprint"], id(&new));
-    assert_eq!(ended.json["service"]["key_state"]["state"], "active");
+    assert_eq!(ended.json["receipts"][0]["service"]["key"]["thumbprint"], id(&new));
+    assert_eq!(ended.json["receipts"][0]["service"]["key_state"]["state"], "active");
     drop(running);
 }
