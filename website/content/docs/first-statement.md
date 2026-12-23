@@ -41,13 +41,13 @@ whoever tries. Sign a file that also holds 128 random bits then.
 ## Register it
 
 ```sh
-scitt-client register --url http://127.0.0.1:8080 \
+scitt-client register --url https://localhost:8443 --ca tls/cert.pem \
   --service-key log/receipt-public-key.pem --out release.receipt release.statement
 ```
 
 ```text
 …
-  "location": "http://127.0.0.1:8080/entries/<entry>",
+  "location": "https://localhost:8443/entries/<entry>",
 …
   "result": "ok",
 …
@@ -100,7 +100,7 @@ scitt-server verify --data ./log
 ```
 
 ```text
-ok: http://127.0.0.1:8080, 3 entries
+ok: https://localhost:8443, 3 entries
 checkpoints: 2, all signed by the log
 signatures: post-quantum, every statement is signed with ML-DSA (FIPS 204)
 root: <root>

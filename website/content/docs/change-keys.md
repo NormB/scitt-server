@@ -43,7 +43,7 @@ scitt-server keys sign --key operator-key.pem --out keys.cose keys.json
 ```
 
 ```text
-keys 2 of "http://127.0.0.1:8080"
+keys 2 of "https://localhost:8443"
   receipt key <thumbprint>, MlDsa65: active
   receipt key <thumbprint>, MlDsa65: retired, signs no more
 …
@@ -65,7 +65,8 @@ in the log as entry <number>, and in force from the next one on
 
 <!-- docs-test: background listening on -->
 ```sh
-scitt-server serve --data ./log
+scitt-server serve --data ./log --listen 127.0.0.1:8443 \
+  --tls-cert tls/cert.pem --tls-key tls/key.pem
 ```
 
 **5. Delete the old private key**, and make a [copy](@/docs/backup.md) of the new one:
@@ -79,7 +80,7 @@ rm log/receipt-key.pem
 They fetch the keys again. `fetch-keys` also saves the signed statement about them:
 
 ```sh
-scitt-client fetch-keys --url http://127.0.0.1:8080 --out service.pem | jq -c '[.keys_statement_file, (.keys | length)]'
+scitt-client fetch-keys --url https://localhost:8443 --ca tls/cert.pem --out service.pem | jq -c '[.keys_statement_file, (.keys | length)]'
 ```
 
 ```text
@@ -112,7 +113,7 @@ Here one more statement gets a receipt under the key first:
 ```sh
 scitt-client sign --key issuer.pem --issuer https://issuer.example \
   --subject urn:example:release:2.3 --out third.statement later.txt >/dev/null
-scitt-client register --url http://127.0.0.1:8080 --service-key service.pem \
+scitt-client register --url https://localhost:8443 --ca tls/cert.pem --service-key service.pem \
   --out third.receipt third.statement >/dev/null
 ```
 
@@ -132,14 +133,15 @@ rm log/receipt-key-2.pem
 
 <!-- docs-test: background listening on -->
 ```sh
-scitt-server serve --data ./log
+scitt-server serve --data ./log --listen 127.0.0.1:8443 \
+  --tls-cert tls/cert.pem --tls-key tls/key.pem
 ```
 
 A user who fetches the statement again learns it. With `--known-statement` an older one,
 which would hide the withdrawal, is refused:
 
 ```sh
-scitt-client fetch-keys --url http://127.0.0.1:8080 --out service-2.pem \
+scitt-client fetch-keys --url https://localhost:8443 --ca tls/cert.pem --out service-2.pem \
   --known-statement service.pem.keys-statement | jq '.left_out | length'
 ```
 
@@ -160,7 +162,7 @@ If the log has the statement, a new receipt settles it:
 
 ```sh
 entry=$(scitt-client inspect third.statement | jq -r .entry)
-scitt-client register --url http://127.0.0.1:8080 --service-key service-2.pem \
+scitt-client register --url https://localhost:8443 --ca tls/cert.pem --service-key service-2.pem \
   --resume "/entries/$entry" --out third-2.receipt third.statement | jq .result
 ```
 

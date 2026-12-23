@@ -51,7 +51,7 @@ of the log gives you the key line. It is the first one of `checkpoint-public-key
 
 ```sh
 key=$(head -n 1 log/checkpoint-public-keys.txt)
-echo "log $key http://127.0.0.1:8080/tlog/1" > logs.txt
+echo "log $key https://localhost:8443/tlog/1" > logs.txt
 ```
 
 Never give the checkpoint key of a log to somebody else, not even to a witness: this file
@@ -62,12 +62,13 @@ has public keys only.
 <!-- docs-test: background listening on -->
 ```sh
 scitt-server witness serve --data ./witness --logs logs.txt \
-  --listen 127.0.0.1:8081
+  --ca tls/cert.pem --listen 127.0.0.1:8444 \
+  --tls-cert tls/cert.pem --tls-key tls/key.pem
 ```
 
 ```text
-log: 127.0.0.1:8080/tlog/1, not signed yet
-listening on 127.0.0.1:8081, http
+log: localhost:8443/tlog/1, not signed yet
+listening on 127.0.0.1:8444, https
 ```
 
 For others to reach it, it needs a certificate or a proxy with one, as the
@@ -84,10 +85,10 @@ request needs no proof: the size 0, an empty line and the checkpoint. The answer
 signature of the witness:
 
 ```sh
-curl -s http://127.0.0.1:8080/tlog/1/checkpoint > signed.txt
+curl -s --cacert tls/cert.pem https://localhost:8443/tlog/1/checkpoint > signed.txt
 printf 'old 0\n\n' | cat - signed.txt > request.txt
-curl -s --data-binary @request.txt \
-  http://127.0.0.1:8081/add-checkpoint | cut -c 1-22
+curl -s --cacert tls/cert.pem --data-binary @request.txt \
+  https://localhost:8444/add-checkpoint | cut -d ' ' -f 1,2
 ```
 
 ```text
@@ -104,7 +105,7 @@ SHA-256 of the name of the log:
 ```sh
 name=$(head -n 1 signed.txt)
 hash=$(printf %s "$name" | sha256sum | cut -d ' ' -f 1)
-curl -s "http://127.0.0.1:8081/$hash/checkpoint" | grep -c witness.example/w1
+curl -s --cacert tls/cert.pem "https://localhost:8444/$hash/checkpoint" | grep -c witness.example/w1
 ```
 
 ```text

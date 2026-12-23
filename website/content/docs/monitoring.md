@@ -16,7 +16,8 @@ machine only:
 
 <!-- docs-test: background listening on -->
 ```sh
-scitt-server serve --data ./log --metrics 127.0.0.1:9090
+scitt-server serve --data ./log --metrics 127.0.0.1:9090 --listen 127.0.0.1:8443 \
+  --tls-cert tls/cert.pem --tls-key tls/key.pem
 ```
 
 ```sh

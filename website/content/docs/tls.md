@@ -89,8 +89,9 @@ on standard error.
 
 ## Behind a proxy
 
-- On the same machine: let the service listen on `127.0.0.1` and the proxy speak
-  TLS. Nothing else is needed.
+- On the same machine: let the service listen on `127.0.0.1` without a certificate, and
+  the proxy speak TLS. Nothing else is needed. While the service is down, any local
+  program can take its port and answer in its place.
 - On another machine or in another container: `--insecure-plain-http-on-network`
   lets the service listen there. Everybody on the way can then read and change
   everything, and it says so at each start.
