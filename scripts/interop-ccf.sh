@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # SPDX-FileCopyrightText: The scitt-server contributors
 # Builds Microsoft's scitt-ccf-ledger at a fixed commit, starts it on this
-# machine without its special hardware ("virtual" mode), and registers
-# statements with it.
+# machine without its special hardware ("virtual" mode), registers statements
+# with it, and runs the conformance program against it.
 #
 # Needs an x86-64 processor, Docker, Python 3 with venv, and OpenSSL. All of it
 # takes about ten minutes on a runner of GitHub, most of it the build.
@@ -57,6 +57,29 @@ done
 
 SCITT_CCF_URL="https://localhost:$port" SCITT_CCF_FILES="$files" \
   cargo test --manifest-path interop/Cargo.toml --locked --test ccf_ledger -- --ignored || {
+  tail -n 50 "$work/log" >&2
+  exit 1
+}
+
+# The service follows revision 09 of SCRAPI. These are its known departures from
+# the RFCs; any other one of a MUST fails:
+#   key-base64url     a key is found by its kid as it is, and by nothing else
+#   register-status   303 in place of 202
+#   resolve-status    302 in place of 204
+#   refused-headers   a statement without a subject is registered, which is not a
+#                     matter of the revision: RFC 9943 sections 6 and 6.3
+curl --silent --show-error --insecure --max-time 30 "https://localhost:$port/node/network" |
+  python3 -I -c 'import json, sys; print(json.load(sys.stdin)["service_certificate"])' > "$files/service.crt"
+cat "$files/issuer.crt" "$files/root.crt" > "$files/chain.crt"
+fingerprint="$(openssl x509 -in "$files/root.crt" -outform DER | openssl dgst -sha256 -binary |
+  openssl base64 -A | tr '+/' '-_' | tr -d '=')"
+cargo run --quiet --locked -p scitt-conformance -- \
+  --url "https://localhost:$port" --ca "$files/service.crt" --allow-classical-tls \
+  --query api-version=2026-03-26 \
+  --key "$files/issuer.pem" --certificates "$files/chain.crt" \
+  --issuer "did:x509:0:sha256:$fingerprint::subject:CN:scitt-interop" \
+  --allow key-base64url --allow register-status --allow resolve-status \
+  --allow refused-headers || {
   tail -n 50 "$work/log" >&2
   exit 1
 }

@@ -1,6 +1,7 @@
 name: Interop with scitt-ccf-ledger
 
-# Builds and starts Microsoft's service, and registers statements with it.
+# Builds and starts Microsoft's service, registers statements with it, and runs
+# the conformance program against it.
 # Once a week, by hand, and when a change touches what only this tests. No
 # required check: the build takes long and needs several other sites.
 on:
@@ -8,7 +9,7 @@ on:
     - cron: '23 4 * * 3'
   workflow_dispatch:
   pull_request:
-    paths: ['crates/scitt/src/ccf.rs', 'interop/tests/ccf_ledger.rs', 'scripts/interop-ccf.sh', '.github/workflows/interop-ccf.yml']
+    paths: ['crates/scitt/src/ccf.rs', 'crates/scitt-conformance/**', 'interop/tests/ccf_ledger.rs', 'scripts/interop-ccf.sh', '.github/workflows/interop-ccf.yml']
 
 permissions:
   contents: read
@@ -32,5 +33,5 @@ jobs:
           persist-credentials: false
       - name: Install the toolchain
         run: rustup toolchain install
-      - name: Build and start the service, and register statements
+      - name: Build and start the service, register statements, test conformance
         run: scripts/interop-ccf.sh

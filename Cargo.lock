@@ -853,6 +853,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "scitt-conformance"
+version = "0.0.0"
+dependencies = [
+ "base64",
+ "ciborium",
+ "clap",
+ "httpdate",
+ "rustls",
+ "rustls-native-certs",
+ "scitt",
+ "scitt-server",
+ "serde_json",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
 name = "scitt-server"
 version = "0.1.0"
 dependencies = [

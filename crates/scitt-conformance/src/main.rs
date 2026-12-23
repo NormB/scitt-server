@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The scitt-server contributors
+//! The program `scitt-conformance`. The README of the crate describes it.
+
+mod cbor;
+mod checks;
+mod http;
+mod keys;
+mod report;
+mod run;
+mod statement;
+
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use clap::Parser;
+use clap::builder::PossibleValuesParser;
+use scitt::signer::SigningKey;
+
+use crate::http::{Base, Settings, Site};
+use crate::report::{Report, printable};
+use crate::run::{EntryRule, Options, Run};
+use crate::statement::{Issuer, Statement};
+
+const AFTER_HELP: &str = "\
+What it does to the log: without a statement it registers nothing. With one it makes
+1 entry, or 2 if the service answers with 202 and does not know a statement again. The
+other statements it sends are ones that a service has to refuse: each that is
+registered all the same is one more entry, which the report calls WRONG ENTRY.
+
+Exit status:
+   0  No requirement is broken, as far as it was tested: look at NOT-TESTED, too
+   1  A requirement is broken (with --strict also a SHOULD)
+   2  The command line is wrong
+   3  A file cannot be used
+   4  The service did not answer
+   5  No requirement is broken, but the service gave no receipt for the statement, so
+      a part was not tested";
+
+/// Tests a SCITT transparency service from outside against RFC 10103 (SCRAPI), and
+/// the receipts against RFC 9942 and RFC 9943. Use it on a service of yours, or with
+/// the consent of its operator
+#[derive(Parser)]
+#[command(version, after_help = AFTER_HELP)]
+#[expect(clippy::struct_excessive_bools, reason = "each is an option of its own")]
+struct Cli {
+    /// The service: https, or http for one on this machine
+    #[arg(long, required_unless_present = "list")]
+    url: Option<String>,
+
+    /// A signed statement that the service accepts
+    #[arg(long, value_name = "FILE", conflicts_with = "key")]
+    statement: Option<PathBuf>,
+    /// The private key (PKCS #8, PEM) of an issuer that the service accepts. Each run
+    /// then signs a new statement about a digest
+    #[arg(long, value_name = "PEM", requires = "issuer")]
+    key: Option<PathBuf>,
+    /// The name of that issuer
+    #[arg(long, requires = "key")]
+    issuer: Option<String>,
+    /// The subject of the new statement
+    #[arg(long, requires = "key", default_value = "urn:example:scitt-conformance")]
+    subject: String,
+    /// The certificates of that issuer, its own first, for a service that wants them
+    /// in the statement (x5chain)
+    #[arg(long, value_name = "PEM", requires = "key")]
+    certificates: Option<PathBuf>,
+
+    /// The URL that the service has in its own answers, if it is not that of --url
+    #[arg(long, value_name = "URL")]
+    public_url: Option<String>,
+    /// Added to the query of every request, for example api-version=1
+    #[arg(long, value_name = "TEXT")]
+    query: Option<String>,
+    /// A file with a token, sent as Authorization: Bearer
+    #[arg(long, value_name = "FILE")]
+    token_file: Option<PathBuf>,
+    /// Trust only the certificate authorities in this PEM file
+    #[arg(long, value_name = "PEM")]
+    ca: Option<PathBuf>,
+    /// Allow TLS without ML-KEM (FIPS 203), and TLS 1.2
+    #[arg(long)]
+    allow_classical_tls: bool,
+    /// Allow http to another machine. The check transport then fails
+    #[arg(long)]
+    insecure_plain_http_on_network: bool,
+
+    /// How the log makes the entry from a statement, for a tree of RFC 9162: no
+    /// document says it
+    #[arg(long, value_name = "RULE", default_value = "any")]
+    entry_rule: EntryRule,
+    /// How long to wait for a receipt after a 202, in seconds
+    #[arg(long, value_name = "SECONDS", default_value_t = 60)]
+    timeout: u64,
+    /// Send up to this many requests one after the other until one is answered with
+    /// 429. This is a load, and can lock this address out for a while
+    #[arg(long, value_name = "NUMBER", default_value_t = 0)]
+    rate_limit_requests: u32,
+
+    /// A check that may fail, for a departure that is known
+    #[arg(long, value_name = "CHECK", hide_possible_values = true,
+        value_parser = PossibleValuesParser::new(checks::ALL.iter().map(|check| check.name)))]
+    allow: Vec<String>,
+    /// Fail for a broken SHOULD, too
+    #[arg(long)]
+    strict: bool,
+    /// Write the report as JSON to this file, or to standard output with -, in
+    /// place of the text
+    #[arg(long, value_name = "FILE")]
+    json: Option<PathBuf>,
+    /// Print every check with its requirement, and send nothing
+    #[arg(long)]
+    list: bool,
+}
+
+/// Why there is no report.
+enum Failure {
+    /// The status 3.
+    File(String),
+    /// The status 4.
+    Service(String),
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    if cli.list {
+        return print(&report::list(), 0);
+    }
+    let url = cli.url.clone().unwrap_or_default();
+    let (status, message) = match test(&cli, &url) {
+        Ok(report) => return finish(&cli, &url, &report),
+        Err(Failure::File(message)) => (3, message),
+        Err(Failure::Service(message)) => (4, format!("{url} did not answer: {message}")),
+    };
+    eprintln!("scitt-conformance: {}", printable(&message));
+    ExitCode::from(status)
+}
+
+fn finish(cli: &Cli, url: &str, report: &Report) -> ExitCode {
+    let status = if report.has_failed(cli.strict) {
+        1
+    } else if report.incomplete.is_some() {
+        5
+    } else {
+        0
+    };
+    let Some(path) = &cli.json else { return print(&report.text(), status) };
+    let json = report.json(url, status);
+    if path == Path::new("-") {
+        return print(&json, status);
+    }
+    if let Err(error) = std::fs::write(path, json) {
+        eprintln!("scitt-conformance: {}: {error}", path.display());
+        return ExitCode::from(3);
+    }
+    print(&report.text(), status)
+}
+
+fn print(text: &str, status: u8) -> ExitCode {
+    // A reader that went away does not change what the run found.
+    let _ = std::io::stdout().write_all(text.as_bytes());
+    ExitCode::from(status)
+}
+
+fn test(cli: &Cli, url: &str) -> Result<Report, Failure> {
+    let base = |url: &str| Base::read(url).map_err(Failure::File);
+    let settings = Settings {
+        base: base(url)?,
+        public: cli.public_url.as_deref().map(base).transpose()?,
+        query: cli.query.clone(),
+        token: cli.token_file.as_deref().map(read_text).transpose()?.map(|t| t.trim().to_owned()),
+        classical_tls: cli.allow_classical_tls,
+    };
+    let secure = settings.base.is_https() || settings.base.is_loopback();
+    if !secure && !cli.insecure_plain_http_on_network {
+        let message = "http to another machine needs --insecure-plain-http-on-network";
+        return Err(Failure::File(message.to_owned()));
+    }
+    let site = Site::new(settings, cli.ca.as_deref()).map_err(Failure::File)?;
+    let issuer = cli.key.as_deref().map(|key| read_issuer(cli, key)).transpose()?;
+    let bytes = match (&issuer, &cli.statement) {
+        (Some(issuer), _) => {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+            let content = format!("scitt-conformance {now}");
+            Some(issuer.statement(content.as_bytes()).map_err(Failure::File)?)
+        }
+        (None, Some(path)) => Some(std::fs::read(path).map_err(|error| of_file(path, &error))?),
+        (None, None) => None,
+    };
+    let statement = bytes.map(Statement::read).transpose();
+    let statement = statement.map_err(|error| Failure::File(format!("the statement: {error}")))?;
+    eprintln!(
+        "scitt-conformance: testing {}: {}",
+        printable(url),
+        if statement.is_some() {
+            "1 entry in its log, or 2 if it answers with 202"
+        } else {
+            "no entry in its log, and no check that needs one"
+        }
+    );
+    let options = Options {
+        timeout: Duration::from_secs(cli.timeout),
+        entry_rule: cli.entry_rule,
+        rate_limit_requests: cli.rate_limit_requests,
+    };
+    let run = Run::new(site, options, Report::new(cli.allow.clone()));
+    run.all(statement.as_ref(), issuer.as_ref()).map_err(|error| {
+        let hint = if error.contains("HandshakeFailure") && !cli.allow_classical_tls {
+            ". Perhaps it has no ML-KEM (FIPS 203): --allow-classical-tls allows that"
+        } else {
+            ""
+        };
+        Failure::Service(error + hint)
+    })
+}
+
+fn read_issuer(cli: &Cli, key: &Path) -> Result<Issuer, Failure> {
+    let certificates = cli.certificates.as_deref().map(http::certificates).transpose();
+    let certificates = certificates.map_err(Failure::File)?.unwrap_or_default();
+    Ok(Issuer {
+        key: SigningKey::from_pkcs8_pem(&read_text(key)?).map_err(|error| of_file(key, &error))?,
+        name: cli.issuer.clone().unwrap_or_default(),
+        subject: cli.subject.clone(),
+        certificates: certificates.iter().map(|one| one.der().to_vec()).collect(),
+    })
+}
+
+fn read_text(path: &Path) -> Result<String, Failure> {
+    std::fs::read_to_string(path).map_err(|error| of_file(path, &error))
+}
+
+fn of_file(path: &Path, error: &dyn std::fmt::Display) -> Failure {
+    Failure::File(format!("{}: {error}", path.display()))
+}

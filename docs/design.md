@@ -481,6 +481,7 @@ and a formal model of it in its repository, which can be the starting point.
 |---|---|---|
 | `scitt` | Build and check statements; hash envelope; verify receipts (RFC 9162, and the CCF tree for interoperability); tree proofs; checkpoints, cosignatures; the SCRAPI client | Async runtime, sockets, files, policy |
 | `scitt-server` | HTTP, policy, storage, witnesses, operations | - |
+| `scitt-conformance` | Tests a service of anybody from outside; not published yet | Anything a user of a service needs |
 
 The client performs no input or output: it says which request to send next and
 is given the answer. So sipnab keeps its blocking HTTP code, and vcon-server
@@ -532,7 +533,7 @@ single one (D9). Its own tree code can stay as it is.
 | Our receipts, checked by others | scitt-cose in Python, Go and Rust | Every change |
 | Our client against another service | scitt-ccf-ledger in a container, "virtual" mode, x86-64 | Nightly |
 | Witness protocol | [transparency-dev/witness](https://github.com/transparency-dev/witness) | Nightly |
-| SCRAPI conformance | A black-box test program that takes any URL, one test per requirement of the RFC | Every change; offered to other projects |
+| SCRAPI conformance | `scitt-conformance`, a black-box test program that takes any URL, one check per requirement of the RFC ([specification](spec.md), section 22) | Every change; weekly against scitt-ccf-ledger; offered to other projects |
 
 Expected differences with scitt-ccf-ledger, from its [source][ccf-ops]: it
 follows SCRAPI 09, so a running registration gives 303 and then 302, or an
