@@ -28,7 +28,7 @@ use crate::issuer::{Issuer, Signed};
 use crate::keys::{self, KeyStates, KeysStatement, Newness, State, StatesOptions};
 use crate::receipts::{self, Checked, MAX_RECEIPTS, Outcome, ReceiptOptions, Registration, Source};
 use crate::report::{Exit, Failure, Members, cbor_to_json, hex, map_to_json, members};
-use crate::signer_command::KeyOptions;
+use crate::signer_command::{Key, KeyOptions};
 
 const CLASSICAL_TLS: &str = "--allow-classical-tls: the connection may be without ML-KEM \
     (FIPS 203), and then who records it may read it one day with a quantum computer.";
@@ -103,6 +103,11 @@ pub(crate) enum Command {
     /// Show what is in a statement, a receipt or a public key. Nothing is
     /// checked
     Inspect(Inspect),
+    /// Serve an AI agent on this machine: tools of the Model Context Protocol on
+    /// standard input and output. The keys, the service and the directories are
+    /// those that you name here
+    #[cfg(feature = "mcp")]
+    Mcp(Box<crate::mcp::Mcp>),
 }
 
 #[derive(Args)]
@@ -182,6 +187,13 @@ impl From<Hash> for HashAlgorithm {
 struct Service {
     #[arg(long, help = "The service: https, or http://127.0.0.1:PORT for one on this machine")]
     url: String,
+    #[command(flatten)]
+    connection: Connection,
+}
+
+/// How to reach a service.
+#[derive(Args)]
+pub(crate) struct Connection {
     /// Trust only the certificate authorities in this PEM file for the
     /// connection, and not those of the system
     #[arg(long, value_name = "PEM")]
@@ -198,6 +210,21 @@ impl Service {
         allow_classical_receipts: bool,
         withdrawn_keys: Vec<PublicKey>,
     ) -> Result<Client, Failure> {
+        self.connection.client(&self.url, allow_classical_receipts, withdrawn_keys)
+    }
+
+    fn warnings(&self) -> Vec<&'static str> {
+        self.connection.warnings()
+    }
+}
+
+impl Connection {
+    pub(crate) fn client(
+        &self,
+        url: &str,
+        allow_classical_receipts: bool,
+        withdrawn_keys: Vec<PublicKey>,
+    ) -> Result<Client, Failure> {
         let mut settings = Settings::default();
         if let Some(path) = &self.ca {
             settings.roots = Roots::Pem(files::read_text(path)?);
@@ -205,10 +232,10 @@ impl Service {
         settings.allow_classical_tls = self.allow_classical_tls;
         settings.allow_classical_receipts = allow_classical_receipts;
         settings.withdrawn_keys = withdrawn_keys;
-        Ok(Client::new(&self.url, &settings)?)
+        Ok(Client::new(url, &settings)?)
     }
 
-    fn warnings(&self) -> Vec<&'static str> {
+    pub(crate) fn warnings(&self) -> Vec<&'static str> {
         if self.allow_classical_tls { vec![CLASSICAL_TLS] } else { Vec::new() }
     }
 }
@@ -376,6 +403,8 @@ impl Command {
             Self::Attach(_) => "attach",
             Self::Verify(_) => "verify",
             Self::Inspect(_) => "inspect",
+            #[cfg(feature = "mcp")]
+            Self::Mcp(_) => "mcp",
         }
     }
 
@@ -388,6 +417,8 @@ impl Command {
             Self::Attach(options) => attach::attach(options),
             Self::Verify(options) => verify(options),
             Self::Inspect(options) => inspect(options),
+            #[cfg(feature = "mcp")]
+            Self::Mcp(options) => crate::mcp::run(options),
         }
     }
 }
@@ -428,17 +459,7 @@ fn key_warnings(key: &PublicKey) -> Vec<&'static str> {
 
 fn sign(options: &Sign) -> Result<Members, Failure> {
     let key = options.key.open(files::read_private_key, files::read_public_key)?;
-    let algorithm = match key.public_key().key_type() {
-        KeyType::P256 => Algorithm::Es256,
-        KeyType::P384 => Algorithm::Es384,
-        KeyType::Ed25519 => Algorithm::Ed25519,
-        KeyType::MlDsa65 => Algorithm::MlDsa65,
-        KeyType::MlDsa87 => Algorithm::MlDsa87,
-        _ => {
-            let message = "a key of this type signs no statements";
-            return Err(Failure::new(Exit::Input, "unsupported", message));
-        }
-    };
+    let algorithm = signing_algorithm(key.public_key())?;
     let digest = match (&options.digest, &options.file) {
         (Some(digest), _) => digest.clone(),
         (None, Some(file)) => {
@@ -447,16 +468,8 @@ fn sign(options: &Sign) -> Result<Members, Failure> {
         }
         (None, None) => return Err(Failure::new(Exit::Input, "file", "there is no file")),
     };
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-
-    let wrong = |error| Failure::input("the statement", error);
-    let mut draft =
-        Draft::hash_envelope(&options.issuer, &options.subject, digest.hash, &digest.bytes)
-            .map_err(wrong)?
-            .issued_at(i64::try_from(now.as_secs()).unwrap_or(i64::MAX));
-    if let Some(content_type) = &options.content_type {
-        draft = draft.preimage_content_type(content_type.as_str());
-    }
+    let (issuer, subject) = (options.issuer.as_str(), options.subject.as_str());
+    let mut draft = draft_about(issuer, subject, &digest, options.content_type.as_deref())?;
     let mut warnings = key_warnings(key.public_key());
     draft = match &options.certificates {
         None => draft.key(key.public_key()),
@@ -477,14 +490,7 @@ fn sign(options: &Sign) -> Result<Members, Failure> {
             draft.certificates(certificates)
         }
     };
-    let unsigned = draft.prepare(algorithm).map_err(wrong)?;
-    let bytes = unsigned.sign_with(&key)?;
-    let statement = Statement::read(&bytes).map_err(wrong)?;
-    // The rules by which `register` will send it.
-    HashOnlyProfile::default().check(&statement).map_err(|error| {
-        let message = format!("the statement was not written: it breaks the rule {error}");
-        Failure::new(Exit::Input, error.as_str(), message)
-    })?;
+    let (bytes, statement) = signed_statement(draft, &key, algorithm)?;
     let mut file = NewFile::create(&options.out)?;
     file.write(&bytes)?;
     file.keep()?;
@@ -495,6 +501,56 @@ fn sign(options: &Sign) -> Result<Members, Failure> {
     out.insert("key".to_owned(), key_to_json(key.public_key()));
     out.insert("warnings".to_owned(), json!(warnings));
     Ok(out)
+}
+
+/// The algorithm by which a key of this type signs statements.
+pub(crate) fn signing_algorithm(key: &PublicKey) -> Result<Algorithm, Failure> {
+    Ok(match key.key_type() {
+        KeyType::P256 => Algorithm::Es256,
+        KeyType::P384 => Algorithm::Es384,
+        KeyType::Ed25519 => Algorithm::Ed25519,
+        KeyType::MlDsa65 => Algorithm::MlDsa65,
+        KeyType::MlDsa87 => Algorithm::MlDsa87,
+        _ => {
+            let message = "a key of this type signs no statements";
+            return Err(Failure::new(Exit::Input, "unsupported", message));
+        }
+    })
+}
+
+/// A statement about `digest`, of now, without the key of the issuer.
+pub(crate) fn draft_about(
+    issuer: &str,
+    subject: &str,
+    digest: &GivenDigest,
+    content_type: Option<&str>,
+) -> Result<Draft, Failure> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let draft = Draft::hash_envelope(issuer, subject, digest.hash, &digest.bytes)
+        .map_err(|error| Failure::input("the statement", error))?
+        .issued_at(i64::try_from(now.as_secs()).unwrap_or(i64::MAX));
+    Ok(match content_type {
+        Some(content_type) => draft.preimage_content_type(content_type),
+        None => draft,
+    })
+}
+
+/// The signed statement, as bytes and read again.
+pub(crate) fn signed_statement(
+    draft: Draft,
+    key: &Key,
+    algorithm: Algorithm,
+) -> Result<(Vec<u8>, Statement), Failure> {
+    let wrong = |error| Failure::input("the statement", error);
+    let unsigned = draft.prepare(algorithm).map_err(wrong)?;
+    let bytes = unsigned.sign_with(key)?;
+    let statement = Statement::read(&bytes).map_err(wrong)?;
+    // The rules by which `register` will send it.
+    HashOnlyProfile::default().check(&statement).map_err(|error| {
+        let message = format!("the statement was not written: it breaks the rule {error}");
+        Failure::new(Exit::Input, error.as_str(), message)
+    })?;
+    Ok((bytes, statement))
 }
 
 fn fetch_keys(options: &FetchKeys) -> Result<Members, Failure> {
@@ -713,7 +769,7 @@ fn verify(options: &Verify) -> Result<Members, Failure> {
     let broken = conforming.as_ref().err().copied();
     let roots = options.issuer_root.as_deref();
     let issuer = Issuer::read(options.issuer_key.as_deref(), roots, &options.issuer_purpose)?;
-    let services = options.receipts.services()?;
+    let services = options.receipts.trust.services()?;
     let sources = options.receipts.sources(&statement)?;
 
     let mut warnings: Vec<String> = Vec::new();
@@ -740,36 +796,33 @@ fn verify(options: &Verify) -> Result<Members, Failure> {
         warnings.push(NO_KEY.to_owned());
     }
 
-    let mut claims = Claims::default();
-    let mut out = Members::new();
-    let entry = statement.entry();
-    let allowed = options.allow_classical_signatures;
-    let checked: Vec<Checked<'_>> =
-        sources.iter().map(|source| source.check(&entry, &services, allowed)).collect();
-    // Certificates have to be valid when the statement was registered.
-    let registered = checked.iter().filter_map(Checked::registered_at).min();
-    let signed = match &conforming {
-        Ok(statement) => issuer.check(statement, registered, allowed, &mut claims, &mut out),
-        Err(_) => issuer.check_cose(&statement, allowed, &mut claims),
-    };
-    let signed = signed.and_then(|signed| check_statement(options, &signed, broken, &mut claims));
-    let ended = signed.and_then(|()| {
-        if sources.is_empty() {
-            claims.not_proven("registered", "No receipt was given, so none was checked.");
+    let digest_of_file;
+    let compared = match (&options.file, &options.digest) {
+        (Some(path), _) => {
+            digest_of_file = |hash| files::digest(path, hash);
+            Compared::File(&digest_of_file, path)
         }
-        let subject = match statement.claims().and_then(|claims| claims.get(2)) {
-            Some(scitt::cbor::Value::Text(subject)) => Some(subject.as_str()),
-            _ => None,
-        };
-        for (at, receipt) in checked.iter().enumerate() {
-            claims.receipt = Some(at + 1);
-            claims.of_receipt(receipt, subject);
+        (None, Some(digest)) => Compared::Digest(digest),
+        (None, None) => Compared::Nothing,
+    };
+    let question = Question {
+        statement: &statement,
+        conforming: conforming.as_ref().map_err(|rule| *rule),
+        issuer: &issuer,
+        compared,
+        services: &services,
+        sources: &sources,
+        required: options.receipts.trust.required(),
+        allow_classical: options.allow_classical_signatures,
+    };
+    let Findings { checked, claims, certificates: mut out, ended } = question.answer();
+    if let Some(checked) = checked {
+        for receipt in &checked {
             let not_named = receipt.found.as_ref().and_then(|found| {
                 found.service.states.as_ref()?.not_named(&found.registration.key.thumbprint())
             });
             warnings.extend(not_named.map(str::to_owned));
         }
-        claims.receipt = None;
         let receipts = sources.iter().zip(&checked).enumerate();
         let receipts = receipts.map(|(at, (source, checked))| source.to_json(at + 1, checked));
         out.append(&mut statement_to_json(&statement));
@@ -777,8 +830,7 @@ fn verify(options: &Verify) -> Result<Members, Failure> {
         // all of them.
         out.remove("post_quantum");
         out.insert("receipts".to_owned(), receipts.collect());
-        verdict(options, &sources, &checked, &claims)
-    });
+    }
     out.append(&mut claims.into_members());
     out.insert("conforming".to_owned(), broken.is_none().into());
     out.insert("keys_statements".to_owned(), states().map(KeyStates::to_json).collect());
@@ -793,16 +845,86 @@ fn verify(options: &Verify) -> Result<Members, Failure> {
     }
 }
 
+/// What a file or digest that was given is compared with.
+pub(crate) enum Compared<'a> {
+    Nothing,
+    /// What reads the file and gives its digest, and its name for messages. It is
+    /// called only after the signature of the issuer was checked.
+    File(&'a dyn Fn(HashAlgorithm) -> Result<Vec<u8>, Failure>, &'a Path),
+    Digest(&'a GivenDigest),
+}
+
+/// A statement, and all that the user trusts and asks for.
+pub(crate) struct Question<'a> {
+    pub(crate) statement: &'a CoseStatement,
+    /// The same by the rules of RFC 9943, or the rule that it breaks, if the user
+    /// allows that.
+    pub(crate) conforming: Result<&'a Statement, scitt::Error>,
+    pub(crate) issuer: &'a Issuer,
+    pub(crate) compared: Compared<'a>,
+    pub(crate) services: &'a [receipts::Service],
+    pub(crate) sources: &'a [Source],
+    /// How many services have to have registered it.
+    pub(crate) required: usize,
+    pub(crate) allow_classical: bool,
+}
+
+pub(crate) struct Findings<'a> {
+    /// What came out for each receipt. `None` if a check of the statement itself
+    /// failed.
+    pub(crate) checked: Option<Vec<Checked<'a>>>,
+    pub(crate) claims: Claims,
+    /// The certificates of the issuer, if they were checked.
+    pub(crate) certificates: Members,
+    pub(crate) ended: Result<(), Failure>,
+}
+
+impl<'a> Question<'a> {
+    pub(crate) fn answer(self) -> Findings<'a> {
+        let (mut claims, mut certificates) = (Claims::default(), Members::new());
+        let allowed = self.allow_classical;
+        let entry = self.statement.entry();
+        let check = |source: &Source| source.check(&entry, self.services, allowed);
+        let checked: Vec<Checked<'a>> = self.sources.iter().map(check).collect();
+        // Certificates have to be valid when the statement was registered.
+        let registered = checked.iter().filter_map(Checked::registered_at).min();
+        let signed = match self.conforming {
+            Ok(statement) => {
+                let out = &mut certificates;
+                self.issuer.check(statement, registered, allowed, &mut claims, out)
+            }
+            Err(_) => self.issuer.check_cose(self.statement, allowed, &mut claims),
+        };
+        let signed = signed.and_then(|signed| check_statement(&self, &signed, &mut claims));
+        if let Err(failure) = signed {
+            return Findings { checked: None, claims, certificates, ended: Err(failure) };
+        }
+        if self.sources.is_empty() {
+            claims.not_proven("registered", "No receipt was given, so none was checked.");
+        }
+        let subject = match self.statement.claims().and_then(|claims| claims.get(2)) {
+            Some(scitt::cbor::Value::Text(subject)) => Some(subject.as_str()),
+            _ => None,
+        };
+        for (at, receipt) in checked.iter().enumerate() {
+            claims.receipt = Some(at + 1);
+            claims.of_receipt(receipt, subject);
+        }
+        claims.receipt = None;
+        let ended = verdict(&self, &checked, &claims);
+        Findings { checked: Some(checked), claims, certificates, ended }
+    }
+}
+
 /// Whether what is proven is what the user asked for. A check that failed counts
 /// more than one that could not be made, and that more than a classical
 /// signature.
 fn verdict(
-    options: &Verify,
-    sources: &[Source],
+    question: &Question<'_>,
     checked: &[Checked<'_>],
     claims: &Claims,
 ) -> Result<(), Failure> {
-    let required = options.receipts.required();
+    let (required, sources) = (question.required, question.sources);
     let of_receipt = |at: usize| match sources.len() {
         1 => "the receipt".to_owned(),
         count => format!("receipt {} of {count}", at + 1),
@@ -825,7 +947,7 @@ fn verdict(
     if with_classical >= required {
         let needed = |part: Part| part == Part::Statement || registered < required;
         let classical = claims.classical(needed);
-        if classical.is_empty() || options.allow_classical_signatures {
+        if classical.is_empty() || question.allow_classical {
             return Ok(());
         }
         let message = format!(
@@ -877,29 +999,28 @@ fn in_doubt(failure: Failure, states: &KeyStates, key: &[u8; 32]) -> Failure {
 /// Checks the file or digest if there is one, for a statement whose issuer is
 /// checked.
 fn check_statement(
-    options: &Verify,
+    question: &Question<'_>,
     signed: &Signed<'_>,
-    broken: Option<scitt::Error>,
     claims: &mut Claims,
 ) -> Result<(), Failure> {
     claims.signed(Part::Statement, signed.algorithm);
     claims.not_proven("truth", "That what the issuer states is true.");
-    if let Some(rule) = broken {
+    if let Err(rule) = question.conforming {
         let text =
             format!("That this is a statement as RFC 9943 defines it. It breaks a rule: {rule}.");
         claims.not_proven("conforming", &text);
     }
 
-    if let Some(path) = &options.file {
+    if let Compared::File(digest_of_file, path) = question.compared {
         let (hash, digest) = digest_of(signed)?;
-        if files::digest(path, hash)? != digest {
+        if digest_of_file(hash)? != digest {
             let message = format!("{} is not the file of this statement", path.display());
             return Err(Failure::new(Exit::Check, "file-digest", message));
         }
         claims.proven("file", "The file is, byte for byte, the one that the statement is about.");
         return Ok(());
     }
-    if let Some(given) = &options.digest {
+    if let Compared::Digest(given) = question.compared {
         let (hash, digest) = digest_of(signed)?;
         if hash != given.hash {
             let message = format!(
@@ -1114,6 +1235,16 @@ impl Claims {
             _ => newest.to_owned(),
         };
         self.not_proven("newest-keys-statement", &newest);
+    }
+
+    /// The words of what is proven, or of what is not.
+    #[cfg(feature = "mcp")]
+    pub(crate) fn words(&self, proven: bool) -> Vec<&str> {
+        let claims = if proven { &self.proven } else { &self.not_proven };
+        let mut words: Vec<&str> =
+            claims.iter().filter_map(|claim| claim["what"].as_str()).collect();
+        words.dedup();
+        words
     }
 
     fn into_members(self) -> Members {

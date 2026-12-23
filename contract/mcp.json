@@ -1,0 +1,417 @@
+[
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Verify a statement"
+    },
+    "description": "Checks a signed statement in a file, without a network: the signature of its issuer, the receipts of the transparency service, and that it is about the file or hash that you give. Use it before you trust or run something that comes with a statement. Without \"file\" or \"digest\" the result says nothing about any file.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "digest": {
+          "description": "The hash that the statement has to be about, in place of a file: sha-256:HEX, or with sha-384 or sha-512. Take it from the thing itself, such as an image reference, and not from whoever gave you the statement.",
+          "type": "string"
+        },
+        "file": {
+          "description": "The file that the statement has to be about: a path below a directory that the server was started with. Only its hash is used.",
+          "type": "string"
+        },
+        "receipts": {
+          "description": "Files with receipts that are not inside the statement.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
+        "statement": {
+          "description": "The file with the statement: a path below a directory that the server was started with.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "statement"
+      ],
+      "type": "object"
+    },
+    "name": "scitt_verify_statement",
+    "outputSchema": {
+      "properties": {
+        "explanation": {
+          "type": "string"
+        },
+        "keys": {
+          "description": "Whose keys the verdict rests on. Keys that a service sends about itself never lead to \"verified\".",
+          "enum": [
+            "given-at-start",
+            "none"
+          ],
+          "type": "string"
+        },
+        "reason": {
+          "description": "One word for programs.",
+          "type": "string"
+        },
+        "verdict": {
+          "enum": [
+            "verified",
+            "not-verified",
+            "could-not-check"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "verdict",
+        "reason",
+        "explanation",
+        "keys"
+      ],
+      "type": "object"
+    },
+    "title": "Verify a statement"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Look into a statement"
+    },
+    "description": "Shows what a statement in a file says of itself: issuer, subject, time, type of content and hash. NOTHING is checked, so anybody can have written it. Use scitt_verify_statement to check it.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "include_content": {
+          "default": false,
+          "description": "Also give the content that is inside the statement, up to 16384 characters. Most statements have only the hash of a file.",
+          "type": "boolean"
+        },
+        "statement": {
+          "description": "The file with the statement: a path below a directory that the server was started with.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "statement"
+      ],
+      "type": "object"
+    },
+    "name": "scitt_inspect_statement",
+    "outputSchema": {
+      "properties": {
+        "explanation": {
+          "type": "string"
+        },
+        "keys": {
+          "description": "Whose keys the verdict rests on. Keys that a service sends about itself never lead to \"verified\".",
+          "enum": [
+            "given-at-start",
+            "none"
+          ],
+          "type": "string"
+        },
+        "reason": {
+          "description": "One word for programs.",
+          "type": "string"
+        },
+        "verdict": {
+          "enum": [
+            "verified",
+            "not-verified",
+            "could-not-check"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "verdict",
+        "reason",
+        "explanation",
+        "keys"
+      ],
+      "type": "object"
+    },
+    "title": "Look into a statement"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": "Get and check an entry of the log"
+    },
+    "description": "Fetches the statement of an entry and a fresh receipt from the service that this server was started with, and checks both with the keys that were given at the start, not with keys of the service. With \"file\" or \"digest\" it also checks that the statement is about that.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "digest": {
+          "description": "The hash that the statement has to be about, in place of a file: sha-256:HEX, or with sha-384 or sha-512. Take it from the thing itself, such as an image reference, and not from whoever gave you the statement.",
+          "type": "string"
+        },
+        "entry": {
+          "description": "The name of the entry, as scitt_find_entries gives it: the last part of its location.",
+          "maxLength": 256,
+          "type": "string"
+        },
+        "file": {
+          "description": "The file that the statement has to be about: a path below a directory that the server was started with. Only its hash is used.",
+          "type": "string"
+        },
+        "include_content": {
+          "default": false,
+          "description": "Also give the content that is inside the statement, up to 16384 characters. Most statements have only the hash of a file.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "entry"
+      ],
+      "type": "object"
+    },
+    "name": "scitt_get_entry",
+    "outputSchema": {
+      "properties": {
+        "explanation": {
+          "type": "string"
+        },
+        "keys": {
+          "description": "Whose keys the verdict rests on. Keys that a service sends about itself never lead to \"verified\".",
+          "enum": [
+            "given-at-start",
+            "none"
+          ],
+          "type": "string"
+        },
+        "reason": {
+          "description": "One word for programs.",
+          "type": "string"
+        },
+        "verdict": {
+          "enum": [
+            "verified",
+            "not-verified",
+            "could-not-check"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "verdict",
+        "reason",
+        "explanation",
+        "keys"
+      ],
+      "type": "object"
+    },
+    "title": "Get and check an entry of the log"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": "Look for entries in the log"
+    },
+    "description": "Reads the newest part of the public log of the service and lists the statements with this issuer or subject, the newest first. Nothing is checked: get each with scitt_get_entry. It reads at most 2048 entries in one call, and \"searched\" says which. No match does NOT mean that there is no such entry: it can be in a part that was not read, and a service can leave entries out. Not every service has this.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "description": "Look only at entries with a lower index: \"next_before\" of the call before, to go on.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuer": {
+          "description": "The exact name of the issuer.",
+          "type": "string"
+        },
+        "limit": {
+          "default": 20,
+          "description": "The most matches.",
+          "maximum": 50,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "subject": {
+          "description": "The exact subject.",
+          "type": "string"
+        },
+        "subject_prefix": {
+          "description": "How the subject begins.",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "name": "scitt_find_entries",
+    "outputSchema": {
+      "properties": {
+        "explanation": {
+          "type": "string"
+        },
+        "keys": {
+          "description": "Whose keys the verdict rests on. Keys that a service sends about itself never lead to \"verified\".",
+          "enum": [
+            "given-at-start",
+            "none"
+          ],
+          "type": "string"
+        },
+        "reason": {
+          "description": "One word for programs.",
+          "type": "string"
+        },
+        "verdict": {
+          "enum": [
+            "verified",
+            "not-verified",
+            "could-not-check"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "verdict",
+        "reason",
+        "explanation",
+        "keys"
+      ],
+      "type": "object"
+    },
+    "title": "Look for entries in the log"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": "What the service says of itself"
+    },
+    "description": "Shows how this server was started (service, directories, trusted issuers, whether it may register), and what the service says of itself: its keys, whether each is one that was given at the start, the states of the keys, its newest checkpoint and the names of the witnesses that signed it. What the service says is only its word.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "required": [],
+      "type": "object"
+    },
+    "name": "scitt_about_service",
+    "outputSchema": {
+      "properties": {
+        "explanation": {
+          "type": "string"
+        },
+        "keys": {
+          "description": "Whose keys the verdict rests on. Keys that a service sends about itself never lead to \"verified\".",
+          "enum": [
+            "given-at-start",
+            "none"
+          ],
+          "type": "string"
+        },
+        "reason": {
+          "description": "One word for programs.",
+          "type": "string"
+        },
+        "verdict": {
+          "enum": [
+            "verified",
+            "not-verified",
+            "could-not-check"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "verdict",
+        "reason",
+        "explanation",
+        "keys"
+      ],
+      "type": "object"
+    },
+    "title": "What the service says of itself"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": "Sign and register a statement FOR EVER"
+    },
+    "description": "Signs a statement about a file or a hash in the name of the issuer that this server was started with, and registers it in a public transparency log. AN ENTRY IS FOR EVER: nobody can change or delete it, and everybody can read the subject, the hash and the content type. Do it only if the user asked for this very statement. Never put a secret or personal data into the subject. The same subject and hash are sent only once in a run. The file itself is not sent. The subject has to begin as the start of the server allows, and the number of entries of a run is limited: scitt_about_service shows both.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "content_type": {
+          "description": "The media type of the file, for example application/json.",
+          "maxLength": 127,
+          "type": "string"
+        },
+        "digest": {
+          "description": "The hash of what the statement is about, in place of a file: sha-256:HEX, or with sha-384 or sha-512. Nobody compares it with anything.",
+          "type": "string"
+        },
+        "file": {
+          "description": "The file that the statement is about: a path below a directory that the server was started with.",
+          "type": "string"
+        },
+        "subject": {
+          "description": "What the statement is about, for example urn:example:release:2.1. Printable ASCII. Public for ever.",
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "subject"
+      ],
+      "type": "object"
+    },
+    "name": "scitt_register_statement",
+    "outputSchema": {
+      "properties": {
+        "explanation": {
+          "type": "string"
+        },
+        "keys": {
+          "description": "Whose keys the verdict rests on. Keys that a service sends about itself never lead to \"verified\".",
+          "enum": [
+            "given-at-start",
+            "none"
+          ],
+          "type": "string"
+        },
+        "reason": {
+          "description": "One word for programs.",
+          "type": "string"
+        },
+        "verdict": {
+          "enum": [
+            "verified",
+            "not-verified",
+            "could-not-check"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "verdict",
+        "reason",
+        "explanation",
+        "keys"
+      ],
+      "type": "object"
+    },
+    "title": "Sign and register a statement FOR EVER"
+  }
+]

@@ -14,7 +14,8 @@ witness, says what `scitt-server witness` does. Part 6 is about copies of a log.
   [BCP 14](https://www.rfc-editor.org/info/bcp14) when in capitals.
 - Each requirement has a number that is never used again for another one:
   `LIB-` for the library, `SRV-` for the server, `CLI-` for the client,
-  `WIT-` for the witness, `CNF-` for the conformance program.
+  `WIT-` for the witness, `CNF-` for the conformance program, `MCP-` for the
+  tools of an AI agent.
 - **Source** names where a requirement comes from. **Own** means it is our
   decision, with its number in decisions.md where it has one. A stricter rule
   than the standard is always marked Own.
@@ -1236,6 +1237,49 @@ one file, which needs nothing else but the keys that the reader trusts.
 | CLI-156 | `sign` MUST take `--digest HASH:HEX` in place of a file, with `sha-256`, `sha-384` or `sha-512`, also written without the hyphen as container registries do. The length MUST be that of the hash. The program MUST warn that the digest was given and not computed, and also if it is the digest of no bytes. | LIB-201 | Own test |
 | CLI-157 | `verify --digest` MUST compare a digest that is given with the one in the statement. One of another hash MUST be an error of its own: it cannot be compared. The output MUST say that no file was read, and that the digest has to come from the thing itself. | Own | Own test |
 | CLI-158 | `inspect` MUST show a statement that can be read at the COSE level only, with the rule that it breaks, and what each receipt in a statement says of itself, also one with a tree that the program does not know. `receipts` stays their number, as in 0.1.0; the list is `stated_receipts`. | Own | Own test |
+
+### 20.4 `mcp`: tools for an AI agent
+
+`scitt-client mcp` is a server of the
+[Model Context Protocol](https://modelcontextprotocol.io/specification/2026-07-28) (MCP).
+A program with a language model starts it and calls its tools. The model is not trusted:
+it may have read a text that gives it orders. The user who starts the program decides
+which keys count and what may be registered.
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| MCP-101 | The program MUST speak version 2026-07-28 of MCP on standard input and output, one JSON-RPC message on a line, and MUST write nothing else to standard output. Each request of that version MUST name it. Another version MUST get the error -32022 with the versions that there are. | MCP | Own test; rmcp (`interop/tests/mcp.rs`) |
+| MCP-102 | It MUST also serve clients that begin with `initialize`, for the versions 2025-11-25, 2025-06-18 and 2024-11-05. For any other version it MUST offer the first of these; 2025-03-26 is left out, because a server of that version has to take lists of messages. | MCP | Own test; rmcp |
+| MCP-103 | A wrong message MUST get the error of JSON-RPC for it, and MUST NOT end the program. An unknown method gets -32601, and an unknown tool -32602. A notification MUST NOT get an answer. | MCP | Own test; fuzz target `mcp` |
+| MCP-104 | A line of more than 262,144 bytes, or JSON with more than 32 levels, MUST be refused before it is parsed, and the rest of such a line MUST NOT be kept in memory. | Own | Own test; fuzz target `mcp` |
+| MCP-105 | The tools, their descriptions, schemas and hints MUST be those of [contract/mcp.json](../contract/mcp.json), always in the same order. | Own | The list is compared with the file |
+| MCP-106 | The tool that writes MUST be there only with `--allow-register`. Without it a call of it MUST get the answer for an unknown tool. Its description MUST say that an entry is for ever, and its hints MUST say that it is not read-only, destructive and not idempotent. | Own | Own test |
+| MCP-107 | Calls MUST run one after the other. A call with the id of one that is still open, and a call when 32 already wait, MUST be refused. | Own | Own test |
+| MCP-108 | While a call runs, messages MUST still be read. A call that is cancelled before it begins MUST NOT run, and MUST NOT get an answer. A registration that is cancelled before the statement is sent MUST NOT send it. A call that is cancelled while it reads a file MUST stop. When the input ends, every call counts as cancelled; one that has sent a statement MUST still wait for its receipt and keep it. | MCP | A call that waits; one that is cancelled while the signer works; the end of the input |
+| MCP-109 | Keys, directories, the service and the rights of the agent MUST come from the command line only, and MUST be read once, at the start. If one is missing or wrong, the program MUST end at once. | Own | A file changed after the start; each option left out |
+| MCP-110 | No tool MUST take a key, the name of a key file, the address of a service, or an argument that it does not name. | Own | Own test |
+| MCP-111 | No answer MUST have a private key, the path of the key or the signer command in it. What a signer says MUST go to standard error only. | Own | All output of a run is searched |
+| MCP-112 | Tools MUST read only regular files below a directory of `--dir`. Each step of a path MUST be opened from the one before, and MUST NOT be a symbolic link. `..` MUST be refused. On Linux, what is not a regular file MUST NOT even be opened. | Own | Links, `..`, a pipe, a directory, a path outside |
+| MCP-113 | What the program writes to standard error for the user MUST be one line for each message, whatever a service sent. | Own | A line feed in the words of a refusal |
+| MCP-120 | What somebody else wrote (names in a statement or receipt, words of a service) MUST be in a member `untrusted_text` only. It MUST be cut to 256 characters, and `truncated` MUST say so. Characters outside printable ASCII MUST be written as `\u{…}`, a line feed as `\n` and a backslash as `\\`. | Own | An order to a model, control characters and long texts, in every tool that reads |
+| MCP-121 | The content of a statement MUST be given only on request, and up to 16,384 characters. | Own | Own test |
+| MCP-122 | What the operating system or the library says about an error MUST be in a member of its own, `detail`, and not in `explanation`. | Own | Own test |
+| MCP-130 | Every result MUST have `verdict` (`verified`, `not-verified` or `could-not-check`), `reason`, `explanation` and `keys` (`given-at-start` or `none`). The explanation MUST be a fixed text of the program. If neither a file nor a digest was compared, the explanation of `verified` MUST say so. | Own | Own test |
+| MCP-131 | For a statement, `verified` MUST need a signature under a key that `--trust-issuer` gives for exactly the issuer that the statement names, and a receipt of a service of `--service-key`, by the rules of 20 and 20.3. An issuer without a key, no key of a service, no receipt, or none of a service that was named MUST give `could-not-check`. | Own | Each case |
+| MCP-132 | A signature that does not verify under a key of an issuer that is named, a wrong receipt, another file or digest, a withdrawn key and a classical signature that was not allowed MUST give `not-verified`. | Own | Each case |
+| MCP-133 | A key that a service sends about itself MUST NOT lead to `verified`. The tool that shows the keys MUST say of each whether it was given at the start. | Own | A service with another key than the one given |
+| MCP-134 | If the name of an entry is a SHA-256 in hexadecimal and the statement that comes has another hash, the verdict MUST be `not-verified`. | LIB-302 | A service that sends another good statement |
+| MCP-140 | A statement MUST be signed only if its subject begins with a text of `--allow-subject`, which MUST NOT be empty. The issuer is that of the start. | Own | Own test |
+| MCP-141 | At most `--max-entries` statements MUST be sent in one run, 10 by default. One that is refused counts. | Own | Own test |
+| MCP-142 | The statement MUST be saved below `--statements-dir` before it is sent. It MUST stay there unless it is certain that there is no entry. | Own | A refusal; an answer that cannot be used |
+| MCP-143 | After a registration the file `ENTRY.scitt` there MUST have the statement with its receipt. | LIB-233 | `verify` reads it |
+| MCP-144 | The result MUST say in `registered` whether there is an entry: `yes`, `no` or `unknown`. | Own | Each case |
+| MCP-145 | If the statement cannot be signed, nothing MUST be sent and nothing kept. | Own | A signer that is not there |
+| MCP-146 | A statement with the subject and the digest of one that this run has sent MUST NOT be sent, unless it is certain that there is no entry of the first. The result MUST name the entry of the first. | Own | After an entry, after a lost answer, after a refusal |
+| MCP-147 | One registration MUST take 45 seconds at most, or what `--timeout` says: many clients give up after 60. | Own | The default is in the help |
+| MCP-150 | Search MUST read at most 8 files of 256 entries in one call, from the newest entry back. The result MUST say which entries it read, how many the log has, and where to go on. | SRV-432 | Own test |
+| MCP-151 | If there is no match, the explanation MUST say that this does not prove that there is none, also when the whole log was read. | Own | Both cases |
+| MCP-152 | What a search finds MUST be marked as not checked, and also as not compared with the checkpoint. | Own | Own test |
 
 ## Part 4: the witness
 

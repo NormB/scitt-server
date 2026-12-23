@@ -107,6 +107,18 @@ pub enum Error {
     /// The service answered the request for its `keys` statement with this
     /// status. It does not say whether it has one.
     KeysStatementStatus(u16),
+    /// The request for something public had no complete answer.
+    NotFetched {
+        /// What went wrong.
+        cause: String,
+    },
+    /// The service answered a request for something public with this status. 204
+    /// says that the registration is still in progress.
+    Status(u16),
+    /// The answer to a request for something public is longer than it can be.
+    TooLong,
+    /// The name of an entry cannot be a part of a URL.
+    EntryId,
     /// The answer to the request for the `keys` statement is not a signed
     /// statement, or is too long.
     KeysStatement(scitt::Error),
@@ -179,6 +191,11 @@ impl fmt::Display for Error {
                 "the service answered the request for its signed statement about its keys with the \
                  status {status}"
             ),
+            Self::NotFetched { cause } => write!(f, "the service gave no answer: {cause}"),
+            Self::Status(204) => f.write_str("the registration is still in progress"),
+            Self::Status(status) => write!(f, "the service answered with the status {status}"),
+            Self::TooLong => f.write_str("the answer of the service is too long"),
+            Self::EntryId => f.write_str("this is not the name of an entry"),
             Self::KeysStatement(error) => {
                 write!(f, "the service did not send a signed statement about its keys: {error}")
             }

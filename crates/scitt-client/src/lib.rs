@@ -52,17 +52,24 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub use error::Error;
 use scitt::Category;
+use scitt::checkpoint;
 use scitt::client::{
     Action, Event, FetchedKeys, Method, Now, Options, Outcome, Registration, Request, Response,
     ServiceUrl, UncheckedReceipt,
 };
 use scitt::key::{Algorithm, PublicKey};
-use scitt::receipt::TrustedLog;
-use scitt::statement::{CoseStatement, Statement};
+use scitt::receipt::{self, TrustedLog};
+use scitt::statement::{self, CoseStatement, Statement};
 
 /// The longest `keys` statement that is read, in bytes. Every other statement
 /// has the limit [`scitt::statement::MAX_LEN`].
 pub const MAX_KEYS_STATEMENT_LEN: usize = 4_194_304;
+
+/// The longest answer with 256 statements that is read, in bytes.
+const MAX_STATEMENTS_LEN: usize = 256 * (statement::MAX_LEN + 32);
+
+const COSE: &[(&str, &str)] = &[("Accept", "application/cose")];
+const ANY: &[(&str, &str)] = &[("Accept", "*/*")];
 
 /// The longest wait for the public keys of a service, and for its `keys`
 /// statement.
@@ -92,6 +99,23 @@ pub enum Roots {
     Platform,
     /// Only the certificates in this PEM text.
     Pem(String),
+}
+
+/// Something public that a service can have. The first is in RFC 10103, and the
+/// others are what a scitt-server has besides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Resource<'a> {
+    /// A fresh receipt for the entry with this name, the last part of its
+    /// location.
+    Receipt(&'a str),
+    /// The statement of the entry with this name, in the form that is
+    /// registered.
+    Statement(&'a str),
+    /// The newest checkpoint of the log.
+    Checkpoint,
+    /// 256 statements with their times, from the index 256 times this number.
+    Statements(u64),
 }
 
 /// How a [`Client`] behaves. The default allows nothing that is weaker.
@@ -506,7 +530,7 @@ impl Client {
     pub fn fetch_keys_statement(&self) -> Result<Option<Vec<u8>>, Error> {
         let mut request = self.service.keys_request();
         request.url = format!("{}/keys", self.service);
-        request.headers = &[("Accept", "application/cose")];
+        request.headers = COSE;
         request.max_answer_len = MAX_KEYS_STATEMENT_LEN + 1;
         let answer = self.get_once(request)?;
         match answer.status {
@@ -519,6 +543,42 @@ impl Client {
         Statement::read_within(&answer.body, MAX_KEYS_STATEMENT_LEN)
             .map_err(Error::KeysStatement)?;
         Ok(Some(answer.body))
+    }
+
+    /// Fetches something public, once. **Nothing of it is checked.** `None` if the
+    /// service does not have it: the status is 404, or another 4xx but for 408 and
+    /// 429.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::EntryId`] before anything is sent, [`Error::NotFetched`],
+    /// [`Error::NoPostQuantumTls`], [`Error::Status`] or [`Error::TooLong`].
+    pub fn get(&self, resource: Resource<'_>) -> Result<Option<Vec<u8>>, Error> {
+        let (path, accept, max_len): (String, &'static [_], _) = match resource {
+            Resource::Receipt(id) => (format!("entries/{}", entry_id(id)?), COSE, receipt::MAX_LEN),
+            Resource::Statement(id) => {
+                (format!("entries/{}/statement", entry_id(id)?), COSE, statement::MAX_LEN)
+            }
+            Resource::Checkpoint => ("tlog/1/checkpoint".to_owned(), ANY, checkpoint::MAX_LEN),
+            Resource::Statements(number) => {
+                (format!("tlog/1/statements/{number}"), ANY, MAX_STATEMENTS_LEN)
+            }
+        };
+        let mut request = self.service.keys_request();
+        request.url = format!("{}/{path}", self.service);
+        request.headers = accept;
+        request.max_answer_len = max_len + 1;
+        let answer = self.get_once(request).map_err(|error| match error {
+            Error::NoAnswer { cause } => Error::NotFetched { cause },
+            error => error,
+        })?;
+        match answer.status {
+            200 if answer.body.len() > max_len => Err(Error::TooLong),
+            200 => Ok(Some(answer.body)),
+            status @ (408 | 429) => Err(Error::Status(status)),
+            400..=499 => Ok(None),
+            status => Err(Error::Status(status)),
+        }
     }
 
     /// Sends a request that is outside a registration.
@@ -557,6 +617,13 @@ impl Registered {
     pub fn location(&self) -> Option<&str> {
         self.location.as_deref()
     }
+}
+
+/// The name of an entry, if it is one part of a path without anything to encode.
+fn entry_id(id: &str) -> Result<&str, Error> {
+    let safe = |byte: u8| byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte);
+    let good = (1..=256).contains(&id.len()) && id.bytes().all(safe) && id != "." && id != "..";
+    if good { Ok(id) } else { Err(Error::EntryId) }
 }
 
 fn entry(statement: &[u8]) -> Result<[u8; 32], Error> {

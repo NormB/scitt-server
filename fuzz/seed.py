@@ -120,6 +120,19 @@ def main():
     numbers = ["0", "3", "-7", str(2**53), str(2**63 - 1), str(2**63), str(2**64 - 1), str(2**64)]
     targets = {address.replace("N", number) for address in addresses for number in numbers}
     seed("request", [target.encode() for target in sorted(targets)])
+    version = {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}
+    version["io.modelcontextprotocol/clientCapabilities"] = {}
+    old = {"protocolVersion": "2025-11-25", "capabilities": {}}
+    call = {"name": "tool", "arguments": {"a": [1, "b"]}}
+    calls = [("server/discover", {"_meta": version}), ("tools/list", {"_meta": version})]
+    calls += [("tools/call", {"_meta": version, **call}), ("tools/call", call)]
+    calls += [("initialize", old), ("ping", {}), ("tools/list", {"cursor": "1"})]
+    lines = [{"jsonrpc": "2.0", "id": 1, "method": name, "params": it} for name, it in calls]
+    lines += [{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}}]
+    lines = [json.dumps(line).encode() for line in lines]
+    # Files with statements: a time and a statement each, or null for a removed one.
+    bundles = [bytes.fromhex(text) for text in ("80", "8182014161", "838201426162821901005801638202f6")]
+    seed("mcp", [*lines, b"\n".join(lines), *bundles])
 
 
 if __name__ == "__main__":

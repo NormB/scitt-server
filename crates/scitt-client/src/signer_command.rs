@@ -61,11 +61,10 @@ impl KeyOptions {
     ) -> Result<Key, E> {
         match (&self.key, &self.signer_command, &self.public_key) {
             (Some(file), _, _) => read_private(file).map(Key::File),
-            (None, Some(program), Some(public)) => Ok(Key::Program(Program {
-                path: program.clone(),
-                public_key: read_public(public)?,
-                timeout: Duration::from_secs(self.signer_timeout),
-            })),
+            (None, Some(program), Some(public)) => {
+                let timeout = Duration::from_secs(self.signer_timeout);
+                Ok(Key::Program(Program::new(program.clone(), read_public(public)?, timeout)))
+            }
             _ => unreachable!("the command line has a key, or a program and its public key"),
         }
     }
@@ -105,6 +104,10 @@ pub(crate) struct Program {
 }
 
 impl Program {
+    pub(crate) const fn new(path: PathBuf, public_key: PublicKey, timeout: Duration) -> Self {
+        Self { path, public_key, timeout }
+    }
+
     /// The signature that the program gives for `message`, in the form of COSE.
     /// Only its length is checked.
     fn sign(&self, message: &[u8]) -> Result<Vec<u8>, SignerError> {

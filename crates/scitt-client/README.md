@@ -91,6 +91,7 @@ cosign.
 | `attach` | Puts receipts, also of several services, into a new file with the statement. It checks nothing |
 | `verify` | Checks the issuer's signature by key or by [certificate](#certificates), the file or its digest, and [the receipts](#statements-with-receipts) in the statement and in files. Only post-quantum signatures (ML-DSA, FIPS 204) count, unless you say otherwise. It needs no network |
 | `inspect` | Shows what is in a statement, a receipt or a public key, and checks nothing |
+| `mcp` | Gives these checks to [an AI agent](#for-an-ai-agent), as tools |
 
 `scitt-client <command> --help` has the options. No command writes over a file.
 One that is interrupted can leave an empty file behind.
@@ -234,6 +235,23 @@ scitt-client verify --statement release.statement --issuer-root root.pem \
 A wrong certificate ends with status 4 and `chain`, `certificate-time` or
 `certificate-name`.
 
+## For an AI agent
+
+`mcp` is a server of the Model Context Protocol, on standard input and output. A program
+with a language model starts it:
+
+```text
+scitt-client mcp --dir /srv/agent/downloads \
+  --trust-issuer https://you.example /srv/agent/keys/issuer.pub \
+  --service-key /srv/agent/keys/service.pem --url https://log.example
+```
+
+Its tools verify a statement, show what is in one, get an entry of the log, look for
+entries, and show what the service says of itself. Which keys count is said here, and no
+tool can change it. With `--allow-register` there is one more tool, which signs in your
+name and registers **for ever**. [Tools for an AI agent](https://github.com/NormB/scitt-server/tree/main/docs/mcp)
+has the set-up and the limits.
+
 ## Withdrawn keys
 
 A service can replace a key, and can withdraw one that was stolen. A
@@ -283,7 +301,7 @@ status 13, and says since when the key is in doubt.
 
 ## Output and exit status
 
-Every command prints one JSON object on standard output, with `result`: `ok`
+Every command but `mcp` prints one JSON object on standard output, with `result`: `ok`
 or `error`. An error also has `error`, a word, and `message`, a sentence that
 goes to standard error too. Characters outside ASCII are written as `\uXXXX`.
 No private key is ever printed. A wrong command line gives a text and no JSON.
@@ -354,7 +372,7 @@ some of these.
 
 `Client` sends the requests that `scitt::client` asks for, and gives back a
 receipt only after it was checked. It blocks the calling thread. Its `Settings`
-have the same defaults as the command. `Client::fetch_keys_statement` gives back
+have the same defaults as the command. `Client::get` fetches a statement, a receipt or a checkpoint, unchecked. `Client::fetch_keys_statement` gives back
 the signed statement as bytes, and `Settings::withdrawn_keys` takes the withdrawn
 keys. Only the command reads what the statement says.
 
@@ -363,8 +381,8 @@ keys. Only the command reads what the statement says.
 scitt-client = { version = "0.1.0", default-features = false, features = ["aws-lc"] }
 ```
 
-Without the default feature `cli` the command and its dependencies are left
-out.
+Without the default features `cli` and `mcp` the command and its dependencies are left
+out. `mcp` is the command of that name, and needs `cli`.
 
 HTTP comes from [ureq](https://crates.io/crates/ureq): it is small and
 blocking, has regular releases and the licenses MIT and Apache-2.0, and takes
@@ -384,7 +402,7 @@ A build has one cryptographic library, for the signatures and for TLS:
 
   ```sh
   cargo install --locked scitt-client@0.1.0 \
-    --no-default-features --features cli,openssl
+    --no-default-features --features mcp,openssl
   ```
 
 With both features or none the build stops. The connection to OpenSSL's TLS
