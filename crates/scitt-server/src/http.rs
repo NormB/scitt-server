@@ -5,7 +5,8 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::fmt::Write as _;
-use std::net::TcpListener;
+use std::net::{IpAddr, TcpListener};
+use std::num::NonZeroU32;
 use std::pin::pin;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -29,6 +30,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{Notify, Semaphore, watch};
 
 use crate::metrics::Counts;
+use crate::rates::{ClientLimits, Seat, Seats};
 use crate::store::Entry;
 use crate::tls::{self, Handshake};
 use crate::witness::Witness;
@@ -97,6 +99,7 @@ GET  /tlog/1/policy                 the same as /policy
 pub struct Options {
     tls: Option<Tls>,
     metrics: Option<TcpListener>,
+    client_limits: ClientLimits,
 }
 
 impl Options {
@@ -117,6 +120,19 @@ impl Options {
         self.metrics = Some(listener);
         self
     }
+
+    /// Has other limits than the usual ones for each address and each issuer.
+    #[must_use]
+    pub fn client_limits(mut self, limits: ClientLimits) -> Self {
+        self.client_limits = limits;
+        self
+    }
+
+    /// How many connections one address can have at a time, `None` for no limit.
+    #[must_use]
+    pub fn connections_per_address(&self) -> Option<NonZeroU32> {
+        self.client_limits.connections_of(LIMITS.connections)
+    }
 }
 
 /// Serves the SCITT Reference APIs on `listener`, until the process gets SIGINT
@@ -132,6 +148,7 @@ impl Options {
 /// written or read: the service has then stopped, because it does not know
 /// what is on the disk.
 pub fn serve(service: Service, listener: TcpListener, options: Options) -> Result<(), Error> {
+    let service = service.with_client_limits(options.client_limits.clone());
     serve_site(service, listener, options)
 }
 
@@ -176,7 +193,7 @@ pub(crate) trait Site: Send + Sync + Sized + 'static {
 }
 
 fn serve_site(site: impl Site, listener: TcpListener, options: Options) -> Result<(), Error> {
-    let Options { tls, metrics } = options;
+    let Options { tls, metrics, client_limits } = options;
     let config = tls.as_ref().map(Tls::load).transpose()?;
     let classical_tls_allowed = tls.as_ref().is_some_and(Tls::allows_classical);
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build();
@@ -202,7 +219,7 @@ fn serve_site(site: impl Site, listener: TcpListener, options: Options) -> Resul
                 }
             }
         };
-        let doors = Doors { listener, metrics, tls: config, classical_tls_allowed };
+        let doors = Doors { listener, metrics, tls: config, classical_tls_allowed, client_limits };
         run(site, doors, LIMITS, stop).await
     })
 }
@@ -225,6 +242,7 @@ pub(crate) struct Doors {
     metrics: Option<TcpListener>,
     tls: watch::Receiver<Option<Arc<ServerConfig>>>,
     classical_tls_allowed: bool,
+    client_limits: ClientLimits,
 }
 
 async fn run<S: Site>(
@@ -233,7 +251,8 @@ async fn run<S: Site>(
     limits: Limits,
     stop: impl Future<Output = ()>,
 ) -> Result<(), Error> {
-    let Doors { listener, metrics, tls, classical_tls_allowed } = doors;
+    let Doors { listener, metrics, tls, classical_tls_allowed, client_limits } = doors;
+    let seats = Seats::new(client_limits, limits.connections);
     let open = |listener: TcpListener| {
         listener.set_nonblocking(true)?;
         tokio::net::TcpListener::from_std(listener)
@@ -243,7 +262,7 @@ async fn run<S: Site>(
         site,
         read_time: limits.read_time,
         queue: Arc::new(Semaphore::new(MAX_QUEUE)),
-        counts: Counts { classical_tls_allowed, ..Counts::default() },
+        counts: Counts { seats, classical_tls_allowed, ..Counts::default() },
         last_notice: Mutex::new(None),
         failure: OnceLock::new(),
         failed: Notify::new(),
@@ -306,11 +325,18 @@ impl Door {
         loop {
             let place = Arc::clone(&self.connections).acquire_owned().await;
             let Ok(place) = place else { return };
-            let Ok((stream, _)) = self.listener.accept().await else {
+            let Ok((stream, peer)) = self.listener.accept().await else {
                 // Too many open files, or a client that is gone already.
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 continue;
             };
+            let peer = Peer(peer.ip());
+            let seat = match self.resources {
+                Resources::Public => shared.counts.seats.take(peer.0),
+                Resources::Metrics => Some(Seat::default()),
+            };
+            // Closed at once, before anything is read or a key is exchanged.
+            let Some(seat) = seat else { continue };
             let (shared, resources) = (Arc::clone(shared), self.resources);
             let (config, end) = (self.tls.borrow().clone(), end.clone());
             tokio::spawn(async move {
@@ -320,28 +346,34 @@ impl Door {
                         let (handshake, stream) = done;
                         shared.count(handshake);
                         if let Some(stream) = stream {
-                            connection(shared, resources, stream, limits, end).await;
+                            connection(shared, resources, stream, peer, limits, end).await;
                         }
                     }
                 } else {
-                    connection(shared, resources, stream, limits, end).await;
+                    connection(shared, resources, stream, peer, limits, end).await;
                 }
-                drop(place);
+                drop((seat, place));
             });
         }
     }
 }
+
+/// The address at the other end of a connection, which each request carries.
+#[derive(Debug, Clone, Copy)]
+struct Peer(IpAddr);
 
 /// Answers the requests of one connection.
 async fn connection<S: Site>(
     shared: Arc<Shared<S>>,
     resources: Resources,
     stream: impl AsyncRead + AsyncWrite + Unpin,
+    peer: Peer,
     limits: Limits,
     mut end: watch::Receiver<()>,
 ) {
-    let answer = service_fn(move |request| {
+    let answer = service_fn(move |mut request: Request<Incoming>| {
         let shared = Arc::clone(&shared);
+        request.extensions_mut().insert(peer);
         async move {
             Ok::<_, Infallible>(match resources {
                 Resources::Public => shared.answer(request).await,
@@ -410,7 +442,12 @@ impl From<Refusal> for Answer {
             (Value::from(-1), Value::from(refusal.title())),
             (Value::from(-2), Value::from(refusal.detail())),
         ]);
-        refusal_answer(refusal.status(), PROBLEM, encode(&problem), refusal.word())
+        let mut answer =
+            refusal_answer(refusal.status(), PROBLEM, encode(&problem), refusal.word());
+        if let Some(seconds) = refusal.retry_after() {
+            answer.headers_mut().insert(RETRY_AFTER, HeaderValue::from(seconds));
+        }
+        answer
     }
 }
 
@@ -513,8 +550,11 @@ pub(crate) async fn read_body(
     }
 }
 
+fn too_long() -> Refusal {
+    Refusal::new(413, "Statement Too Large", "length: the statement is too long")
+}
+
 async fn read_statement(request: Request<Incoming>, time: Duration) -> Result<Bytes, Refusal> {
-    let too_long = || Refusal::new(413, "Statement Too Large", "length: the statement is too long");
     // Refused before a byte of it is read, if the client says how long it is.
     if is_longer(&request, statement::MAX_LEN) {
         return Err(too_long());
@@ -731,7 +771,11 @@ impl Site for Service {
     async fn route(shared: Arc<Shared<Self>>, request: Request<Incoming>) -> Answer {
         let path = request.uri().path().to_owned();
         let query = request.uri().query().unwrap_or_default().to_owned();
-        let Some(resource) = Resource::of(&path) else {
+        let resource = Resource::of(&path);
+        if let Err(refusal) = check_rate(&shared.site, &request, resource.as_ref()) {
+            return refusal.into();
+        }
+        let Some(resource) = resource else {
             return not_found("path: there is nothing at this address");
         };
         let allowed = if resource == Resource::Entries { "POST" } else { "GET, HEAD" };
@@ -746,6 +790,26 @@ impl Site for Service {
             _ => shared.with_storage(move |service| get(service, &path, &query)).await,
         }
     }
+}
+
+/// Counts a request for its address, and refuses one over the limit.
+fn check_rate(
+    service: &Service,
+    request: &Request<Incoming>,
+    resource: Option<&Resource<'_>>,
+) -> Result<(), Refusal> {
+    let (Some(rates), Some(Peer(peer))) = (service.rates(), request.extensions().get()) else {
+        return Ok(());
+    };
+    rates.request(*peer, request.headers()).map_err(|over| {
+        // The length comes first (SRV-101), and costs no more than this.
+        let is_statement = resource == Some(&Resource::Entries) && request.method() == Method::POST;
+        if is_statement && is_longer(request, statement::MAX_LEN) {
+            too_long()
+        } else {
+            rates.refuse_address(over)
+        }
+    })
 }
 
 impl Shared<Service> {
@@ -889,7 +953,8 @@ pub(crate) async fn run_until(
     stop: impl Future<Output = ()>,
 ) -> Result<(), Error> {
     let tls = watch::channel(None).1;
-    let doors = Doors { listener, metrics: None, tls, classical_tls_allowed: false };
+    let client_limits = ClientLimits::default();
+    let doors = Doors { listener, metrics: None, tls, classical_tls_allowed: false, client_limits };
     run(site, doors, LIMITS, stop).await
 }
 
@@ -934,6 +999,7 @@ mod tests {
                     metrics: None,
                     tls: watch::channel(None).1,
                     classical_tls_allowed: false,
+                    client_limits: ClientLimits::default(),
                 },
                 limits,
                 stopped.notified(),

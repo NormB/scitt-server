@@ -355,17 +355,17 @@ impl Store {
     ) -> Result<Vec<Place>, Error> {
         let time = self.not_before(time);
         let mut new: Vec<Entry> = Vec::new();
-        let mut places: Vec<(u64, u64)> = Vec::with_capacity(statements.len());
+        let mut places: Vec<(u64, u64, bool)> = Vec::with_capacity(statements.len());
         let mut in_batch: HashMap<Hash, u64> = HashMap::new();
         for New { id, statement, classical } in statements {
             if let Some(index) = in_batch.get(&id) {
-                places.push((*index, time));
+                places.push((*index, time, false));
             } else if let Some(found) = self.find(&id)? {
-                places.push((found.index, found.time));
+                places.push((found.index, found.time, false));
             } else {
                 let index = self.size + new.len() as u64;
                 in_batch.insert(id, index);
-                places.push((index, time));
+                places.push((index, time, true));
                 new.push(Entry { index, id, time, statement, classical });
             }
         }
@@ -373,7 +373,7 @@ impl Store {
             self.append(&new, Maker::Issuer, signer)?;
         }
         let mut tree = Tree::new(&self.db, self.size);
-        let place = |(index, time)| Ok(Place { time, proof: tree.proof(index)? });
+        let place = |(index, time, is_new)| Ok(Place { time, proof: tree.proof(index)?, is_new });
         places.into_iter().map(place).collect()
     }
 

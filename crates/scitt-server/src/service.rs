@@ -21,6 +21,7 @@ use crate::files::{self, PrivateKeys, WriteLock};
 use crate::http::KeySet;
 use crate::metrics::{self, Counts, Disks, LogNumbers, Now};
 use crate::policy::{self, Change, KeyState, Keys, NewIssuer, Next, Policy, ReceiptKey, Rules};
+use crate::rates::{ClientLimits, Rates};
 use crate::store::{self, Entry, Maker, New, Standing, Store};
 use crate::tiles::Request;
 use crate::{Error, Refusal, RegisterError};
@@ -701,6 +702,8 @@ pub struct Service {
     numbers: Arc<LogNumbers>,
     directory: PathBuf,
     min_free_disk: u64,
+    /// Only a service that is offered over HTTP has limits.
+    rates: Option<Rates>,
     anchor: PathBuf,
     standing: Standing,
     /// The last field, so that it is given back after the database is closed.
@@ -785,6 +788,7 @@ impl Service {
             signer,
             directory: directory.to_owned(),
             min_free_disk: MIN_FREE_DISK,
+            rates: None,
             _lock: lock,
         })
     }
@@ -808,6 +812,12 @@ impl Service {
     /// [`Error`] if the clock is before 1970.
     pub fn clock_behind(&self) -> Result<u64, Error> {
         Ok(self.numbers.ahead_of(now()?))
+    }
+
+    /// Whether the policy in force takes statements of the issuer `name`.
+    #[must_use]
+    pub fn has_issuer(&self, name: &str) -> bool {
+        self.rules.policy.has_issuer(name)
     }
 
     /// The issuers that may sign with a classical algorithm, without ML-DSA.
@@ -853,6 +863,15 @@ impl Service {
         self
     }
 
+    pub(crate) fn with_client_limits(mut self, limits: ClientLimits) -> Self {
+        self.rates = Some(Rates::new(limits));
+        self
+    }
+
+    pub(crate) const fn rates(&self) -> Option<&Rates> {
+        self.rates.as_ref()
+    }
+
     /// The free bytes on the disks of the log and of the anchor file, and
     /// whether one has too few.
     fn disks(&self) -> Disks {
@@ -870,7 +889,7 @@ impl Service {
     /// The numbers for the operator, while `queue` requests use the log.
     pub(crate) fn metrics(&self, counts: &Counts, queue: usize) -> String {
         let disks = self.disks();
-        metrics::text(&self.numbers, counts, {
+        metrics::text(&self.numbers, counts, self.rates().map(Rates::numbers), {
             Now { time: now().unwrap_or(0), queue, disks, unconfirmed: self.read_only().is_some() }
         })
     }
@@ -903,10 +922,23 @@ impl Service {
             let detail = "read-only: the disk of the log or of its anchor file is almost full";
             return Err(Refusal::new(503, "Service Unavailable", detail).into());
         }
+        // After the signature, because everybody can send a statement in the name
+        // of an issuer. One that is in the log takes nothing from the issuer.
+        if let Some(rates) = &self.rates
+            && let Err(over) = rates.check_issuer(statement.issuer())
+        {
+            return match self.receipt(&id)? {
+                Some(receipt) => Ok(Registered { id, receipt }),
+                None => Err(rates.refuse_issuer(over).into()),
+            };
+        }
         let place = {
             let new = New { id, statement: form, classical: policy::is_classical(&statement) };
             self.queue.register(&self.store, &self.signer, now, new)?
         };
+        if let Some(rates) = self.rates().filter(|_| place.is_new) {
+            rates.add_entry(statement.issuer());
+        }
         Ok(Registered { id, receipt: self.sign(&id, statement.subject(), &place, &self.key)? })
     }
 
@@ -943,7 +975,7 @@ impl Service {
         let Some(entry) = store.find(id)? else {
             return Ok(None);
         };
-        let place = Place { time: entry.time, proof: store.proof(entry.index)? };
+        let place = Place { time: entry.time, proof: store.proof(entry.index)?, is_new: false };
         drop(store);
         let statement = store::read_stored(&entry.statement)?;
         self.sign(id, statement.subject(), &place, key).map(Some)

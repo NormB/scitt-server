@@ -519,6 +519,11 @@ impl Policy {
         Ok(())
     }
 
+    /// Whether the policy has an issuer of this name.
+    pub(crate) fn has_issuer(&self, name: &str) -> bool {
+        self.text.issuers.iter().any(|row| row.iss == name)
+    }
+
     /// The issuers that may sign without ML-DSA.
     pub(crate) fn classical_issuers(&self) -> impl Iterator<Item = &str> {
         let rows = self.text.issuers.iter().filter(|row| row.classical().next().is_some());

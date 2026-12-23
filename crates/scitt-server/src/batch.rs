@@ -24,6 +24,8 @@ const MAX_BATCH: usize = 1000;
 pub(crate) struct Place {
     pub(crate) time: u64,
     pub(crate) proof: InclusionProof,
+    /// The entry was not in the log before.
+    pub(crate) is_new: bool,
 }
 
 #[derive(Debug)]
@@ -199,7 +201,10 @@ mod tests {
     fn the_same_statement_twice_in_a_batch_is_one_entry() {
         let (places, sizes) = write_all("twice", [2, 3, 2], 2);
         assert_eq!(sizes, [2, 4], "two new entries in one commit");
-        assert!(places[0] == places[2] && places[0] == places[3], "one place: {places:?}");
-        assert!(places[0] != places[1], "another place: {places:?}");
+        let place = |number: usize| (places[number].time, &places[number].proof);
+        assert!(place(0) == place(2) && place(0) == place(3), "one place: {places:?}");
+        assert!(place(0) != place(1), "another place: {places:?}");
+        let new = [0, 2, 3].into_iter().filter(|number| places[*number].is_new);
+        assert_eq!(new.count(), 1, "it counts once for its issuer: {places:?}");
     }
 }

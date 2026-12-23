@@ -175,6 +175,67 @@ would stay good, because the tree has only hashes.
   that turns `removal` on later is refused, by the service and by `verify`.
 - A later policy can turn it off, and that is for good.
 
+## Limits for clients
+
+`serve` limits what one client can take from the others. Each start prints the limits, and
+the metrics show them.
+
+| Option | Default | What counts |
+|---|---|---|
+| `--requests-per-minute` | 12000 | Every request from one IPv4 address, or from one IPv6 /64 |
+| `--entries-per-minute` | 6000 | New entries of one issuer. A forged statement does not count, nor does one that is in the log already |
+| `--connections-per-address` | A quarter of all | Connections that one address has open. One more is closed without an answer |
+
+Over a rate the answer is 429, and `Retry-After` says how many seconds to wait. After a
+minute of silence a client can use the whole number at once.
+
+**A large service** sets its own numbers, or `none` for no limit. One network or one issuer
+can have another number than the others:
+
+```sh
+scitt-server serve --data ./log \
+  --requests-per-minute 60000 --requests-per-minute 192.0.2.0/24=none \
+  --entries-per-minute https://ci.example=none --connections-per-address none
+```
+
+The number for a network is for each address in it. Why the defaults are what they are:
+
+- A registration or a receipt takes about 0.5 ms of a processor core, measured with
+  ML-DSA-65 on arm64 at 2.6 GHz. An address that uses its whole rate keeps a tenth of one
+  core busy.
+- An entry takes about 4.8 KB on the disk, for ever. An issuer that uses its whole rate adds
+  about 40 GB a day.
+
+**Behind a proxy**, give the address of the proxy, as the service sees it, or the network
+of a pool of proxies, such as `198.51.100.0/28`:
+
+```sh
+scitt-server serve --data ./log --trusted-proxy 127.0.0.1
+```
+
+A request from it then counts for the last address in `X-Forwarded-For`. The proxy has
+to add the address of its client there itself. In nginx:
+
+```nginx
+proxy_set_header X-Forwarded-For $remote_addr;
+```
+
+Name only a network in which no client is: a client there could give any other address
+as its own. The connections of the proxies are not limited by address. Without the
+option, nothing from this machine is limited by address, because one client of the proxy
+could then shut out all others. Clients of a proxy on another machine all share one
+limit. The start warns if no proxy is named. The header is ignored if it comes from
+anybody else.
+
+What addresses asked for is in a table of 2 MiB, however many addresses there are, and a
+restart forgets it. A flood from many addresses is not stopped: that needs help from the
+network. An IPv6 /48 or /56 counts as many addresses, because it can be many households.
+IPv4 clients that come through NAT64 count as one: give `64:ff9b::/64` a number of its
+own. In the metrics, `scitt_rate_limited_total` counts refusals by address and by
+issuer, `scitt_connections_refused_total` counts connections, and
+`scitt_rate_forgotten_addresses_total` grows if there are too many addresses to limit
+each.
+
 ## Witness
 
 `scitt-server witness` signs the checkpoints of the logs of other operators, by
@@ -194,6 +255,10 @@ Give `witness/witness-public-keys.txt` to the logs. A log sends its checkpoints 
 `POST /add-checkpoint`. Everybody can read the last one signed at
 `/<SHA-256 of the name of the log>/checkpoint`. The options for TLS, the address and
 the metrics are those of `serve`. The key is one for ML-DSA-44.
+
+One address can have a quarter of all connections, so that nobody can keep the other logs
+away alone. `--connections-per-address` and `--trusted-proxy` work as for
+[`serve`](#limits-for-clients). A witness has no limit of requests for each address.
 
 **What it is worth**
 
@@ -246,7 +311,6 @@ the start is refused. A log that is taken out of the file and put back keeps its
   receipt and in the database, but not in the tree. Whoever can write the
   database can change it, and new receipts then have the changed time.
 - No statement can be [removed](#removal).
-- No rate limits, only limits on size, time, connections and waiting requests.
 - No certificates of issuers (`x5chain`, `x5t`): such statements are refused.
 
 The [specification](https://github.com/NormB/scitt-server/blob/main/docs/spec.md)

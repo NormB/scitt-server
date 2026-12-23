@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use std::fmt;
 use std::io;
 use std::path::Path;
+use std::time::Duration;
 
 use scitt::Category;
 use scitt::statement::ProfileError;
@@ -90,6 +91,7 @@ pub struct Refusal {
     status: u16,
     title: &'static str,
     detail: Cow<'static, str>,
+    retry_after: Option<u64>,
 }
 
 impl Refusal {
@@ -98,7 +100,13 @@ impl Refusal {
         title: &'static str,
         detail: impl Into<Cow<'static, str>>,
     ) -> Self {
-        Self { status, title, detail: detail.into() }
+        Self { status, title, detail: detail.into(), retry_after: None }
+    }
+
+    /// Over a limit, for the time `wait`.
+    pub(crate) fn too_many(detail: String, wait: Duration) -> Self {
+        let seconds = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
+        Self { retry_after: Some(seconds), ..Self::new(429, "Too Many Requests", detail) }
     }
 
     /// The policy says no.
@@ -110,6 +118,13 @@ impl Refusal {
     #[must_use]
     pub const fn status(&self) -> u16 {
         self.status
+    }
+
+    /// The seconds after which the same request can be taken, for a request over
+    /// a rate limit.
+    #[must_use]
+    pub const fn retry_after(&self) -> Option<u64> {
+        self.retry_after
     }
 
     /// The kind of refusal, for people.

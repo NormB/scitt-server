@@ -412,7 +412,7 @@ old. That needs a query to the log, a witness or a follower.
 | Attacker | Can do | Defence | What remains |
 |---|---|---|---|
 | Outsider on the network | Read, change, replay traffic | TLS; statements and receipts are signed; the same bytes give the same entry | Traffic analysis |
-| Outsider, flooding | Costly signature checks | Size check, issuer lookup and rate limit before the signature check; bounded queue; 429 and 503 | A large flood needs help from the network provider |
+| Outsider, flooding | Costly signature checks | Size check, rate limit of the address and issuer lookup before the signature check; bounded queue; 429 and 503 | A large flood needs help from the network provider |
 | Listed issuer, dishonest | Log false statements, or content dressed as a digest | Signed under its name, for ever; limits; removal by policy | False statements stay. A receipt never says "true" |
 | Thief of an issuer's key | Log in its name | New policy without that key | Entries before that; the issuer must say which |
 | Thief of the receipt key | Forge receipts | Cosigned checkpoints | Clients that check the receipt only |
