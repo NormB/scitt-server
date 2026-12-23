@@ -152,11 +152,15 @@ enum PolicyCommand {
 
 #[derive(Debug, Subcommand)]
 enum OverrideCommand {
-    /// Print the JSON for the state that the log has now.
+    /// Print the JSON for the state that the log has now, and why nothing
+    /// confirms it. The service must be stopped.
     Next {
         /// The directory of the log.
         #[arg(long)]
         data: PathBuf,
+        /// The anchor file, if it is not where it was at `init`.
+        #[arg(long, value_name = "FILE")]
+        anchor: Option<PathBuf>,
     },
     /// Sign the JSON of an override, and show what it says. This needs neither
     /// the log nor a network: do it where the operator key is.
@@ -234,14 +238,16 @@ fn main() -> ExitCode {
         }
         Command::Policy(PolicyCommand::Sign(options)) => sign(Change::Policy, &options),
         Command::Policy(PolicyCommand::Apply(options)) => apply(Change::Policy, &options),
-        Command::Override(OverrideCommand::Next { data }) => next_override(&data),
+        Command::Override(OverrideCommand::Next { data, anchor }) => {
+            next_override(&data, anchor.as_deref())
+        }
         Command::Override(OverrideCommand::Sign(options)) => sign(Change::Override, &options),
         Command::Override(OverrideCommand::Apply(options)) => apply(Change::Override, &options),
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("scitt-server: {error}");
+            eprintln!("scitt-server: {}", printable(&error.to_string()));
             match error.downcast_ref().map(scitt_server::Error::kind) {
                 Some(ErrorKind::EntriesLost) => ENTRIES_LOST.into(),
                 Some(ErrorKind::Fork) => FORK.into(),
@@ -293,9 +299,27 @@ fn next_policy(data: &Path, issuers: &[String], remove: &[String]) -> Outcome {
     Ok(())
 }
 
-fn next_override(data: &Path) -> Outcome {
-    println!("{}", scitt_server::next_override(data)?);
+fn next_override(data: &Path, anchor: Option<&Path>) -> Outcome {
+    let service = Service::open_with_anchor(data, anchor)?;
+    let json = service.next_override()?;
+    eprintln!("The log is not confirmed: {}.", service.read_only().unwrap_or_default());
+    eprintln!("Go on only if you are sure that it never had more entries than now.");
+    println!("{json}");
     Ok(())
+}
+
+/// Text from somewhere else, with everything that is not plain written out, so
+/// that it cannot control the terminal.
+fn printable(text: &str) -> String {
+    let plain = |c| matches!(c, '\n' | '"' | '\'' | '\\');
+    text.chars().fold(String::new(), |mut out, c| {
+        if plain(c) {
+            out.push(c);
+        } else {
+            out.extend(c.escape_debug());
+        }
+        out
+    })
 }
 
 fn sign(change: Change, options: &SignOptions) -> Outcome {
@@ -304,7 +328,7 @@ fn sign(change: Change, options: &SignOptions) -> Outcome {
     let place = |error| format!("{}: {error}", options.out.display());
     let mut file = File::create_new(&options.out).map_err(place)?;
     file.write_all(signed.statement()).and_then(|()| file.sync_all()).map_err(place)?;
-    println!("{}", signed.summary());
+    println!("{}", printable(signed.summary()));
     println!("signed: {}", options.out.display());
     Ok(())
 }

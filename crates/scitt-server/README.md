@@ -95,10 +95,26 @@ with the anchor file, whose place `init --anchor FILE` chooses. If the file know
 a newer or another state, the service gives receipts and registers nothing, and
 says why. Keep the anchor file on another disk, and out of what you restore.
 
+**Two copies must never run at the same time** either. A copied directory names
+the same anchor file, and one process has that file for itself: the second one
+does not start. If somebody else changes the file, the service stops before it
+writes anything more.
+
+**What this does not find:** a copy of the log on another machine, or where the
+first anchor file cannot be reached, that runs with a copy of the anchor file of
+its own (`--anchor`). Both then give the same places to different statements.
+Only two checkpoints of the same size with different roots show it.
+
+To move the anchor file, stop the service, move the file and name the new place
+with `--anchor` at each start. If there is still a file at the first place, it is
+compared too.
+
 If the anchor file itself is lost, the service registers nothing either, because
 nothing confirms that the log is the newest. If you are sure that it is, the
 operator can say so: `scitt-server override`, with the same three steps as for a
-policy, below. The log then has an entry about it.
+policy, below. The log then has an entry about it. An anchor file that is there
+and does not know the log is kept under another name. If it knows a newer state,
+there is no override.
 
 ## Changing the policy
 
@@ -145,14 +161,14 @@ there, and `verify` judges each entry by the policy before it.
   [tiles](https://c2sp.org/tlog-tiles) under `/tlog/1/tile/`, the statements
   with their times 256 at a time under `/tlog/1/statements/`, and one statement
   at `/entries/{id}/statement`.
-- With less than 256 MiB of free disk (`--min-free-disk`) it registers nothing
-  and still gives receipts.
+- With less than 256 MiB of free disk (`--min-free-disk`), or less than 1 MiB on
+  the disk of the anchor file, it registers nothing and still gives receipts.
 - `--metrics 127.0.0.1:9090` serves numbers for Prometheus: entries, commit
   times, refusals by reason, waiting requests, free disk. No issuer, subject or
   address is in them.
-- At every start the tree is computed again from the identifiers of all entries
-  and compared with the tiles and the newest checkpoint. A stored statement is compared with its
-  identifier before a receipt is signed for it.
+- Every start reads the whole log: each statement is compared with its
+  identifier, and the tree is computed again and compared with the tiles and the
+  newest checkpoint. The signatures of issuers are for `verify` to check.
 - One process at a time can write to a log.
 
 ## What it does not do yet

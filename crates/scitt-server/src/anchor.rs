@@ -5,10 +5,14 @@
 //! A log that is started from an older copy would give numbers to other
 //! statements than before, and contradict receipts that are out. The anchor
 //! file still knows the newer checkpoints, so the start finds it.
+//!
+//! Two copies of a log name the same file. So a process locks the file before
+//! it reads it, and before each line it looks whether the file is still as it
+//! left it.
 
-use std::fs::{File, OpenOptions};
-use std::io::{BufRead as _, BufReader, Seek as _, SeekFrom, Write as _};
-use std::os::unix::fs::OpenOptionsExt as _;
+use std::fs::{File, Metadata, OpenOptions, TryLockError};
+use std::io::{BufRead as _, BufReader, ErrorKind, Read as _, Seek as _, Write as _};
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
@@ -20,67 +24,143 @@ use crate::{Error, files};
 /// Size, root in base64, time, LF: more than any line has.
 const MAX_LINE_LEN: u64 = 128;
 
-/// The file, open for new lines.
+/// The file, which no other process has.
 #[derive(Debug)]
 pub(crate) struct Anchor {
     file: File,
     path: PathBuf,
+    /// The length of the whole lines.
+    len: u64,
+    writable: bool,
 }
 
 /// What the file says about a log.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Finding {
     /// The newest checkpoint of the log is the last line.
-    Confirmed(Anchor),
+    Confirmed,
     /// The last line is the checkpoint before the newest, as after a crash
     /// between the commit and the line.
-    OneBehind(Anchor),
+    OneBehind,
     /// The file does not know the newest checkpoint. Nothing in it is against
-    /// the log. Without a file there is no anchor to go on with.
+    /// the log.
     Unknown(String),
     /// The file knows a checkpoint that this log does not have.
     Contradicted(String),
+}
+
+/// Closing the file is not enough: a child that another thread is starting has
+/// a copy of it for a moment, which would keep the lock.
+impl Drop for Anchor {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}
+
+fn is_same(one: &Metadata, other: &Metadata) -> bool {
+    (one.dev(), one.ino()) == (other.dev(), other.ino())
 }
 
 impl Anchor {
     /// Makes a new file.
     pub(crate) fn create(path: &Path) -> Result<Self, Error> {
         let mut options = OpenOptions::new();
-        let options = options.append(true).create_new(true).mode(0o600);
+        let options = options.read(true).append(true).create_new(true).mode(0o600);
         let file = options.open(path).map_err(Error::file(path))?;
+        let anchor = Self::lock(file, path, true)?;
         files::sync_directory(files::parent(path))?;
-        Ok(Self { file, path: path.to_owned() })
+        Ok(anchor)
+    }
+
+    /// Opens a file; `None` if there is none.
+    pub(crate) fn open(path: &Path) -> Result<Option<Self>, Error> {
+        let mut options = OpenOptions::new();
+        let options = options.read(true);
+        let (file, writable) = match options.append(true).open(path) {
+            // It can still say something about the log.
+            Err(error) if error.kind() != ErrorKind::NotFound => (File::open(path), false),
+            opened => (opened, true),
+        };
+        match file {
+            Ok(file) => Self::lock(file, path, writable).map(Some),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(Error::file(path)(error)),
+        }
+    }
+
+    fn lock(file: File, path: &Path, writable: bool) -> Result<Self, Error> {
+        match file.try_lock() {
+            Ok(()) => Ok(Self { file, path: path.to_owned(), len: 0, writable }),
+            Err(TryLockError::WouldBlock) => Err(Error::new(format!(
+                "{}: another process uses this anchor file, for this log or for a copy of it",
+                path.display()
+            ))),
+            Err(TryLockError::Error(error)) => Err(Error::file(path)(error)),
+        }
+    }
+
+    /// Whether `path` is another name of this file.
+    pub(crate) fn is_at(&self, path: &Path) -> bool {
+        let (Ok(own), Ok(there)) = (self.file.metadata(), path.metadata()) else { return false };
+        is_same(&own, &there)
+    }
+
+    /// Refuses a file that somebody else changed, or that is no longer at its
+    /// path.
+    pub(crate) fn check(&self) -> Result<(), Error> {
+        let own = self.file.metadata().map_err(Error::file(&self.path))?;
+        let there = self.path.metadata().map_err(Error::file(&self.path))?;
+        if own.len() != self.len || !is_same(&own, &there) {
+            return Err(Error::new(format!(
+                "{}: somebody else changed the anchor file",
+                self.path.display()
+            )));
+        }
+        Ok(())
     }
 
     /// Adds a line, and returns when it is on the disk.
     pub(crate) fn add(&mut self, size: u64, root: &Hash, time: u64) -> Result<(), Error> {
+        self.check()?;
         let line = format!("{size} {} {time}\n", STANDARD.encode(root));
         let written = self.file.write_all(line.as_bytes()).and_then(|()| self.file.sync_data());
-        written.map_err(Error::file(&self.path))
+        written.map_err(Error::file(&self.path))?;
+        self.len += line.len() as u64;
+        Ok(())
     }
 
-    /// Compares the file with a log. `root_of` gives the root of the
-    /// checkpoint of a size, if the log has one; `newest` is the size of the
-    /// newest, and `before` that of the one before it.
+    /// Takes a line away that a crash or a full disk cut. Refuses a file that
+    /// cannot get new lines.
+    pub(crate) fn cut(&self) -> Result<(), Error> {
+        if !self.writable {
+            return Err(Error::new(format!("{} cannot be written", self.path.display())));
+        }
+        let found = self.file.metadata().map_err(Error::file(&self.path))?;
+        if found.len() == self.len {
+            return Ok(());
+        }
+        self.file.set_len(self.len).map_err(Error::file(&self.path))
+    }
+
+    /// Compares the file with a log, and changes nothing. `root_of` gives the
+    /// root of the checkpoint of a size, if the log has one; `newest` is the
+    /// size of the newest, and `before` that of the one before it.
     pub(crate) fn compare(
-        path: &Path,
+        &mut self,
         root_of: impl Fn(u64) -> Result<Option<Hash>, Error>,
         newest: u64,
         before: Option<u64>,
     ) -> Result<Finding, Error> {
-        let mut file = match OpenOptions::new().read(true).append(true).open(path) {
-            Ok(file) => file,
-            Err(error) => return Ok(Finding::Unknown(format!("{}: {error}", path.display()))),
-        };
-        let place = path.display();
+        let place = self.path.display();
+        self.file.rewind().map_err(Error::file(&self.path))?;
+        self.len = 0;
         let mut last = None;
-        let mut whole = 0;
-        let mut reader = BufReader::new(&file);
+        let mut reader = BufReader::new(&self.file);
         let mut line = Vec::new();
         loop {
             line.clear();
-            let mut limited = std::io::Read::take(&mut reader, MAX_LINE_LEN);
-            limited.read_until(b'\n', &mut line).map_err(Error::file(path))?;
+            let mut limited = (&mut reader).take(MAX_LINE_LEN);
+            limited.read_until(b'\n', &mut line).map_err(Error::file(&self.path))?;
             if line.last() != Some(&b'\n') {
                 // The end, or a line that a crash cut.
                 if line.len() as u64 == MAX_LINE_LEN {
@@ -103,16 +183,36 @@ impl Anchor {
                 )));
             }
             last = Some(size);
-            whole += line.len() as u64;
+            self.len += line.len() as u64;
         }
-        file.set_len(whole).map_err(Error::file(path))?;
-        file.seek(SeekFrom::End(0)).map_err(Error::file(path))?;
-        let anchor = Self { file, path: path.to_owned() };
         Ok(match last {
-            Some(size) if size == newest => Finding::Confirmed(anchor),
-            Some(_) if last == before => Finding::OneBehind(anchor),
-            _ => Finding::Unknown(format!("{place} does not have the newest checkpoint")),
+            Some(size) if size == newest => Finding::Confirmed,
+            Some(_) if last == before => Finding::OneBehind,
+            Some(size) => Finding::Unknown(format!(
+                "{place} ends with a checkpoint of {size} entries, and the log has {newest}"
+            )),
+            None => Finding::Unknown(format!("{place} is empty")),
         })
+    }
+
+    /// Makes room at `path` for a new file. This one gets a name beside it that
+    /// nothing has yet, so that no older evidence is written over.
+    pub(crate) fn put_aside(&self, size: u64) -> Result<(), Error> {
+        let names = (0_u64..).map(|number| match number {
+            0 => format!("before-{size}"),
+            _ => format!("before-{size}-{number}"),
+        });
+        let mut paths = names.map(|name| self.path.with_added_extension(name));
+        let free = paths.find(|path| {
+            path.symlink_metadata().is_err_and(|error| error.kind() == ErrorKind::NotFound)
+        });
+        let free = free.ok_or_else(|| Error::new("there is no free name"))?;
+        std::fs::rename(&self.path, free).map_err(Error::file(&self.path))
+    }
+
+    /// Whether the file has nothing in it.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.file.metadata().is_ok_and(|found| found.len() == 0)
     }
 }
 

@@ -73,6 +73,8 @@ fn a_policy_is_in_force_from_the_next_entry_on() {
     drop(db);
     let error = verify(log.path(), &[]).expect_err("a wrong list").to_string();
     assert!(error.contains("the list"), "{error}");
+    let error = Service::open(log.path()).expect_err("the old policy").to_string();
+    assert!(error.contains("the list"), "a start does not take the old policy: {error}");
 }
 
 /// SRV-202, SRV-206, SRV-216.
@@ -110,6 +112,64 @@ fn only_the_operator_makes_the_next_policy() {
     assert_eq!(change(&log, &[], &[], keys, &key), Ok(2), "signed by the old key");
     refused(change(&log, &[], &[], same, &key));
     assert_eq!(change(&log, &[], &[], same, &log.issuer), Ok(3), "signed by the new key");
+}
+
+/// An operator who logs an older policy again must not believe that it is in
+/// force.
+#[test]
+fn an_older_policy_does_not_come_back() {
+    let log = Log::new(Algorithm::Es256);
+    let key = operator(&log);
+    let policy = || {
+        let json = next_policy(log.path(), &[], &[]).expect("a policy");
+        sign_change(Change::Policy, json.as_bytes(), &key).expect("a signature")
+    };
+    let apply = |signed: &scitt_server::Signed| {
+        Service::open(log.path())?.apply(Change::Policy, signed.statement())
+    };
+    let second = policy();
+    assert_eq!(apply(&second), Ok(2), "logged");
+    assert_eq!(apply(&second), Ok(2), "again, while it is in force");
+    let third = policy();
+    assert_eq!(apply(&third), Ok(3), "the next one");
+    let error = apply(&second).expect_err("an older one").to_string();
+    assert!(error.contains("a newer policy is in force"), "{error}");
+    assert_eq!(apply(&third), Ok(3), "the one in force");
+    assert_eq!(verify(log.path(), &[]).expect("a good log").size(), 4, "each once");
+}
+
+/// The JSON comes from the server, and the operator's terminal shows it.
+#[test]
+fn what_the_operator_sees_has_no_control_characters() {
+    let place = Directory::new();
+    let key = SigningKey::generate(KeyType::P256).expect("a key");
+    let pem = key.to_pkcs8_pem().expect("a PEM text");
+    let file = place.path().join("key.pem");
+    std::fs::write(&file, pem.as_str()).expect("a key file");
+    let private = std::os::unix::fs::PermissionsExt::from_mode(0o600);
+    std::fs::set_permissions(&file, private).expect("the mode");
+    let evil = "\\u001b[2J\\u009b1m\\u202e";
+    let policy = |name: &str| {
+        format!(
+            "{{\"type\":\"override\",\"version\":1,\"name\":\"{name}\",\"origin\":\"o\",\"size\":3,\
+             \"root\":\"{name}\"}}"
+        )
+    };
+    let unknown = format!("{{\"type\":\"override\",\"{evil}\":1}}");
+    for (kind, json) in
+        [("override", policy(evil)), ("override", unknown.clone()), ("policy", unknown)]
+    {
+        std::fs::write(place.path().join("json"), json).expect("a file");
+        let _ = std::fs::remove_file(place.path().join("out"));
+        let mut command = program();
+        command.args([kind, "sign", "--key", "key.pem", "--out", "out", "json"]);
+        let output = run(command.current_dir(place.path()));
+        for shown in [output.stdout, output.stderr] {
+            let shown = String::from_utf8(shown).expect("a text");
+            let bad = |c: char| (c.is_control() && c != '\n') || c == '\u{202e}';
+            assert!(!shown.contains(bad), "{shown:?}");
+        }
+    }
 }
 
 fn run(command: &mut Command) -> Output {

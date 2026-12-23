@@ -23,7 +23,7 @@ fn filled() -> Log {
 }
 
 /// SRV-220, SRV-308. The last column says whether a start finds it too: it
-/// reads the first two statements only. It fails, or the log is read-only.
+/// checks no signature of an old checkpoint. It fails, or the log is read-only.
 #[test]
 fn a_change_is_found() {
     // `flip` changes one byte of a value.
@@ -35,7 +35,7 @@ fn a_change_is_found() {
                 UPDATE entry SET number = 4 WHERE number = 9;";
     for (what, sql, place, at_start) in [
         ("an identifier", flip("entry", "id", "number = 3"), "entry 3", true),
-        ("a statement", flip("entry", "statement", "number = 4"), "entry 4", false),
+        ("a statement", flip("entry", "statement", "number = 4"), "entry 4", true),
         ("the policy", flip("entry", "statement", "number = 0"), "entry 0", true),
         ("the keys", flip("entry", "statement", "number = 1"), "entry 1", true),
         ("an entry is gone", "DELETE FROM entry WHERE number = 2".into(), "entry 2", true),
@@ -70,14 +70,13 @@ fn a_change_is_found() {
     }
 }
 
-/// A start does not read every statement, so each is compared when it is used.
+/// A running service compares a statement again before it relies on it.
 #[test]
 fn no_receipt_is_signed_for_a_changed_statement() {
     let log = filled();
     let bytes = log.statement("urn:example:9");
     let service = Service::open(log.path()).expect("the log");
     let id = *service.register(&bytes).expect("a registration").id();
-    drop(service);
     // Another subject of the same length, and so a whole statement.
     let db = Connection::open(log.database()).expect("the database");
     let at = bytes.windows(13).position(|part| part == b"urn:example:9").expect("the subject");
@@ -86,7 +85,6 @@ fn no_receipt_is_signed_for_a_changed_statement() {
     let sql = "UPDATE entry SET statement = ?1 WHERE id = ?2";
     assert_eq!(db.execute(sql, (&changed, id)), Ok(1), "one entry");
     drop(db);
-    let service = Service::open(log.path()).expect("the log");
     let error = service.receipt(&id).expect_err("a changed statement").to_string();
     assert!(error.contains("entry 6"), "{error}");
 }
@@ -124,6 +122,8 @@ fn a_kept_checkpoint_shows_a_fork_and_a_loss() {
         service.checkpoint(None).expect("the log").expect("a checkpoint")
     };
     let seen = register(log.path(), "urn:example:5");
+    // Out of the way, or the copy would find it.
+    std::fs::rename(log.anchor(), log.beside("hidden")).expect("another name");
     let result = |known: &[Vec<u8>]| verify(copy.path(), known).map(|good| good.checkpoints());
     let kind = |known: &[Vec<u8>]| result(known).expect_err("an error").kind();
     assert_eq!(kind(std::slice::from_ref(&seen)), ErrorKind::EntriesLost, "a smaller log");

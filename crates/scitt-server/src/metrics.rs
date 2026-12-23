@@ -66,15 +66,21 @@ impl Refusals {
     }
 }
 
+/// The free bytes on two disks, `None` where the system does not say.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Disks {
+    pub(crate) log: Option<u64>,
+    pub(crate) anchor: Option<u64>,
+    /// One has less than the operator wants.
+    pub(crate) too_low: bool,
+}
+
 /// What is true at the moment of the question.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Now {
     /// Requests that use the log or wait for it.
     pub(crate) queue: usize,
-    /// `None` if the system does not say.
-    pub(crate) free_disk: Option<u64>,
-    /// Less space is free than the operator set as the limit.
-    pub(crate) disk_low: bool,
+    pub(crate) disks: Disks,
     /// The anchor file does not confirm the state of the log.
     pub(crate) unconfirmed: bool,
 }
@@ -117,11 +123,13 @@ pub(crate) fn text(log: &LogNumbers, refusals: &Refusals, now: Now) -> String {
     }
     let help = "Requests that use the log or wait for it.";
     metric("queue", "gauge", help, &one(now.queue.to_string()));
-    if let Some(free) = now.free_disk {
-        let help = "Free space on the disk of the log.";
-        metric("disk_free_bytes", "gauge", help, &one(free.to_string()));
-    }
-    let reasons = [("disk", now.disk_low), ("anchor", now.unconfirmed)];
+    let free = [("log", now.disks.log), ("anchor", now.disks.anchor)];
+    let line = |(disk, free): (&str, Option<u64>)| {
+        Some((format!("{{disk=\"{disk}\"}}"), free?.to_string()))
+    };
+    let free: Vec<_> = free.into_iter().filter_map(line).collect();
+    metric("disk_free_bytes", "gauge", "Free space for the log and its anchor file.", &free);
+    let reasons = [("disk", now.disks.too_low), ("anchor", now.unconfirmed)];
     let reasons = reasons
         .map(|(reason, holds)| (format!("{{reason=\"{reason}\"}}"), u8::from(holds).to_string()));
     metric("read_only", "gauge", "1 if nothing is registered, and why.", &reasons);
