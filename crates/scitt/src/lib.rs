@@ -16,6 +16,7 @@ mod http_date;
 pub mod key;
 pub mod log_proof;
 pub mod policy;
+pub mod post_quantum;
 pub mod receipt;
 mod rsa;
 #[cfg(feature = "signer")]

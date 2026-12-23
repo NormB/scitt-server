@@ -16,6 +16,18 @@ where to read more; sections up to 23 December 2026 have an older, shorter form.
   - Do: Nothing.
   - Limit: The library still reads and checks classical signatures.
   - Docs: [Library](crates/scitt/README.md)
+- **`scitt`: `SignatureCheck` says whether every signature of an entry is post-quantum.**
+  - Effect: it takes a checked statement, its receipt, a checkpoint and the
+    witnesses, and names the parts signed with classical algorithms only (FIPS 204).
+  - Do: Nothing.
+  - Limit: The answer is about signatures, not about whether the checkpoint
+    covers the entry.
+  - Docs: [Library](crates/scitt/README.md)
+- **`scitt`: checked statements and receipts say which algorithm signed them.**
+  - Effect: both have `algorithm()`, `Receipt` has `algorithm_number()`, and a
+    trusted log shows its keys.
+  - Do: Nothing.
+  - Docs: [Library](crates/scitt/README.md)
 
 ## [scitt-server 0.1.0-alpha.2] - 2026-12-23
 

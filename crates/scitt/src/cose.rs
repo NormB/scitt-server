@@ -89,10 +89,11 @@ impl Sign1 {
         Ok(Self { protected_bytes, protected, unprotected, payload, signature, alg })
     }
 
-    /// Checks the signature over `payload`.
-    pub(crate) fn verify(&self, key: &PublicKey, payload: &[u8]) -> Result<(), Error> {
+    /// Checks the signature over `payload`, and returns its algorithm.
+    pub(crate) fn verify(&self, key: &PublicKey, payload: &[u8]) -> Result<Algorithm, Error> {
         let algorithm = self.algorithm()?;
-        key.verify(algorithm, &to_be_signed(&self.protected_bytes, payload), &self.signature)
+        key.verify(algorithm, &to_be_signed(&self.protected_bytes, payload), &self.signature)?;
+        Ok(algorithm)
     }
 
     pub(crate) fn algorithm(&self) -> Result<Algorithm, Error> {

@@ -488,8 +488,8 @@ impl CoseStatement {
     /// payload is not in the statement.
     pub fn verify(&self, key: &PublicKey) -> Result<VerifiedCose<'_>, Error> {
         let payload = self.payload().ok_or(header("the payload is not in the statement"))?;
-        self.0.verify(key, payload)?;
-        Ok(VerifiedCose { statement: self, payload, key: key.clone() })
+        let algorithm = self.0.verify(key, payload)?;
+        Ok(VerifiedCose { statement: self, payload, key: key.clone(), algorithm })
     }
 
     /// Checks the signature of a statement whose payload is kept apart.
@@ -506,8 +506,8 @@ impl CoseStatement {
         if self.0.payload.is_some() {
             return Err(header("the statement has a payload itself"));
         }
-        self.0.verify(key, payload)?;
-        Ok(VerifiedCose { statement: self, payload, key: key.clone() })
+        let algorithm = self.0.verify(key, payload)?;
+        Ok(VerifiedCose { statement: self, payload, key: key.clone(), algorithm })
     }
 
     /// The statement as a log registers it: with an empty unprotected header
@@ -598,6 +598,7 @@ pub struct VerifiedCose<'a> {
     statement: &'a CoseStatement,
     payload: &'a [u8],
     key: PublicKey,
+    algorithm: Algorithm,
 }
 
 impl<'a> VerifiedCose<'a> {
@@ -617,6 +618,12 @@ impl<'a> VerifiedCose<'a> {
     #[must_use]
     pub const fn key(&self) -> &PublicKey {
         &self.key
+    }
+
+    /// The algorithm of the signature.
+    #[must_use]
+    pub const fn algorithm(&self) -> Algorithm {
+        self.algorithm
     }
 }
 
@@ -845,6 +852,12 @@ impl<'a> VerifiedStatement<'a> {
     #[must_use]
     pub const fn key(&self) -> &PublicKey {
         self.cose.key()
+    }
+
+    /// The algorithm of the signature.
+    #[must_use]
+    pub const fn algorithm(&self) -> Algorithm {
+        self.cose.algorithm()
     }
 
     /// The log entry: see [`CoseStatement::entry`].

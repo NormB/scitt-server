@@ -158,8 +158,20 @@ impl Policy {
     pub fn witnessed(&self, checkpoint: &VerifiedCheckpoint) -> Option<WitnessedCheckpoint> {
         let known = self.logs.is_empty()
             || self.logs.iter().any(|log| checkpoint.log_keys().contains(&log.key));
+        let enough = self.has_quorum(checkpoint, |_| true);
+        (known && enough).then(|| WitnessedCheckpoint(checkpoint.clone()))
+    }
+
+    /// Whether the witnesses that signed the checkpoint are enough, if only
+    /// signatures of the types that `counts` takes are looked at.
+    pub(crate) fn has_quorum(
+        &self,
+        checkpoint: &VerifiedCheckpoint,
+        counts: impl Fn(SignatureType) -> bool,
+    ) -> bool {
         let signed = |key: &PublicKey| {
-            checkpoint.cosignatures().iter().any(|cosignature| cosignature.witness.key() == key)
+            let mut witnesses = checkpoint.cosignatures().iter().map(|found| &found.witness);
+            witnesses.any(|witness| witness.key() == key && counts(witness.signature_type()))
         };
         let mut satisfied: Vec<bool> = Vec::with_capacity(self.members.len());
         for member in &self.members {
@@ -171,11 +183,10 @@ impl Policy {
             };
             satisfied.push(enough);
         }
-        let enough = match self.quorum {
+        match self.quorum {
             Quorum::Nobody => true,
             Quorum::Of(member) => satisfied[member],
-        };
-        (known && enough).then(|| WitnessedCheckpoint(checkpoint.clone()))
+        }
     }
 }
 

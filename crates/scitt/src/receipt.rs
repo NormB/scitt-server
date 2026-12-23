@@ -270,6 +270,12 @@ impl TrustedLog {
         Self { keys, by_id: true, name: None }
     }
 
+    /// The keys.
+    #[must_use]
+    pub fn keys(&self) -> &[PublicKey] {
+        &self.keys
+    }
+
     /// Requires that receipts name this log as their issuer (`iss`).
     #[must_use]
     pub fn named(mut self, name: &str) -> Self {
@@ -286,12 +292,12 @@ impl TrustedLog {
     }
 
     /// The key that verifies the signature of a receipt over one of `roots`,
-    /// and the index of that root.
+    /// the algorithm, and the index of that root.
     pub(crate) fn signer_of(
         &self,
         cose: &Sign1,
         roots: &[Hash],
-    ) -> Result<(&PublicKey, usize), Error> {
+    ) -> Result<(&PublicKey, Algorithm, usize), Error> {
         let algorithm = cose.algorithm()?;
         algorithm.check_for_receipt()?;
         let id = match cose.protected.get(cose::KID) {
@@ -310,7 +316,7 @@ impl TrustedLog {
             }
             for (at, root) in roots.iter().enumerate() {
                 match cose.verify(key, root) {
-                    Ok(()) => return Ok((key, at)),
+                    Ok(algorithm) => return Ok((key, algorithm, at)),
                     Err(failed) => error = failed,
                 }
             }
@@ -351,6 +357,13 @@ impl Receipt {
         Ok(Self { cose, proofs, claims })
     }
 
+    /// The number of the signature algorithm that the receipt states. It can be
+    /// one that this crate does not have.
+    #[must_use]
+    pub const fn algorithm_number(&self) -> i64 {
+        self.cose.alg
+    }
+
     /// Checks that `log` signed a tree with `entry` in it.
     ///
     /// `entry` is what the log hashes for a statement. For a log that follows
@@ -381,7 +394,7 @@ impl Receipt {
             .collect::<Result<Vec<_>, _>>()?
             .into_iter()
             .unzip();
-        let (key, at) = log.signer_of(&self.cose, &roots)?;
+        let (key, algorithm, at) = log.signer_of(&self.cose, &roots)?;
         Ok(VerifiedReceipt {
             receipt: self,
             entry: entry.to_vec(),
@@ -389,6 +402,7 @@ impl Receipt {
             root: roots[at],
             one_index: one_index[at],
             key: key.clone(),
+            algorithm,
         })
     }
 }
@@ -474,6 +488,7 @@ pub struct VerifiedReceipt<'a> {
     /// Whether the path holds for this index only.
     one_index: bool,
     key: PublicKey,
+    algorithm: Algorithm,
 }
 
 impl<'a> VerifiedReceipt<'a> {
@@ -493,6 +508,12 @@ impl<'a> VerifiedReceipt<'a> {
     #[must_use]
     pub const fn key(&self) -> &PublicKey {
         &self.key
+    }
+
+    /// The algorithm of the signature.
+    #[must_use]
+    pub const fn algorithm(&self) -> Algorithm {
+        self.algorithm
     }
 
     /// The name of the log (`iss`), if the receipt has one.
