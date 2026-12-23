@@ -3,7 +3,7 @@
 //! The service's own statements, `policy` and `keys`, and the decision whether
 //! a statement is registered.
 
-use std::fmt::Write as _;
+use std::fmt::{Display, Write as _};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -11,7 +11,7 @@ use scitt::Category;
 use scitt::cbor::Value;
 use scitt::checkpoint::{KeyLine, SignatureType};
 use scitt::key::{Algorithm, KeyType, PublicKey};
-use scitt::signer::SigningKey;
+use scitt::signing::Signer;
 use scitt::statement::{self, ContentType, Draft, HashAlgorithm, HashOnlyProfile, Statement};
 use scitt::tree::Hash;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -613,7 +613,7 @@ pub(crate) fn write_own(
     origin: &str,
     time: u64,
     json: Vec<u8>,
-    operator: &SigningKey,
+    operator: &impl Signer<Error: Display>,
     algorithm: Algorithm,
 ) -> Result<Vec<u8>, Error> {
     let time = i64::try_from(time).map_err(|_| Error::new("the clock is wrong"))?;
@@ -621,7 +621,7 @@ pub(crate) fn write_own(
         .key(operator.public_key())
         .issued_at(time)
         .prepare(algorithm)?;
-    Ok(unsigned.sign(operator)?)
+    unsigned.sign_with(operator).map_err(|error| Error::new(error.to_string()))
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1233,7 +1233,7 @@ fn pretty(value: &impl Serialize) -> Result<String, Error> {
 pub(crate) fn sign(
     change: Change,
     json: &[u8],
-    operator: &SigningKey,
+    operator: &impl Signer<Error: Display>,
     time: u64,
 ) -> Result<(Vec<u8>, String), Error> {
     if Change::of(json)? != change {
@@ -1285,6 +1285,8 @@ pub(crate) fn registered(statement: &Statement) -> (Hash, Vec<u8>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scitt::signer::SigningKey;
+
     use crate::checkpoint::{Role, Signer};
 
     fn key(key_type: KeyType) -> PublicKey {

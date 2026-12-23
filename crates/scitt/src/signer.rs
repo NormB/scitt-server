@@ -6,7 +6,8 @@
 //! Nothing else in this crate needs a private key. A caller whose key is in a
 //! token or in another process signs the bytes that
 //! [`Unsigned::to_be_signed`](crate::statement::Unsigned::to_be_signed) and
-//! its like hand out, and does not need this module.
+//! its like hand out, or implements [`Signer`](crate::signing::Signer), and does
+//! not need this module.
 //!
 //! ```
 //! use scitt::key::{Algorithm, KeyType};

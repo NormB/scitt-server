@@ -117,9 +117,10 @@ def scan_message(text):
         yield from scan_line(line, sign_off_allowed=True)
 
 
-def scan_file(path, data):
+def scan_file(path, data, is_link=False):
     """Each finding in a file's path and content. A file with a NUL byte is
-    binary: only its path is read."""
+    binary: only its path is read. The content of a symbolic link is the path of
+    another file, which has the license header."""
     yield from scan_line(path)
     if b"\0" in data:
         return
@@ -127,6 +128,8 @@ def scan_file(path, data):
     for number, line in enumerate(lines, 1):
         for reason, hit in scan_line(line):
             yield f"line {number}: {reason}", hit
+    if is_link:
+        return
     if (path.endswith(HEADER_SUFFIXES) or path.startswith(".githooks/")) and not any(LICENSE_ID in line for line in lines[:3]):
         yield "no license header", f"expected {LICENSE_ID!r} in the first three lines"
 
@@ -149,7 +152,8 @@ def findings(argv):
                     yield path, reason, hit
         case ["staged"]:
             for path in names("diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR"):
-                for reason, hit in scan_file(path, git("show", f":{path}")):
+                is_link = git("ls-files", "--stage", "--", f":(top,literal){path}").startswith(b"120000 ")
+                for reason, hit in scan_file(path, git("show", f":{path}"), is_link):
                     yield path, reason, hit
         case ["message", path]:
             with open(path, encoding="utf-8", errors="replace") as f:

@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: The scitt-server contributors
 //! The program `scitt-server`: see the README of the crate.
 
+mod signer_command;
+
 use std::fmt::Write as _;
 use std::fs::File;
 use std::io::Write as _;
@@ -16,6 +18,7 @@ use scitt_server::witness::{self, EvidenceKind, Witness, WitnessOptions};
 use scitt_server::{
     Change, ErrorKind, KeyChanges, KeyState, PolicyChanges, ReceiptKey, Service, Setup, Tls,
 };
+use signer_command::KeyOptions;
 
 const MISSING: &str = "\
 This version sends no checkpoints of its log to witnesses, cannot remove a \
@@ -331,9 +334,8 @@ enum OverrideCommand {
 
 #[derive(Debug, Args)]
 struct SignOptions {
-    /// The file with the operator's private key.
-    #[arg(long)]
-    key: PathBuf,
+    #[command(flatten)]
+    key: KeyOptions,
     /// Where to write the signed statement. An existing file is not written
     /// over.
     #[arg(long)]
@@ -638,7 +640,9 @@ fn printable(text: &str) -> String {
 }
 
 fn sign(change: Change, options: &SignOptions) -> Outcome {
-    let key = scitt_server::read_private_key(&options.key)?;
+    let read_private = |file: &Path| scitt_server::read_private_key(file).map_err(Into::into);
+    let key = options.key.open(read_private, |file| read_public_key(file).map_err(Into::into));
+    let key = key.map_err(|error: Box<dyn std::error::Error>| error)?;
     let signed = scitt_server::sign_change(change, &read(&options.json)?, &key)?;
     let place = |error| format!("{}: {error}", options.out.display());
     let mut file = File::create_new(&options.out).map_err(place)?;

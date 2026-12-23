@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The scitt-server contributors
 
+use std::fmt::Display;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -11,6 +12,7 @@ use scitt::client::ServiceUrl;
 use scitt::key::{Algorithm, KeyType, PublicKey};
 use scitt::receipt::{LogClaims, UnsignedReceipt};
 use scitt::signer::SigningKey;
+use scitt::signing;
 use scitt::statement::Statement;
 use scitt::tree::Hash;
 
@@ -432,12 +434,18 @@ impl KeyChanges {
 
 /// Signs the JSON of [`next_policy`] or [`next_keys`], with the operator's
 /// changes, or of [`Service::next_override`]. This needs no log, so the operator's
-/// key can be on another machine.
+/// key can be on another machine. It is a [`SigningKey`], or any other
+/// [`Signer`](signing::Signer), for a key in a device.
 ///
 /// # Errors
 ///
-/// [`Error`] if it is not a `change` that this version supports.
-pub fn sign_change(change: Change, json: &[u8], operator: &SigningKey) -> Result<Signed, Error> {
+/// [`Error`] if it is not a `change` that this version supports, or if there is
+/// no signature that verifies.
+pub fn sign_change(
+    change: Change,
+    json: &[u8],
+    operator: &impl signing::Signer<Error: Display>,
+) -> Result<Signed, Error> {
     let (statement, summary) = policy::sign(change, json, operator, now()?)?;
     Ok(Signed { statement, summary })
 }

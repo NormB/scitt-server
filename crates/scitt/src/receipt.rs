@@ -51,6 +51,7 @@ use crate::cbor::{self, Map, Value};
 use crate::checkpoint::VerifiedCheckpoint;
 use crate::cose::{self, Sign1, VDP, VDS, header};
 use crate::key::{Algorithm, PublicKey};
+use crate::signing::{Signer, sign_checked};
 use crate::statement::VerifiedStatement;
 use crate::tree::{self, Hash};
 use crate::{Category, Error};
@@ -244,6 +245,20 @@ impl UnsignedReceipt {
     #[cfg(feature = "signer")]
     pub fn sign(&self, key: &crate::signer::SigningKey) -> Result<Vec<u8>, Error> {
         self.finish(&key.sign_as(self.algorithm, &self.to_be_signed())?)
+    }
+
+    /// The receipt, signed by `signer`, whose key can be anywhere. The
+    /// signature is checked with its public key.
+    ///
+    /// # Errors
+    ///
+    /// Those of the signer. From this crate: [`Category::Key`], before the signer
+    /// is asked, if its key is not one for the algorithm given to
+    /// [`new`](Self::new), and [`Category::Signature`] if the signature does not
+    /// verify.
+    pub fn sign_with<S: Signer + ?Sized>(&self, signer: &S) -> Result<Vec<u8>, S::Error> {
+        let signature = sign_checked(signer, self.algorithm, &self.to_be_signed())?;
+        Ok(self.finish(&signature)?)
     }
 }
 

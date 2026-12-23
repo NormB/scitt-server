@@ -2,7 +2,7 @@
 
 State: 23 December 2026, with 0.1.0. This document gives the reasons. The exact
 rules are in [spec.md](spec.md); where the two differ, the
-specification holds. D1 to D19 are the decisions in
+specification holds. D1 to D20 are the decisions in
 [decisions.md](decisions.md).
 
 How to read the claims: a linked claim was read at that source, in the

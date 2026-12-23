@@ -253,6 +253,35 @@ other one is **classical**.
 | LIB-283 | The documentation of LIB-281 MUST say that the answer is about signatures only. It does not say that the checkpoint covers the entry: that takes LIB-431 or a proof file (LIB-532). Nor does it hold for extension lines of a checkpoint, which type `h'06'` does not sign. | Own (D19) | Review |
 | LIB-282 | The documentation MUST use the word "post-quantum" together with FIPS 203 or FIPS 204, and MUST NOT promise more: no "quantum-proof", no "quantum-safe". | Own (D19) | A search in CI |
 
+### 3.8 Keys that are somewhere else
+
+A key can be in a key management service, a hardware security module or a smart
+card. The message for it is the whole ToBeSigned of section 3.1, not a hash of it:
+
+| `alg` | What the signer does with the message | Signature |
+|---|---|---|
+| -7, -9 | ECDSA with P-256 over its SHA-256 | `r \|\| s`, 64 bytes |
+| -35, -51 | ECDSA with P-384 over its SHA-384 | `r \|\| s`, 96 bytes |
+| -19 | Ed25519 of RFC 8032 5.1.6. Not Ed25519ph, not Ed25519ctx | 64 bytes |
+| -49, -50 | `ML-DSA.Sign`, algorithm 2 of FIPS 204, with an empty context. Not `HashML-DSA`. The random value of that algorithm may be there or be zero | 3309 or 4627 bytes |
+
+A signer that takes short messages only can be given the message representative of
+FIPS 204, algorithm 7, line 6, for an ML-DSA key. It is 64 bytes, and the signature
+is the same as over the message:
+
+```text
+SHAKE256(SHAKE256(public key, 64) || h'0000' || ToBeSigned, 64)
+```
+
+The first `h'00'` stands for pure ML-DSA, the second for the length of the empty
+context. The public key is the raw one, 1952 or 2592 bytes.
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| LIB-290 | The library MUST have an interface that a caller implements for such a key: it names the public key, and signs a message with an algorithm. It MUST be there without the feature `signer`. A private key of that feature MUST be one too. The library itself MUST NOT start a process or open a connection for it. | Own (D14, D20) | Own test: every algorithm; build without the feature |
+| LIB-291 | A signature that comes through this interface MUST be checked with the public key before a statement or a receipt is made with it; else `signature`. A key that is not one for the algorithm is `key`, and then the signer MUST NOT be asked. | Own (D20) | Own test: another key, a signed hash, a wrong length |
+| LIB-292 | The library MUST be able to turn the DER form of an ECDSA signature (RFC 3279 2.2.3) into `r \|\| s`, because most devices give that one. It MUST take one form only for each signature: shortest lengths, no zero that is not needed, nothing after it, r and s neither 0 nor negative nor longer than the curve's numbers. LIB-210 stays as it is: nothing else takes DER. | Own (D20) | Own test; signatures of another library |
+
 ## 4. Entries and the tree
 
 ### 4.1 What is hashed
@@ -804,6 +833,13 @@ A receipt key is replaced like this:
 4. Stop the service, `keys apply`, start it.
 5. Delete the old private key. The programs do not do that.
 
+The operator key can be behind another program:
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| SRV-291 | `policy sign`, `keys sign` and `override sign` MUST have the options of section 20.2, with the same rules. The documentation MUST say how such a key becomes the only operator key: `init` always makes one in a file, so that file has to go out of `operator_keys` in the next policy. | Own (D20) | A log whose only operator key is behind a program |
+| SRV-292 | The private keys for receipts, checkpoints and cosignatures stay in files, and the service MUST NOT start a program to sign. It signs at every commit and for every receipt that somebody asks for, so a slow or absent program would stop the log, and whoever takes over the service could use the device as well. | Own (D20) | Review |
+
 `remove`, `override` and `successor` have the steps `next`, `sign` and `apply` as
 well. The statement
 `override` is:
@@ -1030,6 +1066,21 @@ the interface and do not change.
 | CLI-112 | `verify --proof FILE --witness-policy FILE` MUST check the proof with the log and the witnesses of the policy file, and name each witness with its time. An unsatisfied quorum MUST fail with an exit code of its own. | LIB-521, LIB-522 | Every quorum of `checkpoint.json` |
 | CLI-113 | The witness policy is a file of the user. The program MUST be able to take it out of the log's own policy (`/policy`), and MUST then say that a dishonest log would name witnesses that suit it. | Own | Own test |
 | CLI-114 | The program MUST say how many dishonest witnesses are enough to hide a second log from a satisfied quorum: the smallest number that two sets of witnesses share if each satisfies it, which is 2k - n for k of n. Key lines with the same name are one witness here: one operator has them. If the number is 0 or less, or with `quorum none`, the program MUST NOT say that there is one log only. For a quorum made of groups it MAY say that it does not know the number. | LIB-523 | 1 of 2, 2 of 3, 3 of 4, `quorum none`, a group of groups, 2 of 2 keys of one witness |
+
+### 20.2 The signer command
+
+The option `--signer-command PROGRAM` takes the place of `--key FILE`. PROGRAM
+gives a signature by a key that this program never sees. [signers](signers/) says
+how to write one, with examples.
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| CLI-140 | PROGRAM MUST be started without a shell and without arguments, with the environment of the caller. A name without `/` is looked up in `PATH`. It gets the message of section 3.8 on standard input, and nothing after it. | Own (D20) | Own test: the bytes; a name with characters that a shell would read |
+| CLI-141 | `--public-key PEM` MUST be given with it. Every signature MUST verify with that key before anything is written (LIB-291). The exit code of `scitt-client` is then 4, and the message MUST name the two usual reasons: another key, and another message than the bytes that came. | Own (D20) | Own test: another key |
+| CLI-142 | The time MUST be limited: 60 seconds, or `--signer-timeout`, at most an hour. PROGRAM is then ended, and MUST NOT be waited for longer, whatever holds its output open. Processes that it started itself are not ended; the documentation MUST say so. | Own (D20) | Own test: one that hangs, one that leaves a process behind |
+| CLI-143 | PROGRAM writes the bytes of the signature to standard output and nothing else, in the form of LIB-210. For ECDSA the DER form of LIB-292 MUST be taken too. Another length is an error that names both lengths. More than 16,384 bytes MUST NOT be read. | Own (D20) | Own test: base64, nothing, too much |
+| CLI-144 | `--key` and `--signer-command` together, or neither, MUST be an error of the command line. | Own | Own test |
+| CLI-145 | An exit code of PROGRAM other than 0 MUST be an error, whatever it wrote. Its standard error is that of the caller, so that it can say what is wrong and ask for a PIN. If it cannot be started, fails, is too slow or gives no signature, `scitt-client` ends with exit code 1 and the word `signer-command`. | Own (D20) | Own test |
 
 ## Part 4: the witness
 

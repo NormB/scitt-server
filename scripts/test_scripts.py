@@ -122,6 +122,17 @@ class ScanRepository(unittest.TestCase):
         self.assertEqual(self.scan("staged").returncode, 1)
         self.assertEqual(self.scan("tree").returncode, 0)
 
+    def test_a_link_needs_no_license_header_and_its_target_is_read(self):
+        (self.root / "a.rs").write_bytes(HEADER)
+        (self.root / "b.rs").symlink_to("a.rs")
+        self.git("add", ".")
+        for mode in ["staged", "tree"]:
+            result = self.scan(mode)
+            self.assertEqual(result.returncode, 0, result.stdout)
+        (self.root / "c.rs").symlink_to("/home" + "/someone/a.rs")
+        self.git("add", "c.rs")
+        self.assertIn("path on a private machine", self.scan("staged").stdout)
+
     def test_commits_reads_every_message_in_the_range(self):
         self.git("commit", "-q", "--allow-empty", "-m", "first")
         self.git("commit", "-q", "--allow-empty", "-m", f"second\n\nReported-by: {MAIL}")

@@ -27,6 +27,7 @@ the sources are in [design.md](design.md); the exact rules in
 | D17 | Post-quantum signatures, standards, cryptographic library | ML-DSA from the start; NIST algorithms; a library chosen at build | Decided, 2026-12-22; details open | Low for the library, high for formats |
 | D18 | Two receipts with different algorithms | `GET /entries/{id}?alg=` for the second one | Decided, 2026-12-22 | Low |
 | D19 | Post-quantum required by default | ML-KEM for traffic, ML-DSA for signatures; anything weaker is a named, visible choice | Decided, 2026-12-22 | Loosening: low. Old entries keep their signatures |
+| D20 | A key in a KMS, an HSM or a smart card | A program that gets the message and gives the signature | Working assumption, 2026-12-23 | Low: one more option |
 
 ## D1. Build, or join an existing project
 
@@ -379,3 +380,28 @@ others need it, but it has a name that says what it is, and it can be seen.
 
 **Cost later:** loosening is an option or a policy. A signature that is in the
 log stays what it is.
+
+## D20. A key that is not in a file
+
+*Working assumption, 23 December 2026.*
+
+| Option | For | Against |
+|---|---|---|
+| **a. A program: the message on standard input, the signature on standard output** | Works with every device that has a command or a library, in any language; no dependency; nothing of a vendor here | One more small program for the user, who can get it wrong. So every signature is checked before it is used |
+| b. PKCS #11 in the programs | One standard for HSMs and smart cards | A C library loaded into the process, `unsafe` code, and the cloud services have their own interfaces |
+| c. The libraries of the cloud providers | Nothing to write for their users | Many dependencies, access keys and a network in a program that has to work offline |
+| d. Two steps: write the message to a file, read the signature from another | Works on a machine without any connection | Two commands and a state between them. A program of option a can do the same: it writes the message and waits for the file |
+
+**Recommendation:** a, for `scitt-client sign` and for the `sign` step of `policy`,
+`keys` and `override`. In the library it is a trait, and the caller brings the rest.
+
+The program gets no arguments: a list of them in one option needs rules for
+quotation marks, which is a small shell. It is a file of the user, so it can hold
+them itself, and the environment reaches it.
+
+**Not for the keys of the service.** It signs at every commit and for each receipt,
+so a program that is slow or fails would stop the log. The operator key is needed
+only for a change, and whoever has it decides who may register: it is the one that
+most deserves a device.
+
+**Cost later:** low. Other ways to reach a key can be added beside it.

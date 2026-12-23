@@ -12,6 +12,7 @@ use scitt::key::{Algorithm, KeyType, PublicKey};
 use scitt::post_quantum::{Part, SignatureCheck};
 use scitt::receipt::{Receipt, TrustedLog, VerifiedReceipt};
 use scitt::signer::SigningKey;
+use scitt::signing::Signer as _;
 use scitt::statement::{
     self, CoseStatement, Draft, HashAlgorithm, HashOnlyProfile, ProfileError, Statement,
 };
@@ -23,6 +24,7 @@ use serde_json::{Value, json};
 use crate::files::{self, NewFile};
 use crate::keys::{self, KeyStates, KeysStatement, Newness, State, StatesOptions};
 use crate::report::{Exit, Failure, Members, hex, map_to_json, members};
+use crate::signer_command::KeyOptions;
 
 const CLASSICAL_TLS: &str = "--allow-classical-tls: the connection may be without ML-KEM \
     (FIPS 203), and then who records it may read it one day with a quantum computer.";
@@ -35,7 +37,8 @@ Every command prints one JSON object. If it fails, a sentence goes to standard e
 
 Exit status:
    0  Done. For register and verify: everything that was asked for is proven
-   1  A file could not be read or written, or is there already
+   1  A file could not be read or written, or is there already, or the program of
+      --signer-command gave no signature
    2  The command line is wrong (no JSON)
    3  An input is malformed or breaks a rule
    4  A check failed: signature, receipt, file or keys statement
@@ -111,9 +114,8 @@ enum NewKey {
 
 #[derive(Args)]
 pub(crate) struct Sign {
-    /// The private key
-    #[arg(long, value_name = "FILE")]
-    key: PathBuf,
+    #[command(flatten)]
+    key: KeyOptions,
     /// Who makes the statement, for example a URL of yours. Public for ever
     #[arg(long)]
     issuer: String,
@@ -384,7 +386,7 @@ fn key_warnings(key: &PublicKey) -> Vec<&'static str> {
 }
 
 fn sign(options: &Sign) -> Result<Members, Failure> {
-    let key = files::read_private_key(&options.key)?;
+    let key = options.key.open(files::read_private_key, files::read_public_key)?;
     let algorithm = match key.public_key().key_type() {
         KeyType::P256 => Algorithm::Es256,
         KeyType::P384 => Algorithm::Es384,
@@ -408,7 +410,8 @@ fn sign(options: &Sign) -> Result<Members, Failure> {
     if let Some(content_type) = &options.content_type {
         draft = draft.preimage_content_type(content_type.as_str());
     }
-    let bytes = draft.prepare(algorithm).and_then(|unsigned| unsigned.sign(&key)).map_err(wrong)?;
+    let unsigned = draft.prepare(algorithm).map_err(wrong)?;
+    let bytes = unsigned.sign_with(&key)?;
     let statement = Statement::read(&bytes).map_err(wrong)?;
     // The rules by which `register` will send it.
     HashOnlyProfile::default().check(&statement).map_err(|error| {

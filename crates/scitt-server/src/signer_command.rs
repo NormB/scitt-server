@@ -1,0 +1,1 @@
+../../scitt-client/src/signer_command.rs

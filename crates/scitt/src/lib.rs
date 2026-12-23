@@ -21,6 +21,7 @@ pub mod receipt;
 mod rsa;
 #[cfg(feature = "signer")]
 pub mod signer;
+pub mod signing;
 pub mod statement;
 pub mod tile;
 pub mod tree;
