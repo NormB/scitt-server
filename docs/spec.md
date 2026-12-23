@@ -238,7 +238,7 @@ use it.
 | LIB-273 | A private key MUST NOT be in debug output or in an error. Memory of the library that held one MUST be overwritten before it is freed. The documentation MUST say that the caller's own copy of the PEM text is the caller's to erase. | Own | Own test; review |
 | LIB-274 | The library MUST NOT write a key to a file. The documentation MUST say how the caller has to do it. | LIB-601 | Review |
 | LIB-275 | A private key together with a public key, or with a second form of itself, that does not belong to it MUST be refused as `key`. | RFC 9881 6; as a condition: Own | Own test |
-| LIB-276 | Signing a statement or a receipt MUST refuse a key that is not one for its algorithm: `key`. -8 is refused as in LIB-254. | Section 3.5 | Own test |
+| LIB-276 | Signing a statement or a receipt MUST refuse a key that is not one for its algorithm, or not the one that LIB-291 calls named: `key`. -8 is refused as in LIB-254. | Section 3.5 | Own test |
 
 ### 3.7 Post-quantum
 
@@ -279,7 +279,7 @@ context. The public key is the raw one, 1952 or 2592 bytes.
 | No. | Requirement | Source | Test |
 |---|---|---|---|
 | LIB-290 | The library MUST have an interface that a caller implements for such a key: it names the public key, and signs a message with an algorithm. It MUST be there without the feature `signer`. A private key of that feature MUST be one too. The library itself MUST NOT start a process or open a connection for it. | Own (D14, D20) | Own test: every algorithm; build without the feature |
-| LIB-291 | A signature that comes through this interface MUST be checked with the public key before a statement or a receipt is made with it; else `signature`. A key that is not one for the algorithm is `key`, and then the signer MUST NOT be asked. | Own (D20) | Own test: another key, a signed hash, a wrong length |
+| LIB-291 | A signature that comes through this interface MUST be checked with the public key before a statement or a receipt is made with it; else `signature`. A key that is not one for the algorithm is `key`, and so is another one than the key that is named: that of the receipt, or the one given to a statement for its `kid`. The signer MUST NOT be asked then. A `kid` that the caller chose itself, and certificates, are not compared; the documentation MUST say so. | Own (D20) | Own test: another key, one that is not named, a signed hash, a wrong length |
 | LIB-292 | The library MUST be able to turn the DER form of an ECDSA signature (RFC 3279 2.2.3) into `r \|\| s`, because most devices give that one. It MUST take one form only for each signature: shortest lengths, no zero that is not needed, nothing after it, r and s neither 0 nor negative nor longer than the curve's numbers. LIB-210 stays as it is: nothing else takes DER. | Own (D20) | Own test; signatures of another library |
 
 ## 4. Entries and the tree
@@ -1077,7 +1077,7 @@ how to write one, with examples.
 |---|---|---|---|
 | CLI-140 | PROGRAM MUST be started without a shell and without arguments, with the environment of the caller. A name without `/` is looked up in `PATH`. It gets the message of section 3.8 on standard input, and nothing after it. | Own (D20) | Own test: the bytes; a name with characters that a shell would read |
 | CLI-141 | `--public-key PEM` MUST be given with it. Every signature MUST verify with that key before anything is written (LIB-291). The exit code of `scitt-client` is then 4, and the message MUST name the two usual reasons: another key, and another message than the bytes that came. | Own (D20) | Own test: another key |
-| CLI-142 | The time MUST be limited: 60 seconds, or `--signer-timeout`, at most an hour. PROGRAM is then ended, and MUST NOT be waited for longer, whatever holds its output open. Processes that it started itself are not ended; the documentation MUST say so. | Own (D20) | Own test: one that hangs, one that leaves a process behind |
+| CLI-142 | The time MUST be limited: 60 seconds, or `--signer-timeout`, at most an hour. PROGRAM is then ended, and MUST NOT be waited for longer, whatever holds its output open. Without a controlling terminal it has a process group of its own, and all of it MUST be ended. At a terminal it MUST stay in the group of the caller, because the system stops a process of another group that reads a PIN there; processes that it started are then not ended, and the documentation MUST say so. | Own (D20) | Own test: one that hangs and one that leaves a process behind, without a terminal; one that asks for a PIN and one that hangs, at one |
 | CLI-143 | PROGRAM writes the bytes of the signature to standard output and nothing else, in the form of LIB-210. For ECDSA the DER form of LIB-292 MUST be taken too. Another length is an error that names both lengths. More than 16,384 bytes MUST NOT be read. | Own (D20) | Own test: base64, nothing, too much |
 | CLI-144 | `--key` and `--signer-command` together, or neither, MUST be an error of the command line. | Own | Own test |
 | CLI-145 | An exit code of PROGRAM other than 0 MUST be an error, whatever it wrote. Its standard error is that of the caller, so that it can say what is wrong and ask for a PIN. If it cannot be started, fails, is too slow or gives no signature, `scitt-client` ends with exit code 1 and the word `signer-command`. | Own (D20) | Own test |

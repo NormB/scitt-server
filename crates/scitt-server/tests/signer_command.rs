@@ -11,8 +11,9 @@ use std::thread;
 
 use common::{Log, program};
 use scitt::key::KeyType;
+use scitt::signer::Signer;
 use scitt::signer::SigningKey;
-use scitt_server::verify;
+use scitt_server::{Change, sign_change, verify};
 
 /// Makes a program that hands its input to this process and writes what `key`
 /// signs, and the file with the public key. The program works once.
@@ -117,4 +118,16 @@ fn a_change_with_a_wrong_signature_is_not_written() {
         assert!(text.contains(error), "{text}");
         assert!(!log.beside("signed").exists(), "{name}");
     }
+}
+
+/// A program that chooses at run time where the key is has a trait object.
+#[test]
+fn a_change_is_signed_by_any_signer() {
+    let log = Log::with(|setup| setup);
+    let json = run(program().args(["keys", "next", "--data"]).arg(log.path())).stdout;
+    let file = log.path().join("operator-key.pem");
+    let key: Box<dyn Signer<Error = scitt::Error>> =
+        Box::new(scitt_server::read_private_key(&file).expect("the operator key"));
+    let signed = sign_change(Change::Keys, &json, &*key).expect("a signature");
+    scitt_server::apply(log.path(), None, Change::Keys, signed.statement()).expect("in the log");
 }

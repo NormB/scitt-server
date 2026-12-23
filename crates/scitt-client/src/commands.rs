@@ -11,8 +11,7 @@ use scitt::client::Options as Limits;
 use scitt::key::{Algorithm, KeyType, PublicKey};
 use scitt::post_quantum::{Part, SignatureCheck};
 use scitt::receipt::{Receipt, TrustedLog, VerifiedReceipt};
-use scitt::signer::SigningKey;
-use scitt::signing::Signer as _;
+use scitt::signer::{Signer as _, SigningKey};
 use scitt::statement::{
     self, CoseStatement, Draft, HashAlgorithm, HashOnlyProfile, ProfileError, Statement,
 };

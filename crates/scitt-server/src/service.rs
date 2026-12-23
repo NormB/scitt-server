@@ -11,8 +11,7 @@ use scitt::checkpoint::KeyLine;
 use scitt::client::ServiceUrl;
 use scitt::key::{Algorithm, KeyType, PublicKey};
 use scitt::receipt::{LogClaims, UnsignedReceipt};
-use scitt::signer::SigningKey;
-use scitt::signing;
+use scitt::signer::{self, SigningKey};
 use scitt::statement::Statement;
 use scitt::tree::Hash;
 
@@ -435,7 +434,7 @@ impl KeyChanges {
 /// Signs the JSON of [`next_policy`] or [`next_keys`], with the operator's
 /// changes, or of [`Service::next_override`]. This needs no log, so the operator's
 /// key can be on another machine. It is a [`SigningKey`], or any other
-/// [`Signer`](signing::Signer), for a key in a device.
+/// [`Signer`](signer::Signer), for a key in a device.
 ///
 /// # Errors
 ///
@@ -444,7 +443,7 @@ impl KeyChanges {
 pub fn sign_change(
     change: Change,
     json: &[u8],
-    operator: &impl signing::Signer<Error: Display>,
+    operator: &(impl signer::Signer<Error: Display> + ?Sized),
 ) -> Result<Signed, Error> {
     let (statement, summary) = policy::sign(change, json, operator, now()?)?;
     Ok(Signed { statement, summary })

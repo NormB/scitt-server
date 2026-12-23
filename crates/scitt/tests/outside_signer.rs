@@ -15,7 +15,7 @@ use common::{ALGORITHMS, STATEMENT_ALGORITHMS, key_pair};
 use scitt::Category;
 use scitt::key::{Algorithm, KeyType, PublicKey};
 use scitt::receipt::{InclusionProof, LogClaims, Receipt, TrustedLog, UnsignedReceipt};
-use scitt::signing::{Signer, ecdsa_from_der};
+use scitt::signer::{Signer, ecdsa_from_der};
 use scitt::statement::{Draft, HashAlgorithm, Statement, Unsigned};
 
 #[derive(Debug, PartialEq)]
@@ -137,6 +137,30 @@ fn a_device_with_a_key_of_another_type_is_not_asked() {
     // An Ed25519 signature is as long as one with P-256.
     let signed = statement(&key, Algorithm::Ed25519).sign_with(&device);
     assert_eq!(signed, Err(DeviceError::Rule(Category::Key)));
+}
+
+/// LIB-291, LIB-276: a receipt or a statement that names one key and is signed
+/// with another could never be verified.
+#[test]
+fn only_the_key_that_is_named_signs() {
+    for algorithm in ALGORITHMS {
+        let (_, named) = key_pair(algorithm);
+        let (pair, key) = key_pair(algorithm);
+        let asked = |_: &[u8]| panic!("it was asked");
+        let device = Device::new(&key, &asked);
+        let refused = Err(DeviceError::Rule(Category::Key));
+        assert_eq!(receipt(&named, algorithm).sign_with(&device), refused, "{algorithm:?}");
+        assert_eq!(statement(&named, algorithm).sign_with(&device), refused, "{algorithm:?}");
+
+        // A `kid` that the caller chose can stand for any key.
+        let sign = |message: &[u8]| Ok(pair.sign(message));
+        let device = Device::new(&key, &sign);
+        let draft = Draft::hash_envelope("i", "s", HashAlgorithm::Sha256, &[7; 32]);
+        let draft = draft.expect("a draft").key(&named).key_id(b"my key");
+        let signed = draft.prepare(algorithm).expect("a statement").sign_with(&device);
+        let signed = signed.expect("a statement");
+        assert!(Statement::read(&signed).expect("a statement").verify(&key).is_ok());
+    }
 }
 
 #[test]

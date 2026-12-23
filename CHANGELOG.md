@@ -16,11 +16,15 @@ an older, shorter form.
   - Do: Write such a program, or take an example. Give its public key as `--public-key`: every signature is checked with it.
   - Limit: The keys of the service for receipts and checkpoints stay in files. The examples for cloud services were not run against them.
   - Docs: [Signers](docs/signers/README.md)
-- **`scitt`: the trait `signing::Signer` is for a key that is somewhere else.**
+- **`scitt`: the trait `signer::Signer` is for a key that is somewhere else.**
   - Effect: `sign_with` of a statement or a receipt takes one, and checks the signature first. `ecdsa_from_der` converts what most devices give.
 
 ### Changed
 
+- **`scitt`: a statement or a receipt is signed only with the key that it names.**
+  - Was: `sign` took any key of the same type. Nobody could verify the result.
+  - Effect: Another key is an error of the category `key`.
+  - Limit: A `kid` that the caller chose with `key_id`, and certificates, are not compared.
 - **`scitt-server`: in the library, `sign_change` takes any `Signer`.**
   - Was: It took a `SigningKey`. That still works.
   - Effect: The signature is checked before it is given back.

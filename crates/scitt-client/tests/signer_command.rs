@@ -5,9 +5,10 @@
 
 mod common;
 
+use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -155,29 +156,83 @@ fn a_program_that_fails_is_named() {
     }
 }
 
-/// CLI-142: also if another process keeps the output open.
+/// Whether the process whose number is in the file `name` is gone, within a few
+/// seconds. One that nobody has waited for yet has ended, too.
+fn is_gone(place: &Place, name: &str) -> bool {
+    let number = String::from_utf8(place.read(name)).expect("a text");
+    let number = number.trim();
+    assert!(!number.is_empty(), "{name}: the program ran");
+    let runs = || {
+        let output = Command::new("sh").args(["-c", "kill -0 \"$0\"", number]).output();
+        let stat = std::fs::read_to_string(format!("/proc/{number}/stat")).unwrap_or_default();
+        output.expect("sh").status.success() && !stat.contains(") Z ")
+    };
+    let start = Instant::now();
+    while runs() {
+        if start.elapsed() > Duration::from_secs(5) {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    true
+}
+
+/// CLI-142: the program is ended, also if it has closed its output. Without a
+/// terminal that is so for everything it started, and nothing holds standard
+/// error open: `output` returns when the last one has closed it.
 #[test]
 fn a_program_that_hangs_is_ended() {
     let key = SigningKey::generate(KeyType::MlDsa65).expect("a key");
     let place = place(&key);
-    program(&place, "hangs", "exec sleep 40");
-    program(&place, "leaves", "sleep 40 &\nexit 0");
-    program(&place, "closes", "exec >&-\nexec sleep 40");
-    for name in ["./hangs", "./leaves", "./closes"] {
+    program(&place, "hangs", "echo $$ > pid\nexec sleep 40");
+    program(&place, "closes", "echo $$ > pid\nexec >&-\nexec sleep 40");
+    program(&place, "waits", "sleep 40 &\necho $! > pid\nwait");
+    program(&place, "leaves", "sleep 40 &\necho $! > pid\nexit 0");
+    for name in ["./hangs", "./closes", "./waits", "./leaves"] {
         let start = Instant::now();
-        let mut command = command(&place.path(""));
+        // A session of its own has no terminal, wherever the test runs.
+        let mut command = Command::new("setsid");
+        command.arg("--wait").arg(env!("CARGO_BIN_EXE_scitt-client"));
         command.args(["sign", "--signer-command", name, "--public-key", "public.pem"]);
-        command.args(["--signer-timeout", "1"]).args(SIGN);
-        // Into files: the process that is left behind has the same standard
-        // error, and a pipe would stay open as long as it runs.
-        let errors = std::fs::File::create(place.path("errors")).expect("a file");
-        let status = command.stdout(std::process::Stdio::null()).stderr(errors).status();
-        assert_eq!(status.expect("the command").code(), Some(1), "{name}");
+        command.args(["--signer-timeout", "1"]).args(SIGN).current_dir(place.path(""));
+        let output = command.output().expect("setsid");
         assert!(start.elapsed() < Duration::from_secs(20), "{name}");
-        let errors = String::from_utf8(place.read("errors")).expect("a text");
+        assert_eq!(output.status.code(), Some(1), "{name}: {output:?}");
+        let errors = String::from_utf8(output.stderr).expect("a text");
         assert!(errors.contains("did not end within 1 s"), "{name}: {errors}");
+        assert!(is_gone(&place, "pid"), "{name}");
         assert!(!place.has("statement"), "{name}");
     }
+}
+
+/// CLI-142, CLI-145: at a terminal the program can ask for a PIN, and is ended
+/// all the same.
+#[test]
+fn a_program_can_use_the_terminal() {
+    let key = SigningKey::generate(KeyType::MlDsa65).expect("a key");
+    let place = place(&key);
+    program(&place, "asks", "read -r pin < /dev/tty\necho \"$pin\" > pin\nexit 7");
+    program(&place, "hangs", "echo $$ > pid\nexec sleep 40");
+    for (name, text) in [("./asks", "exit status: 7"), ("./hangs", "did not end within 5 s")] {
+        let line = format!(
+            "{} sign --signer-command {name} --public-key public.pem --signer-timeout 5 {}",
+            env!("CARGO_BIN_EXE_scitt-client"),
+            SIGN.join(" ")
+        );
+        let mut command = Command::new("script");
+        command.args(["--quiet", "--return", "--command", &line, "/dev/null"]);
+        command.current_dir(place.path("")).stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut terminal = command.spawn().expect("script");
+        let mut keyboard = terminal.stdin.take().expect("the keyboard");
+        keyboard.write_all(b"1234\n").expect("the PIN");
+        let output = terminal.wait_with_output().expect("script");
+        let shown = String::from_utf8(output.stdout).expect("a text");
+        assert_eq!(output.status.code(), Some(1), "{name}: {shown}");
+        assert!(shown.contains(text), "{name}: {shown}");
+        drop(keyboard);
+    }
+    assert_eq!(place.read("pin"), b"1234\n");
+    assert!(is_gone(&place, "pid"));
 }
 
 /// CLI-140: the name of the program is a name, and no line for a shell.

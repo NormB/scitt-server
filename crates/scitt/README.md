@@ -22,8 +22,7 @@ checkpoints, beside the classical ones that others use.
 | `tree` | The SHA-256 Merkle tree of [RFC 9162](https://www.rfc-editor.org/rfc/rfc9162.html#section-2.1): roots, inclusion and consistency proofs |
 | `tile` | The files in which a log serves its tree |
 | `key` | Public keys and the signature algorithms |
-| `signer` | Private keys: made, read, written and used. Only with the feature `signer`, which is off by default |
-| `signing` | What a caller implements for a key in a KMS, an HSM or a smart card: it gets the bytes to sign, and the signature is checked before it is used |
+| `signer` | What a caller implements for a key in a KMS, an HSM or a smart card: it gets the bytes to sign, and the signature is checked before it is used. With the feature `signer`, which is off by default, also private keys: made, read, written and used |
 | `ccf` | Checks the receipts of Microsoft's [scitt-ccf-ledger](https://github.com/microsoft/scitt-ccf-ledger), whose tree is another one. Only with the feature `ccf`, which is off by default. A draft without an assigned number defines the format, so a later version can read other receipts |
 
 Statements, receipts and keys are read in one strict form of CBOR, and

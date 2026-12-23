@@ -7,17 +7,19 @@
 //! symbolic link.
 
 use std::fmt;
+use std::fs::File;
 use std::io::{self, Read as _, Write as _};
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use clap::Args;
+use rustix::process::{Pid, Signal, kill_process_group};
 use scitt::key::{Algorithm, KeyType, PublicKey};
-use scitt::signer::SigningKey;
-use scitt::signing::{Signer, ecdsa_from_der};
+use scitt::signer::{Signer, SigningKey, ecdsa_from_der};
 use scitt::{Category, Error};
 
 /// The most that a program can answer, in bytes: more than any signature.
@@ -135,9 +137,16 @@ impl Program {
         let deadline = Instant::now() + self.timeout;
         // Its standard error is that of this process, so that it can say what is
         // wrong, and ask for a PIN.
-        let mut child = Command::new(&self.path)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
+        let mut command = Command::new(&self.path);
+        command.stdin(Stdio::piped()).stdout(Stdio::piped());
+        // With a group of its own, everything that the program started can be ended
+        // with it. At a terminal it cannot have one: the system stops a process
+        // that asks for a PIN there from another group than that of the command.
+        let has_group = File::open("/dev/tty").is_err();
+        if has_group {
+            command.process_group(0);
+        }
+        let mut child = command
             .spawn()
             .map_err(|error| self.failed(format_args!("could not be started: {error}")))?;
         // The threads are not waited for: another process that the program left
@@ -156,21 +165,29 @@ impl Program {
                 send.send(read.map(|_| bytes))
             });
         }
-        let ended = self.wait(&mut child, &answer, deadline);
-        if ended.is_err() {
-            // It may have ended by itself.
-            let _ = child.kill();
-            let _ = child.wait();
+        match self.wait(&mut child, &answer, deadline) {
+            Ok((status, answer)) if status.success() => Ok(answer),
+            Ok((status, _)) => Err(self.failed(format_args!("gave no signature: {status}"))),
+            Err(error) => {
+                // Nobody has waited for the program yet, so its number is still its
+                // own and that of its group. It may have ended by itself.
+                if has_group {
+                    let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+                Err(error)
+            }
         }
-        ended
     }
 
+    /// The end of the program, and what it wrote. After an error it can still run.
     fn wait(
         &self,
         child: &mut Child,
         answer: &mpsc::Receiver<io::Result<Vec<u8>>>,
         deadline: Instant,
-    ) -> Result<Vec<u8>, SignerError> {
+    ) -> Result<(ExitStatus, Vec<u8>), SignerError> {
         let too_slow = || {
             let limit = self.timeout.as_secs();
             self.failed(format_args!("did not end within {limit} s (--signer-timeout)"))
@@ -183,10 +200,7 @@ impl Program {
         }
         loop {
             match child.try_wait().map_err(broken)? {
-                Some(status) if status.success() => return Ok(answer),
-                Some(status) => {
-                    return Err(self.failed(format_args!("gave no signature: {status}")));
-                }
+                Some(status) => return Ok((status, answer)),
                 None if Instant::now() >= deadline => return Err(too_slow()),
                 None => thread::sleep(EXIT_POLL),
             }

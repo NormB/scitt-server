@@ -53,9 +53,14 @@ SHAKE256(SHAKE256(raw public key, 64 bytes) || 00 00 || message, 64 bytes)
 - It checks the signature with the key of `--public-key`, and writes nothing if it does
   not verify. A signer that uses the wrong key or hashes the message once too often
   is found at once.
-- It ends the program after 60 seconds, or what `--signer-timeout` says. Other
-  processes that the program started go on: use `exec` for the last command where you
-  can.
+- It ends the program after 60 seconds, or what `--signer-timeout` says.
+  - **Without a terminal,** as in a service or in CI, everything that the program
+    started is ended with it, unless it went into another process group.
+  - **At a terminal** only the program itself is ended. A group of its own, which this
+    needs, would keep it from asking for a PIN: the system stops a process that reads
+    from the terminal in another group. What the program started can then go on, and
+    holds standard error open, so whoever collects that waits for it. Use `exec` for
+    the last command where you can.
 
 **Get the public key from the device in a way you trust,** and compare it with the
 administrator of the device. The check says that the signature belongs to this key,

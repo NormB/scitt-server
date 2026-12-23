@@ -11,7 +11,7 @@ use scitt::Category;
 use scitt::cbor::Value;
 use scitt::checkpoint::{KeyLine, SignatureType};
 use scitt::key::{Algorithm, KeyType, PublicKey};
-use scitt::signing::Signer;
+use scitt::signer::Signer;
 use scitt::statement::{self, ContentType, Draft, HashAlgorithm, HashOnlyProfile, Statement};
 use scitt::tree::Hash;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -613,7 +613,7 @@ pub(crate) fn write_own(
     origin: &str,
     time: u64,
     json: Vec<u8>,
-    operator: &impl Signer<Error: Display>,
+    operator: &(impl Signer<Error: Display> + ?Sized),
     algorithm: Algorithm,
 ) -> Result<Vec<u8>, Error> {
     let time = i64::try_from(time).map_err(|_| Error::new("the clock is wrong"))?;
@@ -1233,7 +1233,7 @@ fn pretty(value: &impl Serialize) -> Result<String, Error> {
 pub(crate) fn sign(
     change: Change,
     json: &[u8],
-    operator: &impl Signer<Error: Display>,
+    operator: &(impl Signer<Error: Display> + ?Sized),
     time: u64,
 ) -> Result<(Vec<u8>, String), Error> {
     if Change::of(json)? != change {

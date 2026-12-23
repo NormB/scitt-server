@@ -18,6 +18,8 @@ match itself, for example "(c)laude".
 
 import hashlib
 import ipaddress
+import os
+import posixpath
 import re
 import subprocess
 import sys
@@ -69,6 +71,8 @@ DOCUMENTATION_NETS = [
 ]
 
 HEADER_SUFFIXES = (".rs", ".py", ".sh", ".js", ".scss")
+# The mode of a symbolic link in git.
+LINK = "120000"
 LICENSE_ID = "SPDX-License-Identifier: MIT OR Apache-2.0"
 
 
@@ -117,10 +121,9 @@ def scan_message(text):
         yield from scan_line(line, sign_off_allowed=True)
 
 
-def scan_file(path, data, is_link=False):
+def scan_file(path, data):
     """Each finding in a file's path and content. A file with a NUL byte is
-    binary: only its path is read. The content of a symbolic link is the path of
-    another file, which has the license header."""
+    binary: only its path is read."""
     yield from scan_line(path)
     if b"\0" in data:
         return
@@ -128,10 +131,43 @@ def scan_file(path, data, is_link=False):
     for number, line in enumerate(lines, 1):
         for reason, hit in scan_line(line):
             yield f"line {number}: {reason}", hit
-    if is_link:
-        return
     if (path.endswith(HEADER_SUFFIXES) or path.startswith(".githooks/")) and not any(LICENSE_ID in line for line in lines[:3]):
         yield "no license header", f"expected {LICENSE_ID!r} in the first three lines"
+
+
+def scan_link(path, target, modes, read):
+    """Each finding in a symbolic link. It has to lead to a file of the
+    repository, whose content then counts under the name of the link too."""
+    yield from scan_line(path)
+    yield from scan_line(target)
+    file = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
+    if modes.get(file, LINK) == LINK:
+        yield "a link that leads to no file of the repository", target
+    else:
+        yield from scan_file(path, read(file))
+
+
+def scan_repository(paths, read, read_link):
+    modes = {}
+    for entry in names("ls-files", "--stage", "-z", ":/"):
+        head, path = entry.split("\t", 1)
+        modes[path] = head.split(" ", 1)[0]
+    for path in paths:
+        if modes.get(path) == LINK:
+            found = scan_link(path, read_link(path), modes, read)
+        else:
+            found = scan_file(path, read(path))
+        for reason, hit in found:
+            yield path, reason, hit
+
+
+def read_file(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def read_staged(path):
+    return git("show", f":{path}")
 
 
 def git(*args):
@@ -145,16 +181,11 @@ def names(*args):
 def findings(argv):
     match argv:
         case ["tree"]:
-            for path in names("ls-files", "-z"):
-                with open(path, "rb") as f:
-                    data = f.read()
-                for reason, hit in scan_file(path, data):
-                    yield path, reason, hit
+            yield from scan_repository(names("ls-files", "-z"), read_file, os.readlink)
         case ["staged"]:
-            for path in names("diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR"):
-                is_link = git("ls-files", "--stage", "--", f":(top,literal){path}").startswith(b"120000 ")
-                for reason, hit in scan_file(path, git("show", f":{path}"), is_link):
-                    yield path, reason, hit
+            # T: a file that became a link, or the other way round.
+            paths = names("diff", "--cached", "--name-only", "-z", "--diff-filter=ACMRT")
+            yield from scan_repository(paths, read_staged, lambda path: os.fsdecode(read_staged(path)))
         case ["message", path]:
             with open(path, encoding="utf-8", errors="replace") as f:
                 for reason, hit in scan_message(f.read()):
