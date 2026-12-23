@@ -77,6 +77,7 @@ without a network and also while the service runs. With `--from` the
 | `--checkpoint-key` | The key in the log itself | The file `checkpoint-public-keys.txt`, which you got from the operator another way. Without it the result shows only that the log agrees with itself |
 | `--ca` | The authorities of the system | Trust only the certificate authorities in this PEM file |
 | `--allow-classical-tls-to-log` | Off | Ask a log without ML-KEM too, and over TLS 1.2 |
+| `--allow-http-to-log` | Off | Ask a log with an `http` URL too, on a loopback address only |
 | `--checkpoint` | None | A file with a checkpoint that you kept. The log must continue it. Can be repeated |
 
 ## scitt-server backup
@@ -100,6 +101,7 @@ Keeps a [copy](@/docs/copies.md) of a log, and checks every entry on the way.
 | `--checkpoint-key` | The key in the log itself | The file `checkpoint-public-keys.txt`, which you got from the operator another way. Without it the result shows only that the log agrees with itself |
 | `--ca` | The authorities of the system | Trust only the certificate authorities in this PEM file |
 | `--allow-classical-tls-to-log` | Off | Ask a log without ML-KEM too, and over TLS 1.2 |
+| `--allow-http-to-log` | Off | Ask a log with an `http` URL too, on a loopback address only |
 | `--watch-issuer` | None | Print a line of JSON for each new entry of this issuer. Can be repeated |
 | `--watch-subject` | None | The same for a subject. With `*` at its end it stands for all that begin so. Can be repeated |
 
@@ -137,6 +139,7 @@ must be stopped.
 | `--checkpoint-key` | The key in the log itself | The file `checkpoint-public-keys.txt`, which you got from the operator another way. Without it the result shows only that the log agrees with itself |
 | `--ca` | The authorities of the system | Trust only the certificate authorities in this PEM file |
 | `--allow-classical-tls-to-log` | Off | Ask a log without ML-KEM too, and over TLS 1.2 |
+| `--allow-http-to-log` | Off | Ask a log with an `http` URL too, on a loopback address only |
 | `--url` | None | The address at which clients reach the service, if the database is gone and has to be made again |
 | `--anchor` | Where it was at `init`, or beside the directory | The anchor file |
 | `--checkpoint` | None | A file with a checkpoint that you kept or got from somebody else. The log must have its entries. Can be repeated |

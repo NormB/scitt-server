@@ -37,7 +37,7 @@ scitt-server witness init --data ./witness --name witness.example/w1 | tail -n 1
 ```
 
 ```text
-Start it with: scitt-server witness serve --data ./witness --logs FILE
+scitt-server witness serve --data ./witness --logs FILE --tls-cert cert.pem --tls-key key.pem
 ```
 
 Give `witness/witness-public-keys.txt` to the logs, and to those who check their
