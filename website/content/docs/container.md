@@ -33,7 +33,7 @@ Then take `operator-key.pem` off this machine.
 
 <!-- docs-test: skip the workflow Programs of the project tests the image -->
 ```sh
-docker run -d --name scitt-log --restart on-failure \
+docker run -d --name scitt-log --restart on-failure:5 --stop-timeout 30 \
   --read-only --cap-drop ALL --security-opt no-new-privileges \
   --user "$(id -u):$(id -g)" -v "$PWD/data:/var/lib/scitt-server" -v "$PWD/tls:/tls:ro" \
   -p 443:8443 "$IMAGE" \
@@ -50,15 +50,29 @@ The health check asks for the metrics, so the container is unhealthy without
   `/var/lib/scitt-anchor`, and `init` the option
   `--anchor /var/lib/scitt-anchor/log.anchor`. [Backup](@/docs/backup.md) has the reason.
 - **Never run two containers on one log.** The second one does not start.
-- **The addresses of clients.** Depending on how the port is published, the service can see the
-  address of the container host in place of the client's. All clients then share one
-  [limit](@/docs/limits.md). Put a proxy in front that says who they are, name it with
-  `--trusted-proxy`, or set other limits.
+- **`tls/key.pem` has to belong to the user of the container**, with the mode 0600. Without
+  `--user` that is `chown 65532 tls/key.pem`.
+- **The addresses of clients.** Rootless Docker hides them, so all clients share one
+  [limit](@/docs/limits.md). Seen from a container, a proxy on the same machine is not
+  loopback: name its address with `--trusted-proxy`.
 - After a renewal of the certificate: `docker kill --signal HUP scitt-log`.
 - Behind a proxy without TLS to the container, take `--insecure-plain-http-on-network` in place
   of the two options for TLS: a container has to listen on an address that is not loopback.
   Publish the port on this machine only then: `-p 127.0.0.1:8080:8443`.
 - A named volume works too, without `--user`. The program then runs as the user 65532.
+- Kubernetes ignores the health check of an image. Give it `/usr/local/bin/scitt-health` as an
+  `exec` probe.
+
+## Back it up
+
+<!-- docs-test: skip it needs the image -->
+```sh
+docker exec scitt-log scitt-server backup --data log --out backup
+```
+
+Copy `data/backup` to another machine, and take a new directory each time. The private keys are
+not in it: save `receipt-key*.pem` and `checkpoint-key*.pem` of `data/log` once, and after each
+[change of the keys](@/docs/change-keys.md). [Backup](@/docs/backup.md) has the rest.
 
 ## Check where the image came from
 

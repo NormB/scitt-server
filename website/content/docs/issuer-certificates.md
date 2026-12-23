@@ -86,6 +86,7 @@ So a statement stays good when its certificates expire. Without a receipt the ti
 | The certificates lead to the one in the policy, in order, and each may be used for this | `chain` |
 | Each is signed with ML-DSA-65 or ML-DSA-87 | `chain` |
 | Key usage, if there is one, allows signatures. Extended key usage, if there is one, has code signing | `chain` |
+| No authority below the root has name constraints, and no critical extension is unknown | `chain` |
 | All are valid now, also the one in the policy | `certificate-time` |
 | The issuer's certificate has its name as a URI | `certificate-name` |
 

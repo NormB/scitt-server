@@ -1,7 +1,7 @@
 +++
 title = "Personal data and the law"
 description = "What a log shows to everybody for ever, why a digest can be personal data too, and what to do instead."
-weight = 35
+weight = 45
 
 [extra]
 group = "concepts"
