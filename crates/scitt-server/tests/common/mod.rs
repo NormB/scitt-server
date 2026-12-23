@@ -4,6 +4,8 @@
 //! HTTP client.
 #![allow(dead_code, reason = "each test program uses a part of this")]
 
+pub mod signed_again;
+pub mod web;
 pub mod witness;
 
 use std::io::{BufRead as _, BufReader, Error, ErrorKind, Read as _, Write as _};

@@ -944,9 +944,13 @@ fn statements(service: &Service, text: &str) -> Result<Answer, Error> {
         return Ok(not_found("statements: the log has no such statements"));
     }
     let full = entries.len() == 256;
+    Ok(log_file(CBOR, statements_file(entries), full))
+}
+
+/// Statements with their times, as they are served.
+pub(crate) fn statements_file(entries: Vec<Entry>) -> Vec<u8> {
     let pair = |entry: Entry| vec![Value::from(entry.time), Value::Bytes(entry.statement)];
-    let entries = entries.into_iter().map(pair).map(Value::Array).collect();
-    Ok(log_file(CBOR, encode(&Value::Array(entries)), full))
+    encode(&Value::Array(entries.into_iter().map(pair).map(Value::Array).collect()))
 }
 
 /// The status of the answer to `GET target`, for the fuzz target `request`.

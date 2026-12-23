@@ -195,6 +195,30 @@ impl Anchor {
         })
     }
 
+    /// Its whole lines, each a size with its root. Changes nothing.
+    pub(crate) fn roots(
+        &self,
+    ) -> Result<impl Iterator<Item = Result<(u64, Hash), Error>> + 'static, Error> {
+        let path = self.path.clone();
+        // At a place of its own in the file.
+        let mut reader = BufReader::new(File::open(&path).map_err(Error::file(&path))?);
+        let mut next = move || -> Result<Option<(u64, Hash)>, Error> {
+            let mut line = Vec::new();
+            let mut limited = (&mut reader).take(MAX_LINE_LEN);
+            limited.read_until(b'\n', &mut line).map_err(Error::file(&path))?;
+            if line.last() != Some(&b'\n') && (line.len() as u64) < MAX_LINE_LEN {
+                return Ok(None);
+            }
+            let read = read_line(&line);
+            let read = read.and_then(|(size, root)| {
+                Some((size, STANDARD.decode(root).ok()?.try_into().ok()?))
+            });
+            let place = path.display();
+            read.map(Some).ok_or_else(|| Error::new(format!("{place}: a line has a wrong form")))
+        };
+        Ok(std::iter::from_fn(move || next().transpose()))
+    }
+
     /// Makes room at `path` for a new file. This one gets a name beside it that
     /// nothing has yet, so that no older evidence is written over.
     pub(crate) fn put_aside(&self, size: u64) -> Result<(), Error> {

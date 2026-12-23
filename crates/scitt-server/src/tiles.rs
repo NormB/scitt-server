@@ -23,17 +23,17 @@ pub(crate) const TABLE: &str = "
     ) STRICT;
 ";
 
-const HASHES: u64 = WIDTH as u64;
+pub(crate) const HASHES: u64 = WIDTH as u64;
 
 /// Level and number of a tile with hashes.
 type Name = (u8, u64);
 
-fn load(db: &Connection, (level, number): Name) -> Result<Option<Vec<u8>>, Error> {
+pub(crate) fn load(db: &Connection, (level, number): Name) -> Result<Option<Vec<u8>>, Error> {
     let sql = "SELECT hashes FROM tile WHERE level = ?1 AND number = ?2";
     Ok(db.query_row(sql, [u64::from(level), number], |row| row.get(0)).optional()?)
 }
 
-fn root_of(hashes: &[Hash]) -> Result<Hash, Error> {
+pub(crate) fn root_of(hashes: &[Hash]) -> Result<Hash, Error> {
     let mut tree = Frontier::new();
     hashes.iter().try_for_each(|hash| tree.push(hash))?;
     Ok(tree.root())
@@ -126,6 +126,19 @@ impl<'a> Tree<'a> {
         tree::root(self.size, |subtree| self.hash_of(subtree))
     }
 
+    /// The state from which the tree can grow without its tiles.
+    pub(crate) fn frontier(&mut self) -> Result<Frontier, Error> {
+        let mut roots = Vec::new();
+        tree::root(self.size, |subtree| {
+            let hash = self.hash_of(subtree)?;
+            roots.push(hash);
+            Ok::<_, Error>(hash)
+        })?;
+        // It asks for the smallest subtree first.
+        roots.reverse();
+        Ok(Frontier::from_parts(self.size, roots)?)
+    }
+
     /// The inclusion proof of the entry at `index`.
     pub(crate) fn proof(&mut self, index: u64) -> Result<InclusionProof, Error> {
         let path = tree::inclusion_proof(index, self.size, |subtree| self.hash_of(subtree))?;
@@ -200,6 +213,19 @@ impl<'a> Check<'a> {
         }
         Ok(())
     }
+}
+
+/// Takes away what the tree of `size` entries does not have.
+pub(crate) fn cut(db: &Connection, size: u64) -> Result<(), Error> {
+    for level in 0..=7_u8 {
+        let hashes = size >> (8 * u32::from(level));
+        let last = hashes / HASHES;
+        let sql = "DELETE FROM tile WHERE level = ?1 AND (number > ?2 OR (number = ?2 AND ?3 = 0))";
+        db.execute(sql, params![level, last, hashes % HASHES])?;
+        let sql = "UPDATE tile SET hashes = substr(hashes, 1, ?3) WHERE level = ?1 AND number = ?2";
+        db.execute(sql, params![level, last, 32 * (hashes % HASHES)])?;
+    }
+    Ok(())
 }
 
 fn compare(db: &Connection, name: Name, expected: &[Hash]) -> Result<(), Error> {

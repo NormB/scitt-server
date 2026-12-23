@@ -90,10 +90,11 @@ scitt-client register --url http://127.0.0.1:8080 \
 | Log | In this version one SQLite file. An answer with a receipt is sent only after the entry is on the disk | [Checkpoints and tiles](https://scitt-server.com/docs/checkpoints/) |
 | Reading it | A signed checkpoint for each commit, the tree as tiles, and every statement, for everybody | [Checkpoints and tiles](https://scitt-server.com/docs/checkpoints/) |
 | Old copies | Each start compares the log with an anchor file on another disk. If that knows a newer state, nothing is registered | [Backup](https://scitt-server.com/docs/backup/) |
+| Copies | Others keep a checked copy, see what is logged in their name, and can give lost entries back | [Copies of a log](#copies-of-a-log) |
 | Witnesses | Others sign the checkpoints. A reader who checks the signatures of witnesses of his choice can then see that they all saw the same log | [Witnesses of the log](#witnesses-of-the-log) |
 | Network | TLS, with a renewal at a SIGHUP | [TLS](https://scitt-server.com/docs/tls/) |
 | Witness | Signs the checkpoints of the logs of other operators | [Witness](#witness) |
-| Operation | Backup while it runs, `verify` offline, numbers for Prometheus, a limit for free disk | [Monitoring](https://scitt-server.com/docs/monitoring/) |
+| Operation | Backup while it runs, `verify` offline or from public data, numbers for Prometheus, a limit for free disk | [Monitoring](https://scitt-server.com/docs/monitoring/) |
 | systemd | A hardened unit, tested | [Run it under systemd](https://scitt-server.com/docs/systemd/) |
 
 [Commands and options](https://scitt-server.com/docs/server/) has every option, exit status and limit.
@@ -284,6 +285,78 @@ issuer, `scitt_connections_refused_total` counts connections, and
 `scitt_rate_forgotten_addresses_total` grows if there are too many addresses to limit
 each.
 
+## Copies of a log
+
+Whoever has a copy of a log can check each decision of its operator. All data is public:
+these commands need no private key and no account.
+
+```sh
+# The operator gives you checkpoint-public-keys.txt another way than through the service.
+scitt-server follow --from https://log.example --data ./copy \
+  --checkpoint-key checkpoint-public-keys.txt \
+  --watch-issuer https://issuer.example --watch-subject 'urn:example:*'
+```
+
+`follow` brings the copy to the newest checkpoint and ends. Run it again with a timer: it
+asks only for what is new. If it is killed, the next run goes on where it was. For each new
+entry that you watch it prints one line of JSON:
+
+```json
+{"entry":"cd3c...","issuer":"https://issuer.example","number":812,"subject":"urn:example:7","time":1798000000}
+```
+
+| Exit status of `follow` | What it means |
+|---|---|
+| 0 | All is well |
+| 1 | An entry breaks the policy, the data does not fit the checkpoint, or the log cannot be read |
+| 3 | The log shows an older state than the copy has: it lost entries, or something on the way keeps old answers |
+| 4 | `FORK`: the log signed two different trees. The copy keeps both checkpoints as evidence, and does not go on |
+| 5 | There are entries that you watch |
+
+- **An issuer** sees at once what somebody logs in its name with a stolen key.
+- **`search`** looks in the copy without a network: `scitt-server search --data ./copy
+  --issuer NAME`, `--subject TEXT` (with `*` at its end for all that begin so), `--entry ID`.
+  It says how new the copy is. What came later is not in the answer. An issuer together with
+  a beginning of a subject looks at each entry of that issuer: that takes a while if there are
+  many.
+- **`export`** writes a log or a copy as files: `scitt-server export --data ./log --out
+  ./export`. The paths are those of the service, so any web server that serves the
+  directory serves the log. A second run writes only what is new, and one that was cut off
+  goes on where it was. The last file in `statements/` and `checkpoint` change with the log:
+  tell caches not to keep them.
+- **`verify --from`** checks a whole log without keeping it, from the address of a service,
+  an export or a copy. It also says of what time the newest checkpoint is, and whether the
+  witnesses of the policy signed it. For more than a million entries it needs 40 bytes of
+  disk for each, in the directory of `TMPDIR` or in `/var/tmp`.
+- **Without `--checkpoint-key`** the key comes from the log itself. That shows only that the
+  log agrees with itself, and the commands say so.
+- **The time of an entry is what the operator says.** It is not in the tree. A time that
+  goes back, or that is after the checkpoint, is found. The certificates of an issuer
+  have to be good at that time. That they have expired since changes nothing.
+
+### Get lost entries back
+
+A log that lost entries refuses to write. If somebody has a copy or an export of it, stop
+the service and give the entries back:
+
+```sh
+scitt-server restore --data ./log --from ./copy
+```
+
+- Each entry is checked, and the end must be a checkpoint that the log signed. `restore`
+  signs nothing.
+- **It does not let the log go on.** The next start compares it with the anchor file and
+  the witnesses, as always. If they know more entries, `restore` ends with status 3, keeps
+  what it found, and another copy can have the rest.
+- All of it is one step: while it runs, the disk needs room for the new entries twice.
+- If the anchor file is lost too, nothing shows that the copy had everything. Ask
+  the witnesses, the followers and the users for their newest checkpoint, and give them to
+  `restore` with `--checkpoint`. Only then sign an `override`.
+- If the policy needs a quorum and the restored checkpoint does not have it yet, the log shows
+  no checkpoint at `/tlog/1/checkpoint` until enough witnesses have signed.
+- If only the keys are left, `restore --url https://log.example` makes the database again.
+  A file `log.sqlite-wal` that is left can have entries of its own: keep it elsewhere first.
+
 ## Witnesses of the log
 
 Without witnesses an operator can show different logs to different people. A witness
@@ -419,8 +492,8 @@ the start is refused. A log that is taken out of the file and put back keeps its
 
 - No receipt waits for witnesses: the policy member `receipt_after_quorum` is refused.
 - `scitt-client` does not check the signatures of witnesses. The library does.
-- No way to repair a log from which entries are lost, and none to start a
-  successor. It can only be read.
+- A log from which entries are lost for good can only be read: there is no way yet to
+  start a successor.
 - **A changed time of registration is not found.** The time is in the signed
   receipt and in the database, but not in the tree. Whoever can write the
   database can change it, and new receipts then have the changed time.
