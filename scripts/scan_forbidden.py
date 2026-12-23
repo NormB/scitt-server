@@ -42,7 +42,7 @@ PATTERNS = [
     ("credit to an AI tool", re.compile(r"co-authored-(b)y:.*\b" + _ASSISTANTS + r"\b", re.I)),
     ("credit to an AI tool", re.compile(r"\bgenerated (?:(w)ith|by)\b.*\b" + _ASSISTANTS + r"\b", re.I)),
     # docs/spec.md, LIB-282. In quotation marks a text can name the words.
-    ("a promise beyond post-quantum", re.compile(r"(?<!\")\bquantum[- ]?(?:(p)roof|(s)afe)\b(?!\")", re.I)),
+    ("a promise beyond post-quantum", re.compile(r"(?<!\")\bquantum[- ]?(?:(p)roof|saf[e])\b(?!\")", re.I)),
     ("path on a private machine", re.compile(r"/(?:home|Users)/(?!runner\b)[A-Za-z0-9._-]+")),
     ("private key", re.compile(r"-----BEGIN (?:[A-Z]+ )*PRIVATE (K)EY-----")),
     ("access token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36}|github_(p)at_[A-Za-z0-9_]{22,}|cio[A-Za-z0-9]{32}|AKIA[A-Z0-9]{16})\b")),
