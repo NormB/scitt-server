@@ -88,9 +88,11 @@ the crate publishes the first version by hand:
 4. Watch the workflow to the end. Nothing asks before the upload.
 
 5. In a pull request, change the state and the version of the crate in
-   `website/data/crates.toml`, and the status in README.md and SECURITY.md if it
-   is no longer true. Run `python3 -I scripts/try_it.py`: it installs the
-   published programs and runs the commands of the front page.
+   `website/data/crates.toml`. `scripts/website.py build` then names each place on
+   the site and in README.md that has the old version. Update the pages for what
+   changed, above all `status.md`, `post-quantum.md` and what they say about later
+   versions, and SECURITY.md. The workflow "Commands of the docs" installs the
+   published programs, runs the commands of the pages and compares the options.
 
 A release tag cannot be moved or deleted: the rules of the repository refuse
 it. If the workflow fails, there are two cases:

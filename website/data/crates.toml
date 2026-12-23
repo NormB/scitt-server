@@ -7,10 +7,10 @@
 #   released    `version` is on crates.io, for use
 #
 # The website workflow fails while a `version` here is not on crates.io.
-# `status` is the line at the top of the front page. README.md, SECURITY.md and
-# `description` in website/config.toml say the same in their own words.
+# `warning` is the line under the header of every page. README.md and SECURITY.md
+# say the same in their own words.
 
-status = "Everything here is an experimental alpha. Do not use it for anything real: it will change, and nobody outside the project has reviewed it."
+warning = "Do not use it for anything real. It will change, nobody outside the project has reviewed it, and its users have to trust the operator."
 
 [[crates]]
 name = "scitt"
@@ -24,7 +24,7 @@ name = "scitt-server"
 what = "Server"
 state = "alpha"
 version = "0.1.0-alpha.2"
-text = "The transparency service: one program and one SQLite file, with TLS. It notices that it was started from an old copy, as long as its anchor file is kept. It has no witnesses yet, so its users have to trust its operator."
+text = "The transparency service: one program and one SQLite file, with TLS. It has no witnesses yet, so its users have to trust its operator."
 
 [[crates]]
 name = "scitt-client"

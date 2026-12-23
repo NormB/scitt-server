@@ -5,8 +5,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  {# The site has no script and no inline style, and loads nothing from
-     another site. scripts/website.py fails the build on any of these. #}
+  {# Scripts, styles, fonts and pictures are files of this site. There is no
+     inline script or style, and nothing from another site:
+     scripts/website.py fails the build on any of these. #}
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'">
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta name="color-scheme" content="light dark">
@@ -14,49 +15,97 @@
   <meta name="description" content="{% block description %}{{ config.description }}{% endblock description %}">
   <meta property="og:title" content="{% block og_title %}{{ config.title }}{% endblock og_title %}">
   <meta property="og:description" content="{% block og_description %}{{ config.description }}{% endblock og_description %}">
-  <meta property="og:type" content="website">
+  <meta property="og:type" content="{% block og_type %}website{% endblock og_type %}">
   <meta property="og:site_name" content="scitt-server">
   <meta property="og:image" content="{{ get_url(path='og-image.png') }}">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="scitt-server: a small transparency service that anyone can host">
+  <meta property="og:image:alt" content="The scitt-server logo, a tree of hashes with one path highlighted, and its tagline">
+  <meta name="twitter:card" content="summary_large_image">
   {% if current_path is defined %}<link rel="canonical" href="{{ config.base_url }}{{ current_path }}">{% endif %}
   <link rel="icon" href="{{ get_url(path='favicon.ico') }}" sizes="32x32">
   <link rel="icon" href="{{ get_url(path='favicon.svg') }}" type="image/svg+xml">
   <link rel="apple-touch-icon" href="{{ get_url(path='apple-touch-icon.png') }}">
   <link rel="preload" href="{{ get_url(path='fonts/inter/inter-latin-wght-normal.woff2') }}" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="{{ get_url(path='style.css', cachebust=true) }}">
+  {# Not deferred: it marks the document as scripted before the body is
+     drawn, so a phone never draws the sidebar's links and then folds them.
+     js/search.js fetches the search index only when the box is used. #}
+  <script src="{{ get_url(path='js/nav.js', cachebust=true) }}"></script>
+  <script src="{{ get_url(path='js/search.js', cachebust=true) }}" defer></script>
+  <script src="{{ get_url(path='js/copy.js', cachebust=true) }}" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
   <header class="top">
     <div class="top-inner">
       <a class="name" href="{{ get_url(path='/') }}"><img src="{{ get_url(path='favicon.svg') }}" alt="" width="28" height="28"> scitt-server</a>
-      <nav class="top-nav" aria-label="Site">
-        {% set home = get_section(path="_index.md") %}
-        {% for p in home.pages %}
-        <a href="{{ p.permalink }}"{% if current_path is defined and current_path == p.path %} aria-current="page"{% endif %}>{{ p.title }}</a>
-        {% endfor %}
+      {# On a narrow screen js/nav.js shows this button and folds the links
+         behind it, as it does the documentation's sidebar. #}
+      <button type="button" class="top-nav-toggle" id="top-nav-toggle" aria-expanded="false" aria-controls="top-nav" hidden>Menu</button>
+      <nav class="top-nav" id="top-nav" aria-label="Site">
+        <a href="{{ get_url(path=config.extra.start_link) }}">Get started</a>
+        <a href="{{ get_url(path='@/docs/_index.md') }}">Docs</a>
+        <a href="{{ get_url(path='@/docs/post-quantum.md') }}">Post-quantum</a>
+        <a href="{{ get_url(path='@/docs/http-api.md') }}">API</a>
+        <a href="{{ get_url(path='@/docs/status.md') }}">Status</a>
         <a href="{{ config.extra.repo | safe }}">GitHub</a>
       </nav>
+      <div class="search" id="search" data-lunr="{{ get_url(path='elasticlunr.min.js') }}" data-index="{{ get_url(path='search_index.en.js', cachebust=true) }}" hidden>
+        <label for="search-input" class="visually-hidden">Search the docs</label>
+        <input id="search-input" type="search" placeholder="Search docs" autocomplete="off">
+        <ul id="search-results" class="search-results" hidden></ul>
+        <p id="search-status" class="visually-hidden" role="status"></p>
+      </div>
     </div>
   </header>
   <main id="main" tabindex="-1">
+    {# On every page, first under the header; its words are in
+       data/crates.toml, which changes with each release. #}
+    {% set today = load_data(path="data/crates.toml") %}
+    <p class="warn-strip" role="note" aria-label="Experimental">{{ <icon name="alert" /> }}<span><strong class="warn-strip-label">Experimental:</strong> {{ today.warning }} <a href="{{ get_url(path='@/docs/status.md') }}">What is built</a>.</span></p>
+    <div class="page">
     {# Cloudflare would show `crate@version` as "[email protected]" without
        these two marks. #}
     <!--email_off-->
     {% block content %}{% endblock content %}
     <!--/email_off-->
+    </div>
   </main>
   <footer class="foot">
     <div class="foot-inner">
-      <p>An independent open-source project under <a href="{{ config.extra.repo | safe }}/blob/main/LICENSE-MIT">MIT</a> or <a href="{{ config.extra.repo | safe }}/blob/main/LICENSE-APACHE">Apache 2.0</a>, at your option. Not a product of the IETF.</p>
-      <ul>
-        <li><a href="{{ config.extra.repo | safe }}">Source</a></li>
-        <li><a href="{{ config.extra.repo | safe }}/issues">Issues</a></li>
-        <li><a href="{{ config.extra.repo | safe }}/blob/main/SECURITY.md">Report a design flaw</a></li>
-        <li><a href="{{ config.extra.repo | safe }}/blob/main/CONTRIBUTING.md">Contribute</a></li>
-      </ul>
+      <div class="foot-brand">
+        <a class="name" href="{{ get_url(path='/') }}"><img src="{{ get_url(path='favicon.svg') }}" alt="" width="24" height="24"> scitt-server</a>
+        <p>A small transparency service that anyone can host. Open source under MIT or Apache 2.0, at your option. Independent, not a product of the IETF.</p>
+      </div>
+      <nav class="foot-group" aria-label="Project">
+        <h2>Project</h2>
+        <ul>
+          <li><a href="{{ get_url(path=config.extra.start_link) }}">Get started</a></li>
+          <li><a href="{{ get_url(path='@/docs/_index.md') }}">Docs</a></li>
+          <li><a href="{{ get_url(path='@/docs/status.md') }}">Status</a></li>
+          <li><a href="{{ get_url(path='@/docs/spec.md') }}">Specification</a></li>
+          <li><a href="{{ get_url(path='@/docs/changelog.md') }}">Changelog</a></li>
+          <li><a href="{{ get_url(path='llms.txt') }}">llms.txt</a></li>
+        </ul>
+      </nav>
+      <nav class="foot-group" aria-label="Source">
+        <h2>Source</h2>
+        <ul>
+          <li><a href="{{ config.extra.repo | safe }}">GitHub</a></li>
+          <li><a href="{{ config.extra.repo | safe }}/issues">Issues</a></li>
+          <li><a href="{{ config.extra.repo | safe }}/releases">Releases</a></li>
+          <li><a href="{{ config.extra.repo | safe }}/security/policy">Security policy</a></li>
+          <li><a href="{{ config.extra.sponsors_url | safe }}">Sponsor</a></li>
+        </ul>
+      </nav>
+      <nav class="foot-group" aria-label="Related projects">
+        <h2>Related projects</h2>
+        <ul>
+          <li><a href="https://vcon-server.com/">vcon-server</a></li>
+          <li><a href="https://sipnab.com/">sipnab</a></li>
+        </ul>
+      </nav>
     </div>
   </footer>
 </body>

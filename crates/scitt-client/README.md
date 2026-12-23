@@ -10,6 +10,19 @@ digest is in the statement.
 > and nobody outside the project has reviewed it. Do not trust anything of
 > value to it.
 
+**Post-quantum first.** Algorithms that are meant to resist quantum computers are
+there today, and required by default from 0.1.0-alpha.3:
+
+| Where | Today, 0.1.0-alpha.2 | From 0.1.0-alpha.3 |
+|---|---|---|
+| Keys that `keygen` makes | ML-DSA-65 or ES256, as you say | ML-DSA-65, if you say nothing |
+| Connections | X25519MLKEM768 first; a classical exchange with a service that does not have it | TLS 1.3 with ML-KEM only, unless you allow less |
+| Receipts | Any algorithm of the service | ML-DSA, unless you allow less |
+
+ML-KEM (FIPS 203) protects traffic that is recorded today, and ML-DSA (FIPS 204)
+signatures for years. Many services do not know ML-DSA yet.
+[Post-quantum](https://scitt-server.com/docs/post-quantum/) has more.
+
 ```sh
 cargo install --locked scitt-client@0.1.0-alpha.2
 ```
@@ -25,7 +38,7 @@ It needs a service and a file, here `release.tar.gz`.
 SERVICE=https://log.example
 
 # Once: a key pair of yours, and the public key of the service.
-scitt-client keygen --algorithm es256 --out issuer.pem
+scitt-client keygen --algorithm ml-dsa-65 --out issuer.pem
 scitt-client fetch-keys --url "$SERVICE" --out service.pem
 
 # For each file.
@@ -63,7 +76,7 @@ the issuer, the subject, the digest and what the receipt says.
 
 | Command | What it does |
 |---|---|
-| `keygen` | Makes a key pair for ES256 or ML-DSA-65, the second to resist quantum computers. The private key is in a file with the mode 0600, not encrypted |
+| `keygen` | Makes a key pair for ML-DSA-65, which is post-quantum, or ES256. The private key is in a file with the mode 0600, not encrypted |
 | `sign` | Writes a statement: issuer, subject, time and the digest of the file |
 | `fetch-keys` | Fetches the public keys of a service, unchecked |
 | `register` | Sends a statement, waits for the receipt, checks it against the key you give, and only then saves it. `--resume` goes on after a wait that was too long |

@@ -5,27 +5,41 @@
 {% block og_title %}{{ page.title }} | {{ config.title }}{% endblock og_title %}
 {% block description %}{{ page.description }}{% endblock description %}
 {% block og_description %}{{ page.description }}{% endblock og_description %}
+{% block og_type %}article{% endblock og_type %}
 {% block content %}
-<div class="page doc">
-  {# The same list twice: folded above the text on a narrow screen, beside it
-     on a wide one. style.scss shows one of them. #}
-  <details class="toc-narrow">
-    <summary>On this page</summary>
-    <ul>{% for h in page.toc %}<li><a href="{{ h.permalink | safe }}">{{ h.title }}</a></li>{% endfor %}</ul>
-  </details>
-  <nav class="toc-wide" aria-label="On this page">
-    <p>On this page</p>
-    <ul>{% for h in page.toc %}<li><a href="{{ h.permalink | safe }}">{{ h.title }}</a></li>{% endfor %}</ul>
-  </nav>
-  <article>
-    <h1>{{ page.title }}</h1>
-    {# A wide table scrolls inside its own box, which the keyboard reaches. #}
-    {{ page.content
-      | replace(from="<table>", to='<div class="table" role="group" aria-label="Table" tabindex="0"><table>')
-      | replace(from="</table>", to="</table></div>")
-      | replace(from="<pre", to='<pre tabindex="0"')
-      | safe }}
-    <p class="source">This page is made from <a href="{{ config.extra.repo | safe }}/blob/main/{{ page.extra.source }}">{{ page.extra.source }}</a> in the repository.</p>
+{% set has_toc = page.toc | length > 1 %}
+<div class="doc-layout">
+  <aside class="doc-sidebar">{{ <docs_nav current={page.permalink} groups={config.extra.docs_groups} /> }}</aside>
+  <article class="doc{% if has_toc %} doc-with-toc{% endif %}">
+    <header>
+      {# Where the page is: the documentation, then its group. #}
+      {% set_global group = "" %}
+      {% for g in config.extra.docs_groups %}{% if g[0] == page.extra.group %}{% set_global group = g[1] %}{% endif %}{% endfor %}
+      <p class="crumbs"><a href="{{ get_url(path='@/docs/_index.md') }}">Docs</a><span aria-hidden="true">/</span>{{ group }}</p>
+      <h1>{{ page.title }}</h1>
+      <p class="lead">{{ page.description }}</p>
+    </header>
+    {# Above the page on a narrow screen; beside it on a wide one. #}
+    {% if has_toc %}
+    <nav class="toc" aria-label="On this page">
+      <p>On this page</p>
+      <ul>{% for h in page.toc %}<li><a href="{{ h.permalink | safe }}">{{ h.title }}</a></li>{% endfor %}</ul>
+    </nav>
+    {% endif %}
+    <div class="doc-body">
+    {{ <prose html={page.content} /> }}
+    </div>
+    <footer class="doc-foot">
+      {% if page.lower or page.higher %}
+      <nav class="pager" aria-label="Previous and next page">
+        {% if page.lower %}<a class="pager-prev" href="{{ page.lower.permalink }}" rel="prev"><span>Previous</span><strong>{{ page.lower.title }}</strong></a>{% endif %}
+        {% if page.higher %}<a class="pager-next" href="{{ page.higher.permalink }}" rel="next"><span>Next</span><strong>{{ page.higher.title }}</strong></a>{% endif %}
+      </nav>
+      {% endif %}
+      {# A page made from another document names that one. #}
+      {% if page.extra.source is defined %}{% set source = page.extra.source %}{% else %}{% set source = "website/content/" ~ page.relative_path %}{% endif %}
+      <p class="doc-source">Source of this page: <a href="{{ config.extra.repo | safe }}/blob/main/{{ source | safe }}">{{ source | safe }}</a></p>
+    </footer>
   </article>
 </div>
 {% endblock content %}

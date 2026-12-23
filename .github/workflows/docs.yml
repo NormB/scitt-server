@@ -1,0 +1,42 @@
+name: Commands of the docs
+
+# Installs the published programs as the website says, runs the commands of the
+# front page and of the guides, and compares what they print with the pages, and
+# the tables of options with --help. The last guide sets up a systemd service on
+# the runner.
+on:
+  pull_request:
+    paths: ['website/content/**', 'website/data/**', 'scripts/try_it.py', '.github/workflows/docs.yml']
+  push:
+    branches: [main]
+    paths: ['website/content/**', 'website/data/**', 'scripts/try_it.py', '.github/workflows/docs.yml']
+  schedule:
+    - cron: '41 4 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  commands:
+    name: commands of the docs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the toolchain
+        run: rustup toolchain install && rustup default "$(rustup show active-toolchain | cut -d' ' -f1)"
+      - name: Run them
+        env:
+          # For `gh release download` and `gh attestation verify`.
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/try_it.py --system

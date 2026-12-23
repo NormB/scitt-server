@@ -5,6 +5,7 @@ a built site finds each thing it is there to find."""
 
 import datetime
 import pathlib
+import re
 import sys
 import tempfile
 import unittest
@@ -18,42 +19,88 @@ TODAY = datetime.date(2027, 1, 1)
 
 class Pages(unittest.TestCase):
     def test_links(self):
-        for target, expected in [
-            ("decisions.md", "@/decisions.md"),
-            ("design.md#7-equivocation", "@/design.md#7-equivocation"),
-            ("#sources", "#sources"),
-            ("https://example.com/a.md", "https://example.com/a.md"),
-            ("vectors/", website.REPO + "/tree/main/docs/vectors"),
-            ("../SECURITY.md#what-counts", website.REPO + "/blob/main/SECURITY.md#what-counts"),
+        for directory, target, expected in [
+            ("docs", "decisions.md", "@/docs/decisions.md"),
+            ("docs", "design.md#7-equivocation", "@/docs/design.md#7-equivocation"),
+            ("docs", "#sources", "#sources"),
+            ("docs", "https://example.com/a.md", "https://example.com/a.md"),
+            ("docs", "vectors/", website.REPO + "/tree/main/docs/vectors"),
+            ("docs", "../SECURITY.md#what-counts", website.REPO + "/blob/main/SECURITY.md#what-counts"),
+            ("", "docs/spec.md", "@/docs/spec.md"),
+            ("", "crates/scitt/README.md", website.REPO + "/blob/main/crates/scitt/README.md"),
         ]:
             with self.subTest(target=target):
-                self.assertEqual(website.page_link(target), expected)
+                self.assertEqual(website.page_link(target, directory), expected)
 
     def test_page_drops_the_title_and_leaves_code_alone(self):
         text = "# Title\n\nSee [d](decisions.md) and [r][r].\n\n```text\n[d](decisions.md)\n```\n\n[r]: spec.md\n"
-        body = website.page("design.md", text, 2).partition("\n+++\n")[2]
-        self.assertEqual(body, "\nSee [d](@/decisions.md) and [r][r].\n\n```text\n[d](decisions.md)\n```\n\n[r]: @/spec.md\n")
+        body = website.page("docs/design.md", text).partition("\n+++\n")[2]
+        self.assertEqual(body, "\nSee [d](@/docs/decisions.md) and [r][r].\n\n```text\n[d](decisions.md)\n```\n\n[r]: @/docs/spec.md\n")
 
-    def write_pages(self, names):
-        """The pages made from documents of these names, over old ones."""
-        with tempfile.TemporaryDirectory() as directory:
-            docs, content = pathlib.Path(directory, "docs"), pathlib.Path(directory, "content")
-            docs.mkdir()
-            content.mkdir()
-            for name in names:
-                (docs / name).write_text("# Title\n")
-            for name in ("_index.md", "old.md"):
-                (content / name).write_text("old")
-            website.write_pages(docs, content)
-            return {p.name for p in content.iterdir()}
 
-    def test_one_page_for_each_document_and_none_left_over(self):
-        self.assertEqual(self.write_pages(website.PAGES), {"_index.md", *website.PAGES})
+class Tree(unittest.TestCase):
+    """A repository with the documents and one page of its own."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = pathlib.Path(directory.name)
+        self.content = self.root / "website/content/docs"
+        self.content.mkdir(parents=True)
+        (self.root / "docs").mkdir()
+        for name in website.PAGES:
+            (self.root / name).write_text("# Title\n")
+        self.add_page("one", 1, "start")
+        self.write("website/config.toml", 'description = "d"\n[extra]\ndocs_groups = [["start", "S"], ["reference", "R"], ["project", "P"]]\n')
+        self.write("website/data/crates.toml", 'warning = "w"\n[[crates]]\nname = "scitt"\nversion = "1.0.0"\ntext = "t"\n')
+
+    def write(self, name, text):
+        (self.root / name).parent.mkdir(exist_ok=True)
+        (self.root / name).write_text(text)
+
+    def add_page(self, name, weight, group):
+        self.write(f"website/content/docs/{name}.md", f'+++\ntitle = "T {name}"\ndescription = "D"\nweight = {weight}\n[extra]\ngroup = "{group}"\n+++\n')
+
+    def test_the_documents_stand_beside_the_other_pages(self):
+        website.write_pages(self.root)
+        self.assertEqual({p.name for p in self.content.iterdir()}, {"one.md", "spec.md", "design.md", "decisions.md", "changelog.md"})
 
     def test_a_document_too_many_or_too_few_stops_the_build(self):
-        for names, named in [([*website.PAGES, "other.md"], "other.md"), (["design.md", "spec.md"], "decisions.md")]:
-            with self.subTest(names=names), self.assertRaisesRegex(ValueError, named):
-                self.write_pages(names)
+        (self.root / "docs/other.md").write_text("# Title\n")
+        with self.assertRaisesRegex(ValueError, "other.md"):
+            website.write_pages(self.root)
+        (self.root / "docs/other.md").unlink()
+        (self.root / "docs/spec.md").unlink()
+        with self.assertRaisesRegex(ValueError, "spec.md"):
+            website.write_pages(self.root)
+
+    def test_llms_txt_lists_every_page_in_its_group(self):
+        website.write_pages(self.root)
+        text = website.llms_txt(self.root)
+        places = [text.index(part) for part in ["scitt 1.0.0", "## S", "/docs/one/)", "## R", f"({website.SITE}/specification/)", "## P", "/docs/changelog/)"]]
+        self.assertEqual(places, sorted(places))
+
+    def test_a_page_that_the_sidebar_would_lose_is_refused(self):
+        for weight, group, expected in [(2, "nowhere", "no group"), (1, "start", "same weight"), (99, "start", "mix the groups")]:
+            with self.subTest(expected=expected):
+                website.write_pages(self.root)
+                self.add_page("two", weight, group)
+                with self.assertRaisesRegex(ValueError, expected):
+                    website.documentation(self.root)
+
+
+class Examples(unittest.TestCase):
+    def test_the_rust_examples_are_those_that_the_crates_compile(self):
+        root = website.ROOT
+        page = (root / "website/content/docs/library.md").read_text(encoding="utf-8")
+        compiled = (root / "crates/scitt/README.md").read_text(encoding="utf-8")
+        for line in (root / "crates/scitt-client/src/lib.rs").read_text(encoding="utf-8").splitlines():
+            if line.startswith("//!"):
+                compiled += line[4:] + "\n"
+        examples = re.findall(r"^```rust\n(.*?)^```$", page, re.M | re.S)
+        self.assertEqual(len(examples), 2)
+        for example in examples:
+            self.assertIn(example, compiled)
 
 
 class Crates(unittest.TestCase):
@@ -79,6 +126,7 @@ class Check(unittest.TestCase):
             path = self.out / name
             path.parent.mkdir(exist_ok=True)
             path.write_text("x")
+        self.write("docs/index.html", "")
         self.write("index.html", '<a href="/404.html#here">x</a>')
         self.write("404.html", '<p id="here">x</p>')
         (self.out / ".well-known/security.txt").write_text("Expires: 2027-12-01T00:00:00Z\n")
@@ -88,14 +136,16 @@ class Check(unittest.TestCase):
         (self.out / name).write_text(page)
 
     def problems(self, today=TODAY):
-        return list(website.check(self.out, today))
+        return list(website.check(self.out, today, {"scitt-client": "0.1.0-alpha.1"}))
 
     def test_a_good_site_has_no_problem(self):
         self.assertEqual(self.problems(), [])
 
     def test_each_problem_is_found(self):
         for body, expected in [
-            ("<script src='/a.js'></script>", "script"),
+            ("<script>x()</script>", "a script in the page"),
+            ("<script src='https://example.com/a.js'></script>", "another site"),
+            ("<script src='/nowhere.js'></script>", "leads nowhere"),
             ("<style>p{}</style>", "style"),
             ('<p style="color:red">x</p>', "attribute style"),
             ('<p onclick="x()">x</p>', "attribute onclick"),
@@ -116,6 +166,18 @@ class Check(unittest.TestCase):
         self.assertTrue(any("email_off" in p for p in self.problems()))
         self.write("index.html", "<!--email_off--><code>scitt-client" + "@0.1.0-alpha.1</code><!--/email_off-->")
         self.assertEqual(self.problems(), [])
+
+    def test_a_script_of_the_site_is_fine(self):
+        self.write("index.html", '<script src="/elasticlunr.min.js"></script>')
+        self.assertEqual(self.problems(), [])
+
+    def test_only_the_published_version_is_named(self):
+        for text in ["scitt-client {}", "scitt-client-v{}", "crates/scitt-client/{}", "scitt-client = &quot;={}&quot;", 'scitt-client = {{ version = "={}"']:
+            with self.subTest(text=text):
+                self.write("docs/index.html", text.format("0.1.0-alpha.1"))
+                self.assertEqual(self.problems(), [])
+                self.write("docs/index.html", text.format("0.1.0-alpha.2"))
+                self.assertEqual(len(self.problems()), 1)
 
     def test_style_sheet_from_another_site(self):
         self.write("index.html", "", '<link rel="stylesheet" href="https://example.com/a.css">')

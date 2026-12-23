@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{# SPDX-License-Identifier: MIT OR Apache-2.0 #}
+{# SPDX-FileCopyrightText: The scitt-server contributors #}
+{% block title %}{{ section.title }} | {{ config.title }}{% endblock title %}
+{% block og_title %}{{ section.title }} | {{ config.title }}{% endblock og_title %}
+{% block description %}{{ section.description }}{% endblock description %}
+{% block og_description %}{{ section.description }}{% endblock og_description %}
+{% block content %}
+<div class="doc-layout">
+  <aside class="doc-sidebar">{{ <docs_nav current={section.permalink} groups={config.extra.docs_groups} /> }}</aside>
+  <article class="doc">
+    <header>
+      <h1>{{ section.title }}</h1>
+      <p class="lead">{{ section.description }}</p>
+    </header>
+    {{ <prose html={section.content} /> }}
+    {# The first visit, the same three cards as on the home page. #}
+    {% set home = get_section(path="_index.md") %}
+    <p class="path-title"><strong>New here?</strong> Start with these three pages, in order.</p>
+    <ol class="path">
+    {% for s in home.extra.start %}
+      <li>
+        <p class="path-name">{{ s.title }}</p>
+        <p>{{ s.body }}</p>
+        <a href="{{ get_url(path=s.link) }}">{{ s.link_text }}</a>
+      </li>
+    {% endfor %}
+    </ol>
+    {% for g in config.extra.docs_groups %}
+    <h2 id="{{ g[0] }}">{{ g[1] }}</h2>
+    <ul class="cards">
+    {% for p in section.pages %}{% if p.extra.group == g[0] %}
+      <li><a href="{{ p.permalink }}"><strong>{{ p.title }}</strong><span>{{ p.description }}</span></a></li>
+    {% endif %}{% endfor %}
+    </ul>
+    {% endfor %}
+  </article>
+</div>
+{% endblock content %}

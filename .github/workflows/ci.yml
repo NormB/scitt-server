@@ -72,7 +72,7 @@ jobs:
         run: |
           set -euo pipefail
           git diff --name-only "$BEFORE" HEAD > "$RUNNER_TEMP/changed"
-          other='^docs/[^/]+\.md$|^(website|assets|\.githooks|\.github/ISSUE_TEMPLATE)/|^[A-Z_]+\.md$|^scripts/((test_)?(website|changelog)|check_changelog|try_it)\.py$|^scripts/interop-ccf\.sh$|^\.github/(workflows/(pages|links|release|osv-scanner|scorecard|codeql|fuzz|interop|interop-ccf)\.yml|dependabot\.yml|zizmor\.yml|CODEOWNERS|FUNDING\.yml|pull_request_template\.md)$'
+          other='^docs/[^/]+\.md$|^(website|assets|\.githooks|\.github/ISSUE_TEMPLATE)/|^[A-Z_]+\.md$|^scripts/((test_)?(website|changelog)|check_changelog|(test_)?try_it)\.py$|^scripts/interop-ccf\.sh$|^\.github/(workflows/(pages|docs|links|release|osv-scanner|scorecard|codeql|fuzz|interop|interop-ccf)\.yml|dependabot\.yml|zizmor\.yml|CODEOWNERS|FUNDING\.yml|pull_request_template\.md)$'
           if grep -vE "$other" "$RUNNER_TEMP/changed"; then
             echo "rust=true" >> "$GITHUB_OUTPUT"
           else

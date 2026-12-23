@@ -1,0 +1,53 @@
+{# SPDX-License-Identifier: MIT OR Apache-2.0 #}
+{# SPDX-FileCopyrightText: The scitt-server contributors #}
+{# Tera v2 components (Zola 0.23 removed macros). Components are global, so
+   no template imports this file; they see only the arguments they are given. #}
+{# The sidebar: the documentation pages under the heading of their group, in
+   the order of their weights. A page names its group in its front matter
+   (`[extra] group`); scripts/website.py refuses another one, and two pages at
+   one weight. The groups are `docs_groups` in config.toml: the first visit,
+   how-to guides, concepts, reference, and the project itself. #}
+{% component docs_nav(current, groups) %}
+{% set docs = get_section(path="docs/_index.md") %}
+<nav class="doc-nav" aria-label="Documentation">
+  {# On a narrow screen js/nav.js shows this button and folds the links
+     behind it, so the page's content comes first; see that file. #}
+  <button type="button" class="doc-nav-toggle" id="doc-nav-toggle" aria-expanded="false" aria-controls="doc-nav-links" hidden>Documentation pages</button>
+  <div class="doc-nav-links" id="doc-nav-links">
+  <p class="doc-nav-title"><a href="{{ docs.permalink }}"{% if docs.permalink == current %} aria-current="page"{% endif %}>Documentation</a></p>
+  {% for g in groups %}
+  <p class="doc-nav-group" id="doc-nav-{{ g[0] }}">{{ g[1] }}</p>
+  <ul aria-labelledby="doc-nav-{{ g[0] }}">
+  {% for p in docs.pages %}{% if p.extra.group == g[0] %}
+    <li><a href="{{ p.permalink }}"{% if p.permalink == current %} aria-current="page"{% endif %}>{{ p.title }}</a></li>
+  {% endif %}{% endfor %}
+  </ul>
+  {% endfor %}
+  </div>
+</nav>
+{% endcomponent docs_nav %}
+
+{# Rendered markdown, with each code block and table reachable by keyboard.
+   Both scroll sideways when wider than the page (style.scss), and a region
+   that scrolls must take focus so a keyboard can scroll it (WCAG 2.1.1, axe
+   rule scrollable-region-focusable). Every template that prints markdown
+   goes through this one rule. #}
+{% component prose(html) %}
+{{ html | replace(from="<pre>", to='<pre tabindex="0">') | replace(from="<table>", to='<table tabindex="0">') | safe }}
+{% endcomponent prose %}
+
+{# The home page's feature icons: 24-unit line drawings in the text color,
+   decorative (the card's heading says what each means). #}
+{% component icon(name) %}
+<svg class="icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+{%- if name == "receipt" %}<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>
+{%- elif name == "log" %}<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>
+{%- elif name == "hash" %}<path d="M9 4 7 20M17 4l-2 16M4 9h16M3 15h16"/>
+{%- elif name == "policy" %}<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5"/><path d="M9 14l2 2 4-4"/>
+{%- elif name == "anchor" %}<circle cx="12" cy="5" r="2"/><path d="M12 7v14M8 11h8M5 14a7 7 0 0 0 14 0"/>
+{%- elif name == "program" %}<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/>
+{%- elif name == "alert" %}<circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/>
+{%- else %}{{ throw(message="no icon named " ~ name) }}
+{%- endif %}
+</svg>
+{% endcomponent icon %}

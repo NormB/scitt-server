@@ -8,6 +8,11 @@ A library for [SCITT](https://www.rfc-editor.org/rfc/rfc9943.html): records of
 signed statements in a log that can only grow. It opens no socket and no file
 and needs no asynchronous runtime.
 
+It reads and writes **post-quantum** signatures, ML-DSA
+([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)), for statements, receipts and
+checkpoints, beside the classical ones that others use.
+[Post-quantum](https://scitt-server.com/docs/post-quantum/) says what that protects.
+
 | Module | What it does |
 |---|---|
 | `statement` | Writes, reads and checks signed statements and hash envelopes ([RFC 9995](https://www.rfc-editor.org/rfc/rfc9995.html)), and computes their log entry |

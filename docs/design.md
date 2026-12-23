@@ -592,9 +592,9 @@ witnesses before the word
 
 ## 14. The web site
 
-[scitt-server.com](https://scitt-server.com/) has a front page and pages made
-from this directory: design, decisions and specification. What the front page
-says while there are only alphas:
+[scitt-server.com](https://scitt-server.com/) has a front page, guides and
+reference pages, and pages made from this directory: design, decisions and
+specification. What the front page says while there are only alphas:
 
 - What a transparency service is, in a few sentences.
 - That this is experimental and not for real use, and the state of each crate.

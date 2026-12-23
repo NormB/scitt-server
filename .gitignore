@@ -5,6 +5,8 @@
 *.pem
 __pycache__/
 /website/public/
-# Written from docs/ by scripts/website.py.
-/website/content/*.md
-!/website/content/_index.md
+# Written from docs/ and CHANGELOG.md by scripts/website.py.
+/website/content/docs/spec.md
+/website/content/docs/design.md
+/website/content/docs/decisions.md
+/website/content/docs/changelog.md
