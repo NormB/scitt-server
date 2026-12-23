@@ -946,8 +946,8 @@ def vkey(name, kind, public):
     return "%s+%s+%s" % (name, key_id(name, kind, public).hex(), b64(bytes([kind]) + public))
 
 
-def body_of(size, root, extra=()):
-    return "".join(x + "\n" for x in (ORIGIN, str(size), b64(root), *extra))
+def body_of(size, root, extra=(), origin=ORIGIN):
+    return "".join(x + "\n" for x in (origin, str(size), b64(root), *extra))
 
 
 def log_line(body, key=CHECKPOINT, name=ORIGIN):
@@ -979,11 +979,11 @@ WITNESS_44 = ml_dsa(-48, "witness 4")
 CHECKPOINT_44 = ml_dsa(-48, "checkpoint ml-dsa-44")
 
 
-def ml_dsa_line(name, key, size, root, when):
+def ml_dsa_line(name, key, size, root, when, origin=ORIGIN):
     def text(v):
         return bytes([len(v)]) + v.encode()
 
-    message = b"subtree/v1\n\x00" + text(name) + struct.pack(">Q", when) + text(ORIGIN)
+    message = b"subtree/v1\n\x00" + text(name) + struct.pack(">Q", when) + text(origin)
     message += struct.pack(">QQ", 0, size) + root
     return "\u2014 %s %s\n" % (
         name, b64(key_id(name, 6, key.public) + struct.pack(">Q", when) + key.sign(message)),
@@ -1068,6 +1068,177 @@ def checkpoint_vectors(entry):
             "text": "c2sp.org/tlog-proof@v1\nindex 4\n" + "".join(b64(x) + "\n" for x in path(4, tree)) + "\n" + two,
         },
     }
+
+
+# --- a witness (spec section 21) ---------------------------------------------
+
+
+class Witness:
+    """A witness that knows one log by one key and answers by the table of
+    section 21.2, each check in its order. The state is a size, a root, a time,
+    the text of the checkpoint and the answer."""
+
+    NAME = "witness4.example"
+
+    def __init__(self, name, kind):
+        self.name, self.kind = name, kind
+        self.state, self.now, self.steps = None, IAT + 1000, []
+
+    def log_signed(self, size, root, body, lines):
+        """There is a line by the key of the log that counts, and it is true."""
+        for line in lines.splitlines(keepends=True):
+            _, name, value = line.split(" ")
+            raw = base64.b64decode(value)
+            key = CHECKPOINT if self.kind == 1 else CHECKPOINT_44
+            if (name, raw[:4]) != (ORIGIN, key_id(ORIGIN, self.kind, key.public)):
+                continue
+            if self.kind == 1:
+                return line == log_line(body)
+            return line == ml_dsa_line(ORIGIN, key, size, root, struct.unpack(">Q", raw[4:12])[0])
+        return False
+
+    def answer(self, old, hashes, body, lines):
+        """Status, body and evidence."""
+        origin, size, root, *extensions = body.split("\n")[:-1]
+        root = base64.b64decode(root)
+        if str(int(old)) != old or str(int(size)) != size or len(hashes) > 63 or int(old) > int(size):
+            return 400, None, None
+        old, size = int(old), int(size)
+        if origin != ORIGIN:
+            return 404, None, None
+        if extensions and self.kind == 6:
+            return 400, None, None
+        if not self.log_signed(size, root, body, lines):
+            return 403, None, None
+        last_size, last_root, last_time, last_body, last_answer = self.state or (0, sha256(b""), None, None, None)
+        fork = "fork" if self.state and size == last_size and root != last_root else None
+        if old != last_size:
+            return 409, "%d\n" % last_size, fork
+        if size == 0 and root != sha256(b""):
+            return 422, None, None
+        if fork:
+            return 422, None, fork
+        if old in (0, size):
+            if hashes:
+                return 422, None, None
+        elif not consistent(old, size, last_root, root, list(hashes)):
+            return 422, None, "suspect"
+        if self.state and not last_time <= self.now <= last_time + 366 * 86400:
+            return 503, None, None
+        if self.now == last_time and body == last_body:
+            return 200, last_answer, None
+        line = ml_dsa_line(self.NAME, WITNESS_44, size, root, self.now)
+        self.state = (size, root, self.now, body, line)
+        return 200, line, None
+
+    def ask(self, name, note, old, hashes, body, lines, later=10):
+        """Adds a request that comes `later` seconds after the one before."""
+        self.now += later
+        request = "old %s\n" % old + "".join(b64(x) + "\n" for x in hashes) + "\n" + body + "\n" + lines
+        before = self.state
+        status, text, evidence = self.answer(str(old), hashes, body, lines)
+        step = {"name": name, "note": note, "time": self.now, "request": request, "status": status}
+        if text is not None:
+            step["body"] = text
+        if status == 200 and self.state is before:
+            step["again"] = True
+        if evidence:
+            step["evidence"] = evidence
+        self.steps.append(step)
+
+
+def witness_vectors():
+    when, year = IAT + 900, 366 * 86400
+    other = [sha256(b"another first leaf"), *LEAVES[1:]]
+
+    def signed(size, root=None, origin=ORIGIN, extra=()):
+        """The text of a checkpoint and the ML-DSA line of the log."""
+        root = root or mth(LEAVES[:size])
+        return body_of(size, root, extra, origin), ml_dsa_line(origin, CHECKPOINT_44, size, root, when, origin)
+
+    three, five, seven, nine, ten = (signed(n) for n in (3, 5, 7, 9, 10))
+    to_seven, to_nine = proof(3, LEAVES[:7]), proof(7, LEAVES[:9])
+    own = ml_dsa_line(Witness.NAME, WITNESS_44, 8, mth(LEAVES[:8]), when)
+    false = signed(9, mth(LEAVES[:8]))[1]
+    fork = signed(7, mth(other[:7]))
+    no_entries = signed(0, mth(LEAVES[:1]))
+
+    grows = Witness("grows", 6)
+    ask = grows.ask
+    ask("not-from-0", "the witness has no checkpoint of this log yet: 409 says 0", 3, to_seven, *seven)
+    ask("proof-from-0", "a proof where none belongs", 0, [mth(LEAVES[:3])], *three)
+    ask("first", "a log that the witness has not cosigned yet", 0, [], *three)
+    ask("size-not-known", "the log does not know the last size: 409 says it", 0, [], *seven)
+    ask("grow", "from 3 to 7", 3, to_seven, *seven)
+    ask("same-later", "nothing new: cosigned again with a new time", 7, [], *seven)
+    ask("same-with-proof", "a proof where none belongs", 7, [mth(LEAVES[:7])], *seven)
+    ask("fork", "another root of the same size, signed by the log", 7, [], *fork)
+    ask("fork-with-proof", "the same with a proof", 7, to_nine, *fork)
+    ask("fork-other-old-size", "the old size is wrong, and the two roots are a fork all the same", 3, to_seven, *fork)
+    ask("other-first-entry", "a larger tree that does not extend the last one", 7, to_nine, *signed(9, mth(other[:9])))
+    ask("old-size-too-small", "a good proof, but not from the last size", 3, proof(3, LEAVES[:9]), *nine)
+    ask("older-checkpoint", "an older checkpoint of the log", 3, proof(3, LEAVES[:5]), *five)
+    ask("old-size-above-new", "the old size is above that of the checkpoint", 7, [], *five)
+    ask("wrong-proof", "a proof from another size", 7, proof(6, LEAVES[:9]), *nine)
+    ask("no-proof", "the proof is missing", 7, [], *nine)
+    ask("unknown-log", "another origin", 7, to_nine, *signed(9, origin="other.example/log"))
+    ask("unknown-key", "the name of the log with a key that is not known",
+        7, to_nine, nine[0], ml_dsa_line(ORIGIN, WITNESS_44, 9, mth(LEAVES[:9]), when))
+    ask("signature-over-other-root", "a known key and a false signature", 7, to_nine, nine[0], false)
+    ask("classical-signature-alone", "a good signature by the Ed25519 key, which does not count beside the ML-DSA one",
+        7, to_nine, nine[0], log_line(nine[0]))
+    ask("extension-line", "no ML-DSA signature covers it", 7, to_nine, *signed(9, extra=["extension"]))
+    ask("old-size-leading-zero", "the old size as 07", "07", to_nine, *nine)
+    ask("64-hashes", "one more than the protocol has", 7, [mth(LEAVES[:1])] * 64, *nine)
+    ask("clock-back", "the clock is behind the last cosignature", 7, to_nine, *nine, later=-1000)
+    # Two faults each: the first in the order of the table gives the answer.
+    ask("order-form-then-log", "an old size above the new one, and an unknown log",
+        9, [], *signed(7, origin="other.example/log"), later=1000)
+    ask("order-log-then-extension", "an unknown log, and an extension line",
+        7, to_nine, *signed(9, origin="other.example/log", extra=["extension"]))
+    ask("order-extension-then-signature", "an extension line, and a false signature",
+        7, to_nine, signed(9, extra=["extension"])[0], false)
+    ask("order-signature-then-size", "a false signature, and a wrong old size", 3, to_nine, nine[0], false)
+    ask("order-size-then-empty", "a wrong old size, and size 0 with another root", 0, [], *no_entries)
+    ask("order-size-then-clock", "a wrong old size, and a clock that is behind", 3, to_nine, *nine, later=-1000)
+    ask("order-fork-then-clock", "a fork, and a clock that is behind", 7, [], *fork, later=0)
+    ask("order-proof-then-clock", "a wrong proof, and a clock that is behind", 7, [], *nine, later=0)
+    ask("clock-far-ahead", "more than 366 days after the last cosignature", 7, to_nine, *nine, later=1000 + year)
+    ask("grow-after-refusals", "no refusal changed the state. Lines that do not count are ignored, false or not: one with the "
+        "name and key id of the witness, one by the Ed25519 key of the log, one by a key that nobody knows",
+        7, to_nine, nine[0], own + nine[1] + log_line(seven[0]) + log_line(nine[0], WITNESSES[2], "other.example"),
+        later=-year)
+    ask("same-again", "the same in the same second: the answer that is stored", 9, [], *nine, later=0)
+    ask("same-again-other-old-size", "the same with a wrong old size", 7, to_nine, *nine, later=0)
+    ask("grow-same-second", "the time may stay the same", 9, proof(9, LEAVES[:10]), *ten, later=0)
+
+    empty = Witness("empty", 6)
+    ask = empty.ask
+    ask("empty-other-root", "size 0 with another root than that of no entries", 0, [], *no_entries)
+    ask("empty", "a log without entries", 0, [], *signed(0))
+    ask("empty-later", "the same", 0, [], *signed(0))
+    ask("empty-other-root-later", "not kept as evidence: no reader takes it", 0, [], *no_entries)
+    ask("first-entries", "no proof is needed from size 0", 0, [], *three)
+    ask("back-to-empty", "an older checkpoint", 0, [], *signed(0))
+
+    classical = Witness("classical", 1)
+    ask = classical.ask
+    plain, extended = body_of(3, mth(LEAVES[:3])), body_of(3, mth(LEAVES[:3]), ["extension"])
+    ask("classical-first", "a log that has only an Ed25519 key", 0, [], plain, log_line(plain))
+    ask("classical-extension", "its signature covers the extension line, so this is another text",
+        3, [], extended, log_line(extended), later=0)
+    ask("classical-extension-again", "the same text in the same second", 3, [], extended, log_line(extended), later=0)
+    ask("classical-extension-false", "an extension line that the log did not sign", 3, [], extended, log_line(plain))
+
+    lines = {6: vkey(ORIGIN, 6, CHECKPOINT_44.public), 1: vkey(ORIGIN, 1, CHECKPOINT.public)}
+    return {
+        "witness": vkey(Witness.NAME, 6, WITNESS_44.public),
+        "runs": [
+            {"name": run.name, "logs": [lines[6], lines[1]] if run.kind == 6 else [lines[1]], "steps": run.steps}
+            for run in (grows, empty, classical)
+        ],
+    }
+
 
 # --- RSA (FIPS 186-5 section 5, RFC 8017) ------------------------------------
 
@@ -1855,6 +2026,7 @@ def main():
     write("receipt.json", receipts)
     write("ccf.json", ccf_vectors(sha256(STATEMENT)))
     write("service.json", service_vectors())
+    write("witness.json", witness_vectors())
     write("client.json", client_vectors())
     two = [next(r for r in receipts["accept"] if r["name"] == name) for name in ("es256", "ed25519")]
     other = next(r for r in receipts["reject"] if r["name"] == "unknown-vds")

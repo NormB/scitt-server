@@ -16,6 +16,7 @@ Byte strings are hexadecimal. The keys are test keys: never use them.
 | `receipt.json` | `accept`: receipt, root, stated size and index. `reject`: receipt and error category |
 | `ccf.json` | Receipts with the tree of scitt-ccf-ledger, `accept` and `reject` |
 | `checkpoint.json` | Checkpoints, cosignatures, a witness policy, a witness request, a proof file |
+| `witness.json` | Requests to a witness and its answers, one after the other |
 | `service.json` | Policy and `keys` statements as JSON text, to accept or to refuse. `<name>` stands for a key of `keys.json` |
 | `client.json`, `client-algorithm.json` | Runs of the client: events in, actions out. The second file asks for a receipt of a given algorithm |
 
