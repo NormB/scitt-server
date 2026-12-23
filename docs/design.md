@@ -283,9 +283,46 @@ order beyond "order of logging" (RFC 9943 section 9.1).
 **Starting.** A start compares the newest checkpoint with the stored tiles, and the
 newest 65,536 entries with their tiles, and then serves. The rest is compared while the
 service runs, which takes half of one processor. The service stops if something is
-wrong, and does not start again before everything is right. This is safe because no
-answer depends on that check: a body is hashed again when it is read, a proof must lead
-to the published root, and new entries are added to hashes that gave the signed root.
+wrong, and does not start again before everything is right. No answer rests on the part
+that waits: a body is hashed again when it is read, a proof must lead to the published
+root, and new entries are added to hashes that gave the signed root.
+
+**What a start believes.** The checkpoint signs the tree, and nothing else in the
+database. So each commit also writes a record of the service to itself, with a MAC
+(HMAC-SHA256). Its key comes from the private key for checkpoints, by HKDF with the name
+of the log. Only the service can check it, and only the service has to. A start
+demands the record of exactly the newest checkpoint. Without it, every entry is compared
+before the first answer.
+
+| What a start reads | What says that it is right | If not |
+|---|---|---|
+| The newest checkpoint | Its signature | The start stops |
+| Tiles, where the tree goes on | The root in the checkpoint | The start stops |
+| The list of the service's own statements, and their bodies: they are the policy and the keys | The record: their numbers and hashes | Every entry is compared, and shows what is wrong |
+| The address of the service, the path of the anchor file, the time of the newest entry | The record | The start stops |
+| `restored`: up to where `restore` brought entries | The record. Without one, an anchor file that is one commit behind confirms nothing | The start stops |
+| `cosigned`, `quorum`: where the last signatures of witnesses are | The signatures under the checkpoint that a row names; the record says if a row is missing | A line in capital letters. A wrong row is ignored, and written again |
+| How far the check of older entries is, and the number of classical signatures | The record | Every entry is compared |
+| Whether the log is confirmed | Not in the database: the anchor file and the witnesses say it at each start | Read-only |
+| Limits for clients | Not in the database: options of `serve`, and memory | |
+
+What the record does not find:
+
+- **An older copy** of the whole database, with its own record and checkpoint. The anchor
+  file finds that. Without an anchor file the log is read-only, and if the operator then
+  goes on with an override, nothing shows what was lost.
+- **Another time of an old entry.** Times are not in the tree; only that of the newest
+  entry is in the record.
+- **Somebody who has the private keys** of the service, and so can sign everything.
+
+If the private key for checkpoints is in a device one day, there is no record. Then each
+start compares every entry, and says why it takes long.
+
+**The check that goes on** writes down how far it is after each 65,536 entries. The next
+start goes on there, and compares the next part before it answers. So damage that
+stopped the service stops the next start too, even if `damage.txt` could not be written.
+After a week or three starts without an end the service says so. A disk that cannot be
+read is no damage: the check tries again after a minute.
 
 **Speed.** [Capacity](capacity.md) has the numbers, what limits each, and the commands.
 

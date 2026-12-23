@@ -30,6 +30,15 @@ three rounds of five seconds, new and old in turn, on the SSD, load 62 to 131.
 | 1,000 | TLS | 1,256 | 52,249 | 0.67 ms | 4,999 | 0 | 0.47 ms |
 | 4,000 | TLS | 882 | 44,620 | 0.80 ms | 4,099 | 0 | 0.51 ms |
 
+**With few clients the new service was slower here:** 41 receipts in a second in place of
+63 with one client, and 1,049 in place of 1,498 with 64. Each statement went through a
+thread of its own for writing. Since then the thread that brings a statement writes it
+itself if nobody else writes. This table is from before that change, and is measured
+again before the release.
+
+**The limits for one client were off** (see the commands), because one address and one
+issuer sent everything. By default an issuer registers 6,000 new entries in a minute.
+
 With 4,000 clients the old service also closed 3,000 to 3,700 connections. It used 72 MiB
 of memory at most, the new one 259 MiB.
 
@@ -74,7 +83,10 @@ Until the service listens. "Before" compared every entry first.
 | 1,000,000 | 4.2 GB | 8.1 to 14.4 s | 0.34 to 0.49 s | 72 MiB |
 | 10,000,000 | 42 GB | 1,235 s | 0.81 to 0.85 s; 4.9 s with nothing of the log in memory | 73 MiB |
 
-The new one compares the newest 65,536 entries first and the others while it runs.
+The new one compares the newest 65,536 entries first and the others while it runs, with
+half of one processor. How long that takes, and how fast the service is meanwhile, has
+not been measured yet. The time before for ten million entries is one run, with not all
+of the log in memory. The first start after 0.1.0 compares every entry, as before.
 
 ## Checks, backups and disk
 

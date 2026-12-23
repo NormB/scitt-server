@@ -221,15 +221,22 @@ measurements, the machine, the commands and what limits each number.
 | Option of `serve` | Default | Meaning |
 |---|---|---|
 | `--max-connections` | 4096 | Connections at a time; more clients wait. The service raises its own limit of open files for them, as far as the system lets it, and says so if that is too low |
-| `--max-waiting` | 4096 | Requests that use the log or wait for it. One more gets 503 |
+| `--max-waiting` | 4096 | Requests that use the log or wait for it. One more gets 503. Registrations have three quarters of these places at most |
 | `--check-all` | Off | Compare every entry before the service starts |
 
-**A start** reads the newest 65,536 entries, so it takes about as long for a log of any
-size. It says how many older entries are left. Those are compared while the service runs;
-the metric `scitt_unchecked_entries` counts down to 0. If one is wrong, the service stops
-and writes why into `damage.txt` in the directory of the log. Then each start compares
-everything first, until the log is right again. No receipt is ever signed over a wrong
-entry: each proof is checked against the published root before.
+**A start** compares the newest 65,536 entries, so it takes about as long for a log of any
+size. It says how many older entries are left. Those are compared while the service runs:
+
+- The metric `scitt_unchecked_entries` counts down to 0, and
+  `scitt_last_complete_check_seconds` is the time when everything was compared last. After
+  a restart the check goes on where it was. It warns if it has no end after a week or
+  three starts.
+- If an entry is wrong, the service stops and writes why into `damage.txt` in the directory
+  of the log. Then each start compares everything first, until the log is right again.
+- No receipt is ever signed over a wrong entry: each proof is checked against the
+  published root before.
+- The first start after 0.1.0 or after `restore` compares everything first, which takes
+  minutes for a long log. So does a start after somebody else changed the database.
 
 **Limits today**
 

@@ -137,6 +137,7 @@ an older, shorter form.
 - **`scitt-server serve`: a start no longer reads the whole log.**
   - Was: Every entry was compared first, which took minutes for a long log.
   - Effect: The newest 65,536 are. The others follow while it runs, and damage stops the service.
+  - Limit: The first start after 0.1.0 or `restore` still compares everything first.
   - Do: `--check-all` compares all of them first, as before. Watch `scitt_unchecked_entries`.
   - Docs: [How much it handles](crates/scitt-server/README.md#how-much-it-handles)
 - **`scitt-server verify`: it uses all processors.**
