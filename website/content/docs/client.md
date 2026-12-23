@@ -59,7 +59,7 @@ way.
 | `--known-statement` | None | A statement about the keys that you have from before. An older one, or one that contradicts it, is refused |
 
 ```sh
-scitt-client fetch-keys --url http://127.0.0.1:8080 --out fetched.pem | jq .checked
+scitt-client fetch-keys --url https://localhost:8443 --ca tls/cert.pem --out fetched.pem | jq .checked
 ```
 
 ```text

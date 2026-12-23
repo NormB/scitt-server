@@ -24,15 +24,15 @@ Each commit gives one, in the format of
 [your first statement](@/docs/first-statement.md):
 
 ```sh
-curl -s http://127.0.0.1:8080/tlog/1/checkpoint | cut -c 1-60
+curl -s --cacert tls/cert.pem https://localhost:8443/tlog/1/checkpoint | cut -c 1-60
 ```
 
 ```text
-127.0.0.1:8080/tlog/1
+localhost:8443/tlog/1
 3
 <root>
 
-<dash> 127.0.0.1:8080/tlog/1 <signature>
+<dash> localhost:8443/tlog/1 <signature>
 ```
 
 - The first three lines are the name, the size and the root.
@@ -47,7 +47,7 @@ curl -s http://127.0.0.1:8080/tlog/1/checkpoint | cut -c 1-60
 the log still continues it:
 
 ```sh
-curl -s http://127.0.0.1:8080/tlog/1/checkpoint > checkpoint.txt
+curl -s --cacert tls/cert.pem https://localhost:8443/tlog/1/checkpoint > checkpoint.txt
 scitt-server verify --data ./log --checkpoint checkpoint.txt | tail -n 1
 ```
 

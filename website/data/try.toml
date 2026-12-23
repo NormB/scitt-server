@@ -15,20 +15,31 @@ cargo install --locked scitt-server@{scitt-server}
 '''
 
 [[steps]]
+title = "Make a certificate for TLS"
+note = "It signs itself, which is enough for a first try. It is classical. The key exchange is post-quantum all the same (ML-KEM, FIPS 203)."
+code = '''
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 \
+  -subj /CN=localhost -addext subjectAltName=DNS:localhost \
+  -addext basicConstraints=critical,CA:FALSE -keyout key.pem -out cert.pem
+chmod 600 key.pem
+'''
+
+[[steps]]
 title = "Make your key, and a log that accepts what you sign with it"
 note = "Both keys are ML-DSA-65, a post-quantum algorithm. The log is in the directory log, and its anchor file beside it."
 code = '''
 scitt-client keygen --out issuer.pem
-scitt-server init --data ./log --url http://127.0.0.1:8080 \
+scitt-server init --data ./log --url https://localhost:8443 \
   --issuer https://issuer.example issuer.pem.pub
 '''
 
 [[steps]]
 title = "Start the service, and leave it running"
 serves = true
-note = "If port 8080 is taken, use another one in all commands, and add --listen 127.0.0.1:PORT to this one."
+note = "If port 8443 is taken, use another one in all commands."
 code = '''
-scitt-server serve --data ./log
+scitt-server serve --data ./log --listen 127.0.0.1:8443 \
+  --tls-cert cert.pem --tls-key key.pem
 '''
 
 [[steps]]
@@ -37,7 +48,7 @@ note = "The file, here release.tar.gz, can be any file of yours. Of the file its
 code = '''
 scitt-client sign --key issuer.pem --issuer https://issuer.example \
   --subject urn:example:release:2.1 --out release.statement release.tar.gz
-scitt-client register --url http://127.0.0.1:8080 \
+scitt-client register --url https://localhost:8443 --ca cert.pem \
   --service-key log/receipt-public-key.pem \
   --out release.receipt release.statement
 '''

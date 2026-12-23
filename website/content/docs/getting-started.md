@@ -7,7 +7,7 @@ weight = 12
 group = "start"
 +++
 
-This page makes a log and starts the service on one machine, without TLS. Work in
+This page makes a log and starts the service on one machine, with TLS. Work in
 an empty directory, and use the same one for the pages after it.
 
 Messages that go to standard error, such as the warning that the log has one operator
@@ -40,15 +40,33 @@ scitt-client keygen --out issuer.pem
 `issuer.pem` is the private key, readable by you only and not encrypted. The
 service needs `issuer.pem.pub`.
 
+## Make a certificate
+
+For this first try it is one that signs itself, for the name `localhost`:
+
+```sh
+mkdir -m 700 tls
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 \
+  -subj /CN=localhost -addext subjectAltName=DNS:localhost \
+  -addext basicConstraints=critical,CA:FALSE \
+  -keyout tls/key.pem -out tls/cert.pem 2>/dev/null
+chmod 600 tls/key.pem
+```
+
+TLS is worth it on one machine too: while the service is down, any local program can
+take its port and answer in its place. The certificate is a classical one. The key
+exchange is post-quantum all the same (ML-KEM, FIPS 203). [TLS](@/docs/tls.md) has
+more, also for a service that others reach.
+
 ## Make a log
 
 ```sh
-scitt-server init --data ./log --url http://127.0.0.1:8080 \
+scitt-server init --data ./log --url https://localhost:8443 \
   --issuer https://issuer.example issuer.pem.pub
 ```
 
 ```text
-log:         http://127.0.0.1:8080
+log:         https://localhost:8443
 receipt key: <thumbprint>
 …
 Start the service with: scitt-server serve --data ./log
@@ -96,20 +114,25 @@ Leave it running, and use a second terminal for what follows:
 
 <!-- docs-test: background listening on -->
 ```sh
-scitt-server serve --data ./log
+scitt-server serve --data ./log --listen 127.0.0.1:8443 \
+  --tls-cert tls/cert.pem --tls-key tls/key.pem
 ```
 
 ```text
-log:         http://127.0.0.1:8080, 2 entries
+log:         https://localhost:8443, 2 entries
 receipt key: <thumbprint>
-listening on 127.0.0.1:8080, http
+listening on 127.0.0.1:8443, https
 ```
 
-The two entries are the policy and the keys of the service. If port 8080 is
-taken, add `--listen 127.0.0.1:PORT`, and use that port in `init` too.
+The two entries are the policy and the keys of the service. If port 8443 is
+taken, use another one here and in `init`.
+
+`curl` can ask it if its TLS library has ML-KEM. OpenSSL has it from 3.5 on, as in
+Ubuntu 26.04 and Debian 13. With an older one, leave out the steps with `curl`: the
+client has its own.
 
 ```sh
-curl -s http://127.0.0.1:8080/ | head -n 1
+curl -sS --cacert tls/cert.pem https://localhost:8443/ | head -n 1
 ```
 
 ```text

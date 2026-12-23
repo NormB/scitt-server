@@ -40,7 +40,7 @@ register it too:
 ```sh
 curl -s -o again.receipt -w '%{http_code} %{content_type}\n' \
   -H 'Content-Type: application/cose' --data-binary @release.statement \
-  http://127.0.0.1:8080/entries
+  --cacert tls/cert.pem https://localhost:8443/entries
 ```
 
 ```text
@@ -66,7 +66,8 @@ Every 4xx and 5xx has a body of
 detail:
 
 ```sh
-curl -s -o problem.cbor -w '%{http_code} %{content_type}\n' http://127.0.0.1:8080/entries/1
+curl -s -o problem.cbor -w '%{http_code} %{content_type}\n' \
+  --cacert tls/cert.pem https://localhost:8443/entries/1
 ```
 
 ```text

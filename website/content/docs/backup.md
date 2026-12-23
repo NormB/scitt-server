@@ -24,7 +24,7 @@ scitt-server verify --data ./copy | head -n 1
 
 ```text
 copied to ./copy; the private keys are not in the copy
-ok: http://127.0.0.1:8080, 5 entries
+ok: https://localhost:8443, 5 entries
 ```
 
 Copy the private keys once, to another place, and keep them there:
@@ -69,9 +69,9 @@ Somebody registers a statement after the backup:
 echo "after the backup" > later.txt
 scitt-client sign --key issuer.pem --issuer https://issuer.example \
   --subject urn:example:release:2.2 --out later.statement later.txt >/dev/null
-scitt-client register --url http://127.0.0.1:8080 \
+scitt-client register --url https://localhost:8443 --ca tls/cert.pem \
   --service-key log/receipt-public-key.pem --out later.receipt later.statement >/dev/null
-curl -s http://127.0.0.1:8080/tlog/1/checkpoint > kept.txt
+curl -s --cacert tls/cert.pem https://localhost:8443/tlog/1/checkpoint > kept.txt
 ```
 
 Then the disk is lost. The copy goes in place, with the keys from their own
@@ -85,7 +85,8 @@ cp -a log/receipt-key.pem log/checkpoint-key*.pem restored/
 
 <!-- docs-test: background listening on -->
 ```sh
-scitt-server serve --data ./restored
+scitt-server serve --data ./restored --listen 127.0.0.1:8443 \
+  --tls-cert tls/cert.pem --tls-key tls/key.pem
 ```
 
 ```text
@@ -108,11 +109,12 @@ Here the first directory is still there, so go back to it:
 
 <!-- docs-test: stop; background listening on -->
 ```sh
-scitt-server serve --data ./log
+scitt-server serve --data ./log --listen 127.0.0.1:8443 \
+  --tls-cert tls/cert.pem --tls-key tls/key.pem
 ```
 
 ```text
-log:         http://127.0.0.1:8080, 6 entries
+log:         https://localhost:8443, 6 entries
 …
 ```
 

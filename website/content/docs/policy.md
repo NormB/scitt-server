@@ -29,7 +29,7 @@ The policy does not know it, so the service refuses:
 
 <!-- docs-test: exit 5 -->
 ```sh
-scitt-client register --url http://127.0.0.1:8080 \
+scitt-client register --url https://localhost:8443 --ca tls/cert.pem \
   --service-key log/receipt-public-key.pem --out new.receipt new.statement
 ```
 
@@ -55,7 +55,7 @@ scitt-server policy sign --key operator-key.pem --out policy.cose policy.json
 ```
 
 ```text
-policy 2 of http://127.0.0.1:8080
+policy 2 of https://localhost:8443
   operator keys: <thumbprint>
   issuer "https://issuer.example": <thumbprint>
   issuer "https://new.example": <thumbprint>
@@ -78,11 +78,12 @@ Start the service again, and the new issuer can register:
 
 <!-- docs-test: background listening on -->
 ```sh
-scitt-server serve --data ./log
+scitt-server serve --data ./log --listen 127.0.0.1:8443 \
+  --tls-cert tls/cert.pem --tls-key tls/key.pem
 ```
 
 ```sh
-scitt-client register --url http://127.0.0.1:8080 \
+scitt-client register --url https://localhost:8443 --ca tls/cert.pem \
   --service-key log/receipt-public-key.pem --out new.receipt new.statement | jq .result
 ```
 
