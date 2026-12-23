@@ -972,13 +972,13 @@ the interface and do not change.
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
-| CLI-101 | TLS as in SRV-410 and SRV-414. A service without ML-KEM MUST be refused, with that reason. The option `--allow-classical-tls` allows it for one call and MUST give a warning. | Own (D19) | A service for each group; one without ML-KEM |
-| CLI-102 | `keygen` MUST make an ML-DSA-65 key if no algorithm is named. For a classical one it MUST say on the terminal what it is. | Own (D19) | Own test |
-| CLI-103 | `verify` MUST name the algorithm of each signature it checks (statement, receipt, checkpoint, each cosignature) and say whether it is post-quantum. | LIB-280 | Every mix |
-| CLI-104 | With `--require-post-quantum`, `verify` MUST fail if LIB-281 names a part, and MUST name it. The exit code differs from that of a signature that does not verify. | LIB-281 | Every mix |
-| CLI-105 | `register` MUST ask for a post-quantum receipt by default. If none of the service keys given is ML-DSA, it MUST refuse **before** it sends the statement: an entry cannot be taken back. If the service's first receipt is classical, it MUST ask for one under a given ML-DSA key (LIB-616). | Own (D19) | A service with a classical key only; one with both |
-| CLI-106 | If no post-quantum receipt comes after the statement was sent, the program MUST say that the statement is registered, keep the receipt that came, checked, and end with an exit code of its own. | Own (D19) | A service that ignores `alg` |
-| CLI-107 | `--allow-classical-receipt` turns CLI-105 off for one call. | Own (D19) | Own test |
+| CLI-101 | TLS as in SRV-410 and SRV-414. A service without ML-KEM MUST be refused. The message MUST say that TLS 1.3 with ML-KEM could not be agreed on, that the statement was not sent, and which alert came: TLS does not tell a client more. The option `--allow-classical-tls` allows it for one call and MUST give a warning. | Own (D19) | A service for each group; one without ML-KEM |
+| CLI-102 | `keygen` MUST make an ML-DSA-65 key if no algorithm is named, and MUST have ML-DSA-87 as a choice. For a classical one it MUST say on the terminal what it is. | Own (D19) | Own test |
+| CLI-103 | `verify` MUST name the algorithm of each signature it checks (statement, receipt, checkpoint, each cosignature) and say whether it is post-quantum. In the JSON output that is `signatures`, a list of objects with `part`, `algorithm`, `number` and `post_quantum`. A version that does not check checkpoints yet lists the first two only. | LIB-280 | Every mix |
+| CLI-104 | With `--require-post-quantum`, `verify` MUST fail if LIB-281 names a part, and MUST name it. The exit code is 11, another than that of a signature that does not verify. | LIB-281 | Every mix |
+| CLI-105 | `register` MUST ask for a post-quantum receipt by default, and so MUST `register --resume`. If none of the service keys given is ML-DSA, it MUST refuse **before** it sends the statement: an entry cannot be taken back. If the first receipt is classical, it MUST ask for one under a given ML-DSA key (LIB-616) before it judges the first, which can be under a key that was not given. Both requests share one deadline (LIB-622). | Own (D19) | A service with a classical key only; one with both |
+| CLI-106 | If no post-quantum receipt comes after the statement was sent, and the classical one that came verifies under a given key, the program MUST say that the statement is registered, keep that receipt, and end with exit code 12. If no receipt could be checked, it MUST NOT say that the statement is registered: it says that nothing is proven and that an entry may exist, keeps no receipt, and ends as for a receipt that does not verify. | Own (D19) | A service that ignores `alg`, with and without its classical key given |
+| CLI-107 | `--allow-classical-receipt` turns CLI-105 off for one call. Asking for a classical algorithm by name needs it too. | Own (D19) | Own test |
 
 [sc]: https://github.com/action-state-group/scitt-cose/tree/9131dcfa2f730938478a2604248dd1fe17c59d75/test-vectors
 [ccf]: https://datatracker.ietf.org/doc/html/draft-ietf-scitt-receipts-ccf-profile-08
