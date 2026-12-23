@@ -88,9 +88,12 @@ cosign.
 | `sign` | Writes a statement: issuer, subject, time and the digest of the file, or the one of `--digest` |
 | `fetch-keys` | Fetches the public keys of a service, unchecked, and its signed [statement about them](#withdrawn-keys) |
 | `register` | Sends a statement, waits for the receipt, checks it against the key you give, and only then saves it. `--resume` goes on after a wait that was too long |
+| `fetch-proof` | Fetches the [proof](#proofs-with-witnesses) that a statement is in the log and that witnesses signed the log, checks it, and saves it with the statement in one file |
+| `fetch-witness-policy` | Makes a witness policy of what the log says of itself. **The log chose these witnesses, not you** |
 | `attach` | Puts receipts, also of several services, into a new file with the statement. It checks nothing |
 | `verify` | Checks the issuer's signature by key or by [certificate](#certificates), the file or its digest, and [the receipts](#statements-with-receipts) in the statement and in files. Only post-quantum signatures (ML-DSA, FIPS 204) count, unless you say otherwise. It needs no network |
 | `inspect` | Shows what is in a statement, a receipt or a public key, and checks nothing |
+| `mcp` | Gives these checks to [an AI agent](#for-an-ai-agent), as tools |
 
 `scitt-client <command> --help` has the options. No command writes over a file.
 One that is interrupted can leave an empty file behind.
@@ -190,6 +193,62 @@ the service whose key it names.
 from the thing itself, such as the image reference that you run or your own
 `sha256sum`, and not from whoever gave you the statement.
 
+## Proofs with witnesses
+
+A receipt shows that the service signed. It does not show that the service signs the
+same log for everybody. For that a log has witnesses: other operators who sign its
+checkpoint only if it extends the last one that they saw. A proof has all of it in
+one file, and nobody needs a network to check it:
+
+```text
+scitt-client fetch-proof --url "$SERVICE" --statement release.scitt \
+  --witness-policy my-witnesses --out release.tlog-proof
+
+scitt-client verify --proof release.tlog-proof --witness-policy my-witnesses \
+  --issuer-key issuer.pem.pub --file release.tar.gz
+```
+
+The file has the format [tlog-proof](https://c2sp.org/tlog-proof) of C2SP: the
+place of the statement in the log, the path to the root, and the checkpoint with its
+signatures. The statement is in it as well, with the receipts that it carries.
+
+**You choose the witnesses.** `my-witnesses` is a file in the format
+[tlog-policy](https://c2sp.org/tlog-policy): the key of the log, the keys of the
+witnesses, and how many are enough.
+
+```text
+log log.example/tlog/1+99be476f+BtdlVjpYXHKf...
+witness w1 witness1.example+e5286426+BjxeK68WgkqeL...
+witness w2 witness2.example+09a180d4+BpJPYcXtvTAWq...
+witness w3 witness3.example+1464ff11+BjE671sSuzOkM...
+group most 2 w1 w2 w3
+quorum most
+```
+
+`fetch-witness-policy --url "$SERVICE" --out proposal` writes what the log proposes.
+A dishonest log would name witnesses that suit it, so keep only those that you know.
+The signed policy of the log goes into `proposal.policy-statement`. Next time give it as
+`--known-policy`: an older one, or one that contradicts it, is refused.
+
+**What a witness says is little.** It saw this state of the log, and the log only
+grew since the last state that this witness saw. It says nothing about the entries,
+about whether the log kept to its policy, or about the times in the log. A time beside
+a witness is the word of that witness.
+
+With 2 of 3 witnesses, one dishonest witness is enough to help a dishonest log show
+two versions of itself; with 3 of 4 it takes two, and with 1 of 2 none. `verify` says
+the number for your file as `witnesses_for_a_second_log`. A witness that the operator
+of the log runs adds nothing. Two keys under one name are of one operator, and the
+quorum counts both: `verify` warns then, and `witness_names` says how many names signed.
+
+- If too few witnesses signed, the status is 14, and the message names those that did.
+- The witnesses sign some time after the registration. Until then the status of
+  `fetch-proof` is 6: try again later. With status 10 waiting does not help: there is no
+  such entry, or the service gives no proofs.
+- A classical signature (Ed25519) of the log or of a witness that is needed counts only
+  with `--allow-classical-signatures`.
+- No consistency proof is needed: the path leads to the root that the witnesses signed.
+
 ## Statements of others
 
 `verify` checks ECDSA, Ed25519, ML-DSA, and RSA from 2048 bits (PS256, PS384, PS512 and
@@ -234,6 +293,23 @@ scitt-client verify --statement release.statement --issuer-root root.pem \
 A wrong certificate ends with status 4 and `chain`, `certificate-time` or
 `certificate-name`.
 
+## For an AI agent
+
+`mcp` is a server of the Model Context Protocol, on standard input and output. A program
+with a language model starts it:
+
+```text
+scitt-client mcp --dir /srv/agent/downloads \
+  --trust-issuer https://you.example /srv/agent/keys/issuer.pub \
+  --service-key /srv/agent/keys/service.pem --url https://log.example
+```
+
+Its tools verify a statement, show what is in one, get an entry of the log, look for
+entries, and show what the service says of itself. Which keys count is said here, and no
+tool can change it. With `--allow-register` there is one more tool, which signs in your
+name and registers **for ever**. [Tools for an AI agent](https://github.com/NormB/scitt-server/tree/main/docs/mcp)
+has the set-up and the limits.
+
 ## Withdrawn keys
 
 A service can replace a key, and can withdraw one that was stolen. A
@@ -270,8 +346,8 @@ status 13, and says since when the key is in doubt.
 - The operator says since when a key is in doubt. The time in the receipt is no
   evidence against that, because whoever has the key writes it, too.
 - A fresh receipt settles it: `register --resume /entries/<entry>`, with a
-  service key that is not withdrawn. The specification also takes a checkpoint
-  with cosignatures from before that time. This version reads none.
+  service key that is not withdrawn. So does a [proof](#proofs-with-witnesses)
+  that enough witnesses signed before that time.
 - A statement that does not name the key of the receipt gives a warning: either
   the key is newer than the statement, or it is not a key of this log.
 - If the receipt that comes is under a withdrawn key, `register` asks once more
@@ -283,7 +359,7 @@ status 13, and says since when the key is in doubt.
 
 ## Output and exit status
 
-Every command prints one JSON object on standard output, with `result`: `ok`
+Every command but `mcp` prints one JSON object on standard output, with `result`: `ok`
 or `error`. An error also has `error`, a word, and `message`, a sentence that
 goes to standard error too. Characters outside ASCII are written as `\uXXXX`.
 No private key is ever printed. A wrong command line gives a text and no JSON.
@@ -296,14 +372,15 @@ No private key is ever printed. A wrong command line gives a text and no JSON.
 | 3 | An input is malformed or breaks a rule |
 | 4 | A check failed: signature, receipt, file or keys statement. If the keys statement is the reason, `register` sent nothing |
 | 5 | The service refused the statement, or a receipt for it |
-| 6 | The service accepted the statement, and no receipt came in time. `location` is for `--resume` |
+| 6 | The service accepted the statement, and no receipt came in time: `location` is for `--resume`. For `fetch-proof`: the entry is there, and its proof is not yet. `retry_after` has the seconds, if the service says them |
 | 7 | Nothing was registered now: no connection, none with ML-KEM, or the service is too busy |
 | 8 | Unknown whether it is registered: the answer was lost, or `--resume` got none that says it. After `--resume`, `location` is for the next try |
 | 9 | The service does not keep to the protocol |
-| 10 | No receipt under the algorithm of `--algorithm`. This says nothing about whether the statement is registered |
+| 10 | No receipt under the algorithm of `--algorithm`, or no proof. This says nothing about whether the statement is registered |
 | 11 | Only `verify`: every check passed, and a signature that is needed is classical. `--allow-classical-signatures` lets it count |
 | 12 | The statement **is** registered, and only a classical receipt came. It is checked and saved |
 | 13 | Every signature that was checked verifies, and the receipt rests on a withdrawn key alone. That proves no registration, though there may be an entry |
+| 14 | The log signed the checkpoint of the proof, and too few witnesses of `--witness-policy` did |
 
 The members about the keys of the service:
 
@@ -353,7 +430,7 @@ scitt-server does, can be asked with `--resume /entries/<entry>`. The word
 ## Not in this version
 
 Proxies (the variables such as `HTTPS_PROXY` are
-ignored), access tokens, checkpoints and witnesses, encrypted private keys, and the
+ignored), access tokens, encrypted private keys, and the
 older protocol of scitt-ccf-ledger. The library [`scitt`](https://crates.io/crates/scitt) has
 some of these.
 
@@ -361,7 +438,7 @@ some of these.
 
 `Client` sends the requests that `scitt::client` asks for, and gives back a
 receipt only after it was checked. It blocks the calling thread. Its `Settings`
-have the same defaults as the command. `Client::fetch_keys_statement` gives back
+have the same defaults as the command. `Client::get` fetches a statement, a receipt or a checkpoint, unchecked. `Client::fetch_keys_statement` gives back
 the signed statement as bytes, and `Settings::withdrawn_keys` takes the withdrawn
 keys. Only the command reads what the statement says.
 
@@ -370,8 +447,8 @@ keys. Only the command reads what the statement says.
 scitt-client = { version = "0.1.0", default-features = false, features = ["aws-lc"] }
 ```
 
-Without the default feature `cli` the command and its dependencies are left
-out.
+Without the default features `cli` and `mcp` the command and its dependencies are left
+out. `mcp` is the command of that name, and needs `cli`.
 
 HTTP comes from [ureq](https://crates.io/crates/ureq): it is small and
 blocking, has regular releases and the licenses MIT and Apache-2.0, and takes
@@ -391,7 +468,7 @@ A build has one cryptographic library, for the signatures and for TLS:
 
   ```sh
   cargo install --locked scitt-client@0.1.0 \
-    --no-default-features --features cli,openssl
+    --no-default-features --features mcp,openssl
   ```
 
 With both features or none the build stops. The connection to OpenSSL's TLS

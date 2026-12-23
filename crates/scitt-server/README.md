@@ -10,7 +10,8 @@ removal shows to whoever kept a receipt or a checkpoint. A receipt proves that t
 log recorded the statement, not that the statement is true, and its time is the
 word of the operator.
 
-It is one program, today with one SQLite file.
+It needs no other service: no database server and no queue. [How much it
+handles](#how-much-it-handles) has numbers.
 
 **Post-quantum by default.** Algorithms that are meant to resist quantum computers
 are required:
@@ -207,7 +208,7 @@ sudo -u scitt-witness scitt-server witness init --data /var/lib/scitt-witness/st
 | Policy | Who may register is an entry of the log. The operator signs each change with a key that the service does not have | [Policy and issuers](https://scitt-server.com/docs/policy/) |
 | Issuers by certificate | The policy can name a root in place of a key | [Certificates of issuers](#certificates-of-issuers) |
 | Keys | Which keys sign is an entry of the log too, and is changed in the same way | [Keys](#keys) |
-| Log | In this version one SQLite file. An answer with a receipt is sent only after the entry is on the disk | [Checkpoints and tiles](https://scitt-server.com/docs/checkpoints/) |
+| Log | One writer, and any number of readers beside it. An answer with a receipt is sent only after the entry is on the disk | [Checkpoints and tiles](https://scitt-server.com/docs/checkpoints/) |
 | Reading it | A signed checkpoint for each commit, the tree as tiles, and every statement, for everybody | [Checkpoints and tiles](https://scitt-server.com/docs/checkpoints/) |
 | Old copies | Each start compares the log with an anchor file on another disk. If that knows a newer state, nothing is registered | [Backup](https://scitt-server.com/docs/backup/) |
 | Copies | Others keep a checked copy, see what is logged in their name, and can give lost entries back | [Copies of a log](#copies-of-a-log) |
@@ -229,6 +230,53 @@ than 30 days and have no cosignature of a witness. Receipts stay good, and the r
 every size can still be computed from the tiles. What is lost is the operator's signature
 under that root: whoever may need it one day, to show what the operator signed, has to
 keep a copy of the checkpoint.
+
+## How much it handles
+
+Measured on 14 ARM processors at 2.6 GHz with other work on them, with ML-DSA-65
+signatures and TLS 1.3 with hybrid keys:
+
+| What | Result |
+|---|---|
+| Clients that register at the same time | 4,000, and none was refused |
+| Registrations in a second, 1,000 clients | 4,256 to 6,362 |
+| Receipts read in a second, from a log of one million entries, over HTTP | 6,304 |
+| Statements read in a second, from the same log, over HTTP | 35,293 |
+| A start with ten million entries, 42 GB | Under 1 second; 5 seconds when nothing of the log is in memory |
+
+[Capacity](https://github.com/NormB/scitt-server/blob/main/docs/capacity.md) has all
+measurements, the machine, the commands and what limits each number.
+
+| Option of `serve` | Default | Meaning |
+|---|---|---|
+| `--max-connections` | 4096 | Connections at a time; more clients wait. The service raises its own limit of open files for them, as far as the system lets it, and says so if that is too low |
+| `--max-waiting` | 4096 | Requests that use the log or wait for it. One more gets 503. Registrations have three quarters of these places at most |
+| `--check-all` | Off | Compare every entry before the service starts |
+
+**A start** compares the newest 65,536 entries, so it takes about as long for a log of any
+size. It says how many older entries are left. Those are compared while the service runs:
+
+- The metric `scitt_unchecked_entries` counts down to 0, and
+  `scitt_last_complete_check_seconds` is the time when everything was compared last. After
+  a restart the check goes on where it was. It warns if it has no end after a week or
+  three starts.
+- If an entry is wrong, the service stops and writes why into `damage.txt` in the directory
+  of the log. Then each start compares everything first, until the log is right again.
+- No receipt is ever signed over a wrong entry: each proof is checked against the
+  published root before.
+- The first start after 0.1.0 or after `restore` compares everything first, which takes
+  minutes for a long log. So does a start after somebody else changed the database.
+- **To move a log,** stop the service and move the whole directory. Move the anchor file
+  too, and name its new place with `--anchor` at each start. Do not change the database:
+  the service sees that, and does not start if the path of the anchor file, the address of
+  the service, the time of the newest entry or the list of restored checkpoints is another
+  one. The error says what to do. No command can give a log another address yet.
+
+**Limits today**
+
+- A policy has at most 4 MiB, which is about 1,500 issuers with ML-DSA-65 keys.
+- One process serves one log. Start one for each log, behind a proxy that knows the hosts.
+- `backup` copies the whole log each time.
 
 ## Keys
 
@@ -502,12 +550,17 @@ its file.
 While `serve` runs, it sends the newest checkpoint to each witness that has a URL,
 checks the signature that comes back, and stores it.
 
-- **Nobody waits for a witness.** `POST /entries` answers with a receipt at once.
+- **Nobody waits for a witness**, unless the policy [says so](#receipts-that-wait-for-witnesses).
+  `POST /entries` answers with a receipt at once.
   Later `GET /entries/{id}` gives a receipt for the newest checkpoint that enough
   witnesses have signed.
 - `/tlog/1/checkpoint` is the newest checkpoint with enough signatures, and 404 before
   there is one. `/tlog/1/checkpoint/newest` is the newest of all, with the signatures
   so far.
+- `/entries/{id}/tlog-proof` is a file that shows, without a network, that the statement
+  is in the log at that checkpoint. `scitt-client fetch-proof` gets and checks it. The
+  status is 204 with `Retry-After` until the witnesses have signed, and 404 if there is
+  no such entry.
 - **At a start the witnesses are asked first what they know of the log**, for ten
   seconds at most. Nothing is registered before. A witness that does not answer in that
   time is reported, and asked again.
@@ -542,9 +595,59 @@ The metrics have the size and the time of the last signature of each witness
 hide a second log: one with 2 of 3, two with 3 of 4, and none at all with half or fewer.
 A witness that you run yourself adds nothing, and one that is named twice counts twice:
 `policy sign` warns about that. A witness does not check the entries, the policy or the
-times, and a receipt is given before any witness has signed. A reader has to check the
-signatures, and to choose which witnesses to believe: a dishonest log would name those
-that suit it.
+times. A receipt does not say who has signed: a reader has to check the signatures under
+the checkpoints, and to choose which witnesses to believe, because a dishonest log would
+name those that suit it.
+
+### Receipts that wait for witnesses
+
+By default a receipt can come before any witness has signed. If the log is then lost and
+an older copy goes on, somebody holds a receipt of a state that no witness ever saw. The
+policy can exclude that:
+
+```sh
+scitt-server init ... --witnesses witnesses.txt --receipt-after-quorum true
+scitt-server policy next --data log --receipt-after-quorum true > policy.json
+```
+
+The service then gives no receipt before enough witnesses have signed a checkpoint with
+the entry. `POST /entries` registers the statement and answers 202 with its `Location`,
+and `GET` there answers 204 until the receipt is ready. `Retry-After` says when to ask
+again. `scitt-client register` does that by itself, for at most 60 seconds (`--timeout`).
+Then it ends with status 6 and the location, for `--resume`.
+
+What it costs:
+
+- **Time.** Checkpoints go out every 10 seconds (`--witness-interval`), so on a busy log a
+  receipt takes about that long, and one more request for each statement.
+- **Without a quorum no new statement gets a receipt.** Statements are registered all the
+  same, and older receipts are still given. Set an alarm on
+  `scitt_receipts_waiting_seconds`, the age of the oldest entry that waits: over 60
+  seconds something is wrong. Choose a quorum that one lost witness does not break, such
+  as 2 of 3.
+
+`scitt_receipts_waiting` is the number of entries that wait. Any number can: they take no
+memory and no connections, and one checkpoint serves all of them. A restart changes
+nothing. The same statement again is the same entry.
+
+**A new policy takes no receipt back.** If it names other witnesses, only the entries that
+the old ones had not covered wait for the new ones. If it lets receipts wait for the first
+time, entries from before it do not wait. So a wrong URL in a new policy stops new
+receipts only. Until the new witnesses have signed, a receipt can then rest on a
+checkpoint that only the earlier ones signed, or none if it is from before the rule.
+`/tlog/1/checkpoint` shows the new ones only. Who checks signatures needs the keys of the
+earlier ones too, or a fresh receipt later.
+
+What the earlier witnesses covered is in the record that the service keeps of its own
+log. If that is missing, for example after `restore`, those entries wait for the next
+quorum too.
+
+A program that uses the library without `serve` calls `Service::send_checkpoint` to get
+the signatures.
+
+What it does not do: tiles, statements and `/tlog/1/checkpoint/newest` show new entries
+before any witness has signed. The service keeps this rule, and a receipt alone does
+not prove that it did: whoever holds the receipt key can sign without it.
 
 ## Witness
 
@@ -612,8 +715,6 @@ the start is refused. A log that is taken out of the file and put back keeps its
 
 ## What it does not do yet
 
-- No receipt waits for witnesses: the policy member `receipt_after_quorum` is refused.
-- `scitt-client` does not check the signatures of witnesses. The library does.
 - A log from which entries are lost for good can only be read: there is no way yet to
   start a successor.
 - **A changed time of registration is not found.** The time is in the signed
@@ -639,7 +740,7 @@ says what the finished service will do.
 - The entry of a statement is the SHA-256 of its bytes with an empty unprotected header.
   How others read RFC 9942 here is still open; a log made with 0.1.0 keeps this rule for
   good. Its signed policy names the rule, as `entry_rule`, and `receipt_profile`.
-- One SQLite file is how this version stores a log, and not a promise.
+- How a log is stored is not a promise. This version has it in one SQLite file.
 - The library, the options and the exit statuses follow Cargo's rules for 0.x: a change
   that breaks a caller needs 0.2.0. Text for people can change.
 

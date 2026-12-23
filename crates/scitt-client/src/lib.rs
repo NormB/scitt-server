@@ -46,26 +46,54 @@
 mod error;
 mod http;
 
+use std::fmt::Write as _;
 use std::hash::{BuildHasher as _, RandomState};
 use std::net::IpAddr;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub use error::Error;
 use scitt::Category;
+use scitt::checkpoint;
 use scitt::client::{
     Action, Event, FetchedKeys, Method, Now, Options, Outcome, Registration, Request, Response,
     ServiceUrl, UncheckedReceipt,
 };
 use scitt::key::{Algorithm, PublicKey};
-use scitt::receipt::TrustedLog;
-use scitt::statement::{CoseStatement, Statement};
+use scitt::receipt::{self, TrustedLog};
+use scitt::statement::{self, CoseStatement, Statement};
 
 /// The longest `keys` statement that is read, in bytes. Every other statement
 /// has the limit [`scitt::statement::MAX_LEN`].
 pub const MAX_KEYS_STATEMENT_LEN: usize = 4_194_304;
 
-/// The longest wait for the public keys of a service, and for its `keys`
-/// statement.
+/// The longest proof file that is read, in bytes: the limit of
+/// [`scitt::log_proof`].
+pub const MAX_LOG_PROOF_LEN: usize = 262_144;
+
+/// What a service answers to [`Client::fetch_log_proof`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FetchedProof {
+    /// A file, not checked.
+    Found(Vec<u8>),
+    /// The service says that the entry is there, and that too few witnesses have
+    /// signed a checkpoint with it yet (status 204).
+    NotYet {
+        /// When to ask again, if the service says it in seconds.
+        retry_after: Option<Duration>,
+    },
+    /// The service has none (status 404): there is no such entry, or it is
+    /// another kind of service.
+    None,
+}
+
+/// The longest answer with 256 statements that is read, in bytes.
+const MAX_STATEMENTS_LEN: usize = 256 * (statement::MAX_LEN + 32);
+
+const COSE: &[(&str, &str)] = &[("Accept", "application/cose")];
+const ANY: &[(&str, &str)] = &[("Accept", "*/*")];
+
+/// The longest wait for the answer to a request outside a registration.
 const KEYS_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The algorithms of a post-quantum receipt, in the order in which they are
@@ -92,6 +120,23 @@ pub enum Roots {
     Platform,
     /// Only the certificates in this PEM text.
     Pem(String),
+}
+
+/// Something public that a service can have. The first is in RFC 10103, and the
+/// others are what a scitt-server has besides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Resource<'a> {
+    /// A fresh receipt for the entry with this name, the last part of its
+    /// location.
+    Receipt(&'a str),
+    /// The statement of the entry with this name, in the form that is
+    /// registered.
+    Statement(&'a str),
+    /// The newest checkpoint of the log.
+    Checkpoint,
+    /// 256 statements with their times, from the index 256 times this number.
+    Statements(u64),
 }
 
 /// How a [`Client`] behaves. The default allows nothing that is weaker.
@@ -509,21 +554,108 @@ impl Client {
     /// [`Error::KeysStatement`] if the answer is no statement or has over
     /// [`MAX_KEYS_STATEMENT_LEN`] bytes.
     pub fn fetch_keys_statement(&self) -> Result<Option<Vec<u8>>, Error> {
+        self.fetch_own_statement("keys", Error::KeysStatementStatus, Error::KeysStatement)
+    }
+
+    /// Fetches the signed statement with the policy of a scitt-server, as
+    /// [`fetch_keys_statement`](Self::fetch_keys_statement) does it for its
+    /// keys. **Nothing but its form as a statement is checked.**
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoAnswer`], [`Error::PolicyStatementStatus`], or
+    /// [`Error::PolicyStatement`] if the answer is no statement or has over
+    /// [`MAX_KEYS_STATEMENT_LEN`] bytes.
+    pub fn fetch_policy_statement(&self) -> Result<Option<Vec<u8>>, Error> {
+        self.fetch_own_statement("policy", Error::PolicyStatementStatus, Error::PolicyStatement)
+    }
+
+    fn fetch_own_statement(
+        &self,
+        name: &str,
+        no_answer: fn(u16) -> Error,
+        malformed: fn(scitt::Error) -> Error,
+    ) -> Result<Option<Vec<u8>>, Error> {
         let mut request = self.service.keys_request();
-        request.url = format!("{}/keys", self.service);
-        request.headers = &[("Accept", "application/cose")];
+        request.url = format!("{}/{name}", self.service);
+        request.headers = COSE;
         request.max_answer_len = MAX_KEYS_STATEMENT_LEN + 1;
         let answer = self.get_once(request)?;
         match answer.status {
             200 if answer.content_type.as_deref().is_some_and(is_cose) => {}
-            status @ (408 | 429) => return Err(Error::KeysStatementStatus(status)),
+            status @ (408 | 429) => return Err(no_answer(status)),
             // With 200, another service has something else at this path.
             200 | 400..=499 => return Ok(None),
-            status => return Err(Error::KeysStatementStatus(status)),
+            status => return Err(no_answer(status)),
         }
-        Statement::read_within(&answer.body, MAX_KEYS_STATEMENT_LEN)
-            .map_err(Error::KeysStatement)?;
+        Statement::read_within(&answer.body, MAX_KEYS_STATEMENT_LEN).map_err(malformed)?;
         Ok(Some(answer.body))
+    }
+
+    /// Fetches something public, once. **Nothing of it is checked.** `None` if the
+    /// service does not have it: the status is 404, or another 4xx but for 408 and
+    /// 429.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::EntryId`] before anything is sent, [`Error::NoAnswer`],
+    /// [`Error::NoPostQuantumTls`], [`Error::Status`] or [`Error::TooLong`].
+    pub fn get(&self, resource: Resource<'_>) -> Result<Option<Vec<u8>>, Error> {
+        let (path, accept, max_len): (String, &'static [_], _) = match resource {
+            Resource::Receipt(id) => (format!("entries/{}", entry_id(id)?), COSE, receipt::MAX_LEN),
+            Resource::Statement(id) => {
+                (format!("entries/{}/statement", entry_id(id)?), COSE, statement::MAX_LEN)
+            }
+            Resource::Checkpoint => ("tlog/1/checkpoint".to_owned(), ANY, checkpoint::MAX_LEN),
+            Resource::Statements(number) => {
+                (format!("tlog/1/statements/{number}"), ANY, MAX_STATEMENTS_LEN)
+            }
+        };
+        let mut request = self.service.keys_request();
+        request.url = format!("{}/{path}", self.service);
+        request.headers = accept;
+        request.max_answer_len = max_len + 1;
+        let answer = self.get_once(request)?;
+        match answer.status {
+            200 if answer.body.len() > max_len => Err(Error::TooLong),
+            200 => Ok(Some(answer.body)),
+            status @ (408 | 429) => Err(Error::Status(status)),
+            400..=499 => Ok(None),
+            status => Err(Error::Status(status)),
+        }
+    }
+
+    /// Fetches the [proof file](scitt::log_proof) of the entry with this hash
+    /// from a scitt-server, once.
+    ///
+    /// **Nothing is checked**, not even the form:
+    /// [`LogProof::read`](scitt::log_proof::LogProof::read) and
+    /// [`LogProof::verify`](scitt::log_proof::LogProof::verify) do it. A file
+    /// with more than [`MAX_LOG_PROOF_LEN`] bytes comes cut, one byte longer
+    /// than that.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoAnswer`] and [`Error::LogProofStatus`].
+    pub fn fetch_log_proof(&self, entry: &[u8; 32]) -> Result<FetchedProof, Error> {
+        let id = entry.iter().fold(String::with_capacity(64), |mut id, byte| {
+            let _ = write!(id, "{byte:02x}");
+            id
+        });
+        let mut request = self.service.keys_request();
+        request.url = format!("{}/entries/{id}/tlog-proof", self.service);
+        request.headers = &[("Accept", "text/plain")];
+        request.max_answer_len = MAX_LOG_PROOF_LEN + 1;
+        let answer = self.get_once(request)?;
+        match answer.status {
+            200 => Ok(FetchedProof::Found(answer.body)),
+            204 => {
+                let seconds = answer.retry_after.and_then(|seconds| seconds.trim().parse().ok());
+                Ok(FetchedProof::NotYet { retry_after: seconds.map(Duration::from_secs) })
+            }
+            404 => Ok(FetchedProof::None),
+            status => Err(Error::LogProofStatus(status)),
+        }
     }
 
     /// Sends a request that is outside a registration.
@@ -562,6 +694,13 @@ impl Registered {
     pub fn location(&self) -> Option<&str> {
         self.location.as_deref()
     }
+}
+
+/// The name of an entry, if it is one part of a path without anything to encode.
+fn entry_id(id: &str) -> Result<&str, Error> {
+    let safe = |byte: u8| byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte);
+    let good = (1..=256).contains(&id.len()) && id.bytes().all(safe) && id != "." && id != "..";
+    if good { Ok(id) } else { Err(Error::EntryId) }
 }
 
 fn entry(statement: &[u8]) -> Result<[u8; 32], Error> {

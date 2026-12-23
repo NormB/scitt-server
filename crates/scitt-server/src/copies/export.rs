@@ -15,7 +15,7 @@ use super::{LOG, Signed, copy, part, search};
 use crate::files::{self, WriteLock};
 use crate::store::{self, Entry};
 use crate::tiles::{HASHES, Tree};
-use crate::{Error, ErrorKind, http};
+use crate::{Error, ErrorKind, reader};
 
 /// How many entries are written before the export says how far it is.
 const STAGE: usize = 65_536;
@@ -192,7 +192,7 @@ fn write_stage(source: &Source, log: &Path, size: u64, to: u64, full: bool) -> R
         if entries.len() as u64 != end - first {
             return Err(Error::new(format!("an entry from {first} on is missing")));
         }
-        written.write(&statements.join(number.to_string()), &http::statements_file(entries))?;
+        written.write(&statements.join(number.to_string()), &reader::statements_file(&entries))?;
         written.write_tile(source, log, Content::Entries, number, to)?;
     }
     for level in 0..=7_u8 {

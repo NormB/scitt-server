@@ -21,25 +21,43 @@ use hyper::header::{ALLOW, CACHE_CONTROL, CONTENT_TYPE, HeaderValue, LOCATION, R
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
+use rustix::process::{Resource as SystemResource, getrlimit, setrlimit};
 use rustls::ServerConfig;
 use scitt::key::{Algorithm, PublicKey};
 use scitt::statement;
 use scitt::tree::{Hash, MAX_SIZE};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::signal::unix::{SignalKind, signal};
-use tokio::sync::{Notify, Semaphore, watch};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, oneshot, watch};
 
+use crate::batch::Place;
 use crate::metrics::Counts;
 use crate::rates::{ClientLimits, Seat, Seats};
-use crate::store::Entry;
+use crate::service::{Admitted, Ticket};
+use crate::store::EntryProof;
 use crate::tls::{self, Handshake};
 use crate::witness::Witness;
 use crate::{
-    Change, Error, ReceiptKey, Refusal, RegisterError, Service, Tls, certificate, service, tiles,
+    Change, Error, ReceiptKey, Refusal, RegisterError, Registered, Service, Tls, certificate,
+    service, store, tiles,
 };
 
-/// The most requests at a time that use the log. Others get 503.
-const MAX_QUEUE: usize = 128;
+/// The most connections at a time, and the most requests that use the log or
+/// wait for it, if the operator does not say otherwise.
+const MAX_CONNECTIONS: u32 = 4096;
+const MAX_WAITING: u32 = 4096;
+
+/// Files that are open besides the connections: the database for each reader,
+/// the keys, and the connections for the metrics.
+const OTHER_FILES: u64 = 1024;
+
+/// An answer longer than this has to find room among the other long ones, in
+/// KiB: clients that read slowly could fill the memory with them.
+const LONG_ANSWER_KIB: usize = 64;
+const MAX_LONG_ANSWERS_KIB: usize = 512 << 10;
+
+/// The longest head of a request, with its line.
+const MAX_HEAD_LEN: usize = 65_536;
 
 /// Those that read the metrics have places of their own.
 const MAX_METRICS_CONNECTIONS: usize = 8;
@@ -52,6 +70,8 @@ const NOTICE_TIME: Duration = Duration::from_secs(60);
 struct Limits {
     /// The most connections at a time. Others wait until one is free.
     connections: u32,
+    /// The most requests that use the log or wait for it. Others get 503.
+    waiting: u32,
     /// The time in which the head of a request must arrive, and then its body.
     read_time: Duration,
     /// The time after which a connection takes no more requests.
@@ -62,7 +82,8 @@ struct Limits {
 }
 
 const LIMITS: Limits = Limits {
-    connections: 256,
+    connections: MAX_CONNECTIONS,
+    waiting: MAX_WAITING,
     read_time: Duration::from_secs(10),
     connection_time: Duration::from_secs(30),
     end_time: Duration::from_secs(25),
@@ -85,6 +106,14 @@ Its policy names witnesses, which sign a checkpoint only if it extends the last 
 that they signed. They do not check the entries, the policy or the times. This helps
 only who checks the signatures of witnesses that he chose himself.";
 
+/// What it says besides if receipts wait for them.
+const RECEIPTS_WAIT: &str = "
+
+No receipt is given before enough of them have signed a checkpoint with the entry.
+Until then POST /entries answers 202 and GET /entries/{id} 204, with Retry-After.
+After a change of witnesses, a receipt can rest on a checkpoint that only the
+earlier ones signed.";
+
 const START_PAGE: &str = "\
 scitt-server: a SCITT transparency service
 
@@ -94,6 +123,7 @@ POST /entries                       register a signed statement
 GET  /entries/{id}                  a new receipt for an entry
 GET  /entries/{id}?alg={number}     the same, under the key with this COSE algorithm
 GET  /entries/{id}/statement        the statement as it is registered
+GET  /entries/{id}/tlog-proof       its place in the log that the witnesses signed
 GET  /.well-known/scitt-keys        every key that ever signed receipts
 GET  /.well-known/scitt-keys/{kid}  one of them
 GET  /keys                          which of them are good, signed by the operator
@@ -119,6 +149,8 @@ pub struct Options {
     metrics: Option<TcpListener>,
     client_limits: ClientLimits,
     ready: Option<fn()>,
+    max_connections: Option<NonZeroU32>,
+    max_waiting: Option<NonZeroU32>,
 }
 
 impl Options {
@@ -194,7 +226,28 @@ impl Options {
     /// How many connections one address can have at a time, `None` for no limit.
     #[must_use]
     pub fn connections_per_address(&self) -> Option<NonZeroU32> {
-        self.client_limits.connections_of(LIMITS.connections)
+        self.client_limits.connections_of(self.connections())
+    }
+
+    /// The most connections at a time, 4096 without this. More clients wait until
+    /// one is free. If the system lets the process open fewer files, that is the
+    /// limit, and standard error says so.
+    #[must_use]
+    pub const fn max_connections(mut self, connections: NonZeroU32) -> Self {
+        self.max_connections = Some(connections);
+        self
+    }
+
+    fn connections(&self) -> u32 {
+        self.max_connections.map_or(MAX_CONNECTIONS, NonZeroU32::get)
+    }
+
+    /// The most requests at a time that use the storage or wait for it, 4096
+    /// without this. More get the status 503.
+    #[must_use]
+    pub const fn max_waiting(mut self, requests: NonZeroU32) -> Self {
+        self.max_waiting = Some(requests);
+        self
     }
 
     /// Calls `ready` once, when requests are answered and SIGINT, SIGTERM and SIGHUP
@@ -268,6 +321,11 @@ pub(crate) trait Site: Send + Sync + Sized + 'static {
 
 fn serve_site(site: impl Site, listener: TcpListener, options: Options) -> Result<(), Error> {
     options.check(&listener)?;
+    let limits = Limits {
+        connections: allow_files(options.connections()),
+        waiting: options.max_waiting.map_or(MAX_WAITING, NonZeroU32::get),
+        ..LIMITS
+    };
     let Options { tls, metrics, client_limits, ready, .. } = options;
     let certificate_end = Arc::new(AtomicU64::new(0));
     let load = || -> Result<Option<Arc<ServerConfig>>, Error> {
@@ -281,7 +339,13 @@ fn serve_site(site: impl Site, listener: TcpListener, options: Options) -> Resul
     };
     let config = load()?;
     let classical_tls_allowed = tls.as_ref().is_some_and(Tls::allows_classical);
-    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build();
+    // The threads that use the storage. Most of their work is for a processor,
+    // and the rest is a wait for the disk.
+    let processors = std::thread::available_parallelism().map_or(1, usize::from);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .max_blocking_threads((4 * processors).clamp(16, 256))
+        .build();
     let runtime = runtime.map_err(|error| Error::new(format!("threads: {error}")))?;
     let ended = runtime.block_on(async {
         let signal = |kind| signal(kind).map_err(|error| Error::new(format!("signals: {error}")));
@@ -314,7 +378,7 @@ fn serve_site(site: impl Site, listener: TcpListener, options: Options) -> Resul
             ..Counts::default()
         };
         let doors = Doors { listener, metrics, tls: config, counts, client_limits };
-        run(site, doors, LIMITS, stop).await
+        run(site, doors, limits, stop).await
     });
     // What still uses the storage gets time to end. A question to a name server
     // that does not answer would take longer.
@@ -322,11 +386,39 @@ fn serve_site(site: impl Site, listener: TcpListener, options: Options) -> Resul
     ended
 }
 
+/// Raises the limit of open files of this process for so many connections, as
+/// far as the system lets it. Returns how many there can be.
+fn allow_files(connections: u32) -> u32 {
+    let needed = u64::from(connections) + OTHER_FILES;
+    let mut limit = getrlimit(SystemResource::Nofile);
+    if limit.current.is_some_and(|current| current < needed) {
+        limit.current = Some(limit.maximum.map_or(needed, |maximum| maximum.min(needed)));
+        // What counts is the limit that is read again.
+        let _ = setrlimit(SystemResource::Nofile, limit);
+    }
+    let Some(files) = getrlimit(SystemResource::Nofile).current else { return connections };
+    if files >= needed {
+        return connections;
+    }
+    let possible = u32::try_from(files.saturating_sub(OTHER_FILES)).unwrap_or(u32::MAX).max(64);
+    let possible = possible.min(connections);
+    eprintln!(
+        "scitt-server: this process can open {files} files, so it takes {possible} connections at \
+         a time and not {connections}. `LimitNOFILE` of systemd or `ulimit -n` raise that."
+    );
+    possible
+}
+
 /// What the requests share.
 pub(crate) struct Shared<S> {
     pub(crate) site: S,
     pub(crate) read_time: Duration,
     queue: Arc<Semaphore>,
+    waiting: usize,
+    /// The places in the queue that registrations can have, so that they never
+    /// keep others from reading.
+    registrations: Arc<Semaphore>,
+    long_answers: Arc<Semaphore>,
     counts: Counts,
     /// When clients without a key exchange that fits were last written about.
     last_notice: Mutex<Option<Instant>>,
@@ -354,13 +446,18 @@ async fn run<S: Site>(
     let seats = Seats::new(client_limits, limits.connections);
     let open = |listener: TcpListener| {
         listener.set_nonblocking(true)?;
+        // The standard library lets few clients wait for their connection.
+        rustix::net::listen(&listener, 4096)?;
         tokio::net::TcpListener::from_std(listener)
     };
     let open = |listener| open(listener).map_err(|error| Error::new(format!("network: {error}")));
     let shared = Arc::new(Shared {
         site,
         read_time: limits.read_time,
-        queue: Arc::new(Semaphore::new(MAX_QUEUE)),
+        queue: Arc::new(Semaphore::new(limits.waiting as usize)),
+        waiting: limits.waiting as usize,
+        registrations: Arc::new(Semaphore::new((limits.waiting as usize * 3 / 4).max(1))),
+        long_answers: Arc::new(Semaphore::new(MAX_LONG_ANSWERS_KIB)),
         counts: Counts { seats, ..counts },
         last_notice: Mutex::new(None),
         failure: OnceLock::new(),
@@ -483,6 +580,7 @@ async fn connection<S: Site>(
     let connection = hyper::server::conn::http1::Builder::new()
         .timer(TokioTimer::new())
         .header_read_timeout(limits.read_time)
+        .max_buf_size(MAX_HEAD_LEN)
         .serve_connection(TokioIo::new(stream), answer);
     let mut connection = pin!(connection);
     // An error of the connection is a client that broke HTTP or went away.
@@ -496,6 +594,18 @@ async fn connection<S: Site>(
 }
 
 pub(crate) type Answer = Response<Full<Bytes>>;
+
+/// A long body, and the room that it takes until it is sent.
+struct LongAnswer {
+    body: Bytes,
+    _room: OwnedSemaphorePermit,
+}
+
+impl AsRef<[u8]> for LongAnswer {
+    fn as_ref(&self) -> &[u8] {
+        &self.body
+    }
+}
 
 pub(crate) fn respond(
     status: StatusCode,
@@ -681,6 +791,8 @@ enum Resource<'a> {
     Entries,
     Receipt(&'a str),
     Statement(&'a str),
+    /// The proof file of an entry.
+    LogProof(&'a str),
     /// All receipt keys.
     KeySet,
     Key(&'a str),
@@ -698,9 +810,10 @@ impl<'a> Resource<'a> {
     fn of(path: &'a str) -> Option<Self> {
         let path = path.strip_prefix('/')?;
         if let Some(rest) = path.strip_prefix("entries/") {
-            return Some(match rest.strip_suffix("/statement") {
-                Some(id) => Self::Statement(id),
-                None => Self::Receipt(rest),
+            return Some(match rest.split_once('/') {
+                Some((id, "statement")) => Self::Statement(id),
+                Some((id, "tlog-proof")) => Self::LogProof(id),
+                _ => Self::Receipt(rest),
             });
         }
         if let Some(rest) = path.strip_prefix("tlog/1/") {
@@ -750,6 +863,16 @@ const NO_ENTRY: &str = "entry: there is no entry with this identifier";
 
 fn not_found(detail: &'static str) -> Answer {
     Refusal::new(404, "Not Found", detail).into()
+}
+
+/// The entry is there, and its proof is not yet: the next answer can be another
+/// one. A log asks its witnesses every 10 seconds if nothing else is said.
+fn proof_later() -> Answer {
+    let mut answer = Response::new(Full::default());
+    *answer.status_mut() = StatusCode::NO_CONTENT;
+    answer.headers_mut().insert(RETRY_AFTER, HeaderValue::from_static("10"));
+    answer.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    answer
 }
 
 /// A file of the log for everybody. One that can never change says so.
@@ -816,7 +939,7 @@ impl<S: Site> Shared<S> {
             let detail = "path: there is only GET /metrics here";
             return S::refuse(Refusal::new(404, "Not Found", detail));
         }
-        let queue = MAX_QUEUE - self.queue.available_permits();
+        let queue = self.waiting - self.queue.available_permits();
         let text = self.site.metrics(&self.counts, queue);
         respond(StatusCode::OK, "text/plain; version=0.0.4", text)
     }
@@ -826,18 +949,31 @@ impl<S: Site> Shared<S> {
         self: Arc<Self>,
         work: impl FnOnce(&S) -> Result<Answer, Error> + Send + 'static,
     ) -> Answer {
-        let Ok(place) = Arc::clone(&self.queue).try_acquire_owned() else {
-            let detail = "queue: too many requests wait";
-            return S::refuse(Refusal::new(503, "Service Unavailable", detail));
-        };
+        let Some(place) = self.place() else { return Self::busy() };
         let shared = Arc::clone(&self);
-        let done = tokio::task::spawn_blocking(move || {
+        let answer = blocking(move || {
             // Kept to the end of the work, also if the client goes away.
             let _place = place;
             work(&shared.site)
         });
-        let done = done.await;
-        self.or_stop(done.unwrap_or_else(|_| Err(Error::new("a request panicked"))))
+        let answer = self.or_stop(answer.await);
+        self.with_room(answer).await
+    }
+
+    /// A place among the requests that use the storage, if one is free.
+    fn place(&self) -> Option<OwnedSemaphorePermit> {
+        Arc::clone(&self.queue).try_acquire_owned().ok()
+    }
+
+    fn busy() -> Answer {
+        let detail = "queue: too many requests wait";
+        S::refuse(Refusal::new(503, "Service Unavailable", detail))
+    }
+
+    /// Lets a long answer out only if there is room for it, which it keeps until
+    /// it is sent.
+    async fn with_room(&self, answer: Answer) -> Answer {
+        with_room(answer, &self.long_answers).await.unwrap_or_else(Self::busy)
     }
 
     /// An error of the storage ends the service: after a failed write nobody
@@ -856,6 +992,30 @@ impl<S: Site> Shared<S> {
     }
 }
 
+/// The answer, with a part of `room` if it is long, or `None` if that has too
+/// little left.
+async fn with_room(answer: Answer, room: &Arc<Semaphore>) -> Option<Answer> {
+    let kib = usize::try_from(answer.body().size_hint().lower() / 1024).unwrap_or(usize::MAX);
+    if kib <= LONG_ANSWER_KIB {
+        return Some(answer);
+    }
+    let needed = u32::try_from(kib.min(MAX_LONG_ANSWERS_KIB)).ok()?;
+    let room = Arc::clone(room).try_acquire_many_owned(needed).ok()?;
+    let (head, body) = answer.into_parts();
+    // It is there already, and is not copied.
+    let Ok(body) = body.collect().await;
+    let body = LongAnswer { body: body.to_bytes(), _room: room };
+    Some(Response::from_parts(head, Full::new(Bytes::from_owner(body))))
+}
+
+/// Runs `work` on a thread that may block.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, Error> + Send + 'static,
+) -> Result<T, Error> {
+    let done = tokio::task::spawn_blocking(work).await;
+    done.unwrap_or_else(|_| Err(Error::new("a request panicked")))
+}
+
 impl Site for Service {
     const FAILED: &'static str =
         "storage: the log failed, and the statement may or may not be in it";
@@ -868,8 +1028,19 @@ impl Site for Service {
         Self::metrics(self, counts, queue)
     }
 
+    /// Asks the witnesses, and ends the service if the check of the older entries
+    /// finds something.
     async fn beside(shared: &Arc<Shared<Self>>) {
-        Self::follow_witnesses(shared).await;
+        let failures = async {
+            let mut seconds = tokio::time::interval(Duration::from_secs(1));
+            loop {
+                seconds.tick().await;
+                if let Some(error) = shared.site.failure() {
+                    shared.stop(error);
+                }
+            }
+        };
+        tokio::join!(Self::follow_witnesses(shared), failures);
     }
 
     async fn route(shared: Arc<Shared<Self>>, request: Request<Incoming>) -> Answer {
@@ -922,15 +1093,71 @@ impl Shared<Service> {
             Ok(statement) => statement,
             Err(refusal) => return refusal.into(),
         };
-        self.with_storage(move |service| match service.register(&statement) {
-            Ok(registered) => {
-                receipt_answer(service, StatusCode::CREATED, registered.id(), registered.receipt())
-            }
-            Err(RegisterError::Refused(refusal)) => Ok(refusal.into()),
-            Err(RegisterError::Failed(error)) => Err(error),
-        })
-        .await
+        let registration = Arc::clone(&self.registrations).try_acquire_owned();
+        let Some(place) = registration.ok().zip(self.place()) else { return Self::busy() };
+        // A task of its own, so that it goes on if the client goes away.
+        let task = tokio::spawn(async move {
+            let _place = place;
+            let answer = Arc::clone(&self).put(statement).await;
+            self.or_stop(answer)
+        });
+        task.await
+            .unwrap_or_else(|_| Refusal::new(500, "Internal Server Error", Service::FAILED).into())
     }
+
+    /// Registers a statement. No thread waits while another writes.
+    async fn put(self: Arc<Self>, statement: Bytes) -> Result<Answer, Error> {
+        let (done, mut written) = oneshot::channel();
+        let shared = Arc::clone(&self);
+        let step = blocking(move || {
+            let done = move |place| {
+                // The other end is there until the answer is.
+                let _ = done.send(place);
+            };
+            let ticket = match shared.site.admit(&statement, done) {
+                Ok(Admitted::Waits(ticket)) => ticket,
+                Ok(Admitted::Known(known)) => return created(&shared.site, &known).map(Step::Done),
+                Err(RegisterError::Refused(refusal)) => return Ok(Step::Done(refusal.into())),
+                Err(RegisterError::Failed(error)) => return Err(error),
+            };
+            match written.try_recv() {
+                // This thread has written it.
+                Ok(place) => finish(&shared.site, ticket, place).map(Step::Done),
+                Err(_) => Ok(Step::Waits(ticket, written)),
+            }
+        });
+        match step.await? {
+            Step::Done(answer) => Ok(answer),
+            Step::Waits(ticket, written) => {
+                let place = written.await.map_err(|_| store::poisoned())?;
+                blocking(move || finish(&self.site, ticket, place)).await
+            }
+        }
+    }
+}
+
+/// How far the registration of a statement is.
+enum Step {
+    Done(Answer),
+    /// The writer thread sends the place of the entry.
+    Waits(Ticket, oneshot::Receiver<Result<Place, RegisterError>>),
+}
+
+/// The answer to a statement that the writer took.
+fn finish(
+    service: &Service,
+    ticket: Ticket,
+    place: Result<Place, RegisterError>,
+) -> Result<Answer, Error> {
+    match place {
+        Ok(place) => created(service, &service.complete(ticket, place)?),
+        Err(RegisterError::Refused(refusal)) => Ok(refusal.into()),
+        Err(RegisterError::Failed(error)) => Err(error),
+    }
+}
+
+fn created(service: &Service, registered: &Registered) -> Result<Answer, Error> {
+    receipt_answer(service, StatusCode::CREATED, registered)
 }
 
 /// The answer to a `GET`. **An error stops the service**, so it must come from
@@ -939,22 +1166,27 @@ fn get(service: &Service, path: &str, query: &str) -> Result<Answer, Error> {
     let cose = |body| respond(StatusCode::OK, COSE, body);
     let answer = match Resource::of(path) {
         Some(Resource::Start) => {
-            let text = if service.needs_witnesses() { WITH_WITNESSES } else { WITHOUT_WITNESSES };
-            Some(respond(StatusCode::OK, "text/plain", START_PAGE.replace("{witnesses}", text)))
+            let mut text =
+                if service.needs_witnesses() { WITH_WITNESSES } else { WITHOUT_WITNESSES }
+                    .to_owned();
+            if service.receipt_after_quorum() {
+                text.push_str(RECEIPTS_WAIT);
+            }
+            Some(respond(StatusCode::OK, "text/plain", START_PAGE.replace("{witnesses}", &text)))
         }
         Some(Resource::Receipt(id)) => {
             let Some(id) = entry_id(id) else { return Ok(invalid_locator()) };
             let asked = asked_algorithm(query);
-            let receipt = match &asked {
-                Ok(None) => service.receipt(&id)?,
+            let found = match &asked {
+                Ok(None) => service.find(&id, None)?,
                 Ok(Some(number)) => match Algorithm::from_number(*number) {
-                    Some(algorithm) => service.receipt_with_algorithm(&id, algorithm)?,
+                    Some(algorithm) => service.find(&id, Some(algorithm))?,
                     None => None,
                 },
                 Err(_) => None,
             };
-            if let Some(receipt) = receipt {
-                return receipt_answer(service, StatusCode::OK, &id, &receipt);
+            if let Some(found) = found {
+                return receipt_answer(service, StatusCode::OK, &found);
             }
             // An unknown entry is the reason in every case.
             if service.statement(&id)?.is_none() {
@@ -969,6 +1201,21 @@ fn get(service: &Service, path: &str, query: &str) -> Result<Answer, Error> {
             let Some(id) = entry_id(id) else { return Ok(invalid_locator()) };
             let Some(statement) = service.statement(&id)? else { return Ok(not_found(NO_ENTRY)) };
             Some(cose(statement))
+        }
+        Some(Resource::LogProof(id)) => {
+            let Some(id) = entry_id(id) else { return Ok(invalid_locator()) };
+            Some(match service.log_proof(&id)? {
+                EntryProof::NoEntry => not_found(NO_ENTRY),
+                EntryProof::NotYet => proof_later(),
+                EntryProof::Damaged(_) => Refusal::new(
+                    500,
+                    "Internal Server Error",
+                    "damaged: the checkpoint for this proof cannot be read",
+                )
+                .into(),
+                // A later one is for a larger tree.
+                EntryProof::Found(proof) => log_file(NOTE, proof.to_string(), false),
+            })
         }
         Some(Resource::KeySet) => {
             Some(respond(StatusCode::OK, CBOR, service.key_set().all.clone()))
@@ -1015,22 +1262,14 @@ fn get(service: &Service, path: &str, query: &str) -> Result<Answer, Error> {
 
 /// 256 statements with their times.
 fn statements(service: &Service, text: &str) -> Result<Answer, Error> {
-    let first = number(text).and_then(|number| number.checked_mul(256));
-    let entries = match first {
-        Some(first) => service.range(first, 256)?,
-        None => Vec::new(),
+    let found = match number(text) {
+        Some(number) => service.statements(number)?,
+        None => None,
     };
-    if entries.is_empty() {
-        return Ok(not_found("statements: the log has no such statements"));
-    }
-    let full = entries.len() == 256;
-    Ok(log_file(CBOR, statements_file(entries), full))
-}
-
-/// Statements with their times, as they are served.
-pub(crate) fn statements_file(entries: Vec<Entry>) -> Vec<u8> {
-    let pair = |entry: Entry| vec![Value::from(entry.time), Value::Bytes(entry.statement)];
-    encode(&Value::Array(entries.into_iter().map(pair).map(Value::Array).collect()))
+    Ok(match found {
+        Some((statements, full)) => log_file(CBOR, statements, full),
+        None => not_found("statements: the log has no such statements"),
+    })
 }
 
 /// The status of the answer to `GET target`, for the fuzz target `request`.
@@ -1046,20 +1285,31 @@ pub fn status_of_get(service: &Service, target: &str) -> Result<u16, Error> {
     Ok(answer.status().as_u16())
 }
 
+/// The answer with a receipt and `status`. If the receipt waits for witnesses, it
+/// is 202 in place of 201 and 204 in place of 200, and says when to ask again.
 fn receipt_answer(
     service: &Service,
     status: StatusCode,
-    id: &Hash,
-    receipt: &[u8],
+    registered: &Registered,
 ) -> Result<Answer, Error> {
+    let mut answer = if let Some(receipt) = registered.receipt() {
+        respond(status, COSE, receipt.to_vec())
+    } else {
+        let mut answer = Answer::default();
+        let is_new = status == StatusCode::CREATED;
+        *answer.status_mut() = if is_new { StatusCode::ACCEPTED } else { StatusCode::NO_CONTENT };
+        let seconds = service.retry_after(registered.index);
+        answer.headers_mut().insert(RETRY_AFTER, HeaderValue::from(seconds));
+        answer.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        answer
+    };
     let mut location = format!("{}/entries/", service.url());
-    for byte in id {
+    for byte in registered.id() {
         // Writing to a string does not fail.
         let _ = write!(location, "{byte:02x}");
     }
     let location =
         HeaderValue::try_from(location).map_err(|_| Error::new("the URL of the log is wrong"))?;
-    let mut answer = respond(status, COSE, receipt.to_vec());
     answer.headers_mut().insert(LOCATION, location);
     Ok(answer)
 }
@@ -1089,6 +1339,24 @@ mod tests {
     use super::*;
     use crate::{Setup, init};
 
+    /// Slow readers of long answers cannot fill the memory.
+    #[test]
+    fn a_long_answer_waits_for_room() {
+        let runtime = tokio::runtime::Builder::new_current_thread().build().expect("a thread");
+        runtime.block_on(async {
+            let room = Arc::new(Semaphore::new(200));
+            let answer = |kib: usize| respond(StatusCode::OK, COSE, vec![7; kib << 10]);
+            let first = with_room(answer(150), &room).await.expect("there is room");
+            assert_eq!(room.available_permits(), 50, "it takes what it is long");
+            assert!(with_room(answer(100), &room).await.is_none(), "no room for a second");
+            assert!(with_room(answer(64), &room).await.is_some(), "a short one needs none");
+            let body = first.into_body().collect().await.expect("a body").to_bytes();
+            assert!(body.len() == 150 << 10 && body.iter().all(|byte| *byte == 7), "unchanged");
+            drop(body);
+            assert_eq!(room.available_permits(), 200, "it is sent");
+        });
+    }
+
     /// A client that sends requests and reads no answer keeps its place for a
     /// limited time only.
     #[test]
@@ -1103,6 +1371,7 @@ mod tests {
         let address = listener.local_addr().expect("an address");
         let limits = Limits {
             connections: 1,
+            waiting: 1,
             read_time: Duration::from_secs(5),
             connection_time: Duration::from_millis(300),
             end_time: Duration::from_millis(300),
@@ -1151,6 +1420,70 @@ mod tests {
         std::fs::remove_dir_all(&directory).expect("the directory");
     }
 
+    /// SRV-411: registrations that wait for the disk leave places in the queue for
+    /// those who read.
+    #[test]
+    fn a_queue_full_of_registrations_leaves_places_for_reads() {
+        let time = Duration::from_secs(20);
+        let name = format!("scitt-server-reads-{}", std::process::id());
+        let directory = std::env::temp_dir().join(name);
+        std::fs::create_dir(&directory).expect("a directory");
+        let key = SigningKey::generate(KeyType::MlDsa65).expect("a key");
+        let setup = Setup::new("https://log.example").issuer("urn:x", key.public_key().clone());
+        init(&directory.join("log"), &setup).expect("a log");
+        let service = Service::open(&directory.join("log")).expect("the log");
+        let store = Arc::clone(&service.store);
+        let writes = store.lock().expect("the log");
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let address = listener.local_addr().expect("an address");
+        let stop = Arc::new(Notify::new());
+        let stopped = Arc::clone(&stop);
+        let server = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build();
+            let tls = watch::channel(None).1;
+            let client_limits = ClientLimits::default();
+            let doors =
+                Doors { listener, metrics: None, tls, counts: Counts::default(), client_limits };
+            let limits = Limits { waiting: 4, ..LIMITS };
+            runtime.expect("threads").block_on(run(service, doors, limits, stopped.notified()))
+        });
+        let send = move |head: &str, body: &[u8]| {
+            let mut stream = TcpStream::connect(address).expect("a connection");
+            stream.set_read_timeout(Some(time)).expect("a timeout");
+            let head = format!("{head} HTTP/1.1\r\nHost: log.example\r\nConnection: close\r\n");
+            let head =
+                format!("{head}Content-Type: {COSE}\r\nContent-Length: {}\r\n\r\n", body.len());
+            stream.write_all(&[head.as_bytes(), body].concat()).expect("a request");
+            let mut answer = Vec::new();
+            stream.read_to_end(&mut answer).expect("an answer");
+            String::from_utf8_lossy(&answer[9..12]).into_owned()
+        };
+
+        let (done, answers) = mpsc::channel();
+        for number in 0..6 {
+            let subject = format!("urn:example:{number}");
+            let hash = statement::HashAlgorithm::Sha256;
+            let digest = hash.digest(subject.as_bytes());
+            let draft = statement::Draft::hash_envelope("urn:x", &subject, hash, &digest);
+            let draft = draft.expect("a draft").key(key.public_key());
+            let draft = draft.prepare(Algorithm::MlDsa65).expect("a draft");
+            let signed = draft.sign(&key).expect("a statement");
+            let done = done.clone();
+            std::thread::spawn(move || done.send(send("POST /entries", &signed)));
+        }
+        let next = || answers.recv_timeout(time).expect("an answer");
+        // Three have places and wait for the log.
+        assert_eq!([next(), next(), next()], ["503"; 3]);
+        assert_eq!(send("GET /tlog/1/checkpoint", b""), "200");
+        assert_eq!(send("GET /tlog/1/tile/0/000.p/2", b""), "200");
+        drop(writes);
+        assert_eq!([next(), next(), next()], ["201"; 3]);
+        stop.notify_one();
+        assert_eq!(server.join().expect("no panic"), Ok(()), "it stops");
+        std::fs::remove_dir_all(&directory).expect("the directory");
+        let _ = std::fs::remove_file(directory.join("log.anchor"));
+    }
+
     /// A site whose storage waits until somebody opens the gate.
     struct Gated {
         entered: mpsc::Sender<()>,
@@ -1193,7 +1526,12 @@ mod tests {
         let stopped = Arc::clone(&stop);
         let server = std::thread::spawn(move || {
             let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build();
-            runtime.expect("threads").block_on(run_until(site, listener, stopped.notified()))
+            let tls = watch::channel(None).1;
+            let client_limits = ClientLimits::default();
+            let doors =
+                Doors { listener, metrics: None, tls, counts: Counts::default(), client_limits };
+            let limits = Limits { waiting: 3, ..LIMITS };
+            runtime.expect("threads").block_on(run(site, doors, limits, stopped.notified()))
         });
         let ask = || {
             let mut stream = TcpStream::connect(address).expect("a connection");
@@ -1208,7 +1546,7 @@ mod tests {
             String::from_utf8_lossy(&answer).into_owned()
         };
 
-        let waiting: Vec<TcpStream> = (0..MAX_QUEUE).map(|_| ask()).collect();
+        let waiting: Vec<TcpStream> = (0..3).map(|_| ask()).collect();
         for _ in &waiting {
             enters.recv_timeout(time).expect("a place in the queue");
         }

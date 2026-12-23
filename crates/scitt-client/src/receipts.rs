@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use crate::commands::{key_to_json, trusted_log};
 use crate::files;
 use crate::keys::{KeyStates, StatesOptions};
+use crate::proof::Proven;
 use crate::report::{Exit, Failure, hex};
 
 /// The labels of a receipt: the kind of its tree, and its proofs.
@@ -49,6 +50,13 @@ pub(crate) struct ReceiptOptions {
     /// times
     #[arg(long = "receipt", value_name = "FILE", requires = "service_keys")]
     receipts: Vec<PathBuf>,
+    #[command(flatten)]
+    pub(crate) trust: TrustOptions,
+}
+
+/// How the user names the services that count.
+#[derive(Args)]
+pub(crate) struct TrustOptions {
     /// The public key of a service, or all its keys in one file. It must have
     /// come to you in a way you trust. Once for each service
     #[arg(long = "service-key", value_name = "PEM")]
@@ -66,7 +74,7 @@ pub(crate) struct ReceiptOptions {
     states: StatesOptions,
 }
 
-impl ReceiptOptions {
+impl TrustOptions {
     /// How many services are needed.
     pub(crate) fn required(&self) -> usize {
         if self.service_keys.is_empty() { 0 } else { self.require_receipts.unwrap_or(1).into() }
@@ -115,18 +123,12 @@ impl ReceiptOptions {
                        has another keys statement already";
         Err(Failure::new(Exit::Check, "other-log", message))
     }
+}
 
+impl ReceiptOptions {
     /// The receipts in `statement`, and then those in files.
     pub(crate) fn sources(&self, statement: &CoseStatement) -> Result<Vec<Source>, Failure> {
-        let inside = receipts_in(statement)?;
-        let mut sources: Vec<Source> = inside
-            .into_iter()
-            .map(|bytes| Source {
-                path: None,
-                bytes: bytes.to_vec(),
-                receipt: AnyReceipt::read(bytes),
-            })
-            .collect();
+        let mut sources = Source::inside(statement)?;
         for path in &self.receipts {
             sources.push(Source::from_file(path)?);
         }
@@ -146,6 +148,16 @@ pub(crate) struct Service {
 impl Service {
     fn has_one_of(&self, keys: &[PublicKey]) -> bool {
         self.keys.iter().any(|key| keys.contains(key))
+    }
+
+    #[cfg(feature = "mcp")]
+    pub(crate) const fn log(&self) -> &TrustedLog {
+        &self.log
+    }
+
+    #[cfg(feature = "mcp")]
+    pub(crate) fn has_key(&self, key: &PublicKey) -> bool {
+        self.keys.contains(key)
     }
 
     /// Checks a receipt under the keys of this service.
@@ -277,6 +289,17 @@ pub(crate) struct Source {
 }
 
 impl Source {
+    /// The receipts in `statement`.
+    pub(crate) fn inside(statement: &CoseStatement) -> Result<Vec<Self>, Failure> {
+        let inside = receipts_in(statement)?;
+        Ok(inside.into_iter().map(|bytes| Self::from_bytes(bytes.to_vec())).collect())
+    }
+
+    pub(crate) fn from_bytes(bytes: Vec<u8>) -> Self {
+        let receipt = AnyReceipt::read(&bytes);
+        Self { path: None, bytes, receipt }
+    }
+
     pub(crate) fn from_file(path: &Path) -> Result<Self, Failure> {
         let bytes = files::read(path, receipt::MAX_LEN)?;
         let receipt = AnyReceipt::read(&bytes);
@@ -439,6 +462,17 @@ impl Checked<'_> {
     pub(crate) fn registered_at(&self) -> Option<u64> {
         let found = self.found.as_ref().filter(|_| matches!(self.outcome, Outcome::Registered));
         found.and_then(|found| found.registration.registered_at)
+    }
+
+    /// Whether the receipt rests on a withdrawn key, and `proof` shows that the
+    /// statement was in the log before that key was in doubt.
+    pub(crate) fn is_settled_by(&self, proof: Option<&Proven<'_>>) -> bool {
+        let (Outcome::Withdrawn, Some(found), Some(proof)) = (&self.outcome, &self.found, proof)
+        else {
+            return false;
+        };
+        let key = found.registration.key.thumbprint();
+        found.service.states.as_ref().is_some_and(|states| proof.settles(states, &key))
     }
 }
 

@@ -41,8 +41,10 @@ pub(crate) enum Exit {
     Classical = 11,
     ClassicalReceipt = 12,
     WithdrawnKey = 13,
+    Quorum = 14,
 }
 
+#[derive(Debug)]
 pub(crate) struct Failure {
     exit: Exit,
     /// One word for programs.
@@ -66,6 +68,18 @@ impl Failure {
     /// A check that failed.
     pub(crate) fn check(what: &str, error: scitt::Error) -> Self {
         Self::new(Exit::Check, error.category().as_str(), format!("{what}: {error}"))
+    }
+
+    /// How it ends, and the word for programs.
+    #[cfg(feature = "mcp")]
+    pub(crate) const fn kind(&self) -> (Exit, &'static str) {
+        (self.exit, self.error)
+    }
+
+    /// The sentence. It can have text of a service in it.
+    #[cfg(feature = "mcp")]
+    pub(crate) fn message(&self) -> &str {
+        &self.message
     }
 
     /// The same with one more sentence.
@@ -128,8 +142,13 @@ impl From<Error> for Failure {
                 (Exit::Check, error.category().as_str(), location)
             }
             Error::KeysStatus(_) | Error::Keys(_) => (Exit::Protocol, "no-keys", None),
+            Error::Status(_) | Error::TooLong => (Exit::Protocol, "status", None),
+            Error::EntryId => (Exit::Input, "entry", None),
             Error::KeysStatementStatus(_) => (Exit::Protocol, "no-keys-statement", None),
             Error::KeysStatement(_) => (Exit::Protocol, "keys-statement", None),
+            Error::PolicyStatementStatus(_) => (Exit::Protocol, "no-policy", None),
+            Error::PolicyStatement(_) => (Exit::Protocol, "policy", None),
+            Error::LogProofStatus(_) => (Exit::Protocol, "no-proof", None),
             Error::Ended { outcome, .. } => match outcome {
                 Outcome::Pending { location, .. } => (Exit::Pending, "pending", Some(location)),
                 Outcome::Refused { .. } => (Exit::Refused, "refused", None),
@@ -189,6 +208,18 @@ pub(crate) fn print(command: &str, result: Result<Members, Failure>) -> ExitCode
     match writeln!(std::io::stdout(), "{text}") {
         Ok(()) => ExitCode::from(status),
         Err(_) => ExitCode::from(Exit::File as u8),
+    }
+}
+
+/// The end of a server: a failure goes to standard error only.
+#[cfg(feature = "mcp")]
+pub(crate) fn end_of_server(command: &str, result: Result<Members, Failure>) -> ExitCode {
+    match result {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(failure) => {
+            eprintln!("scitt-client {command}: {}", ascii(&failure.message));
+            ExitCode::from(failure.exit as u8)
+        }
     }
 }
 

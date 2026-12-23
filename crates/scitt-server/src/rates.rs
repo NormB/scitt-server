@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use hyper::HeaderMap;
+use scitt::tree::Hash;
 
 use crate::metrics::RateNumbers;
 use crate::{Error, Refusal};
@@ -381,6 +382,7 @@ struct Issuers {
     usual: Option<NonZeroU32>,
     own: HashMap<String, Option<NonZeroU32>>,
     whole_at: Mutex<HashMap<String, u128>>,
+    pending: Pending,
 }
 
 impl Issuers {
@@ -388,20 +390,71 @@ impl Issuers {
         self.own.get(issuer).copied().unwrap_or(self.usual).map(Rate::new)
     }
 
-    fn check(&self, issuer: &str, now: u64) -> Result<(), Over> {
+    /// Counts a statement that may become an entry, or refuses it.
+    fn take(&self, issuer: &str, now: u64) -> Result<(), Over> {
         let Some(rate) = self.rate_of(issuer) else { return Ok(()) };
-        rate.check(lock(&self.whole_at).get(issuer).copied().unwrap_or(0), now)
-    }
-
-    /// Counts a statement that is in the log now. Those that were under way at the
-    /// same time can go over the limit, and the next ones wait for that.
-    fn add(&self, issuer: &str, now: u64) {
-        let Some(rate) = self.rate_of(issuer) else { return };
         let mut all = lock(&self.whole_at);
         if let Some(whole_at) = all.get_mut(issuer) {
+            rate.check(*whole_at, now)?;
             *whole_at = rate.after_one(*whole_at, now);
         } else {
             all.insert(issuer.to_owned(), rate.after_one(0, now));
+        }
+        Ok(())
+    }
+
+    fn give_back(&self, issuer: &str) {
+        let Some(rate) = self.rate_of(issuer) else { return };
+        if let Some(whole_at) = lock(&self.whole_at).get_mut(issuer) {
+            *whole_at = whole_at.saturating_sub(rate.step);
+        }
+    }
+}
+
+/// The statements that are on their way into the log: how many requests brought
+/// each, and whether it became an entry.
+type Pending = Mutex<HashMap<Hash, (u32, bool)>>;
+
+/// A request with a statement that counts for its issuer. Requests with the same
+/// statement count once together, and not at all if it becomes no new entry.
+#[derive(Debug)]
+pub(crate) struct Reserved {
+    issuers: Arc<Issuers>,
+    issuer: String,
+    id: Hash,
+    is_new: bool,
+}
+
+impl Reserved {
+    fn take(issuers: &Arc<Issuers>, issuer: &str, id: &Hash, now: u64) -> Result<Self, Over> {
+        let mut pending = lock(&issuers.pending);
+        if let Some((requests, _)) = pending.get_mut(id) {
+            *requests += 1;
+        } else {
+            issuers.take(issuer, now)?;
+            pending.insert(*id, (1, false));
+        }
+        let issuers = Arc::clone(issuers);
+        Ok(Self { issuers, issuer: issuer.to_owned(), id: *id, is_new: false })
+    }
+
+    /// This request made the entry.
+    pub(crate) fn keep(mut self) {
+        self.is_new = true;
+    }
+}
+
+impl Drop for Reserved {
+    fn drop(&mut self) {
+        let mut pending = lock(&self.issuers.pending);
+        let Some((requests, is_new)) = pending.get_mut(&self.id) else { return };
+        *requests -= 1;
+        *is_new |= self.is_new;
+        if *requests == 0 {
+            if !*is_new {
+                self.issuers.give_back(&self.issuer);
+            }
+            pending.remove(&self.id);
         }
     }
 }
@@ -480,7 +533,7 @@ pub(crate) struct Rates {
     start: Instant,
     proxies: Vec<Network>,
     addresses: Addresses,
-    issuers: Issuers,
+    issuers: Arc<Issuers>,
     numbers: RateNumbers,
 }
 
@@ -498,7 +551,12 @@ impl Rates {
             start: Instant::now(),
             proxies,
             addresses: Addresses::new(address, networks),
-            issuers: Issuers { usual: issuer, own: issuers, whole_at: Mutex::default() },
+            issuers: Arc::new(Issuers {
+                usual: issuer,
+                own: issuers,
+                whole_at: Mutex::default(),
+                pending: Mutex::default(),
+            }),
             numbers,
         }
     }
@@ -546,9 +604,10 @@ impl Rates {
         Refusal::too_many(detail, wait)
     }
 
-    /// Whether an issuer can register one more.
-    pub(crate) fn check_issuer(&self, issuer: &str) -> Result<(), Over> {
-        self.issuers.check(issuer, self.now())
+    /// Counts one more statement of an issuer, which is not in the log, or refuses
+    /// it.
+    pub(crate) fn reserve(&self, issuer: &str, id: &Hash) -> Result<Reserved, Over> {
+        Reserved::take(&self.issuers, issuer, id, self.now())
     }
 
     /// The refusal for an issuer that has to wait.
@@ -556,11 +615,6 @@ impl Rates {
         self.numbers.by_issuer.fetch_add(1, Relaxed);
         let detail = format!("rate: only {number} new entries a minute are taken from this issuer");
         Refusal::too_many(detail, wait)
-    }
-
-    /// Counts a new entry of an issuer.
-    pub(crate) fn add_entry(&self, issuer: &str) {
-        self.issuers.add(issuer, self.now());
     }
 }
 
@@ -850,32 +904,40 @@ mod tests {
     }
 
     #[test]
-    fn an_issuer_over_its_limit_waits_for_all_that_it_used() {
+    fn an_issuer_over_its_limit_waits() {
         let own =
             HashMap::from([("urn:c".to_owned(), None), ("urn:d".to_owned(), Some(number(1)))]);
-        let issuers = Issuers { usual: Some(number(2)), own, whole_at: Mutex::default() };
-        // Four that were checked before any of them was counted.
-        for _ in 0..4 {
-            assert_eq!(issuers.check("urn:a", SECOND), Ok(()));
+        let (whole_at, pending) = (Mutex::default(), Mutex::default());
+        let issuers = Arc::new(Issuers { usual: Some(number(2)), own, whole_at, pending });
+        // They count from the time on when they are let in, and not when they are
+        // in the log: the third does not wait for the first two to be written.
+        assert_eq!(issuers.take("urn:a", SECOND), Ok(()));
+        assert_eq!(issuers.take("urn:a", SECOND), Ok(()));
+        let over = Err(Over { number: number(2), wait: Duration::from_secs(30) });
+        assert_eq!(issuers.take("urn:a", SECOND), over);
+        assert_eq!(issuers.take("urn:b", SECOND), Ok(()), "another issuer");
+        // The same statement in three requests counts once, and not at all if none
+        // of them made the entry.
+        let take = |id| Reserved::take(&issuers, "urn:e", &[id; 32], SECOND);
+        for makes_entry in [false, true] {
+            let mut same: Vec<Reserved> = (0..3).map(|_| take(1).expect("counted once")).collect();
+            let other = take(2).expect("the second");
+            assert!(take(3).is_err(), "the third");
+            drop(other);
+            if makes_entry {
+                same.remove(1).keep();
+            }
         }
-        for _ in 0..4 {
-            issuers.add("urn:a", SECOND);
-        }
-        assert_eq!(
-            issuers.check("urn:a", SECOND),
-            Err(Over { number: number(2), wait: Duration::from_secs(90) })
-        );
-        assert_eq!(issuers.check("urn:a", 91 * SECOND), Ok(()));
-        assert_eq!(issuers.check("urn:b", SECOND), Ok(()), "another issuer");
-        assert_eq!(lock(&issuers.whole_at).len(), 1, "asking takes no memory");
+        let _second = take(2).expect("one is in the log");
+        assert!(take(3).is_err());
+        assert_eq!(issuers.take("urn:a", 31 * SECOND), Ok(()));
         // Two with a number of their own.
         for _ in 0..1000 {
-            assert_eq!(issuers.check("urn:c", SECOND), Ok(()));
-            issuers.add("urn:c", SECOND);
+            assert_eq!(issuers.take("urn:c", SECOND), Ok(()));
         }
-        issuers.add("urn:d", SECOND);
+        assert_eq!(issuers.take("urn:d", SECOND), Ok(()));
         let over = Over { number: number(1), wait: Duration::from_secs(60) };
-        assert_eq!(issuers.check("urn:d", SECOND), Err(over));
+        assert_eq!(issuers.take("urn:d", SECOND), Err(over));
     }
 
     #[test]

@@ -20,7 +20,7 @@ use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{NamedGroup, ServerConfig, ServerConnection, StreamOwned, SupportedProtocolVersion};
 use scitt::checkpoint::{KeyLine, SignatureType};
-use scitt::key::{Algorithm, KeyType, PublicKey};
+use scitt::key::{Algorithm, KeyType};
 use scitt::receipt::{InclusionProof, LogClaims, UnsignedReceipt};
 use scitt::signer::SigningKey;
 use scitt::statement::Draft;
@@ -354,11 +354,16 @@ pub fn hex(bytes: &[u8]) -> String {
 /// The origin of the log's checkpoints, the subject of its own statements.
 pub const ORIGIN: &str = "log.example/tlog/1";
 
+/// The key by which the logs of these tests sign checkpoints.
+pub fn checkpoint_key() -> &'static Log {
+    static KEY: OnceLock<Log> = OnceLock::new();
+    KEY.get_or_init(|| Log::new(KeyType::MlDsa44))
+}
+
 /// The key line for checkpoints of the log `origin`, always with the same key.
 pub fn checkpoint_line(origin: &str) -> String {
-    static KEY: OnceLock<PublicKey> = OnceLock::new();
-    let key = KEY.get_or_init(|| Log::new(KeyType::MlDsa44).0.public_key().clone());
-    let line = KeyLine::new(origin, SignatureType::MlDsa44Cosignature, key.clone());
+    let key = checkpoint_key().0.public_key().clone();
+    let line = KeyLine::new(origin, SignatureType::MlDsa44Cosignature, key);
     line.expect("a key line").to_string()
 }
 

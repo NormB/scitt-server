@@ -3,15 +3,21 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::thread::ScopedJoinHandle;
 
+use rusqlite::{Connection, Statement as Query};
 use scitt::checkpoint::{KeyLine, SignedCheckpoint};
 use scitt::statement::Statement;
-use scitt::tree::{Hash, leaf_hash};
+use scitt::tree::{Hash, MAX_SIZE, leaf_hash};
 
 use crate::policy::{self, Rules};
 use crate::store::Entry;
 use crate::tiles::Check;
 use crate::{Error, ErrorKind, checkpoint, files, store};
+
+/// The most entries that are checked at once, and about the most bytes.
+const PART_LEN: u64 = 8192;
+const MAX_PART_BYTES: usize = 32 << 20;
 
 /// A log in which every check passed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,76 +104,111 @@ impl Verified {
 /// [`ErrorKind::Fork`] and [`ErrorKind::EntriesLost`] if the log does not
 /// continue a known checkpoint that it signed.
 pub fn verify(directory: &Path, known: &[Vec<u8>]) -> Result<Verified, Error> {
-    let mut db = store::open_to_read(&directory.join(files::DATABASE))?;
+    let database = directory.join(files::DATABASE);
+    let mut db = store::open_to_read(&database)?;
     // One transaction, so that a service that runs changes nothing meanwhile.
     let db = db.transaction()?;
-    let damage: String = db.query_row("PRAGMA integrity_check(1)", [], |row| row.get(0))?;
-    if damage != "ok" {
-        return Err(Error::new(format!("the database is damaged: {damage}")));
-    }
+    let pages = store::open_to_read(&database)?;
+    let interrupt = pages.get_interrupt_handle();
+    std::thread::scope(|scope| {
+        let pages = scope.spawn(move || check_pages(&pages));
+        let verified = check_entries(&db, known);
+        if verified.is_err() {
+            interrupt.interrupt();
+        }
+        let pages = pages.join().unwrap_or_else(|_| Err(store::poisoned()));
+        verified.and_then(|verified| pages.map(|()| verified))
+    })
+}
 
-    let mut roots = Roots { check: Check::new(&db), checkpoints: 0, known: BTreeMap::new() };
-    let mut first: Option<Vec<u8>> = None;
-    let mut rules: Option<Rules> = None;
-    let mut own = vec![0, 1];
-    let mut classical = BTreeMap::new();
-    store::read_all(&db, |entry| {
-        let index = roots.check.size();
-        let place = format!("entry {index}");
-        let (id, statement) = check_entry(index, &entry).map_err(|e| e.within(&place))?;
-        if entry.classical {
-            *classical.entry(statement.issuer().to_owned()).or_default() += 1;
-        }
-        let mut mark = policy::is_classical(&statement, None);
-        if let Some(rules) = &mut rules {
-            if rules.policy.is_own(&statement) {
-                rules
-                    .next(&statement, || Ok((index, roots.check.root())))
-                    .map_err(|error| error.within(&place))?;
-                own.push(index);
-            } else {
-                let judged = rules.policy.judge(&statement, entry.time);
-                mark = judged.map_err(|error| error.within(&place))?;
-            }
-        }
-        if entry.classical != mark {
-            let error = Error::new("the mark for a classical signature is wrong");
-            return Err(error.within(&place));
-        }
-        roots.check.push(&leaf_hash(&id))?;
-        match (&rules, &first) {
-            (Some(rules), _) => {
-                let leaving = rules.leaving.as_ref().filter(|_| own.last() == Some(&index));
-                roots.compare(&db, rules, leaving)
-            }
-            (None, None) => {
-                first = Some(entry.statement);
-                Ok(())
-            }
-            (None, Some(first)) => {
-                let found = Rules::first(first, &entry.statement)?;
-                // The key with ML-DSA-44 signed every checkpoint. A classical one
-                // can have come or gone since.
-                let key = &found.keys.checkpoint[..1];
-                for note in known {
-                    let (size, root) = checkpoint::verify(note, key)
-                        .map_err(|error| error.within("a checkpoint that was given"))?;
-                    if roots.known.insert(size, root).is_some_and(|other| other != root) {
-                        return Err(fork(size));
-                    }
-                }
-                roots.compare(&db, &found, None)?;
-                rules = Some(found);
-                Ok(())
-            }
-        }
-    })?;
-    let rules = rules.ok_or_else(|| Error::new("the log has no policy and keys"))?;
-    roots.finish(&db)?;
-    if store::own_numbers(&db)? != own {
-        return Err(Error::new("the list of the statements of the service is wrong"));
+/// Lets SQLite look for damage in the whole file.
+fn check_pages(db: &Connection) -> Result<(), Error> {
+    let damage: String = db.query_row("PRAGMA integrity_check(1)", [], |row| row.get(0))?;
+    if damage == "ok" {
+        return Ok(());
     }
-    store::check_cosigned(&db, &rules.keys.checkpoint[0])?;
+    Err(Error::new(format!("the database is damaged: {damage}")))
+}
+
+fn check_entries(db: &Connection, known: &[Vec<u8>]) -> Result<Verified, Error> {
+    let mut parts = Parts::new(db)?;
+    let mut roots = Roots { check: Check::new(db), checkpoints: 0, known: BTreeMap::new() };
+    let mut start = |index| {
+        let part = parts.next()?.filter(|part| part.is_own);
+        part.ok_or_else(|| Error::new("the log has no policy and keys").within(index))
+    };
+    let (first, second) = (start("entry 0")?, start("entry 1")?);
+    let [policy, keys] = [&first, &second].map(|part| &part.entries[0]);
+    for entry in [policy, keys] {
+        let index = roots.check.size();
+        let checked = check_own(index, entry);
+        let (id, _) = checked.map_err(|error| error.within(&format!("entry {index}")))?;
+        roots.check.push(&leaf_hash(&id))?;
+    }
+    let mut rules = Rules::first(&policy.statement, &keys.statement)?;
+    // The key with ML-DSA-44 signed every checkpoint. A classical one can have
+    // come or gone since.
+    let key = &rules.keys.checkpoint[..1];
+    for note in known {
+        let (size, root) = checkpoint::verify(note, key)
+            .map_err(|error| error.within("a checkpoint that was given"))?;
+        if roots.known.insert(size, root).is_some_and(|other| other != root) {
+            return Err(fork(size));
+        }
+    }
+    let signed = second.notes.first().map(|(size, note)| read_note(*size, note, &rules, None));
+    roots.compare(signed.transpose()?)?;
+
+    let mut classical = BTreeMap::new();
+    let mut next = parts.next()?;
+    while let Some(part) = next {
+        if part.is_own {
+            let entry = &part.entries[0];
+            let index = roots.check.size();
+            let place = format!("entry {index}");
+            let mut take = || {
+                let (id, statement) = check_own(index, entry)?;
+                if !rules.policy.is_own(&statement) {
+                    return Err(wrong_list());
+                }
+                rules.next(index, &statement, || Ok((index, roots.check.root())))?;
+                Ok(id)
+            };
+            let id = take().map_err(|error| error.within(&place))?;
+            roots.check.push(&leaf_hash(&id))?;
+            let leaving = rules.leaving.as_ref();
+            let signed = part.notes.first();
+            let signed = signed.map(|(size, note)| read_note(*size, note, &rules, leaving));
+            roots.compare(signed.transpose()?)?;
+            next = parts.next()?;
+            continue;
+        }
+        // The next part is read while this one is checked.
+        let (checked, following) = std::thread::scope(|scope| {
+            let share = part.entries.len().div_ceil(threads());
+            let (rules, notes) = (&rules, part.notes.as_slice());
+            let shares = part.entries.chunks(share).zip((part.first..).step_by(share));
+            let workers: Vec<_> = shares
+                .map(|(entries, first)| {
+                    scope.spawn(move || check_share(first, entries, notes, rules))
+                })
+                .collect();
+            let following = parts.next();
+            let checked = workers.into_iter().map(ScopedJoinHandle::join);
+            (checked.collect::<Result<Vec<_>, _>>().map_err(|_| store::poisoned()), following)
+        });
+        for entry in checked?.into_iter().flatten() {
+            let Checked { id, classical_issuer, signed } = entry?;
+            if let Some(issuer) = classical_issuer {
+                *classical.entry(issuer).or_default() += 1;
+            }
+            roots.check.push(&leaf_hash(&id))?;
+            roots.compare(signed.transpose()?)?;
+        }
+        next = following?;
+    }
+    roots.finish(db)?;
+    store::check_cosigned(db, &rules)?;
     Ok(Verified {
         size: roots.check.size(),
         root: roots.check.root(),
@@ -176,6 +217,150 @@ pub fn verify(directory: &Path, known: &[Vec<u8>]) -> Result<Verified, Error> {
         classical,
         newest: None,
     })
+}
+
+fn threads() -> usize {
+    std::thread::available_parallelism().map_or(1, usize::from)
+}
+
+fn wrong_list() -> Error {
+    Error::new("the list of the statements of the service is wrong")
+}
+
+/// Entries that one policy decides about, or one statement of the service.
+struct Part {
+    first: u64,
+    entries: Vec<Entry>,
+    /// The checkpoints of the sizes that the log has after one of the entries.
+    notes: Vec<(u64, Vec<u8>)>,
+    is_own: bool,
+}
+
+/// Reads a log in parts.
+struct Parts<'a> {
+    entries: Query<'a>,
+    notes: Query<'a>,
+    /// The statements of the service that are still to come, the last one first.
+    own: Vec<u64>,
+    next: u64,
+}
+
+impl<'a> Parts<'a> {
+    fn new(db: &'a Connection) -> Result<Self, Error> {
+        let mut own = store::own_numbers(db)?;
+        own.reverse();
+        let entries = "SELECT number, id, time, statement, classical FROM entry
+            WHERE number >= ?1 AND number < ?2 ORDER BY number";
+        let notes =
+            "SELECT size, note FROM checkpoint WHERE size > ?1 AND size <= ?2 ORDER BY size";
+        Ok(Self { entries: db.prepare(entries)?, notes: db.prepare(notes)?, own, next: 0 })
+    }
+
+    fn next(&mut self) -> Result<Option<Part>, Error> {
+        let first = self.next;
+        let own = self.own.last().copied();
+        let is_own = own == Some(first);
+        let end = if is_own { first + 1 } else { own.unwrap_or(u64::MAX).min(first + PART_LEN) };
+        let (mut entries, mut bytes) = (Vec::new(), 0);
+        let mut rows = self.entries.query([first, end.min(MAX_SIZE)])?;
+        while bytes < MAX_PART_BYTES
+            && let Some(row) = rows.next()?
+        {
+            let entry = store::entry(row)?;
+            bytes += entry.statement.len();
+            entries.push(entry);
+        }
+        drop(rows);
+        if entries.is_empty() {
+            // The end, or an entry that is gone. The next one says which.
+            let mut rows = self.entries.query([first, MAX_SIZE])?;
+            let Some(row) = rows.next()? else {
+                return if self.own.is_empty() { Ok(None) } else { Err(wrong_list()) };
+            };
+            entries.push(store::entry(row)?);
+        }
+        if is_own {
+            self.own.pop();
+        }
+        self.next = first + entries.len() as u64;
+        let notes =
+            self.notes.query_map([first, self.next], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let notes = notes.collect::<Result<_, _>>()?;
+        Ok(Some(Part { first, entries, notes, is_own }))
+    }
+}
+
+/// An entry that the policy lets in, before it is compared with the tree.
+struct Checked {
+    id: Hash,
+    /// The issuer, if it signed with a classical algorithm.
+    classical_issuer: Option<String>,
+    /// What the checkpoint says that was signed after this entry.
+    signed: Option<Result<(u64, Hash), Error>>,
+}
+
+/// Checks entries that no statement of the service is among, from number `first`
+/// on.
+fn check_share(
+    first: u64,
+    entries: &[Entry],
+    notes: &[(u64, Vec<u8>)],
+    rules: &Rules,
+) -> Vec<Result<Checked, Error>> {
+    let check = |(index, entry): (u64, &Entry)| {
+        let (id, statement) = check_entry(index, entry)?;
+        if rules.policy.is_own(&statement) {
+            return Err(wrong_list());
+        }
+        check_mark(entry, rules.policy.judge(&statement, entry.time)?)?;
+        let note = notes.binary_search_by_key(&(index + 1), |(size, _)| *size);
+        let signed = note.ok().map(|at| read_note(index + 1, &notes[at].1, rules, None));
+        let classical_issuer = entry.classical.then(|| statement.issuer().to_owned());
+        Ok(Checked { id, classical_issuer, signed })
+    };
+    let numbered = (first..).zip(entries);
+    let place = |index| move |error: Error| error.within(&format!("entry {index}"));
+    numbered.map(|(index, entry)| check((index, entry)).map_err(place(index))).collect()
+}
+
+/// Checks the signatures of the stored checkpoint of `size` entries, with those
+/// of the witnesses.
+fn read_note(
+    size: u64,
+    note: &[u8],
+    rules: &Rules,
+    leaving: Option<&KeyLine>,
+) -> Result<(u64, Hash), Error> {
+    let place = format!("checkpoint {size}");
+    let keys = &rules.keys.checkpoint;
+    let stated = checkpoint::verify_stored(note, keys, leaving);
+    let stated = stated.map_err(|error| error.within(&place))?;
+    if stated.0 != size {
+        let text = "it is for another size than the one it is stored for";
+        return Err(Error::new(text).within(&place));
+    }
+    let witnesses = rules.policy.witness_keys();
+    if !witnesses.is_empty() {
+        let signed = SignedCheckpoint::read(note)?.verify(&keys[..1], witnesses);
+        signed
+            .map_err(|_| Error::new("the signature of a witness does not verify").within(&place))?;
+    }
+    Ok(stated)
+}
+
+/// The same of a statement of the service itself.
+fn check_own(index: u64, entry: &Entry) -> Result<(Hash, Statement), Error> {
+    let (id, statement) = check_entry(index, entry)?;
+    check_mark(entry, policy::is_classical(&statement, None))?;
+    Ok((id, statement))
+}
+
+/// Whether the entry says rightly if its signature is a classical one.
+fn check_mark(entry: &Entry, is_classical: bool) -> Result<(), Error> {
+    if entry.classical == is_classical {
+        return Ok(());
+    }
+    Err(Error::new("the mark for a classical signature is wrong"))
 }
 
 /// Checks the form of one entry. Returns its identifier and its statement.
@@ -208,37 +393,26 @@ fn fork(size: u64) -> Error {
 }
 
 impl Roots<'_> {
-    fn compare(
-        &mut self,
-        db: &rusqlite::Connection,
-        rules: &Rules,
-        leaving: Option<&KeyLine>,
-    ) -> Result<(), Error> {
-        let keys = &rules.keys.checkpoint;
-        let now = (self.check.size(), self.check.root());
-        if let Some(note) = store::checkpoint_of(db, Some(now.0))? {
-            let place = format!("checkpoint {}", now.0);
-            let stated = checkpoint::verify_stored(&note, keys, leaving);
-            let stated = stated.map_err(|error| error.within(&place))?;
-            if stated != now {
-                return Err(Error::new("the entries give another root").within(&place));
-            }
-            let witnesses = rules.policy.witness_keys();
-            if !witnesses.is_empty() {
-                let signed = SignedCheckpoint::read(&note)?.verify(&keys[..1], witnesses);
-                signed.map_err(|_| {
-                    Error::new("the signature of a witness does not verify").within(&place)
-                })?;
+    /// Compares the tree as it is now with what a checkpoint says, if there is
+    /// one of this size, and with one that somebody kept.
+    fn compare(&mut self, signed: Option<(u64, Hash)>) -> Result<(), Error> {
+        let size = self.check.size();
+        let known = self.known.remove(&size);
+        if signed.is_none() && known.is_none() {
+            return Ok(());
+        }
+        let root = self.check.root();
+        if let Some(signed) = signed {
+            if signed != (size, root) {
+                let error = Error::new("the entries give another root");
+                return Err(error.within(&format!("checkpoint {size}")));
             }
             self.checkpoints += 1;
         }
-        match self.known.remove(&now.0) {
-            Some(root) if root != now.1 => Err(fork(now.0)),
-            _ => Ok(()),
-        }
+        if known.is_some_and(|known| known != root) { Err(fork(size)) } else { Ok(()) }
     }
 
-    fn finish(&self, db: &rusqlite::Connection) -> Result<(), Error> {
+    fn finish(&self, db: &Connection) -> Result<(), Error> {
         self.check.finish()?;
         let size = self.check.size();
         if store::checkpoint_of(db, Some(size))?.is_none() {

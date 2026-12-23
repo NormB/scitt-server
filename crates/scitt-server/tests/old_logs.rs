@@ -95,7 +95,7 @@ impl Place {
         assert_eq!(service.read_only(), None, "it registers");
         let statement = sign(key, draft(issuer, subject).key(key.public_key()));
         let done = service.register(&statement).expect("a registration");
-        (statement, done.receipt().to_vec())
+        (statement, done.receipt().expect("a receipt").to_vec())
     }
 
     /// The log as somebody sees it who asks a witness.
@@ -286,7 +286,7 @@ fn a_kill_leaves_one_format_or_the_other() {
         child.wait().expect("ended");
         let found = format(&place);
         if found != old {
-            assert_eq!(found, (7, old.1 + 3), "round {round}: all or nothing");
+            assert_eq!(found, (7, old.1 + 4), "round {round}: all or nothing");
             new = Some(found);
         }
         let verified = scitt_server::verify(&place.at("log"), &[]).expect("a good log");

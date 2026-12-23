@@ -3,13 +3,14 @@
 //! The service's own statements, `policy` and `keys`, and the decision whether
 //! a statement is registered.
 
+use std::collections::HashMap;
 use std::fmt::{Display, Write as _};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use scitt::cbor::Value;
 use scitt::certificate::{CertificatePath, TrustAnchor};
-use scitt::checkpoint::{KeyLine, SignatureType};
+use scitt::checkpoint::{KeyLine, SignatureType, SignedCheckpoint};
 use scitt::key::{Algorithm, KeyType, PublicKey};
 use scitt::policy::Policy as WitnessPolicy;
 use scitt::signer::Signer;
@@ -189,9 +190,12 @@ const fn yes() -> bool {
 pub(crate) struct Policy {
     text: PolicyText,
     operator_keys: Vec<PublicKey>,
-    /// The keys of each row of `text.issuers`.
-    issuer_keys: Vec<Vec<PublicKey>>,
+    /// The keys of each row of `text.issuers`, with their thumbprints.
+    issuer_keys: Vec<Vec<(Hash, PublicKey)>>,
     issuer_roots: Vec<Roots>,
+    /// The row of each issuer, so that a policy with thousands of them takes no
+    /// longer to ask than one with a few.
+    rows: HashMap<String, usize>,
     profile: HashOnlyProfile,
     /// What `text.witnesses` says.
     witnesses: WitnessPolicy,
@@ -349,7 +353,7 @@ impl Policy {
         operators: &[PublicKey],
         issuers: &[NewIssuer],
         removal: bool,
-        witnesses: Option<&str>,
+        (witnesses, receipt_after_quorum): (Option<&str>, bool),
     ) -> Result<Vec<u8>, Error> {
         let default = HashOnlyProfile::default();
         let mut text = PolicyText {
@@ -373,7 +377,7 @@ impl Policy {
             trusted_certificates: Vec::new(),
             issuers: Vec::new(),
             witnesses: witnesses.unwrap_or(NO_WITNESSES).to_owned(),
-            receipt_after_quorum: false,
+            receipt_after_quorum,
             removal,
             order: Order::None,
             runs_until: None,
@@ -397,7 +401,6 @@ impl Policy {
             ));
         }
         supported(text.extra_headers.is_empty(), "extra_headers")?;
-        supported(!text.receipt_after_quorum, "receipt_after_quorum")?;
         let known = |number: &i64| {
             Algorithm::from_number(*number).is_some_and(|known| known != Algorithm::EdDsa)
         };
@@ -421,6 +424,15 @@ impl Policy {
             return Err(Error::new("policy: `runs_until` is not a date such as 2030-12-31"));
         }
         let witnesses = read_witnesses(&text.witnesses, &text.origin)?;
+        if text.receipt_after_quorum
+            && (witnesses.is_enough(|_| false) || !witnesses.is_enough(|one| one.url.is_some()))
+        {
+            return Err(Error::new(
+                "policy: `receipt_after_quorum` needs a quorum that the witnesses with a URL can \
+                 satisfy: without it receipts would not wait for anybody, or for ever",
+            ));
+        }
+        let mut rows = HashMap::with_capacity(text.issuers.len());
         for (index, row) in text.issuers.iter().enumerate() {
             if row.iss.is_empty() || (row.keys.is_empty() && row.roots.is_empty()) {
                 return Err(Error::new("policy: an issuer has no name, or no key and no root"));
@@ -432,7 +444,7 @@ impl Policy {
             if (1..numbers.len()).any(|at| numbers[..at].contains(&numbers[at])) {
                 return Err(Error::new("policy: an issuer has an algorithm twice"));
             }
-            if text.issuers[..index].iter().any(|other| other.iss == row.iss) {
+            if rows.insert(row.iss.clone(), index).is_some() {
                 return Err(Error::new("policy: an issuer is there twice"));
             }
         }
@@ -453,7 +465,7 @@ impl Policy {
                 algorithms_of(key).iter().any(|usable| row.algorithms.contains(&usable.number()))
             };
             if keys.iter().all(usable) {
-                return Ok(keys);
+                return Ok(keys.into_iter().map(|key| (key.thumbprint(), key)).collect());
             }
             Err(Error::new(format!(
                 "policy: the issuer {:?} has a key that none of its algorithms can use",
@@ -473,6 +485,7 @@ impl Policy {
             profile,
             witness_keys: witnesses.witnesses().iter().map(|one| one.key.clone()).collect(),
             witnesses,
+            rows,
             text,
         })
     }
@@ -527,11 +540,12 @@ impl Policy {
     pub(crate) fn summary(&self) -> String {
         let text = &self.text;
         let mut lines = vec![format!("policy {} of {}", text.number, text.name)];
-        let keys = |what: &str, keys: &[PublicKey]| {
-            let ids: Vec<String> = keys.iter().map(|key| hex(&key.thumbprint())).collect();
+        let ids = |what: &str, ids: &mut dyn Iterator<Item = Hash>| {
+            let ids: Vec<String> = ids.map(|id| hex(&id)).collect();
             format!("{what}: {}", ids.join(", "))
         };
-        lines.push(keys("  operator keys", &self.operator_keys));
+        let operators = &mut self.operator_keys.iter().map(PublicKey::thumbprint);
+        lines.push(ids("  operator keys", operators));
         let known = self.issuer_keys.iter().zip(&self.issuer_roots);
         for (row, (issuer_keys, roots)) in text.issuers.iter().zip(known) {
             // In quotes, with anything that is not plain text written out.
@@ -539,7 +553,7 @@ impl Policy {
             lines.push(if issuer_keys.is_empty() {
                 format!("{issuer}, by certificates alone")
             } else {
-                keys(&issuer, issuer_keys)
+                ids(&issuer, &mut issuer_keys.iter().map(|(id, _)| *id))
             });
             lines.extend(roots.summary());
             let classical: Vec<String> = row.classical().map(|name| format!("{name:?}")).collect();
@@ -581,6 +595,12 @@ impl Policy {
             let words: Vec<String> = line.split_whitespace().map(short).collect();
             lines.push(format!("    {:?}", words.join(" ")));
         }
+        if text.receipt_after_quorum {
+            lines.push(
+                "  receipts: none before enough witnesses have signed a checkpoint with the entry"
+                    .to_owned(),
+            );
+        }
         lines.extend(quorum_warnings(&self.witnesses).into_iter().map(|line| format!("  {line}")));
         lines.join("\n")
     }
@@ -593,6 +613,11 @@ impl Policy {
     /// The witnesses, and which of them are enough.
     pub(crate) const fn witnesses(&self) -> &WitnessPolicy {
         &self.witnesses
+    }
+
+    /// Whether a receipt waits for a checkpoint that enough of them have signed.
+    pub(crate) const fn receipt_after_quorum(&self) -> bool {
+        self.text.receipt_after_quorum
     }
 
     /// The keys of all witnesses.
@@ -664,7 +689,7 @@ impl Policy {
         if !hash.is_some_and(|hash| self.text.hash_algorithms.contains(&hash)) {
             return Err(statement::ProfileError::HashAlgorithm.into());
         }
-        let row = self.text.issuers.iter().position(|row| row.iss == statement.issuer());
+        let row = self.rows.get(statement.issuer()).copied();
         let row = row.ok_or_else(|| {
             Refusal::rejected("issuer: the issuer is not one that this log takes statements from")
         })?;
@@ -689,7 +714,10 @@ impl Policy {
             let detail = "algorithm: the policy does not let this issuer sign with this algorithm";
             return Err(Refusal::new(400, "Bad Signature Algorithm", detail));
         }
-        let key = find_key(&self.issuer_keys[row], statement);
+        let id = statement.key_id();
+        let mut keys = self.issuer_keys[row].iter();
+        let key = keys.find(|(thumbprint, _)| id.is_some_and(|id| id == thumbprint));
+        let key = key.map(|(_, key)| key);
         if has_chain {
             return roots.check(statement, key, time).map(Some);
         }
@@ -1205,9 +1233,59 @@ pub(crate) struct Rules {
     /// The checkpoint key that the newest statement of the service took away. It
     /// can still sign the first checkpoint that covers this statement.
     pub(crate) leaving: Option<KeyLine>,
+    /// Who had to sign the checkpoints, from the first policy on.
+    eras: Vec<Era>,
+}
+
+/// The entries during which the policy asked for the same witnesses.
+#[derive(Debug, Clone)]
+pub(crate) struct Era {
+    /// The entry of the policy that began it.
+    from: u64,
+    /// The entry of the policy that ended it.
+    until: Option<u64>,
+    witnesses: WitnessPolicy,
+    keys: Vec<KeyLine>,
+    receipts_wait: bool,
+}
+
+impl Era {
+    fn new(from: u64, policy: &Policy) -> Self {
+        Self {
+            from,
+            until: None,
+            witnesses: policy.witnesses.clone(),
+            keys: policy.witness_keys.clone(),
+            receipts_wait: policy.receipt_after_quorum(),
+        }
+    }
+
+    /// Whether `note`, a checkpoint of the log with the key `log`, has the
+    /// signatures that this policy asked for. One that is newer than the era does
+    /// not count.
+    pub(crate) fn has_quorum(&self, note: &SignedCheckpoint, log: &KeyLine) -> bool {
+        self.until.is_none_or(|until| note.checkpoint().size() <= until)
+            && note
+                .verify(std::slice::from_ref(log), &self.keys)
+                .is_ok_and(|signed| self.witnesses.witnessed(&signed).is_some())
+    }
 }
 
 impl Rules {
+    /// Since which entry receipts wait for witnesses, and for which: those of now
+    /// and those before them, but none from before the policy last let receipts
+    /// wait. `None` if they do not.
+    pub(crate) fn receipts_wait(&self) -> Option<(u64, &[Era])> {
+        let without = self.eras.iter().rposition(|era| !era.receipts_wait);
+        let eras = &self.eras[without.map_or(0, |at| at + 1)..];
+        Some((eras.first()?.from, eras))
+    }
+
+    /// All who ever had to sign, for checks of what is stored.
+    pub(crate) fn eras(&self) -> &[Era] {
+        &self.eras
+    }
+
     /// The rules that entries 0 and 1 make.
     pub(crate) fn first(first: &[u8], second: &[u8]) -> Result<Self, Error> {
         let first = read_stored(first)?;
@@ -1221,7 +1299,8 @@ impl Rules {
             Ok((keys, second.cose().entry()))
         };
         let (keys, keys_id) = read().map_err(|error| error.within("entry 1"))?;
-        Ok(Self { policy, keys, policy_id: first.cose().entry(), keys_id, leaving: None })
+        let eras = vec![Era::new(0, &policy)];
+        Ok(Self { policy, keys, policy_id: first.cose().entry(), keys_id, leaving: None, eras })
     }
 
     /// What `statement`, one of the service itself, changes, if it can be the
@@ -1256,11 +1335,22 @@ impl Rules {
         }
     }
 
-    /// Puts the change in force that entry `id` makes.
-    pub(crate) fn take(&mut self, id: Hash, next: Next) {
+    /// Puts the change in force that entry `number` makes, whose identifier is `id`.
+    pub(crate) fn take(&mut self, number: u64, id: Hash, next: Next) {
         self.leaving = None;
         match next {
-            Next::Policy(policy) => (self.policy, self.policy_id) = (*policy, id),
+            Next::Policy(policy) => {
+                let asks = |policy: &Policy| {
+                    (policy.text.witnesses.clone(), policy.text.receipt_after_quorum)
+                };
+                if asks(&self.policy) != asks(&policy) {
+                    if let Some(last) = self.eras.last_mut() {
+                        last.until = Some(number);
+                    }
+                    self.eras.push(Era::new(number, &policy));
+                }
+                (self.policy, self.policy_id) = (*policy, id);
+            }
             Next::Keys(keys) => {
                 self.leaving = self.keys.leaving(&keys).cloned();
                 (self.keys, self.keys_id) = (keys, id);
@@ -1269,14 +1359,16 @@ impl Rules {
         }
     }
 
-    /// [`check`](Self::check) and [`take`](Self::take), for an entry of the log.
+    /// [`check`](Self::check) and [`take`](Self::take), for entry `number` of the
+    /// log.
     pub(crate) fn next(
         &mut self,
+        number: u64,
         statement: &Statement,
         state: impl FnOnce() -> Result<(u64, Hash), Error>,
     ) -> Result<(), Error> {
         let next = self.check(statement, state)?;
-        self.take(statement.cose().entry(), next);
+        self.take(number, statement.cose().entry(), next);
         Ok(())
     }
 
@@ -1404,6 +1496,12 @@ impl PolicyText {
         Ok(())
     }
 
+    /// Lets receipts wait for the witnesses, or not. That there is a quorum is
+    /// checked with the whole policy.
+    pub(crate) const fn set_receipt_after_quorum(&mut self, waits: bool) {
+        self.receipt_after_quorum = waits;
+    }
+
     /// Takes an issuer out with all its keys.
     pub(crate) fn remove_issuer(&mut self, name: &str) -> Result<(), Error> {
         let row = self.issuers.iter().position(|row| row.iss == name);
@@ -1508,7 +1606,7 @@ mod tests {
             operators,
             &issuers,
             false,
-            None,
+            (None, false),
         );
         String::from_utf8(json.expect("a policy")).expect("a text")
     }
@@ -1519,7 +1617,14 @@ mod tests {
         let (name, origin) = ("https://log.example", "log.example/tlog/1");
         let (new, old) = (key(KeyType::MlDsa87), key(KeyType::P256));
         let first = |operator: &PublicKey, issuers: &[NewIssuer]| {
-            Policy::first(name, origin, std::slice::from_ref(operator), issuers, false, None)
+            Policy::first(
+                name,
+                origin,
+                std::slice::from_ref(operator),
+                issuers,
+                false,
+                (None, false),
+            )
         };
         assert!(first(&old, &[issuer(new.clone(), false)]).is_err(), "a classical operator key");
         for (key, classical) in [(&old, false), (&new, true)] {
@@ -1578,7 +1683,11 @@ mod tests {
             ("another entry rule", "sha-256-of", "sha-512-of"),
             ("another profile", "RFC9162_SHA256", "CCF_LEDGER_SHA256"),
             ("witnesses", "quorum none", "quorum w"),
-            ("a quorum", "\"receipt_after_quorum\":false", "\"receipt_after_quorum\":true"),
+            (
+                "receipts after no quorum",
+                "\"receipt_after_quorum\":false",
+                "\"receipt_after_quorum\":true",
+            ),
             ("number 2 without a previous one", "\"number\":1", "\"number\":2"),
             ("number 0", "\"number\":1", "\"number\":0"),
             ("roots", "\"roots\":[]", "\"roots\":[\"AA==\"]"),
@@ -1654,6 +1763,23 @@ mod tests {
             let summary = read.summary();
             assert!(summary.contains("\"quorum "), "{summary}");
             assert_eq!(summary.contains("+..."), text.contains(&one), "a short key: {summary}");
+        }
+        // SRV-507: receipts wait only for a quorum that can come.
+        let waits = |witnesses: &str| {
+            let mut json: serde_json::Value = serde_json::from_str(&policy()).expect("JSON");
+            json["witnesses"] = witnesses.into();
+            json["receipt_after_quorum"] = true.into();
+            Policy::read(json.to_string().as_bytes())
+        };
+        let good = waits(&format!("witness w {one} {url}\nquorum w\n")).expect("a policy");
+        assert!(good.receipt_after_quorum() && good.summary().contains("receipts: none before"));
+        for text in [
+            format!("witness w {one} {url}\nquorum none\n"),
+            format!("witness w {one}\nquorum w\n"),
+            format!("witness w {one} {url}\nwitness v {two}\ngroup g all w v\nquorum g\n"),
+        ] {
+            let error = waits(&text).expect_err(&text).to_string();
+            assert!(error.contains("`receipt_after_quorum` needs a quorum"), "{error}");
         }
         let own = line("log.example/tlog/1", KeyType::MlDsa44, ml_dsa);
         for (what, text) in [
@@ -1806,7 +1932,7 @@ mod tests {
         let (name, origin) = ("https://log.example", "log.example/tlog/1");
         let issuers = [issuer(operator.public_key().clone(), false)];
         let operators = std::slice::from_ref(operator.public_key());
-        let policy = Policy::first(name, origin, operators, &issuers, false, None);
+        let policy = Policy::first(name, origin, operators, &issuers, false, (None, false));
         let policy = Policy::read(&policy.expect("a policy")).expect("a policy");
         let receipt = key(KeyType::MlDsa87);
         let read = |receipt: &PublicKey, stated_name: &str, stated_origin: &str| {

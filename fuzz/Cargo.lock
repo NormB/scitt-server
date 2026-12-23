@@ -586,6 +586,7 @@ dependencies = [
  "libfuzzer-sys",
  "scitt",
  "scitt-server",
+ "serde_json",
 ]
 
 [[package]]

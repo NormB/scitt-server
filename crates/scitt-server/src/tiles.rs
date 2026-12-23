@@ -5,14 +5,15 @@
 //! database holds: 256 hashes in a row, and on the next level the root of each
 //! full tile.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex};
 
 use rusqlite::{Connection, OptionalExtension as _, params};
-use scitt::receipt::InclusionProof;
 use scitt::tile::{Content, Tile, WIDTH};
-use scitt::tree::{self, Frontier, Hash, Subtree};
+use scitt::tree::{self, Frontier, Hash, Subtree, node_hash};
 
 use crate::Error;
+use crate::store::lock;
 
 pub(crate) const TABLE: &str = "
     CREATE TABLE tile (
@@ -26,7 +27,7 @@ pub(crate) const TABLE: &str = "
 pub(crate) const HASHES: u64 = WIDTH as u64;
 
 /// Level and number of a tile with hashes.
-type Name = (u8, u64);
+pub(crate) type Name = (u8, u64);
 
 pub(crate) fn load(db: &Connection, (level, number): Name) -> Result<Option<Vec<u8>>, Error> {
     let sql = "SELECT hashes FROM tile WHERE level = ?1 AND number = ?2";
@@ -139,15 +140,77 @@ impl<'a> Tree<'a> {
         Ok(Frontier::from_parts(self.size, roots)?)
     }
 
-    /// The inclusion proof of the entry at `index`.
-    pub(crate) fn proof(&mut self, index: u64) -> Result<InclusionProof, Error> {
-        let path = tree::inclusion_proof(index, self.size, |subtree| self.hash_of(subtree))?;
-        Ok(InclusionProof::new(index, self.size, path))
-    }
-
     /// The proof that this tree starts with its first `older` entries.
     pub(crate) fn consistency(&mut self, older: u64) -> Result<Vec<Hash>, Error> {
         tree::consistency_proof(older, self.size, |subtree| self.hash_of(subtree))
+    }
+}
+
+/// The most tiles in each half of [`Nodes`]. One takes 16 KB, so both have at
+/// most 32 MB.
+const KEPT_TILES: usize = 1024;
+
+/// A tile, and its width in the tree that asks. A tile that is not full gets
+/// longer, and is another one then.
+type Key = (Name, u64);
+
+/// The hashes of all complete subtrees in one tile: those of its leaves, of
+/// their pairs, and so on. It is empty until somebody has computed them.
+type Subtrees = Arc<Mutex<Vec<Vec<Hash>>>>;
+
+/// The proofs of entries. To compute one takes 255 hashes for each of its tiles,
+/// and most proofs share their tiles with others: the upper ones always, the
+/// lowest if the entries are new. So the hashes are kept.
+#[derive(Debug, Default)]
+pub(crate) struct Nodes {
+    /// Those used lately, and those before them, which are dropped next.
+    kept: Mutex<(HashMap<Key, Subtrees>, HashMap<Key, Subtrees>)>,
+}
+
+impl Nodes {
+    fn subtrees(&self, key: Key) -> Result<Subtrees, Error> {
+        let mut kept = lock(&self.kept)?;
+        let (new, old) = &mut *kept;
+        if let Some(found) = new.get(&key) {
+            return Ok(Arc::clone(found));
+        }
+        let found = old.remove(&key).unwrap_or_default();
+        if new.len() == KEPT_TILES {
+            *old = std::mem::take(new);
+        }
+        new.insert(key, Arc::clone(&found));
+        Ok(found)
+    }
+
+    fn hash_of(&self, db: &Connection, size: u64, subtree: Subtree) -> Result<Hash, Error> {
+        let missing = || Error::new("a tile of the tree is missing");
+        let level = u8::try_from(subtree.level / 8).map_err(|_| missing())?;
+        let layer = subtree.level % 8;
+        let number = subtree.index >> (8 - layer);
+        let leaves = size.checked_shr(8 * u32::from(level)).unwrap_or(0);
+        let width = leaves.saturating_sub(number.saturating_mul(HASHES)).min(HASHES);
+        let subtrees = self.subtrees(((level, number), width))?;
+        // Others who need the same tile wait, and do not compute it too.
+        let mut layers = lock(&subtrees)?;
+        if layers.is_empty() {
+            let bytes = load(db, (level, number))?.unwrap_or_default();
+            let hashes: &[Hash] = bytes.as_chunks().0;
+            let hashes = usize::try_from(width).ok().and_then(|width| hashes.get(..width));
+            let mut layer = hashes.ok_or_else(missing)?.to_vec();
+            while !layer.is_empty() {
+                let pairs = layer.as_chunks().0.iter();
+                let above = pairs.map(|[left, right]| node_hash(left, right)).collect();
+                layers.push(std::mem::replace(&mut layer, above));
+            }
+        }
+        let at = usize::try_from(subtree.index % (HASHES >> layer)).map_err(|_| missing())?;
+        let hash = layers.get(layer as usize).and_then(|layer| layer.get(at));
+        hash.copied().ok_or_else(missing)
+    }
+
+    /// The inclusion proof of the entry at `index` in the tree of `size` entries.
+    pub(crate) fn path(&self, db: &Connection, size: u64, index: u64) -> Result<Vec<Hash>, Error> {
+        tree::inclusion_proof(index, size, |subtree| self.hash_of(db, size, subtree))
     }
 }
 
@@ -269,7 +332,17 @@ impl Request {
         (tile.path().strip_prefix("tile/") == Some(path)).then_some(Self { content, number, width })
     }
 
-    /// The content of the tile, `None` if the log is not that long.
+    /// Whether a log of `size` entries has the tile in this width.
+    pub(crate) fn is_within(&self, size: u64) -> bool {
+        let level = match self.content {
+            Content::Hashes { level } => level,
+            _ => 0,
+        };
+        // `read` has computed the same without an overflow.
+        (self.number * HASHES + u64::from(self.width)) * HASHES.pow(level.into()) <= size
+    }
+
+    /// The content of the tile, `None` if the database does not have it.
     pub(crate) fn load(&self, db: &Connection) -> Result<Option<Vec<u8>>, Error> {
         let width = usize::from(self.width);
         if let Content::Hashes { level } = self.content {
@@ -301,6 +374,7 @@ mod tests {
         let leaf = |index: u64| leaf_hash(&index.to_be_bytes());
         let mut expected = Frontier::new();
         let mut size = 0;
+        let nodes = Nodes::default();
         // Batches of many lengths, over the 65,536 entries of two full levels.
         for batch in [1_u64, 1, 2, 3, 248, 1, 1, 255, 7000, 58_020, 3, 1, 1, 600] {
             let mut tree = Tree::new(&db, size);
@@ -314,9 +388,8 @@ mod tests {
             let mut tree = Tree::new(&db, size);
             assert_eq!(tree.root().as_ref(), Ok(&expected.root()), "{size} entries, loaded");
             for index in (0..size).step_by(997).chain([size - 1]) {
-                let proof = tree.proof(index).expect("a proof");
-                let result =
-                    verify_inclusion(&leaf(index), index, size, &proof.path, &expected.root());
+                let path = nodes.path(&db, size, index).expect("a proof");
+                let result = verify_inclusion(&leaf(index), index, size, &path, &expected.root());
                 assert_eq!(result, Ok(()), "{index} of {size}");
             }
             for older in (1..size).step_by(997).chain([size - 1, size]) {

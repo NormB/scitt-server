@@ -14,6 +14,10 @@ mod digest;
 mod files;
 mod issuer;
 mod keys;
+mod log_policy;
+#[cfg(feature = "mcp")]
+mod mcp;
+mod proof;
 mod receipts;
 mod report;
 mod signer_command;
@@ -25,5 +29,11 @@ use clap::Parser as _;
 fn main() -> ExitCode {
     let command = commands::Cli::parse().command;
     let name = command.name();
-    report::print(name, command.run())
+    let ended = command.run();
+    // Its standard output has the messages of the protocol, and nothing else.
+    #[cfg(feature = "mcp")]
+    if matches!(command, commands::Command::Mcp(_)) {
+        return report::end_of_server(name, ended);
+    }
+    report::print(name, ended)
 }

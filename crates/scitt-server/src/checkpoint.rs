@@ -29,7 +29,7 @@ impl Role {
     }
 
     /// The files of new private keys, and how the names of all begin.
-    const fn files(self) -> ([&'static str; 2], &'static str) {
+    pub(crate) const fn files(self) -> ([&'static str; 2], &'static str) {
         match self {
             Self::Log => (files::CHECKPOINT_KEYS, files::CHECKPOINT_KEY_NAMES),
             Self::Witness => {

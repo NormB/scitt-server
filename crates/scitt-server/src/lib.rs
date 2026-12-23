@@ -33,7 +33,7 @@
 //! let registered = service.register(&statement)?;
 //!
 //! let log = TrustedLog::with_key(service.receipt_key().clone()).named("https://log.example");
-//! let receipt = Receipt::read(registered.receipt())?;
+//! let receipt = Receipt::read(registered.receipt().ok_or("it waits for witnesses")?)?;
 //! let statement = Statement::read(&statement)?;
 //! receipt.verify_statement(&statement.verify(issuer.public_key())?, &log)?;
 //! # std::fs::remove_dir_all(&parent)?;
@@ -45,6 +45,8 @@ compile_error!("scitt-server needs Unix: it checks who can read a private key");
 
 mod anchor;
 mod batch;
+#[cfg(test)]
+mod capacity;
 mod certificate;
 mod checkpoint;
 mod copies;
@@ -56,8 +58,11 @@ mod metrics;
 mod outgoing;
 mod policy;
 mod rates;
+mod reader;
 mod roots;
+mod scan;
 mod service;
+mod state;
 mod store;
 mod tiles;
 mod tls;
@@ -81,5 +86,6 @@ pub use service::{
     Applied, DraftKeys, KeyChanges, PolicyChanges, Registered, Service, Setup, Signed, apply,
     backup, classical_issuers, init, next_keys, next_policy, operator_keys, sign_change,
 };
+pub use store::EntryProof;
 pub use tls::Tls;
 pub use verify::{NewestCheckpoint, Verified, verify};

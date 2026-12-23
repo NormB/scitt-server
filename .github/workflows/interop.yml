@@ -1,14 +1,15 @@
 name: Interop
 
 # Runs the library against the test vectors of other projects, which
-# scripts/interop.sh fetches at fixed commits and checks by digest. No required
+# scripts/interop.sh fetches at fixed commits and checks by digest, and the command
+# `mcp` against the official MCP library. No required
 # check, because it needs those sites to answer.
 on:
   pull_request:
-    paths: ['crates/scitt/**', 'interop/**', 'scripts/interop.sh', 'rust-toolchain.toml', '.github/workflows/interop.yml']
+    paths: ['crates/scitt/**', 'crates/scitt-client/**', 'interop/**', 'scripts/interop.sh', 'rust-toolchain.toml', '.github/workflows/interop.yml']
   push:
     branches: [main]
-    paths: ['crates/scitt/**', 'interop/**', 'scripts/interop.sh', 'rust-toolchain.toml', '.github/workflows/interop.yml']
+    paths: ['crates/scitt/**', 'crates/scitt-client/**', 'interop/**', 'scripts/interop.sh', 'rust-toolchain.toml', '.github/workflows/interop.yml']
   workflow_dispatch:
 
 permissions:

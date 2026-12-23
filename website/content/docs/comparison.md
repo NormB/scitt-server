@@ -28,7 +28,7 @@ project. Each was read at its source on 22 December 2026, in the revision that t
 - Keys that can be replaced and withdrawn, in the log
 - A witness for other logs in the same program
 - Post-quantum algorithms for receipts, checkpoints and TLS, required by default
-- One program and one file
+- No database server and no queue beside it
 
 ## When to take another
 

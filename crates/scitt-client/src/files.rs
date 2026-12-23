@@ -112,10 +112,24 @@ pub(crate) fn read_private_key(path: &Path) -> Result<SigningKey, Failure> {
 
 /// The digest of a file, which is read in pieces.
 pub(crate) fn digest(path: &Path, hash: HashAlgorithm) -> Result<Vec<u8>, Failure> {
-    let mut file = File::open(path).map_err(|error| failure(path, &error))?;
+    let file = File::open(path).map_err(|error| failure(path, &error))?;
+    digest_of(&file, path, hash, &|| false)
+}
+
+/// The digest of what is left to read of an open file, with its name for messages. It
+/// stops as soon as `is_cancelled` says so.
+pub(crate) fn digest_of(
+    mut file: &File,
+    path: &Path,
+    hash: HashAlgorithm,
+    is_cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<u8>, Failure> {
     let mut hasher = hash.hasher();
     let mut buffer = vec![0; 65_536];
     loop {
+        if is_cancelled() {
+            return Err(Failure::new(Exit::File, "cancelled", "the call was cancelled"));
+        }
         match file.read(&mut buffer) {
             Ok(0) => return Ok(hasher.finish()),
             Ok(len) => hasher.update(&buffer[..len]),

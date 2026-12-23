@@ -215,8 +215,14 @@ mod tests {
     fn policy_with(table: &Value, rows: &[Value]) -> Vec<u8> {
         let key = SigningKey::generate(KeyType::MlDsa65).expect("a key");
         let operators = std::slice::from_ref(key.public_key());
-        let json =
-            Policy::first("https://log.example", "log.example/tlog/1", operators, &[], false, None);
+        let json = Policy::first(
+            "https://log.example",
+            "log.example/tlog/1",
+            operators,
+            &[],
+            false,
+            (None, false),
+        );
         let mut json: Value = serde_json::from_slice(&json.expect("a policy")).expect("JSON");
         json["trusted_certificates"] = table.clone();
         let whole = |row: &Value| {
@@ -437,7 +443,7 @@ mod tests {
         });
         Store::create(&path, "https://log.example", &anchor, &first, &signer).expect("a log");
         let mut store = Store::open(&path).expect("the log");
-        store.confirm(&anchor, false).expect("a log that is confirmed");
+        store.confirm(&anchor, false, true).expect("a log that is confirmed");
         let late = store.register(vec![new()], last + 1, &signer).expect("no error");
         assert_eq!((late, store.size()), (vec![None], 2), "too late, and not written");
         let good = store.register(vec![new()], last, &signer).expect("no error");

@@ -262,6 +262,11 @@ fn parse(answer: &[u8], method: &str) -> Option<Reply> {
     let head = String::from_utf8(answer[..end].to_vec()).ok()?;
     let status = head.split(' ').nth(1)?.parse().ok()?;
     let reply = Reply { status, head, body: answer[end + 4..].to_vec() };
+    if status == 204 {
+        // RFC 9110 section 8.6: it has no length.
+        return (reply.body.is_empty() && reply.header("content-length").is_none())
+            .then_some(reply);
+    }
     let len: usize = reply.header("content-length")?.parse().ok()?;
     (reply.body.len() == len || method == "HEAD").then_some(reply)
 }

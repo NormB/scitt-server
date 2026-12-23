@@ -64,7 +64,7 @@ class Tree(unittest.TestCase):
 
     def test_the_documents_stand_beside_the_other_pages(self):
         website.write_pages(self.root)
-        self.assertEqual({p.name for p in self.content.iterdir()}, {"one.md", "spec.md", "design.md", "decisions.md", "changelog.md"})
+        self.assertEqual({p.name for p in self.content.iterdir()}, {"one.md", "spec.md", "design.md", "capacity.md", "decisions.md", "changelog.md"})
 
     def test_a_document_too_many_or_too_few_stops_the_build(self):
         (self.root / "docs/other.md").write_text("# Title\n")

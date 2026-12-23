@@ -9,7 +9,7 @@ on:
     - cron: '41 2 * * *'
   workflow_dispatch:
   pull_request:
-    paths: ['fuzz/**', 'scripts/fuzz.sh', '.github/workflows/fuzz.yml']
+    paths: ['fuzz/**', 'crates/scitt-client/src/mcp/**', 'scripts/fuzz.sh', '.github/workflows/fuzz.yml']
 
 permissions:
   contents: read

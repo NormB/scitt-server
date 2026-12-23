@@ -19,12 +19,13 @@ answers each with a receipt that can be checked offline. The proposal:
 |---|---|
 | Interface | All of SCRAPI 11, plus read-only resources for auditors |
 | What is logged | Signed statements over a **hash** only ([RFC 9995][rfc9995]); everything else is refused by default |
-| Log | RFC 9162 SHA-256 tree, today in one SQLite file, one writer, served as [C2SP tiles][tiles] |
+| Log | RFC 9162 SHA-256 tree in SQLite, one writer for each log and readers beside it, served as [C2SP tiles][tiles] |
 | Receipts | COSE receipts ([RFC 9942][rfc9942]) |
 | Post-quantum | Required by default: ML-KEM for traffic, ML-DSA for signatures (D19) |
 | Against a lying operator | Signed checkpoints, cosigned by independent witnesses over the [C2SP witness protocol][witness] |
 | Policy | Itself a signed statement in the log, as [RFC 9943][rfc9943] section 5.1.1.1 requires |
 | Shape | One program, and a library `scitt` that sipnab and vcon-server share |
+| Size | Many clients, issuers, logs and entries: [what was measured](capacity.md), and [how it grows](#growing-further) |
 
 **It is not the first.** These exist and were read (section 13 weighs them):
 
@@ -57,8 +58,8 @@ no statement format, so sipnab and vcon-server must agree on one; that is
 their work, not the service's.
 
 **Non-goals:** storing content; judging whether a statement is true; search
-by person or subject; issuing certificates; a cluster with several writers;
-trusted hardware; payment or accounts.
+by person or subject; issuing certificates; several writers for one log (many logs in
+one service are a goal, D23); trusted hardware; payment or accounts.
 
 The program is also a witness for the logs of other operators
 ([specification](spec.md), section 21), so that two operators can witness each
@@ -255,30 +256,78 @@ discussion.
 |---|---|---|
 | **One SQLite file** | Statement, identifier index, tiles and checkpoint in one transaction; crash safety is SQLite's; one file to back up | C code in the build; tiles are served by the program |
 | Tile files, as Tessera's [POSIX storage][tessera-posix] | Any web server or CDN can serve them | Duplicate detection needs a second store; crash safety across files is ours to get right |
-| Own append-only file | Smallest | Everything is ours to get right |
+| Own append-only file | The least to store | Everything is ours to get right |
 
-Proposal: SQLite, and a command that writes the log out as tile files.
+Proposal: SQLite, and later files for what is finished ([growing further](#growing-further)).
 vcon-server already runs its audit log this way.
 
-**Writing.** Signatures and policy are checked in parallel. One writer then
+**Reading.** Each request reads on a connection of its own, beside the writer, and sees
+only what is published. Its proof has to lead to the published root before a receipt is
+signed.
+
+**Writing.** Signatures and policy are checked in parallel. One thread at a time then
 takes what has arrived, and:
 
 1. In one transaction: gives consecutive numbers, stores bodies, identifiers
    and tiles, and stores one signed checkpoint for the batch.
 2. Commits with a full sync to disk.
 3. Appends the checkpoint to an **anchor file** on another disk, and syncs it.
-4. Publishes the checkpoint and answers every waiting client.
+4. Publishes the checkpoint. Every waiting client gets its answer; proofs and
+   signatures for them are made in parallel, while the next batch is written.
 
 A crash before step 2 loses nothing that was acknowledged; a crash after it
 is completed at the next start. Every receipt's tree size is the size of a
 published checkpoint. A lock stops a second writer. The policy promises no
 order beyond "order of logging" (RFC 9943 section 9.1).
 
-**Speed, measured** on a 14-core arm64 machine with an NVMe disk: SQLite made
-3,171 synced commits a second with 1 entry each, and 373 a second with 100
-entries each (37,254 entries a second). OpenSSL verified 16,366 ES256
-signatures a second on one core. On a small virtual server expect far less; the design
-does not depend on it.
+**Starting.** A start compares the newest checkpoint with the stored tiles, and the
+newest 65,536 entries with their tiles, and then serves. The rest is compared while the
+service runs, which takes half of one processor. The service stops if something is
+wrong, and does not start again before everything is right. No answer rests on the part
+that waits: a body is hashed again when it is read, a proof must lead to the published
+root, and new entries are added to hashes that gave the signed root.
+
+**What a start believes.** The checkpoint signs the tree, and nothing else in the
+database. So each commit also writes a record of the service to itself, with a MAC
+(HMAC-SHA256). Its key comes from the private key for checkpoints, by HKDF with the name
+of the log. Only the service can check it, and only the service has to. A start
+demands the record of exactly the newest checkpoint. Without it, every entry is compared
+before the first answer.
+
+| What a start reads | What says that it is right | If not |
+|---|---|---|
+| The newest checkpoint | Its signature | The start stops |
+| Tiles, where the tree goes on | The root in the checkpoint | The start stops |
+| The list of the service's own statements, and their bodies: they are the policy and the keys | The record: their numbers and hashes | Every entry is compared, and shows what is wrong |
+| The address of the service, the path of the anchor file, the time of the newest entry | The record | The start stops |
+| `restored`: up to where `restore` brought entries | The record. Without one, an anchor file that is one commit behind confirms nothing | The start stops |
+| `cosigned`, `quorum`: where the last signatures of witnesses are | The signatures under the checkpoint that a row names; the record says if a row is missing | A line in capital letters. A wrong row is ignored, and written again |
+| The newest checkpoint with a quorum that the service saw, if receipts wait for witnesses | The record, and the signatures. No signature alone counts for witnesses that the policy no longer names | Entries that only they covered wait for the next quorum |
+| How far the check of older entries is, and the number of classical signatures | The record | Every entry is compared |
+| Whether the log is confirmed | Not in the database: the anchor file and the witnesses say it at each start | Read-only |
+| Limits for clients | Not in the database: options of `serve`, and memory | |
+
+What the record does not find:
+
+- **An older copy** of the whole database, with its own record and checkpoint. The anchor
+  file finds that. Without an anchor file the log is read-only, and if the operator then
+  goes on with an override, nothing shows what was lost.
+- **Another time of an old entry.** Times are not in the tree; only that of the newest
+  entry is in the record.
+- **Somebody who has the private keys** of the service, and so can sign everything.
+
+If the private key for checkpoints is in a device one day, there is no record. Then each
+start compares every entry, and says why it takes long. And if receipts wait for
+witnesses, a change of witnesses lets older entries wait too, until the new ones have
+signed once.
+
+**The check that goes on** writes down how far it is after each 65,536 entries. The next
+start goes on there, and compares the next part before it answers. So damage that
+stopped the service stops the next start too, even if `damage.txt` could not be written.
+After a week or three starts without an end the service says so. A disk that cannot be
+read is no damage: the check tries again after a minute.
+
+**Speed.** [Capacity](capacity.md) has the numbers, what limits each, and the commands.
 
 ### Growth
 
@@ -307,6 +356,70 @@ about 3.4 KB for each, signed with ML-DSA-44 (measured on the test vectors), unt
 Storing each certificate chain once would remove most of the difference
 between the columns. An ES256 receipt is about 0.9 KB at a million entries and
 1.2 KB at a billion.
+
+### Growing further
+
+The service has to support large numbers of clients, issuers, logs and entries (D23).
+[Capacity](capacity.md) shows how far one log in one process goes today. This is the way
+from there. Nothing in this part is built.
+
+**What stands in the way**
+
+| Limit | Why it is there | What lifts it |
+|---|---|---|
+| About 1,500 issuers with ML-DSA-65 keys | The policy is one statement of at most 4 MiB, and each change repeats all of it | The statement `issuers`: only the rows that are added and removed |
+| One log for each process | `serve` takes one directory | Many logs in one service |
+| A backup copies the whole log each time | All of it is in one file that changes | Finished parts as files that never change |
+| All reads go through the process | Tiles and statements are rows of a database | The same files, behind any web server, object store or CDN |
+| One thread writes a log | The entries have one order | More logs. For one log it is not the first limit: signatures are |
+
+**One way is recommended.** Each log keeps one writer and one SQLite database. The
+database has the index of identifiers, the checkpoints, the tiles that are not full and
+the newest entries. Everything before that is moved into files that never change: full
+tiles in the C2SP layout, and packs of statements with their times. The files are on a
+disk, or in an object store. One service holds many logs.
+
+How an entry moves, so that nothing acknowledged is lost:
+
+1. The files for a finished part are written, synced, read again, and compared with the
+   tiles of the database.
+2. One transaction notes the part as moved, with the hash of each file.
+3. A later transaction deletes its rows. A crash between two steps leaves the entries
+   twice, never nowhere.
+4. A read asks the database first and then the files. A body from a file is hashed again,
+   and its proof has to lead to the published root, as now.
+
+**What it costs**
+
+- Two places to read from, to verify and to restore from. A lost file is a gap that
+  `verify` has to name.
+- The form of the packs is one more format that has to be readable for ever. So it should
+  be the answer of `/tlog/1/statements/{n}`, which is public already.
+- An older program refuses a log that has moved entries. A log of 0.1.0 opens as it is,
+  and changes only when its operator turns this on.
+- The index stays in the database: about 46 bytes for each entry, 4.6 GB for 100
+  million. It is what finds a statement that is registered twice.
+
+**What was not chosen.** PostgreSQL adds a service to run and a network between a log and
+its storage, and the order of a log still needs one writer. Several front processes for
+one writer would help only a log that needs more than one machine can sign. Both can
+come later, behind the same reads and the same one writer.
+
+**Packages.** Each can be built by itself against these borders: all reads go through
+`Readers` (`reader.rs`), all writes through `Writer` (`batch.rs`) and `Store`.
+
+| Package | What it does | Touches | Needs | Done when |
+|---|---|---|---|---|
+| 1. `issuers` | A service statement with rows added and removed; an index of issuers in the database; `policy next --add-issuers FILE`; how a log says who is admitted now | `policy.rs`, `files.rs`, a new table | Nothing. **First** | 100,000 issuers: a lookup as fast as with 10, a start under a second, a change that writes only its rows. A log without such a statement stays as 0.1.0 made it |
+| 2. Many logs | `serve` with a directory of logs. The host name of a request chooses the log, because the key set of SCRAPI is at the root of a host; a path prefix is the second way. Each log has its own keys, policy, origin, anchor and writer. Connections, threads and memory are shared, and no log can take all of them | `main.rs`, `http.rs`, `metrics.rs`, a new `logs.rs` | Nothing | 1,000 logs in one process; damage in one stops only that one; memory for each idle log stated |
+| 3. Packs | Moves finished parts into files, as above; `Readers`, `verify`, the check at a start and the kill test know both places | `store.rs`, `reader.rs`, `scan.rs`, `verify.rs`, a new `packs.rs` | Nothing; not beside work on `store.rs` | The kill test passes with moves under way; the database of a log with 100 million entries has the index and the newest entries only |
+| 4. Object store | The same files in a store with the interface of S3, and a web server or CDN in front. Full tiles already say that they never change | `packs.rs`, options | 3 | Tiles and statements are read without the process; a store that is away stops moves, not registration |
+| 5. Backup of what is new | `backup` copies the database and only the files that the copy does not have; `restore` puts them together and verifies | `store.rs`, `main.rs` | 3 | A second backup of a log with 100 million entries takes as long as its database, not its files |
+| 6. A reading copy | A process that follows a log and serves tiles, statements and checkpoints. It has no keys, so receipts come from the service | A new command | `follow` | It never shows what the log has not published |
+| 7. The numbers again | The load program for many logs, 100,000 issuers and files, on a machine with nothing else on it | `tests/capacity.rs`, [capacity.md](capacity.md) | 1 to 3, as they land | The tables have before and after |
+
+1, 2 and 3 can start at once. If time is short, 1 and 2 come first: they lift the
+limits that a user meets, while 3 to 6 make a log cheaper to keep.
 
 ### Year 10
 
@@ -402,7 +515,9 @@ aim for 3 of 4.
 Cosignatures arrive after the first receipt. Once a checkpoint with a quorum
 covers an entry, `GET /entries/{id}` answers with a receipt at that size.
 A witness never delays an entry, and what it says stops the log only with a
-signature of the log itself under it.
+signature of the log itself under it. If the policy says `receipt_after_quorum`,
+there is no receipt before that checkpoint. Nothing has to remember who waits:
+an entry waits while the newest checkpoint with a quorum does not cover it.
 
 | Client holds, offline | It can detect | It cannot detect |
 |---|---|---|
@@ -624,7 +739,7 @@ Decided on 22 December 2026:
 2. **One entry** (D2) is the SHA-256 of the statement. It can never change in
    a running log.
 3. **Hashes only** (D3) is the default.
-4. **One SQLite file, C2SP tiles and witnesses** (D4).
+4. **SQLite, C2SP tiles and witnesses** (D4). D23 now says how the storage grows.
 5. **The first service** (D6) is run by the project's owner, privately. No public
    instance before stage 3 is done.
 

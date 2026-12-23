@@ -11,6 +11,35 @@ an older, shorter form.
 
 ### Added
 
+- **`scitt-client fetch-proof`: one file shows that a statement is in a log that witnesses signed.**
+  - Effect: `verify --proof` checks it without a network, by a `--witness-policy` of yours. Status 14 is a quorum that is not reached.
+  - Do: Choose the witnesses yourself. `fetch-witness-policy` shows those that the log proposes, and refuses an older policy than yours.
+  - Limit: A witness says nothing about entries, policy or times. `witnesses_for_a_second_log` tells how many dishonest ones hide a second log.
+  - Docs: [Proofs with witnesses](crates/scitt-client/README.md#proofs-with-witnesses)
+- **`scitt-client`: a proof from before the doubt settles a receipt under a withdrawn key.**
+  - Effect: `verify` ends with status 0 and not 13, if enough witnesses signed before that time.
+- **`scitt-server`: `/entries/{id}/tlog-proof` answers with a proof file.**
+  - Effect: It is for the checkpoint that the witnesses signed. Before that the status is 204, for an unknown entry 404.
+  - Docs: [Witnesses of the log](crates/scitt-server/README.md#witnesses-of-the-log)
+- **`scitt`: a policy says how many dishonest witnesses a second log needs.**
+  - Effect: `Policy::witnesses_for_a_second_log` gives the number, also for groups of groups.
+- **`scitt-client`: the library fetches proofs and the signed policy.**
+  - Effect: `Client::fetch_log_proof` and `fetch_policy_statement` are new, and `Error` has three more variants.
+- **`scitt-server`: witnesses sign the checkpoints of a log.**
+  - Effect: `--witnesses` of `init` and `policy next` names them. `serve` sends them each new checkpoint and stores the signatures it has checked.
+  - Limit: Receipts wait for them only if the policy says so.
+  - Docs: [Witnesses of the log](crates/scitt-server/README.md#witnesses-of-the-log)
+- **`scitt`: a policy with a name in two groups is refused.**
+  - Was: One witness could count in two ways, against the text of tlog-policy.
+  - Effect: `Policy::read` gives `Category::Note` for a name that is a member of a group more than once.
+  - Do: Give each witness and each group one place.
+- **`scitt-client mcp`: an AI agent can check and register statements.**
+  - Effect: A server for the Model Context Protocol with five tools that read. Trusted keys come from you, at the start.
+  - Do: Give `--allow-register` only if the agent may sign in your name. It has limits for subjects and entries.
+  - Limit: An entry is for ever. A search shows the newest part of a log, unchecked.
+  - Docs: [Tools for an AI agent](docs/mcp/README.md)
+- **`scitt-client`: `Client::get` fetches a statement, a receipt or a checkpoint.**
+  - Effect: `Resource` names what to fetch. Nothing in the answer is checked.
 - **`scitt-server` and `scitt-client`: each release has programs that need no compiler.**
   - Effect: Static ones for Linux on x86_64 and aarch64, with checksums, an attestation and an SBOM.
   - Limit: On other systems, such as macOS, `cargo install` stays the way.
@@ -40,10 +69,13 @@ an older, shorter form.
   - Effect: They come from a copy, an export or a service, and each is checked. It can also make a lost database again.
   - Limit: The log goes on only if its anchor file or a witness knows no newer state.
   - Docs: [Get lost entries back](crates/scitt-server/README.md#get-lost-entries-back)
-- **`scitt-server`: witnesses sign the checkpoints of a log.**
-  - Effect: `--witnesses` of `init` and `policy next` names them. `serve` sends them each new checkpoint and stores the signatures it has checked.
-  - Limit: No receipt waits for them. `scitt-client` does not check their signatures.
-  - Docs: [Witnesses of the log](crates/scitt-server/README.md#witnesses-of-the-log)
+- **`scitt-server`: `scitt_errors_total` counts numbers of the metrics that could not be read.**
+  - Effect: It is 0 in a healthy log. Such a number is missing from the metrics.
+- **`scitt-server`: a policy can let receipts wait for the witnesses.**
+  - Effect: With `--receipt-after-quorum true`, `POST /entries` answers 202, and the receipt comes once enough witnesses have signed a checkpoint with the entry.
+  - Do: Set an alarm on `scitt_receipts_waiting_seconds`: while signatures are missing, no new statement gets a receipt.
+  - Limit: On a busy log a receipt takes about ten seconds. The default stays false.
+  - Docs: [Receipts that wait for witnesses](crates/scitt-server/README.md#receipts-that-wait-for-witnesses)
 - **`scitt-server`: a witness that knows a newer state stops an older copy.**
   - Effect: Each start asks the witnesses, for ten seconds at most. If one shows what the log signed and does not have, nothing is registered.
   - Do: Keep the anchor file on another disk all the same.
@@ -134,8 +166,24 @@ an older, shorter form.
 - **`scitt-server`: in the library, `apply` takes a `WitnessAccess`.**
   - Effect: `Service::read_only` returns a `String`, because a witness can change it while the service runs.
   - Do: Pass `&WitnessAccess::default()` for a log without witnesses.
+- **`scitt-server`: in the library, `Registered::receipt` returns an `Option`.**
+  - Effect: It is `None` while the receipt waits for witnesses. Without `receipt_after_quorum` in the policy it is always there.
+  - Do: Without `serve`, call `Service::send_checkpoint`, and then `Service::receipt`.
 - **`scitt-server verify` checks the stored signatures of witnesses.**
   - Effect: One that does not verify is an error, if the policy in force names the witness.
+- **`scitt-server serve`: 4,096 connections and 4,096 waiting requests, in place of 256 and 128.**
+  - Effect: Thousands of clients get their answers, where most got 503. Requests no longer wait for each other to read, prove or sign.
+  - Do: Set others with `--max-connections` and `--max-waiting`.
+  - Docs: [Capacity](docs/capacity.md)
+- **`scitt-server serve`: a start no longer reads the whole log.**
+  - Was: Every entry was compared first, which took minutes for a long log.
+  - Effect: The newest 65,536 are. The others follow while it runs, and damage stops the service.
+  - Limit: The first start after 0.1.0 or `restore` still compares everything first.
+  - Do: `--check-all` compares all of them first, as before. Watch `scitt_unchecked_entries`.
+  - Docs: [How much it handles](crates/scitt-server/README.md#how-much-it-handles)
+- **`scitt-server verify`: it uses all processors.**
+  - Effect: One million entries took 19 to 22 seconds in place of 85 to 102.
+  - Docs: [Capacity](docs/capacity.md)
 - **`scitt-client verify`: breaking: a classical signature no longer counts by itself.**
   - Was: Without `--require-post-quantum`, `verify` ended with status 0 for ES256 and others.
   - Effect: It ends with status 11, for the issuer and for a receipt that is needed.
