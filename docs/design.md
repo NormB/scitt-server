@@ -150,7 +150,6 @@ fits:
 | No payload | 400 | Payload Missing |
 | Bad signature, chain, issuer, header or length | 400 | Rejected (`detail` starts with a fixed reason word) |
 | Body too large; wrong media type | 413; 415 | Own titles |
-| Missing or wrong access token, if the operator uses them | 401 | Own title |
 | Too many requests | 429 with `Retry-After` | Too Many Requests |
 | Queue full, or log in read-only state | 503 with `Retry-After` | Own title |
 
@@ -193,9 +192,9 @@ certificate must carry that `iss` as a URI name. Revocation lists are not
 consulted, because an auditor could not repeat the answer; an issuer is
 removed by a new policy.
 
-An operator may also hand out access tokens for rate limits. A token can only
-cause a refusal. It never decides what is logged, because SCRAPI section
-4.4.2.3 forbids unsigned signals as input to that decision.
+Access tokens are not planned. SCRAPI section 4.4.2.3 forbids unsigned signals
+as input to the decision what is logged, so a token could only serve rate
+limits, and those by address and issuer need none.
 
 **The policy is in the log.** RFC 9943 section 5.1.1.1: policy and trust
 anchors must be registered as signed statements, and the most recent one in
@@ -565,7 +564,7 @@ its operator has to be trusted. The time and price of the outside review are
 **not known**.
 
 **If time is short, cut in this order:** `follow` (use a tile export
-and `verify`); built-in TLS (use a proxy); tokens; `kid` issuers; CCF receipt
+and `verify`); built-in TLS (use a proxy); `kid` issuers; CCF receipt
 verification. If still short, stop after stage 1 and use an existing service.
 **Do not cut:** the hash-only rule, policy in the log, the restore check,
 witnesses in the log's own service

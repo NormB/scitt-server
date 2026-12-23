@@ -127,3 +127,79 @@ fn write(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::checkpoint::Role;
+    use crate::store::{Entry, Standing};
+
+    fn id(number: u16) -> [u8; 32] {
+        let mut id = [7; 32];
+        id[..2].copy_from_slice(&number.to_be_bytes());
+        id
+    }
+
+    /// Lets the entries `waiting` wait in the queue of a log of two entries, 0 and
+    /// 1, until `last` comes and somebody writes. Returns their places and the
+    /// sizes of all checkpoints, one for each commit.
+    fn write_all(
+        name: &str,
+        waiting: impl IntoIterator<Item = u16>,
+        last: u16,
+    ) -> (Vec<Place>, Vec<u64>) {
+        let name = format!("scitt-server-{name}-{}.sqlite", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let anchor = path.with_extension("anchor");
+        let first = [0, 1].map(|number: u16| Entry {
+            index: number.into(),
+            id: id(number),
+            time: 1,
+            statement: vec![1],
+            classical: false,
+        });
+        let signer = Signer::generate(Role::Log, "log.example/tlog/1", false).expect("keys");
+        Store::create(&path, "https://log.example", &anchor, &first, &signer).expect("a log");
+        let mut store = Store::open(&path).expect("the log");
+        assert_eq!(store.confirm(&anchor), Ok(Standing::Confirmed));
+        let store = Mutex::new(store);
+
+        let queue = Queue::default();
+        let new = |number| New { id: id(number), statement: vec![1], classical: false };
+        let wait = |number| {
+            let done = Arc::new(OnceLock::new());
+            let job = Job { new: new(number), done: Arc::clone(&done) };
+            lock(&queue.state).expect("the queue").waiting.push_back(job);
+            done
+        };
+        let waiting: Vec<_> = waiting.into_iter().map(wait).collect();
+        let last = queue.register(&store, &signer, || Ok(1), new(last));
+        let place = |done: Arc<OnceLock<_>>| done.get().cloned().expect("a result");
+        let places = waiting.into_iter().map(place).chain([last]);
+        let places = places.collect::<Result<_, _>>().expect("a place for each");
+
+        let store = store.into_inner().expect("the log");
+        let has = |size: &u64| store.checkpoint(Some(*size)).expect("the log").is_some();
+        let sizes = (0..=store.size()).filter(has).collect();
+        drop(store);
+        std::fs::remove_file(&path).expect("the file");
+        std::fs::remove_file(&anchor).expect("the anchor file");
+        (places, sizes)
+    }
+
+    /// SRV-302.
+    #[test]
+    fn all_that_wait_are_written_together_up_to_a_limit() {
+        let (_, sizes) = write_all("limit", 2..=1002, 1003);
+        assert_eq!(sizes, [2, 1002, 1004], "1,000 statements, and then the other two");
+    }
+
+    /// SRV-106: also if the log does not have it yet.
+    #[test]
+    fn the_same_statement_twice_in_a_batch_is_one_entry() {
+        let (places, sizes) = write_all("twice", [2, 3, 2], 2);
+        assert_eq!(sizes, [2, 4], "two new entries in one commit");
+        assert!(places[0] == places[2] && places[0] == places[3], "one place: {places:?}");
+        assert!(places[0] != places[1], "another place: {places:?}");
+    }
+}

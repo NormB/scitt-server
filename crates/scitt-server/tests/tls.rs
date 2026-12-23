@@ -129,10 +129,16 @@ fn a_key_exchange_without_ml_kem_is_refused_unless_it_is_allowed() {
             assert!(Instant::now() < deadline, "{line} in\n{metrics}");
             std::thread::sleep(Duration::from_millis(20));
         }
+        // It writes the notice after it has counted.
+        let notice = "refused a TLS client";
+        let read = || std::fs::read_to_string(&output).expect("the output");
+        while !read().contains(notice) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         drop(server);
-        let output = std::fs::read_to_string(&output).expect("the output");
+        let output = read();
         assert_eq!(output.contains("CLASSICAL TLS ALLOWED"), allowed, "{output}");
-        let notices = output.matches("refused a TLS client").count();
+        let notices = output.matches(notice).count();
         assert_eq!(notices, 1, "why, and not for every client: {output}");
     }
 }
@@ -230,6 +236,42 @@ fn a_new_certificate_is_taken_without_a_restart() {
     reload();
     assert!(works(&new) && !works(&old), "the new one");
     assert!(!classical_works(&new), "and a client without ML-KEM is refused as before");
+}
+
+/// SRV-416: what a proxy says of its own connection proves nothing.
+#[test]
+fn without_tls_the_start_says_what_it_cannot_see() {
+    let log = Log::new(Algorithm::MlDsa65);
+    let files = Directory::new();
+    certificate(files.path());
+    let notice = |mut command: Command, use_it: &dyn Fn(&Server)| {
+        let errors = files.path().join("errors");
+        let file = File::create(&errors).expect("a file");
+        command.args(["--metrics", "127.0.0.1:0"]);
+        use_it(&Server::run_with(command, file.into()).expect("it starts"));
+        let errors = std::fs::read_to_string(&errors).expect("the output");
+        errors.lines().any(|line| line.contains("proxy") && line.contains("ML-KEM"))
+    };
+    let mut plain = program();
+    plain.args(["serve", "--listen", "127.0.0.1:0", "--data"]).arg(log.path());
+    let claimed = notice(plain, &|server| {
+        let headers = [
+            ("X-Forwarded-Proto", "https"),
+            ("Forwarded", "for=192.0.2.1;proto=https"),
+            ("X-SSL-Protocol", "TLSv1.3"),
+            ("X-SSL-Curve", "X25519MLKEM768"),
+        ];
+        assert_eq!(server.send("GET", "/", &headers, b"").status, 200, "an answer");
+        let address = server.metrics.expect("an address");
+        let numbers = common::send(address, "GET", "/metrics", &[], b"").expect("the metrics");
+        let numbers = String::from_utf8(numbers.body).expect("a text");
+        for result in ["post-quantum", "classical"] {
+            let line = format!("scitt_tls_handshakes_total{{result=\"{result}\"}} 0");
+            assert!(numbers.lines().any(|found| found == line), "{line} in\n{numbers}");
+        }
+    });
+    assert!(claimed, "the start says that the proxy has to use ML-KEM");
+    assert!(!notice(command(&log, files.path()), &|_| {}), "with TLS there is nothing to say");
 }
 
 #[test]

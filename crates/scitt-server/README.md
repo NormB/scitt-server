@@ -42,8 +42,10 @@ Every exception but one is an option that says so:
 The one without an option: the file of logs of a [witness](#witness) can have a log
 with an Ed25519 key alone. The witness signs for it, and each start warns and names it.
 
-Whoever trusts the Ed25519 key trusts a classical signature; whoever wants
-post-quantum checkpoints takes only the first line of
+The option for an Ed25519 checkpoint key is there because the
+[witness network](https://witness-network.org/participate) asked logs for a key of
+that type on 22 December 2026. Whoever trusts that key trusts a classical signature;
+whoever wants post-quantum checkpoints takes only the first line of
 `checkpoint-public-keys.txt`. A log can also have an ES256 key for receipts, see
 [Keys](#keys). The certificate of the service stays a classical
 one, because no public authority issues ML-DSA certificates yet. Behind a proxy

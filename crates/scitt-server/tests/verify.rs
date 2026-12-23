@@ -7,7 +7,7 @@ mod common;
 use std::fs::File;
 use std::process::{Command, Stdio};
 
-use common::{Directory, ISSUER, LOG, Log};
+use common::{Directory, ISSUER, LOG, Log, Server};
 use rusqlite::Connection;
 use rusqlite::functions::FunctionFlags;
 use scitt::key::{Algorithm, KeyType};
@@ -113,6 +113,40 @@ fn a_log_of_an_earlier_alpha_is_refused_and_not_changed() {
         assert!(error.contains("the log has format 5"), "{names:?}: {error}");
         assert!(error.contains("0.1.0-alpha.2 or before made it"), "{names:?}: why: {error}");
         assert!(error.contains("make a new log"), "{names:?}: what to do: {error}");
+    }
+    assert!(!copy.exists(), "nothing is copied");
+    assert!(files() == before, "nothing is changed");
+}
+/// SRV-905: a program that is older than the log leaves it alone.
+#[test]
+fn a_log_of_a_newer_version_is_refused_and_not_changed() {
+    let log = filled();
+    let db = Connection::open(log.database()).expect("the database");
+    let format = |db: &Connection| {
+        db.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0)).expect("a number")
+    };
+    let newer = format(&db) + 1;
+    db.pragma_update(None, "user_version", newer).expect("the newer format");
+    drop(db);
+    let files = || [log.database(), log.anchor()].map(|path| std::fs::read(path).expect("a file"));
+    let before = files();
+    let copy = log.beside("copy");
+    for (names, more) in [
+        (&["serve"][..], &["--listen", "127.0.0.1:0"][..]),
+        (&["verify"], &[]),
+        (&["backup"], &["--out", copy.to_str().expect("a text")]),
+        (&["policy", "next"], &[]),
+        (&["keys", "apply"], &[log.anchor().to_str().expect("a text")]),
+    ] {
+        let errors = log.beside("errors");
+        let mut command = common::program();
+        command.args(names).arg("--data").arg(log.path()).args(more);
+        let file = File::create(&errors).expect("a file");
+        // One that starts all the same is stopped, and not waited for.
+        assert!(Server::run_with(command, file.into()).is_err(), "{names:?}: it is refused");
+        let error = std::fs::read_to_string(&errors).expect("the output");
+        assert!(error.contains(&format!("the log has format {newer}")), "{names:?}: {error}");
+        assert!(error.contains("made by a newer version"), "{names:?}: why: {error}");
     }
     assert!(!copy.exists(), "nothing is copied");
     assert!(files() == before, "nothing is changed");

@@ -22,6 +22,23 @@ cargo test "${client[@]}" --no-fail-fast
 cargo clippy "${server[@]}" --all-targets -- -D warnings
 cargo test "${server[@]}" --no-fail-fast
 
+# A build has exactly one cryptographic library: with none or with both it stops
+# and says why. Each alone is built above and by scripts/check-rust.sh.
+refused() { # what the compiler has to say, then the features
+  local text="$1" output
+  shift
+  if output="$(cargo check -p scitt --no-default-features "$@" --locked 2>&1)"; then
+    echo "check-openssl: scitt builds, but should not: $*" >&2
+    exit 1
+  fi
+  grep -qF "$text" <<<"$output" || {
+    printf '%s\ncheck-openssl: no "%s" above\n' "$output" "$text" >&2
+    exit 1
+  }
+}
+refused "scitt needs a cryptographic library"
+refused "scitt uses one cryptographic library" --features "aws-lc openssl"
+
 # The programs have no second cryptographic library in them.
 for program in client server; do
   declare -n options="$program"
