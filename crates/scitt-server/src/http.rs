@@ -26,11 +26,10 @@ use scitt::tree::{Hash, MAX_SIZE};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{Notify, Semaphore, watch};
-use tokio_rustls::TlsAcceptor;
 
 use crate::metrics::Counts;
 use crate::store::Entry;
-use crate::tls::Handshake;
+use crate::tls::{self, Handshake};
 use crate::{Error, Refusal, RegisterError, Service, Tls, tiles};
 
 /// The most requests at a time that use the log. Others get 503.
@@ -97,9 +96,9 @@ pub struct Options {
 
 impl Options {
     /// Speaks TLS 1.3 with a post-quantum key exchange, and refuses clients that
-    /// have none, unless [`Tls::allow_classical`] is set. At a SIGHUP the files are read again. If they are
-    /// wrong then, the service goes on with the ones it has and says so on
-    /// standard error.
+    /// have none, unless [`Tls::allow_classical`] is set. At a SIGHUP the files
+    /// are read again. If they are wrong then, the service goes on with the
+    /// ones it has and says so on standard error.
     #[must_use]
     pub fn tls(mut self, tls: Tls) -> Self {
         self.tls = Some(tls);
@@ -165,7 +164,7 @@ struct Shared {
     read_time: Duration,
     queue: Arc<Semaphore>,
     counts: Counts,
-    /// When clients without ML-KEM were last written about.
+    /// When clients without a key exchange that fits were last written about.
     last_notice: Mutex<Option<Instant>>,
     failure: OnceLock<Error>,
     failed: Notify,
@@ -258,14 +257,14 @@ impl Door {
                 continue;
             };
             let (shared, resources) = (Arc::clone(shared), self.resources);
-            let (tls, end) = (self.tls.borrow().clone(), end.clone());
+            let (config, end) = (self.tls.borrow().clone(), end.clone());
             tokio::spawn(async move {
-                if let Some(tls) = tls {
-                    let hello = TlsAcceptor::from(tls).accept(stream);
-                    // An error is a client that speaks something else.
+                if let Some(config) = config {
+                    let hello = tls::accept(config, stream);
                     if let Ok(done) = tokio::time::timeout(limits.read_time, hello).await {
-                        shared.count(Handshake::of(done.as_ref().map(|tls| tls.get_ref().1)));
-                        if let Ok(stream) = done {
+                        let (handshake, stream) = done;
+                        shared.count(handshake);
+                        if let Some(stream) = stream {
                             connection(shared, resources, stream, limits, end).await;
                         }
                     }
@@ -505,20 +504,25 @@ impl Shared {
         let count = match handshake {
             Handshake::PostQuantum => &tls.post_quantum,
             Handshake::Classical => &tls.classical,
-            Handshake::WithoutMlKem => &tls.without_ml_kem,
+            Handshake::NoKeyExchange { .. } => &tls.without_ml_kem,
             Handshake::Failed => &tls.failed,
         };
         let refused = count.fetch_add(1, Relaxed) + 1;
-        if handshake != Handshake::WithoutMlKem {
-            return;
-        }
+        let Handshake::NoKeyExchange { has_classical } = handshake else { return };
         let Ok(mut last) = self.last_notice.lock() else { return };
         if last.is_none_or(|last| last.elapsed() >= NOTICE_TIME) {
             *last = Some(Instant::now());
+            let allowed = self.counts.classical_tls_allowed;
+            let kind = if allowed { "" } else { "post-quantum " };
+            let option = if has_classical && !allowed {
+                " As it is, --allow-classical-tls can let it in."
+            } else {
+                ""
+            };
             eprintln!(
-                "scitt-server: refused a TLS client that offers no post-quantum key exchange \
-                 (TLS 1.3 with ML-KEM), {refused} so far. It has to be updated; \
-                 --allow-classical-tls would let it in."
+                "scitt-server: refused a TLS client that offers none of the {kind}key exchanges \
+                 this service takes ({}), {refused} so far. It has to offer one of them.{option}",
+                tls::key_exchanges(allowed)
             );
         }
     }

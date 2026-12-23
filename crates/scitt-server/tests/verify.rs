@@ -76,6 +76,45 @@ fn a_change_is_found() {
     }
 }
 
+/// SRV-227, SRV-905: the database of 0.1.0-alpha.2 had the format 5, which has
+/// no marks for classical signatures, and its keys were for ES256 by default.
+#[test]
+fn a_log_of_an_earlier_alpha_is_refused_and_not_changed() {
+    let log = filled();
+    let db = Connection::open(log.database()).expect("the database");
+    db.execute_batch("ALTER TABLE entry DROP COLUMN classical; PRAGMA user_version = 5")
+        .expect("the older format");
+    drop(db);
+    let key = SigningKey::generate(KeyType::P256).expect("a key");
+    let pem = key.to_pkcs8_pem().expect("a PEM text");
+    std::fs::write(log.path().join("receipt-key.pem"), pem.as_str()).expect("the older key");
+    let files = || [log.database(), log.anchor()].map(|path| std::fs::read(path).expect("a file"));
+    let before = files();
+    let copy = log.beside("copy");
+    let copy_text = copy.to_str().expect("a text");
+    let anchor = log.anchor();
+    let any_file = anchor.to_str().expect("a text");
+    for (names, more) in [
+        (&["serve"][..], &["--listen", "127.0.0.1:0"][..]),
+        (&["verify"], &[]),
+        (&["backup"], &["--out", copy_text]),
+        (&["policy", "next"], &[]),
+        (&["policy", "apply"], &[any_file]),
+        (&["override", "next"], &[]),
+    ] {
+        let mut command = common::program();
+        command.args(names).arg("--data").arg(log.path()).args(more);
+        let output = command.output().expect("it ends");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{names:?}: it is refused");
+        assert!(error.contains("the log has format 5"), "{names:?}: {error}");
+        assert!(error.contains("made by an earlier alpha"), "{names:?}: why: {error}");
+        assert!(error.contains("make a new log"), "{names:?}: what to do: {error}");
+    }
+    assert!(!copy.exists(), "nothing is copied");
+    assert!(files() == before, "nothing is changed");
+}
+
 /// A running service compares a statement again before it relies on it.
 #[test]
 fn no_receipt_is_signed_for_a_changed_statement() {

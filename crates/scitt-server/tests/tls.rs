@@ -10,7 +10,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -187,8 +187,64 @@ fn a_key_exchange_without_ml_kem_is_refused_unless_it_is_allowed() {
         drop(server);
         let output = std::fs::read_to_string(&output).expect("the output");
         assert_eq!(output.contains("CLASSICAL TLS ALLOWED"), allowed, "{output}");
-        let notices = output.matches("offers no post-quantum key exchange").count();
+        let notices = output.matches("refused a TLS client").count();
         assert_eq!(notices, 1, "why, and not for every client: {output}");
+    }
+}
+
+/// SRV-414: the notice has the key exchanges that this build takes, and the
+/// option only where it is off and would help.
+#[test]
+fn the_operator_reads_why_a_client_is_refused() {
+    let any: fn(CipherSuite) -> bool = |_| true;
+    let chacha: fn(CipherSuite) -> bool = |s| s == CipherSuite::TLS13_CHACHA20_POLY1305_SHA256;
+    let mut cases = vec![
+        ("an old client", false, kx_group::SECP256R1, any, TLS_13, true),
+        ("TLS 1.2", false, kx_group::SECP384R1, any, TLS_12, true),
+        ("a curve that is never taken", false, kx_group::X25519, any, TLS_13, false),
+        ("a cipher that is never taken", false, kx_group::SECP256R1, chacha, TLS_13, false),
+        ("the option is on already", true, kx_group::X25519, any, TLS_13, false),
+    ];
+    let post_quantum = if cfg!(feature = "aws-lc") {
+        "TLS 1.3 with X25519MLKEM768, secp256r1MLKEM768, secp384r1MLKEM1024"
+    } else {
+        for allowed in [false, true] {
+            let group = kx_group::SECP256R1MLKEM768;
+            cases.push(("ML-KEM that OpenSSL lacks", allowed, group, any, TLS_13, false));
+        }
+        "TLS 1.3 with X25519MLKEM768"
+    };
+    let log = Log::new(Algorithm::MlDsa65);
+    let files = Directory::new();
+    let root = certificate(files.path());
+    let output = files.path().join("stderr");
+    for (what, allowed, group, suites, versions, helps) in cases {
+        let mut command = command(&log, files.path());
+        if allowed {
+            command.arg("--allow-classical-tls");
+        }
+        let server = Server::run_with(command, File::create(&output).expect("a file").into());
+        let server = server.expect("it starts");
+        let offer = Offer { groups: vec![group], suites, versions };
+        assert!(get(server.address, &root, offer).is_err(), "{what}: refused");
+        // The client can hear of it before the operator does.
+        let start = Instant::now();
+        let notice = loop {
+            let text = std::fs::read_to_string(&output).expect("the output");
+            let mut lines = text.split_inclusive('\n').filter(|line| line.ends_with('\n'));
+            if let Some(line) = lines.find(|line| line.contains("refused a TLS client")) {
+                break line.to_owned();
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "{what}: no notice in {text}");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let taken = if allowed {
+            format!("({post_quantum}, or TLS 1.2 or 1.3 with secp256r1, secp384r1)")
+        } else {
+            format!("({post_quantum})")
+        };
+        assert!(notice.contains(&taken), "{what}: {notice}");
+        assert_eq!(notice.contains("--allow-classical-tls"), helps, "{what}: {notice}");
     }
 }
 
@@ -202,6 +258,17 @@ fn a_new_certificate_is_taken_without_a_restart() {
     let works = |root: &[u8]| {
         let groups: Vec<&dyn SupportedKxGroup> = vec![kx_group::X25519MLKEM768];
         get(server.address, root, Offer { groups, suites: |_| true, versions: TLS_13 }).is_ok()
+    };
+    let classical_works = |root: &[u8]| {
+        let offers: [(&dyn SupportedKxGroup, _); 3] = [
+            (kx_group::SECP256R1, TLS_13),
+            (kx_group::SECP256R1, TLS_12),
+            (kx_group::X25519, TLS_13),
+        ];
+        offers.into_iter().any(|(group, versions)| {
+            let offer = Offer { groups: vec![group], suites: |_| true, versions };
+            get(server.address, root, offer).is_ok()
+        })
     };
     let reload = || {
         let id = server.child.id().to_string();
@@ -217,6 +284,7 @@ fn a_new_certificate_is_taken_without_a_restart() {
     mode(&files.path().join("key.pem"), 0o600);
     reload();
     assert!(works(&new) && !works(&old), "the new one");
+    assert!(!classical_works(&new), "and a client without ML-KEM is refused as before");
 }
 
 #[test]

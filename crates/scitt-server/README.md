@@ -109,6 +109,7 @@ A build has one cryptographic library, for the signatures and for TLS:
 [AWS-LC](https://crates.io/crates/aws-lc-rs) with the default feature `aws-lc`, or
 the [OpenSSL](https://openssl-library.org/) of the system, 3.5 or later, with the
 feature `openssl` and the default features off. With both or none the build stops.
+With OpenSSL, X25519MLKEM768 is the only key exchange with ML-KEM.
 [Cryptography](https://scitt-server.com/docs/cryptography/) has the standards and the differences. Using a
 library that also exists in a validated form does not make this program validated:
 it is not, under FIPS 140-3 or anything else.

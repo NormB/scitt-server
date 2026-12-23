@@ -177,6 +177,29 @@ fn supported(is_supported: bool, member: &str) -> Result<(), Error> {
     Err(Error::new(format!("policy: this version does not support the value of `{member}`")))
 }
 
+/// Refuses the JSON of a policy of another version. Its members can be others
+/// too, so this comes before they are read.
+fn check_policy_version(json: &[u8]) -> Result<(), Error> {
+    #[derive(Deserialize)]
+    struct Any {
+        version: u32,
+    }
+    let Any { version } = from_json(json)?;
+    if version == POLICY_VERSION {
+        return Ok(());
+    }
+    let why = if version < POLICY_VERSION {
+        "An earlier alpha made it, and it cannot be converted: make the changes again in what \
+         `policy next` prints"
+    } else {
+        "It was made by a newer version"
+    };
+    Err(Error::new(format!(
+        "policy: it has version {version}, and this version of scitt-server has {POLICY_VERSION}. \
+         {why}"
+    )))
+}
+
 fn from_json<'a, T: Deserialize<'a>>(json: &'a [u8]) -> Result<T, Error> {
     serde_json::from_slice(json).map_err(|error| Error::new(format!("JSON: {error}")))
 }
@@ -226,8 +249,8 @@ impl Policy {
     }
 
     pub(crate) fn read(json: &[u8]) -> Result<Self, Error> {
+        check_policy_version(json)?;
         let text: PolicyText = from_json(json)?;
-        supported(text.version == POLICY_VERSION, "version")?;
         supported(text.extra_headers.is_empty(), "extra_headers")?;
         supported(text.issuers.iter().all(|row| row.roots.is_empty()), "roots")?;
         supported(text.witnesses == NO_WITNESSES, "witnesses")?;
@@ -315,8 +338,10 @@ impl Policy {
     /// The policy that follows this one, which is entry `id`: signed by an
     /// operator key of this one.
     fn next(&self, id: &Hash, statement: &Statement) -> Result<Self, Error> {
-        self.check_own(statement)?;
+        // Read first: one of an earlier alpha also has another operator key, and
+        // its version says more.
         let next = Self::read(statement.cose().payload().unwrap_or_default())?;
+        self.check_own(statement)?;
         let (old, new) = (&self.text, &next.text);
         if new.number != old.number + 1 || new.previous != Some(hex(id)) {
             return Err(Error::new(format!(

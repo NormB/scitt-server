@@ -10,9 +10,9 @@ use std::process::Output;
 
 use common::{Directory, ISSUER, Log, Server, draft, program, sign};
 use scitt::checkpoint::{KeyLine, SignatureType};
-use scitt::key::{KeyType, PublicKey};
+use scitt::key::{Algorithm, KeyType, PublicKey};
 use scitt::signer::SigningKey;
-use scitt_server::{read_private_key, verify};
+use scitt_server::{Service, read_private_key, verify};
 
 const OLD: &str = "https://old.example";
 
@@ -56,6 +56,57 @@ fn a_new_log_has_post_quantum_keys_only() {
     }
     let output = init(place.path(), "old", &[&usual[..], &["--algorithm", "es256"]].concat());
     assert!(!output.status.success(), "a classical receipt key is no choice");
+}
+
+/// SRV-225: the three commands with which an operator lets one in.
+#[test]
+fn each_step_of_a_new_policy_names_a_classical_issuer() {
+    let log = Log::new(Algorithm::MlDsa65);
+    let place = Directory::new();
+    let old = SigningKey::generate(KeyType::Ed25519).expect("a key");
+    write_public(place.path(), "old.pem", old.public_key());
+    write_public(place.path(), "new.pem", log.issuer.public_key());
+    let data = log.path().to_str().expect("a text");
+    let policy = |arguments: &[&str]| {
+        let mut command = program();
+        command.arg("policy").args(arguments).current_dir(place.path());
+        let output = command.output().expect("it ends");
+        (output.status.success(), text(&output.stdout), text(&output.stderr))
+    };
+    let warning = format!("CLASSICAL ISSUER: the policy lets {OLD:?} sign without ML-DSA");
+
+    let (done, json, error) = policy(&["next", "--data", data]);
+    assert!(done && !json.is_empty() && !error.contains("CLASSICAL"), "no such issuer: {error}");
+    for (option, key, why) in [
+        ("--issuer", "old.pem", "the key is not one for ML-DSA"),
+        ("--classical-issuer", "new.pem", "the key is one for ML-DSA"),
+    ] {
+        let (done, json, error) = policy(&["next", "--data", data, option, OLD, key]);
+        assert!(!done && json.is_empty() && error.contains(why), "{option} {key}: {error}");
+    }
+    let (done, json, error) =
+        policy(&["next", "--data", data, "--classical-issuer", OLD, "old.pem"]);
+    assert!(done && error.contains(&warning), "next: {error}");
+    let value: serde_json::Value = serde_json::from_str(&json).expect("JSON");
+    let row = &value["issuers"][1];
+    assert_eq!((&row["iss"], &row["algorithms"][2]), (&OLD.into(), &(-19).into()), "{json}");
+
+    std::fs::write(place.path().join("policy.json"), json).expect("a file");
+    let key = log.path().join("operator-key.pem");
+    let key = key.to_str().expect("a text");
+    let (done, summary, error) =
+        policy(&["sign", "--key", key, "--out", "policy.cose", "policy.json"]);
+    assert!(done, "sign: {error}");
+    let (_, of_issuer) = summary.split_once(&format!("issuer {OLD:?}")).expect("the issuer");
+    let line = of_issuer.lines().nth(1).expect("a line below the issuer");
+    assert_eq!(line, "    CLASSICAL: may also sign without ML-DSA: Ed25519", "{summary}");
+    assert_eq!(summary.matches("CLASSICAL").count(), 1, "that issuer only: {summary}");
+
+    let (done, _, error) = policy(&["apply", "--data", data, "policy.cose"]);
+    assert!(done && error.contains(&warning), "apply: {error}");
+    let service = Service::open(log.path()).expect("the log");
+    let statement = sign(&old, draft(OLD, "urn:1").key(old.public_key()));
+    service.register(&statement).expect("the policy is in force");
 }
 
 #[test]

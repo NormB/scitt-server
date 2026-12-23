@@ -47,8 +47,8 @@ where to read more; sections up to 23 December 2026 have an older, shorter form.
 - **`scitt-server`: issuers need a key for ML-DSA.**
   - Do: name an issuer that has none with `--classical-issuer`, in `init` and in
     `policy next`.
-  - Effect: the signed policy, each start, the metrics and `verify` name classical
-    issuers.
+  - Effect: the signed policy and each start name classical issuers. The metrics
+    count classical entries, and `verify` names the issuers that have some.
 - **`scitt-server`: the log has a new format.**
   - Effect: a log made by 0.1.0-alpha.2 is refused.
   - Do: make a new log.

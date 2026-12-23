@@ -7,7 +7,11 @@ use std::sync::Arc;
 use rustls::crypto::{CryptoProvider, SupportedKxGroup};
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::server::{Acceptor, ClientHello};
 use rustls::{NamedGroup, PeerIncompatible, ServerConfig, ServerConnection};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio_rustls::LazyConfigAcceptor;
+use tokio_rustls::server::TlsStream;
 
 use crate::{Error, files};
 
@@ -73,31 +77,74 @@ impl Tls {
 pub(crate) enum Handshake {
     PostQuantum,
     Classical,
-    /// The client offers no key exchange with ML-KEM.
-    WithoutMlKem,
+    /// The client offers no key exchange that the service takes.
+    NoKeyExchange {
+        /// It offers one that [`Tls::allow_classical`] adds.
+        has_classical: bool,
+    },
     Failed,
 }
 
 impl Handshake {
-    /// Reads the end of a handshake with a server that this module set up.
-    pub(crate) fn of(result: Result<&ServerConnection, &std::io::Error>) -> Self {
-        match result {
-            Ok(connection) => {
-                let group = connection.negotiated_key_exchange_group().map(SupportedKxGroup::name);
-                if group.is_some_and(has_ml_kem) { Self::PostQuantum } else { Self::Classical }
-            }
-            Err(error) => {
-                let error = error.get_ref().and_then(|error| error.downcast_ref());
-                match error {
-                    Some(rustls::Error::PeerIncompatible(
-                        PeerIncompatible::NoKxGroupsInCommon
-                        | PeerIncompatible::SupportedVersionsExtensionRequired
-                        | PeerIncompatible::Tls12NotOfferedOrEnabled,
-                    )) => Self::WithoutMlKem,
-                    _ => Self::Failed,
-                }
-            }
+    fn done(connection: &ServerConnection) -> Self {
+        let group = connection.negotiated_key_exchange_group().map(SupportedKxGroup::name);
+        if group.is_some_and(has_ml_kem) { Self::PostQuantum } else { Self::Classical }
+    }
+
+    fn refused(error: &std::io::Error, has_classical: bool) -> Self {
+        match error.get_ref().and_then(|error| error.downcast_ref()) {
+            Some(rustls::Error::PeerIncompatible(
+                PeerIncompatible::NoKxGroupsInCommon
+                | PeerIncompatible::SupportedVersionsExtensionRequired
+                | PeerIncompatible::Tls12NotOfferedOrEnabled,
+            )) => Self::NoKeyExchange { has_classical },
+            _ => Self::Failed,
         }
+    }
+}
+
+/// Makes a TLS connection with a configuration of [`Tls::load`], and says how
+/// that ended.
+pub(crate) async fn accept<T>(
+    config: Arc<ServerConfig>,
+    stream: T,
+) -> (Handshake, Option<TlsStream<T>>)
+where
+    T: AsyncRead + AsyncWrite + Unpin,
+{
+    let Ok(start) = LazyConfigAcceptor::new(Acceptor::default(), stream).await else {
+        // A client that speaks something else.
+        return (Handshake::Failed, None);
+    };
+    let has_classical = has_classical(&start.client_hello(), &config);
+    match start.into_stream(config).await {
+        Ok(stream) => (Handshake::done(stream.get_ref().1), Some(stream)),
+        Err(error) => (Handshake::refused(&error, has_classical), None),
+    }
+}
+
+/// Whether the client offers a key exchange that [`Tls::allow_classical`] adds,
+/// and a cipher suite to use it with.
+fn has_classical(hello: &ClientHello<'_>, config: &ServerConfig) -> bool {
+    let groups = hello.named_groups().unwrap_or_default();
+    let suites = &config.crypto_provider().cipher_suites;
+    groups.iter().any(|group| matches!(group, NamedGroup::secp256r1 | NamedGroup::secp384r1))
+        && suites.iter().any(|suite| hello.cipher_suites().contains(&suite.suite()))
+}
+
+/// The key exchanges that the service takes, for the operator.
+pub(crate) fn key_exchanges(allow_classical: bool) -> String {
+    let groups = provider(allow_classical).kx_groups;
+    let names = |ml_kem: bool| {
+        let names = groups.iter().map(|group| group.name());
+        let names = names.filter(|name| has_ml_kem(*name) == ml_kem);
+        names.map(|name| format!("{name:?}")).collect::<Vec<_>>().join(", ")
+    };
+    let post_quantum = format!("TLS 1.3 with {}", names(true));
+    if allow_classical {
+        format!("{post_quantum}, or TLS 1.2 or 1.3 with {}", names(false))
+    } else {
+        post_quantum
     }
 }
 
