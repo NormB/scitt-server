@@ -16,7 +16,7 @@ status = "Everything here is an experimental alpha. Do not use it for anything r
 name = "scitt"
 what = "Library"
 state = "alpha"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 text = "Makes and checks statements, receipts, checkpoints and proofs. Opens no socket and no file."
 
 [[crates]]
