@@ -3,9 +3,7 @@
 //! The two numbers of an RSA public key, and their DER encoding
 //! ([RFC 8017 appendix A.1.1](https://www.rfc-editor.org/rfc/rfc8017.html#appendix-A.1.1)).
 
-const INTEGER: u8 = 0x02;
-const BIT_STRING: u8 = 0x03;
-const SEQUENCE: u8 = 0x30;
+use crate::der::{BIT_STRING, INTEGER, SEQUENCE, item, whole};
 
 /// The algorithm identifier `rsaEncryption` with its parameters.
 const RSA_ENCRYPTION: &[u8] = b"\x30\x0d\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x01\x05\x00";
@@ -75,25 +73,6 @@ impl Numbers {
     pub(crate) fn to_spki(&self) -> Vec<u8> {
         write(SEQUENCE, &[RSA_ENCRYPTION, &write(BIT_STRING, &[&[0], &self.to_der()])])
     }
-}
-
-/// The content of the first item in `der`, which has this tag, and what
-/// follows it. In a key that is accepted no item has 128 to 255 bytes: the
-/// exponent is shorter, and all that holds the modulus is longer.
-fn item(tag: u8, der: &[u8]) -> Option<(&[u8], &[u8])> {
-    let (len, rest) = match der {
-        [found, len @ 0..=0x7f, rest @ ..] if *found == tag => (usize::from(*len), rest),
-        [found, 0x82, high, low, rest @ ..] if *found == tag => {
-            (usize::from(u16::from_be_bytes([*high, *low])), rest)
-        }
-        _ => return None,
-    };
-    rest.split_at_checked(len)
-}
-
-/// The content of `der`, if it is one item with this tag.
-fn whole(tag: u8, der: &[u8]) -> Option<&[u8]> {
-    item(tag, der).and_then(|(content, rest)| rest.is_empty().then_some(content))
 }
 
 /// An item with the content `parts`: less than 128 bytes, or 256 to 65,535.

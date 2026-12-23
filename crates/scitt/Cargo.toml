@@ -34,6 +34,10 @@ features = ["aws-lc", "ccf", "signer"]
 aws-lc-rs = { version = "1.20.0", optional = true }
 base64 = "0.23.1"
 openssl = { version = "0.10.83", optional = true }
+# Checks paths of certificates. It has no cryptography of its own here: the
+# signatures are checked by the library that the build has.
+rustls-pki-types = { version = "1.16.0", default-features = false, features = ["std"] }
+rustls-webpki = { version = "0.103.17", default-features = false, features = ["std"] }
 ciborium = { version = "0.2.2", default-features = false, features = ["std"] }
 zeroize = { version = "1.8.2", optional = true }
 

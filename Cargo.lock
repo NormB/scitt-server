@@ -829,6 +829,8 @@ dependencies = [
  "hex-literal",
  "openssl",
  "proptest",
+ "rustls-pki-types",
+ "rustls-webpki",
  "serde_json",
  "zeroize",
 ]
@@ -839,6 +841,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "clap",
+ "hex",
  "rustix",
  "rustls",
  "rustls-native-certs",

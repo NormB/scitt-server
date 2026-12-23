@@ -106,7 +106,9 @@ impl VerifyingKey {
         let key_context = context.digest_verify_init(digest, &self.key)?;
         match scheme {
             Scheme::Usual => {}
-            Scheme::RsaPkcs1 => key_context.set_rsa_padding(Padding::PKCS1)?,
+            Scheme::RsaPkcs1 | Scheme::RsaPkcs1Sha384 | Scheme::RsaPkcs1Sha512 => {
+                key_context.set_rsa_padding(Padding::PKCS1)?;
+            }
             Scheme::RsaPss(hash) => {
                 // As long as the hash: 32, 48 or 64 bytes.
                 let salt = match hash {
@@ -126,8 +128,8 @@ impl VerifyingKey {
 /// The hash of an RSA signature.
 fn rsa_digest(scheme: Scheme) -> &'static MdRef {
     match scheme {
-        Scheme::RsaPss(HashAlgorithm::Sha384) => Md::sha384(),
-        Scheme::RsaPss(HashAlgorithm::Sha512) => Md::sha512(),
+        Scheme::RsaPss(HashAlgorithm::Sha384) | Scheme::RsaPkcs1Sha384 => Md::sha384(),
+        Scheme::RsaPss(HashAlgorithm::Sha512) | Scheme::RsaPkcs1Sha512 => Md::sha512(),
         _ => Md::sha256(),
     }
 }

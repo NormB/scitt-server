@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use scitt::certificate::CertificatePath;
 use scitt::checkpoint::{KeyLine, SignedCheckpoint};
 use scitt::statement::Statement;
 use scitt::tree::{Hash, leaf_hash};
@@ -97,6 +98,7 @@ pub fn verify(directory: &Path, known: &[Vec<u8>]) -> Result<Verified, Error> {
         if entry.classical {
             *classical.entry(statement.issuer().to_owned()).or_default() += 1;
         }
+        let mut mark = check_mark(entry.classical, &statement, None);
         if let Some(rules) = &mut rules {
             if rules.policy.is_own(&statement) {
                 rules
@@ -104,10 +106,12 @@ pub fn verify(directory: &Path, known: &[Vec<u8>]) -> Result<Verified, Error> {
                     .map_err(|error| error.within(&place))?;
                 own.push(index);
             } else {
-                let refused = rules.policy.check(&statement);
-                refused.map_err(|e| Error::new(e.to_string()).within(&place))?;
+                let path = rules.policy.check(&statement, entry.time);
+                let path = path.map_err(|e| Error::new(e.to_string()).within(&place))?;
+                mark = check_mark(entry.classical, &statement, path.as_ref());
             }
         }
+        mark.map_err(|error| error.within(&place))?;
         roots.check.push(&leaf_hash(&id))?;
         match (&rules, &first) {
             (Some(rules), _) => {
@@ -151,6 +155,18 @@ pub fn verify(directory: &Path, known: &[Vec<u8>]) -> Result<Verified, Error> {
     })
 }
 
+/// Checks the mark of an entry that was let in with these certificates.
+fn check_mark(
+    marked: bool,
+    statement: &Statement,
+    path: Option<&CertificatePath>,
+) -> Result<(), Error> {
+    if marked == policy::is_classical(statement, path) {
+        return Ok(());
+    }
+    Err(Error::new("the mark for a classical signature is wrong"))
+}
+
 /// Checks the form of one entry. Returns its identifier and its statement.
 fn check_entry(index: u64, entry: &Entry) -> Result<(Hash, Statement), Error> {
     if entry.index != index {
@@ -163,9 +179,6 @@ fn check_entry(index: u64, entry: &Entry) -> Result<(Hash, Statement), Error> {
     }
     if id != entry.id {
         return Err(Error::new("the identifier is not that of the statement"));
-    }
-    if entry.classical != policy::is_classical(&statement) {
-        return Err(Error::new("the mark for a classical signature is wrong"));
     }
     Ok((id, statement))
 }

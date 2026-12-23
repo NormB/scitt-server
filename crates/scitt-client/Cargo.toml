@@ -48,6 +48,7 @@ zeroize = { version = "1.8.2", optional = true }
 
 [dev-dependencies]
 base64 = "0.23.1"
+hex = "0.4.3"
 # The server in the tests has AWS-LC, whatever the client has.
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 serde_json = "1.0.154"

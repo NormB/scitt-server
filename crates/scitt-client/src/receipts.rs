@@ -434,6 +434,14 @@ pub(crate) struct Checked<'a> {
     pub(crate) found: Option<Found<'a>>,
 }
 
+impl Checked<'_> {
+    /// When a service registered the statement, if the receipt counts and says it.
+    pub(crate) fn registered_at(&self) -> Option<u64> {
+        let found = self.found.as_ref().filter(|_| matches!(self.outcome, Outcome::Registered));
+        found.and_then(|found| found.registration.registered_at)
+    }
+}
+
 pub(crate) struct Found<'a> {
     /// The place of the service among those that the user gave.
     at: usize,

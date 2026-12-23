@@ -34,7 +34,7 @@ Every exception but one is an option that says so:
 | Option | What it lets in | Where it is seen |
 |---|---|---|
 | `serve --allow-classical-tls` | TLS clients without ML-KEM that have secp256r1 or secp384r1, and TLS 1.2 | A warning at each start, and the metrics |
-| `init` and `policy next` with `--classical-issuer` | One issuer that cannot use ML-DSA yet | The signed policy in the log and each start name it. The metrics count classical entries and name no issuer; `verify` names each issuer that has some |
+| `init` and `policy next` with `--classical-issuer` or `--classical-issuer-root` | One issuer that cannot use ML-DSA yet | The signed policy in the log and each start name it. The metrics count classical entries and name no issuer; `verify` names each issuer that has some |
 | `init --classical-checkpoint-key` | A signature with Ed25519 beside that of ML-DSA-44, for readers that know nothing else | A second private key, `checkpoint-key-ed25519.pem`, and a second line in `checkpoint-public-keys.txt` |
 | `serve`, `apply` and `override next` with `--allow-classical-tls-to-witnesses` | Witnesses of the log without ML-KEM | A warning at each start |
 | The same with `--allow-http-to-witnesses` | Witnesses of the log on the same machine, without TLS | A warning at each start |
@@ -85,6 +85,7 @@ scitt-client register --url http://127.0.0.1:8080 \
 | Interface | The resources of [draft-ietf-scitt-scrapi-11](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11), and errors as problem details of [RFC 9290](https://www.rfc-editor.org/rfc/rfc9290.html) | [HTTP interface](https://scitt-server.com/docs/http-api/) |
 | Hashes only | A statement with content, or with a header that could hold some, is refused | [Policy and issuers](https://scitt-server.com/docs/policy/) |
 | Policy | Who may register is an entry of the log. The operator signs each change with a key that the service does not have | [Policy and issuers](https://scitt-server.com/docs/policy/) |
+| Issuers by certificate | The policy can name a root in place of a key | [Certificates of issuers](#certificates-of-issuers) |
 | Keys | Which keys sign is an entry of the log too, and is changed in the same way | [Keys](#keys) |
 | Log | In this version one SQLite file. An answer with a receipt is sent only after the entry is on the disk | [Checkpoints and tiles](https://scitt-server.com/docs/checkpoints/) |
 | Reading it | A signed checkpoint for each commit, the tree as tiles, and every statement, for everybody | [Checkpoints and tiles](https://scitt-server.com/docs/checkpoints/) |
@@ -165,6 +166,49 @@ Then start the service, and delete the old private key.
 
 `/policy` and `/keys` answer with the signed statements in force. After a change
 of keys, take new copies of the private keys: they are not in a backup.
+
+## Certificates of issuers
+
+The policy can name a certificate instead of each key: a root, or an issuing one
+below it. Whoever has a certificate under it with the name of the issuer can then
+register, and can renew the key without a change of the policy.
+
+```sh
+scitt-server init --data ./log --url http://127.0.0.1:8080 \
+  --issuer-root https://issuer.example root.pem
+
+# Or in a log that is there. Then sign and apply it like every policy:
+scitt-server policy next --data ./log \
+  --issuer-root https://issuer.example root.pem > policy.json
+```
+
+The statement carries the certificates (`x5chain`), the issuer's first. What has to
+hold, at the time of registration:
+
+| Rule | If not |
+|---|---|
+| The certificates lead to the one in the policy, in order, and there is no other one with them. Each issuing one may issue certificates, and its path length is kept | `chain` |
+| Each is signed with ML-DSA-65 or ML-DSA-87 (FIPS 204) | `chain` |
+| Key usage, if there is one, allows signatures. Extended key usage, if there is one, has code signing | `chain` |
+| No critical extension is unknown, and no issuing certificate has name constraints: they are not evaluated for `iss` | `chain` |
+| All are valid now, also the one in the policy | `certificate-time` |
+| The issuer's certificate has `iss` as a URI among its alternative names | `certificate-name` |
+
+- **Every authority under a listed certificate can name any issuer of the rows that
+  share it.** To keep issuers apart, name a different issuing certificate for each.
+- `--classical-issuer-root` takes a root with ECDSA, Ed25519 or RSA, and lets the
+  issuer sign with these. The policy in the log says so, and each such entry is marked.
+- Two members of the issuer's row in the JSON of the policy have no option:
+  `"purposes": ["1.3.6.1.5.5.7.3.36"]` asks for another extended key usage than code
+  signing, and `"name_in_certificate": false` does not compare the name. **Everybody
+  with a certificate under that root can then speak as this issuer.**
+- In the JSON, `trusted_certificates` has each certificate once, in base64. A row names
+  it in `roots` by its SHA-256, so many issuers can share one root.
+- A statement stays registered when its certificates expire. `verify` checks them with
+  the time of the entry.
+- A statement has at most 4 certificates. They are public for ever, with the names in
+  them.
+- Revocation is not checked.
 
 ## Removal
 
@@ -381,7 +425,8 @@ the start is refused. A log that is taken out of the file and put back keeps its
   receipt and in the database, but not in the tree. Whoever can write the
   database can change it, and new receipts then have the changed time.
 - No statement can be [removed](#removal).
-- No certificates of issuers (`x5chain`, `x5t`): such statements are refused.
+- Whether the certificate of an issuer was revoked is not checked: nobody could
+  repeat that decision later. Take the root or the issuer out of the policy.
 
 The [specification](https://github.com/NormB/scitt-server/blob/main/docs/spec.md)
 says what the finished service will do.

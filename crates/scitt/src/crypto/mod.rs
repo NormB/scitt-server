@@ -74,6 +74,10 @@ pub(crate) enum Scheme {
     RsaPss(HashAlgorithm),
     /// RSA with PKCS #1 v1.5 and SHA-256.
     RsaPkcs1,
+    /// The same with SHA-384, in certificates only.
+    RsaPkcs1Sha384,
+    /// The same with SHA-512, in certificates only.
+    RsaPkcs1Sha512,
 }
 
 /// Why a backend does not take, or make, a key.

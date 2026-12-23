@@ -45,6 +45,7 @@
 use std::fmt;
 
 use crate::cbor::{self, Map, Value};
+use crate::certificate::{self, CertificatePath, PathRules, TrustAnchor};
 use crate::cose::{self, Sign1, header};
 use crate::key::{Algorithm, PublicKey};
 use crate::signer::{Signer, sign_checked};
@@ -761,7 +762,53 @@ impl Statement {
     ///
     /// Those of [`CoseStatement::verify`].
     pub fn verify(&self, key: &PublicKey) -> Result<VerifiedStatement<'_>, Error> {
-        Ok(VerifiedStatement { statement: self, cose: self.cose.verify(key)? })
+        Ok(VerifiedStatement { statement: self, cose: self.cose.verify(key)?, path: None })
+    }
+
+    /// Checks the certificates of the statement, and its signature with the key
+    /// of the first one.
+    ///
+    /// `time` is the moment at which the certificates have to be valid, in
+    /// seconds since 1970. For a statement in a log that is the time of its
+    /// registration, which a [receipt](crate::receipt::VerifiedReceipt::registered_at)
+    /// has: an issuer's certificate is often shorter-lived than what it signed.
+    /// The rules are those of the module [`certificate`]. A
+    /// `kid` beside the certificates is not looked at.
+    ///
+    /// # Errors
+    ///
+    /// [`Category::Chain`] if there are no certificates, if the issuer did not
+    /// sign that they belong to the statement
+    /// ([`CertificateBinding::None`]), or if they do not lead to one of
+    /// `anchors`. [`Category::CertificateTime`], and
+    /// [`Category::CertificateName`] if the first does not name the
+    /// [issuer](Self::issuer). Then those of [`verify`](Self::verify).
+    pub fn verify_with_certificates(
+        &self,
+        anchors: &[TrustAnchor],
+        rules: &PathRules,
+        time: u64,
+    ) -> Result<VerifiedStatement<'_>, Error> {
+        let chain = |rule| Error::new(Category::Chain, rule);
+        match self.certificate_binding() {
+            Some(CertificateBinding::Signed | CertificateBinding::Hash) => {}
+            Some(CertificateBinding::None) => {
+                return Err(chain("nobody signed that the certificates belong to the statement"));
+            }
+            None => return Err(chain("the statement has no certificates")),
+        }
+        let certificates = self.certificates();
+        // Before all signatures of the path.
+        if let Some(first) = certificates.first() {
+            if self.cose.0.algorithm()?.key_type() != certificate::key(first)?.key_type() {
+                let rule = "the key of the certificate is not one for the algorithm";
+                return Err(Error::new(Category::Key, rule));
+            }
+        }
+        let issuer = rules.issuer_in_certificate.then_some(self.issuer.as_str());
+        let path = CertificatePath::find(&certificates, anchors, rules, time, issuer)?;
+        let cose = self.cose.verify(path.key())?;
+        Ok(VerifiedStatement { statement: self, cose, path: Some(path) })
     }
 
     /// Checks the signature of a statement whose payload is kept apart.
@@ -774,7 +821,11 @@ impl Statement {
         key: &PublicKey,
         payload: &'a [u8],
     ) -> Result<VerifiedStatement<'a>, Error> {
-        Ok(VerifiedStatement { statement: self, cose: self.cose.verify_detached(key, payload)? })
+        Ok(VerifiedStatement {
+            statement: self,
+            cose: self.cose.verify_detached(key, payload)?,
+            path: None,
+        })
     }
 
     /// The statement at the first level, with its headers, payload, signature
@@ -820,7 +871,8 @@ impl Statement {
     /// **Nothing about them is checked**: not that one issued the next, not
     /// their dates, not their names, and not that the statement is signed with
     /// the key of the first. [`certificate_binding`](Self::certificate_binding)
-    /// says whether the issuer signed that they belong to the statement.
+    /// says whether the issuer signed that they belong to the statement, and
+    /// [`verify_with_certificates`](Self::verify_with_certificates) checks all of it.
     #[must_use]
     pub fn certificates(&self) -> Vec<&[u8]> {
         chain(self.cose.protected(), self.cose.unprotected()).unwrap_or_default()
@@ -895,6 +947,7 @@ pub enum CertificateBinding {
 pub struct VerifiedStatement<'a> {
     statement: &'a Statement,
     cose: VerifiedCose<'a>,
+    path: Option<CertificatePath>,
 }
 
 impl<'a> VerifiedStatement<'a> {
@@ -937,6 +990,13 @@ impl<'a> VerifiedStatement<'a> {
     #[must_use]
     pub const fn key(&self) -> &PublicKey {
         self.cose.key()
+    }
+
+    /// The path of certificates that says whose key it is. `None` if the caller
+    /// gave the key.
+    #[must_use]
+    pub const fn certificate_path(&self) -> Option<&CertificatePath> {
+        self.path.as_ref()
     }
 
     /// The algorithm under which the signature verified, as the protected

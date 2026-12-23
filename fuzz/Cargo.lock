@@ -547,6 +547,8 @@ dependencies = [
  "aws-lc-rs",
  "base64",
  "ciborium",
+ "rustls-pki-types",
+ "rustls-webpki",
  "zeroize",
 ]
 

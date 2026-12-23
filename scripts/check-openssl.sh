@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # SPDX-FileCopyrightText: The scitt-server contributors
 # The checks of the crates built on OpenSSL instead of AWS-LC: clippy and the
-# same tests with the same expected results.
+# same tests with the same expected results. And whether OpenSSL still makes the
+# certificates of docs/vectors.
 #
 # Needs OpenSSL 3.5 or later with its headers: libssl-dev of Debian 13, or
 # another one that OPENSSL_DIR names.
@@ -10,6 +11,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 "${OPENSSL_DIR:+$OPENSSL_DIR/bin/}openssl" version
+# The vectors that OpenSSL makes are those that the tests read.
+# Without git, which does not trust the directory in the container of CI.
+before="$(sha256sum docs/vectors/certificates.json)"
+python3 -I docs/vectors/certificates.py
+[ "$(sha256sum docs/vectors/certificates.json)" = "$before" ] || {
+  echo "check-openssl: docs/vectors/certificates.json is not what certificates.py writes" >&2
+  exit 1
+}
 # Gives the tests of scitt-client a scitt-server on OpenSSL.
 export RUSTFLAGS="${RUSTFLAGS:-} --cfg scitt_openssl"
 library=(-p scitt --no-default-features --features "openssl ccf signer" --locked)

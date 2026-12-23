@@ -31,7 +31,7 @@ pub(crate) struct Place {
 #[derive(Debug)]
 struct Job {
     new: New,
-    done: Arc<OnceLock<Result<Place, RegisterError>>>,
+    done: Arc<OnceLock<Result<Option<Place>, RegisterError>>>,
 }
 
 /// The statements that wait to be written.
@@ -70,14 +70,14 @@ impl Drop for Turn<'_> {
 
 impl Queue {
     /// Puts a checked statement into the log, if it is not there yet. Returns
-    /// when it is on the disk.
+    /// when it is on the disk; `None` if it was too late for its certificates.
     pub(crate) fn register(
         &self,
         store: &Mutex<Store>,
         signer: &Signer,
         now: impl Fn() -> Result<u64, Error>,
         new: New,
-    ) -> Result<Place, RegisterError> {
+    ) -> Result<Option<Place>, RegisterError> {
         let done = Arc::new(OnceLock::new());
         let mut state = lock(&self.state)?;
         state.waiting.push_back(Job { new, done: Arc::clone(&done) });
@@ -173,7 +173,12 @@ mod tests {
         let store = Mutex::new(store);
 
         let queue = Queue::default();
-        let new = |number| New { id: id(number), statement: vec![1], classical: false };
+        let new = |number| New {
+            id: id(number),
+            statement: vec![1],
+            classical: false,
+            certificates: None,
+        };
         let wait = |number| {
             let done = Arc::new(OnceLock::new());
             let job = Job { new: new(number), done: Arc::clone(&done) };
@@ -184,7 +189,10 @@ mod tests {
         let last = queue.register(&store, &signer, || Ok(1), new(last));
         let place = |done: Arc<OnceLock<_>>| done.get().cloned().expect("a result");
         let places = waiting.into_iter().map(place).chain([last]);
-        let places = places.collect::<Result<_, _>>().expect("a place for each");
+        let places = places
+            .collect::<Result<Option<Vec<_>>, _>>()
+            .expect("no error")
+            .expect("a place for each");
 
         let store = store.into_inner().expect("the log");
         let has = |size: &u64| store.checkpoint(Some(*size)).expect("the log").is_some();

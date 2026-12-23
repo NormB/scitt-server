@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use scitt::Category;
+use scitt::certificate::TrustAnchor;
 use scitt::checkpoint::KeyLine;
 use scitt::client::ServiceUrl;
 use scitt::key::{Algorithm, KeyType, PublicKey};
@@ -22,8 +24,11 @@ use crate::cosigners::{Cosigners, WitnessAccess};
 use crate::files::{self, PrivateKeys, WriteLock};
 use crate::http::KeySet;
 use crate::metrics::{self, Counts, Disks, LogNumbers, Now};
-use crate::policy::{self, Change, KeyState, Keys, NewIssuer, Next, Policy, ReceiptKey, Rules};
+use crate::policy::{
+    self, Change, KeyState, Keys, KnownBy, NewIssuer, Next, Policy, ReceiptKey, Rules,
+};
 use crate::rates::{ClientLimits, Rates};
+use crate::roots;
 use crate::store::{self, Entry, Maker, New, Standing, Store};
 use crate::tiles::Request;
 use crate::{Error, Refusal, RegisterError};
@@ -102,18 +107,34 @@ impl Setup {
     /// issuer `name`. An issuer can have several keys.
     #[must_use]
     pub fn issuer(self, name: &str, key: PublicKey) -> Self {
-        self.add(name, key, false)
+        self.add(name, KnownBy::Key(Box::new(key)), false)
     }
 
     /// Lets an issuer in that cannot use ML-DSA yet, with a classical key. **Its
     /// signatures are not post-quantum**, and the policy in the log says so.
     #[must_use]
     pub fn classical_issuer(self, name: &str, key: PublicKey) -> Self {
-        self.add(name, key, true)
+        self.add(name, KnownBy::Key(Box::new(key)), true)
     }
 
-    fn add(mut self, name: &str, key: PublicKey, classical: bool) -> Self {
-        self.issuers.push(NewIssuer { name: name.to_owned(), key, classical });
+    /// Lets everybody register as the issuer `name` who has a certificate with
+    /// that name under `root`, one for ML-DSA. **Whoever issues certificates
+    /// there decides who that is.**
+    #[must_use]
+    pub fn issuer_root(self, name: &str, root: TrustAnchor) -> Self {
+        self.add(name, KnownBy::Root(root), false)
+    }
+
+    /// The same with a classical root, and lets the issuer sign with classical
+    /// keys. **These signatures are not post-quantum**, and the policy in the log
+    /// says so.
+    #[must_use]
+    pub fn classical_issuer_root(self, name: &str, root: TrustAnchor) -> Self {
+        self.add(name, KnownBy::Root(root), true)
+    }
+
+    fn add(mut self, name: &str, known_by: KnownBy, classical: bool) -> Self {
+        self.issuers.push(NewIssuer { name: name.to_owned(), known_by, classical });
         self
     }
 
@@ -332,21 +353,33 @@ impl PolicyChanges {
     /// As [`Setup::issuer`].
     #[must_use]
     pub fn issuer(self, name: &str, key: PublicKey) -> Self {
-        self.add(name, key, false)
+        self.add(name, KnownBy::Key(Box::new(key)), false)
     }
 
     /// As [`Setup::classical_issuer`].
     #[must_use]
     pub fn classical_issuer(self, name: &str, key: PublicKey) -> Self {
-        self.add(name, key, true)
+        self.add(name, KnownBy::Key(Box::new(key)), true)
     }
 
-    fn add(mut self, name: &str, key: PublicKey, classical: bool) -> Self {
-        self.added.push(NewIssuer { name: name.to_owned(), key, classical });
+    /// As [`Setup::issuer_root`].
+    #[must_use]
+    pub fn issuer_root(self, name: &str, root: TrustAnchor) -> Self {
+        self.add(name, KnownBy::Root(root), false)
+    }
+
+    /// As [`Setup::classical_issuer_root`].
+    #[must_use]
+    pub fn classical_issuer_root(self, name: &str, root: TrustAnchor) -> Self {
+        self.add(name, KnownBy::Root(root), true)
+    }
+
+    fn add(mut self, name: &str, known_by: KnownBy, classical: bool) -> Self {
+        self.added.push(NewIssuer { name: name.to_owned(), known_by, classical });
         self
     }
 
-    /// Takes an issuer out, with all its keys.
+    /// Takes an issuer out, with all its keys and roots.
     #[must_use]
     pub fn without_issuer(mut self, name: &str) -> Self {
         self.removed.push(name.to_owned());
@@ -1020,15 +1053,20 @@ impl Service {
     pub fn register(&self, statement: &[u8]) -> Result<Registered, RegisterError> {
         let statement = Statement::read(statement).map_err(Refusal::from)?;
         let (id, form) = policy::registered(&statement);
-        if let Err(refusal) = self.rules.policy.check(&statement) {
-            // The service's own statements do not pass, but are in the log.
-            if self.rules.policy.is_own(&statement)
-                && let Some(receipt) = self.receipt(&id)?
-            {
-                return Ok(Registered { id, receipt });
+        let time = self.numbers.not_before(now()?);
+        let certificates = match self.rules.policy.check(&statement, time) {
+            Ok(certificates) => certificates,
+            Err(refusal) => {
+                // The service's own statements do not pass, but are in the log. And
+                // what is in the log stays there when its certificates expire.
+                let can_be_there = self.rules.policy.is_own(&statement)
+                    || refusal.word() == Category::CertificateTime.as_str();
+                if can_be_there && let Some(receipt) = self.receipt(&id)? {
+                    return Ok(Registered { id, receipt });
+                }
+                return Err(refusal.into());
             }
-            return Err(refusal.into());
-        }
+        };
         self.standing()?.check()?;
         if self.disks().too_low {
             let detail = "read-only: the disk of the log or of its anchor file is almost full";
@@ -1045,9 +1083,11 @@ impl Service {
             };
         }
         let place = {
-            let new = New { id, statement: form, classical: policy::is_classical(&statement) };
+            let classical = policy::is_classical(&statement, certificates.as_ref());
+            let new = New { id, statement: form, classical, certificates };
             self.queue.register(&self.store, &self.signer, now, new)?
         };
+        let place = place.ok_or_else(roots::expired)?;
         if let Some(rates) = self.rates().filter(|_| place.is_new) {
             rates.add_entry(statement.issuer());
         }

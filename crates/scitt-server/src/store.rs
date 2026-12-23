@@ -11,6 +11,7 @@ use std::time::Instant;
 
 use memchr::memmem;
 use rusqlite::{Connection, OpenFlags, OptionalExtension as _, TransactionBehavior, params};
+use scitt::certificate::CertificatePath;
 use scitt::checkpoint::{Cosignature, KeyLine, SignedCheckpoint};
 use scitt::policy::Policy as WitnessPolicy;
 use scitt::receipt::InclusionProof;
@@ -103,6 +104,8 @@ pub(crate) struct New {
     pub(crate) id: Hash,
     pub(crate) statement: Vec<u8>,
     pub(crate) classical: bool,
+    /// The certificates by which its issuer is known.
+    pub(crate) certificates: Option<CertificatePath>,
 }
 
 /// What the anchor file and the witnesses say about the log. It registers only
@@ -510,7 +513,9 @@ impl Store {
     }
 
     /// Adds the statements that are not in the log yet, in one commit, and
-    /// returns the place of each when they are on the disk.
+    /// returns the place of each when they are on the disk. One whose
+    /// certificates are not valid at the time of registration is left out, and
+    /// has no place.
     ///
     /// After an error nothing more is read or written: what is on the disk is
     /// known only when the log is opened again.
@@ -519,20 +524,22 @@ impl Store {
         statements: Vec<New>,
         time: u64,
         signer: &Signer,
-    ) -> Result<Vec<Place>, Error> {
+    ) -> Result<Vec<Option<Place>>, Error> {
         let time = self.not_before(time);
         let mut new: Vec<Entry> = Vec::new();
-        let mut places: Vec<(u64, u64, bool)> = Vec::with_capacity(statements.len());
+        let mut places: Vec<Option<(u64, u64, bool)>> = Vec::with_capacity(statements.len());
         let mut in_batch: HashMap<Hash, u64> = HashMap::new();
-        for New { id, statement, classical } in statements {
+        for New { id, statement, classical, certificates } in statements {
             if let Some(index) = in_batch.get(&id) {
-                places.push((*index, time, false));
+                places.push(Some((*index, time, false)));
             } else if let Some(found) = self.find(&id)? {
-                places.push((found.index, found.time, false));
+                places.push(Some((found.index, found.time, false)));
+            } else if certificates.is_some_and(|path| !path.is_valid_at(time)) {
+                places.push(None);
             } else {
                 let index = self.size + new.len() as u64;
                 in_batch.insert(id, index);
-                places.push((index, time, true));
+                places.push(Some((index, time, true)));
                 new.push(Entry { index, id, time, statement, classical });
             }
         }
@@ -541,7 +548,7 @@ impl Store {
         }
         let mut tree = Tree::new(&self.db, self.size);
         let witnessed = self.witnessed_size();
-        let place = |(index, time, is_new)| {
+        let mut place = |(index, time, is_new)| {
             let proof = match witnessed {
                 // Somebody sent an older statement again.
                 Some(size) if size > index && size < self.size => {
@@ -551,7 +558,7 @@ impl Store {
             };
             Ok(Place { time, proof, is_new })
         };
-        places.into_iter().map(place).collect()
+        places.into_iter().map(|found| found.map(&mut place).transpose()).collect()
     }
 
     /// `time`, or that of the newest entry if the clock was set back. The time

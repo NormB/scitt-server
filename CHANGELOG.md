@@ -70,6 +70,18 @@ an older, shorter form.
   - Do: Set another number with `--connections-per-address`, or `none`. Name your proxies with `--trusted-proxy`.
   - Limit: An IPv6 /64 counts as one address, a larger network as many.
   - Docs: [Limits for clients](crates/scitt-server/README.md#limits-for-clients)
+- **`scitt-server`: the policy can name an issuer by a root certificate.**
+  - Effect: With `--issuer-root`, a statement registers if its certificates lead to that root, are valid and name the issuer.
+  - Limit: Certificates need ML-DSA (FIPS 204), unless `--classical-issuer-root` allows others. Older versions refuse such a policy. Any authority below the root can name the issuer.
+  - Docs: [Certificates of issuers](crates/scitt-server/README.md#certificates-of-issuers)
+- **`scitt-client`: sign with a certificate, and verify with a root.**
+  - Effect: `sign --certificates` puts them into the statement. `verify --issuer-root` checks them at the time of registration that the receipt shows.
+  - Limit: Without a receipt the time is now. Whether a certificate was revoked is not checked.
+  - Docs: [Certificates](crates/scitt-client/README.md#certificates)
+- **`scitt`: the module `certificate` checks the certificates of an issuer.**
+  - Effect: `Statement::verify_with_certificates` needs trusted certificates, rules and a time. `Category` has three more variants, and `Part` has `Certificates`.
+  - Limit: Paths need ML-DSA (FIPS 204) unless `PathRules::allow_classical` is set.
+  - Docs: [Library](crates/scitt/README.md)
 
 ### Changed
 

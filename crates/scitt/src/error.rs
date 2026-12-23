@@ -36,6 +36,13 @@ pub enum Category {
     Quorum,
     /// The address of a service has a wrong form, or is not on its host.
     Url,
+    /// The certificates of an issuer do not lead to a trusted one, or a rule for
+    /// one of them is broken.
+    Chain,
+    /// A certificate had expired, or was not valid yet.
+    CertificateTime,
+    /// The issuer's certificate does not have the name of the issuer.
+    CertificateName,
     /// A size limit is exceeded.
     Limit,
 }
@@ -57,6 +64,9 @@ impl Category {
             Self::Note => "note",
             Self::Quorum => "quorum",
             Self::Url => "url",
+            Self::Chain => "chain",
+            Self::CertificateTime => "certificate-time",
+            Self::CertificateName => "certificate-name",
             Self::Limit => "limit",
         }
     }

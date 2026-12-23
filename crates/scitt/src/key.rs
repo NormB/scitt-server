@@ -647,7 +647,12 @@ impl PublicKey {
         self.verify_with(Scheme::Usual, message, signature)
     }
 
-    fn verify_with(&self, scheme: Scheme, message: &[u8], signature: &[u8]) -> Result<(), Error> {
+    pub(crate) fn verify_with(
+        &self,
+        scheme: Scheme,
+        message: &[u8],
+        signature: &[u8],
+    ) -> Result<(), Error> {
         self.key_type.check_signature_len(signature)?;
         // An RSA signature is as long as the modulus.
         let len_ok = self.rsa.as_ref().is_none_or(|key| key.modulus.len() == signature.len());
