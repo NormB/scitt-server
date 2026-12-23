@@ -413,6 +413,8 @@ fn start() {
         let server = data.start(None);
         let (time, process) = (begin.elapsed().as_secs_f64(), server.child.id());
         let memory = memory(process, "VmHWM:");
+        // It answers when the record for the next start is written.
+        assert_eq!(server.get("/").status, 200, "it answers");
         println!("| {run} | {time:.2} | {:.2} | {memory} | {} |", processor_time(process), load());
     }
     for name in ["log.sqlite", "log.sqlite-wal"] {
