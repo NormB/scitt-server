@@ -327,9 +327,6 @@ def main(argv):
     problems = list(check(out, datetime.date.today(), versions))
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     problems += [f"README.md names {other}, which is not the one in website/data/crates.toml" for other in other_versions(readme, versions)]
-    today = read_front(ROOT / "website/content/_index.md")["extra"]["pq_today"]
-    if today != versions["scitt-server"]:
-        problems.append(f"website/content/_index.md, pq_today: {today} is not the version of scitt-server")
     return report(problems)
 
 

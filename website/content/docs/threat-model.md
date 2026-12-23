@@ -25,7 +25,7 @@ planned.
 | Who | What | What is there | What remains |
 |---|---|---|---|
 | Somebody on the network | Reads or changes traffic | TLS; statements and receipts are signed | They see who talks to whom |
-| Somebody who records traffic | Reads it years later with a quantum computer | X25519MLKEM768, if both sides have it | A classical connection of an older peer |
+| Somebody who records traffic | Reads it years later with a quantum computer | TLS only with ML-KEM | A classical connection, if the operator allows it with `--allow-classical-tls` |
 | Any client | Sends many requests | Limits on size, time, connections and waiting requests | **No rate limits.** A flood needs help from the network |
 | Any client | Sends malformed input | Strict parsing, limits, fuzzing, no `unsafe` | Faults in libraries |
 | A listed issuer | Registers false statements, or text dressed as a digest | It is signed in its name, for ever; the policy can remove it | What is registered stays |

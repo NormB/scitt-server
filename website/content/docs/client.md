@@ -17,6 +17,9 @@ Every command prints one JSON object with `result`, which is `ok` or `error`. An
 error also has `error`, a word for programs, and `message`, a sentence. No command
 writes over a file.
 
+Post-quantum algorithms are the default: ML-KEM for the connection, ML-DSA for the
+key and the receipt. What is weaker is an option that says so.
+
 ## scitt-client keygen
 
 Makes a key pair: the private key in the file, for its owner only and not
@@ -24,7 +27,7 @@ encrypted, and the public key beside it with `.pub` added.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--algorithm` | Required | `ml-dsa-65`, which is [post-quantum](@/docs/post-quantum.md), or `es256` |
+| `--algorithm` | `ml-dsa-65` | `ml-dsa-65` or `ml-dsa-87`, which are [post-quantum](@/docs/post-quantum.md), or `es256`, with a warning |
 | `--out` | Required | The file for the private key |
 
 ## scitt-client sign
@@ -50,6 +53,7 @@ compare the thumbprint with one that you got another way.
 |---|---|---|
 | `--url` | Required | The service: `https`, or `http://127.0.0.1:PORT` for one on this machine |
 | `--ca` | The authorities of the system | Trust only the certificate authorities in this PEM file |
+| `--allow-classical-tls` | Off | Allow TLS without ML-KEM, and TLS 1.2 |
 | `--out` | Required | The file for the keys |
 
 ```sh
@@ -68,11 +72,13 @@ Registers a statement, checks the receipt, and only then saves it.
 |---|---|---|
 | `--url` | Required | The service |
 | `--ca` | The authorities of the system | Trust only the certificate authorities in this PEM file |
+| `--allow-classical-tls` | Off | Allow TLS without ML-KEM, and TLS 1.2 |
 | `--service-key` | Required | The public key of the service, or several in one file |
 | `--service-name` | None | Require that the receipt names this service |
 | `--timeout` | `60` | The longest time for all requests together, in seconds |
 | `--resume` | None | Send nothing, and fetch the receipt from the location that an earlier run printed |
 | `--algorithm` | None | With `--resume`: ask for a receipt under this algorithm, of a service that has several keys |
+| `--allow-classical-receipt` | Off | Take a receipt that is not signed with ML-DSA. Without it, nothing is sent unless `--service-key` has a key for ML-DSA |
 | `--out` | Required | The file for the receipt |
 
 ## scitt-client verify
@@ -88,6 +94,7 @@ It prints what is proven and what is not.
 | `--receipt` | None | The receipt. Needs `--service-key` |
 | `--service-key` | None | The public key of the service, or several in one file |
 | `--service-name` | None | Require that the receipt names this service |
+| `--require-post-quantum` | Off | End with status 11 if a signature is not ML-DSA |
 
 ## scitt-client inspect
 
@@ -99,7 +106,7 @@ scitt-client inspect release.statement | jq -c '[.issuer, .subject, .algorithm]'
 ```
 
 ```text
-["https://issuer.example","urn:example:release:2.1",-49]
+["https://issuer.example","urn:example:release:2.1","ML-DSA-65"]
 ```
 
 ## Exit status
@@ -111,12 +118,14 @@ scitt-client inspect release.statement | jq -c '[.issuer, .subject, .algorithm]'
 | 2 | The command line is wrong. There is no JSON then |
 | 3 | An input is malformed or breaks a rule |
 | 4 | A check failed: signature, receipt or file |
-| 5 | The service refused the statement |
+| 5 | The service refused the statement, or a receipt for it |
 | 6 | The service accepted the statement, and no receipt came in time. `location` is for `--resume` |
-| 7 | Not registered: no connection, or the service is too busy |
-| 8 | Unknown whether it is registered: the answer was lost |
+| 7 | Nothing was registered now: no connection, none with ML-KEM, or the service is too busy |
+| 8 | Unknown whether it is registered: the answer was lost, or `--resume` got none |
 | 9 | The service does not keep to the protocol |
 | 10 | No receipt under the algorithm of `--algorithm`. This says nothing about whether the statement is registered |
+| 11 | Everything verifies, and a signature is not post-quantum. Only with `--require-post-quantum` |
+| 12 | The statement **is** registered, and only a classical receipt came. It is checked and saved |
 
 **After 8** a service such as scitt-server, which names an entry by the hash of
 the statement, can be asked with `--resume /entries/<entry>`. `entry` is in the
@@ -124,8 +133,8 @@ output. Or send the statement again: the same one never gets a second entry ther
 
 ## On the network
 
-- `https` with TLS 1.3 or 1.2, and X25519MLKEM768 first. `http` is for an address
-  such as `127.0.0.1` only, not for a name.
+- `https` with TLS 1.3 and ML-KEM. A service without it is refused, and nothing is
+  sent. `http` is for an address such as `127.0.0.1` only, not for a name.
 - No redirect is followed, and no proxy is used: the variables such as
   `HTTPS_PROXY` are ignored.
 - At most 4 requests send the statement, and 16 ask for the receipt.

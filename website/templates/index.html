@@ -40,10 +40,10 @@
   <h2 id="post-quantum-title">{{ x.pq_title }}</h2>
   <p class="section-lead">{{ x.pq_intro }}</p>
   <table tabindex="0">
-    <thead><tr><th>Where</th><th>Today, {{ x.pq_today }}</th><th>From {{ x.pq_from }}</th></tr></thead>
+    <thead><tr><th>Where</th><th>Default</th><th>The weaker choice, by name</th></tr></thead>
     <tbody>
     {% for r in x.pq %}
-      <tr><td><strong>{{ r.where }}</strong></td><td>{{ r.today }}</td><td>{{ r.next }}</td></tr>
+      <tr><td><strong>{{ r.where }}</strong></td><td>{{ r.default }}</td><td>{{ r.weaker | markdown(inline=true) | safe }}</td></tr>
     {% endfor %}
     </tbody>
   </table>
@@ -57,7 +57,7 @@
       <ul>{% for t in x.pq_costs %}<li>{{ t | markdown(inline=true) | safe }}</li>{% endfor %}</ul>
     </div>
   </div>
-  <p><a href="{{ get_url(path='@/docs/post-quantum.md') }}">Post-quantum</a> has the standards, how to use it today, and how to serve older peers.</p>
+  <p><a href="{{ get_url(path='@/docs/post-quantum.md') }}">Post-quantum</a> has the standards, what it does not protect, and how to serve older peers.</p>
 </section>
 
 <section class="home-section" id="how-it-works" aria-labelledby="how-it-works-title">

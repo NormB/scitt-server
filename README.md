@@ -15,22 +15,22 @@ A small transparency service that anyone can host, for
 Transparency and Trust. It records signed statements in a log that can only
 grow, and answers with receipts that anyone can check offline.
 
-**Post-quantum first.** Algorithms that are meant to resist quantum computers are
-there today, and required by default from 0.1.0-alpha.3:
+**Post-quantum by default.** Algorithms that are meant to resist quantum computers
+are required. Whatever is weaker is an option that says so:
 
-| Where | Today, 0.1.0-alpha.2 | From 0.1.0-alpha.3 |
-|---|---|---|
-| Connections | X25519MLKEM768 first; a classical exchange with a peer that does not have it | TLS 1.3 with ML-KEM only |
-| Receipts | ML-DSA-65 with `--algorithm ml-dsa-65`, else ES256 | ML-DSA always |
-| Checkpoints | ML-DSA-44 beside Ed25519, in a log with ML-DSA receipts | ML-DSA-44 always |
-| Issuers | ML-DSA-65 and ML-DSA-87 are accepted, and classical algorithms too | ML-DSA only, unless the signed policy admits a classical algorithm for an issuer |
+| Where | Default |
+|---|---|
+| Connections | TLS 1.3 with ML-KEM only |
+| Receipts | ML-DSA-65, or ML-DSA-87 |
+| Checkpoints | ML-DSA-44 |
+| Issuers | ML-DSA only, unless the signed policy admits a classical algorithm for an issuer |
 
 ML-KEM ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)) protects traffic
 that is recorded today. ML-DSA ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final))
 protects signatures for the years a log lives. The price: larger statements, and
 peers that do not know the algorithms yet.
-[Post-quantum](https://scitt-server.com/docs/post-quantum/) says how to use them
-now and how to serve older peers.
+[Post-quantum](https://scitt-server.com/docs/post-quantum/) says how to serve older
+peers.
 
 > [!WARNING]
 > **Experimental: do not use it for anything real.** The programs and the format
@@ -92,12 +92,12 @@ It is meant for any project that signs statements.
 | Part | Today |
 |---|---|
 | Interface | `POST /entries`, `GET /entries/{id}` and the keys, after [draft-ietf-scitt-scrapi-11](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11) |
-| Receipts | COSE receipts ([RFC 9942](https://www.rfc-editor.org/rfc/rfc9942.html)) with ES256, or with ML-DSA-65 against quantum computers |
+| Receipts | COSE receipts ([RFC 9942](https://www.rfc-editor.org/rfc/rfc9942.html)) with ML-DSA-65 or ML-DSA-87 |
 | Log | A Merkle tree ([RFC 9162](https://www.rfc-editor.org/rfc/rfc9162.html)) in one SQLite file, with a signed checkpoint for each commit |
 | Reading it | Everybody can read the whole log: tiles and checkpoints in the formats of [C2SP](https://c2sp.org/), statements with their times |
 | Policy | Who may register is an entry of the log, signed by an operator key that is not on the server |
 | Old copies | An anchor file outside the log shows a start from an old backup; the service then registers nothing |
-| Network | TLS 1.3 and 1.2, with the post-quantum key exchange X25519MLKEM768 first |
+| Network | TLS 1.3, only with a post-quantum key exchange (ML-KEM) |
 | Operation | Backup while it runs, a check of the whole log offline, numbers for Prometheus |
 | Cryptography | AWS-LC, or OpenSSL 3.5 or later, chosen when building. Nothing is validated under FIPS 140-3 |
 
@@ -106,7 +106,7 @@ It is meant for any project that signs statements.
 Linux or another Unix, Rust 1.99 and a C compiler:
 
 ```sh
-cargo install --locked scitt-server@0.1.0-alpha.2 scitt-client@0.1.0-alpha.2
+cargo install --locked scitt-server@0.1.0-alpha.3 scitt-client@0.1.0-alpha.3
 ```
 
 There are no ready-made programs to download. Then:

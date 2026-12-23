@@ -17,8 +17,8 @@ They are alphas: each version can change the interface, so depend on one exactly
 
 ```toml
 [dependencies]
-scitt = "=0.1.0-alpha.3"
-scitt-client = { version = "=0.1.0-alpha.2", default-features = false, features = ["aws-lc"] }
+scitt = "=0.1.0-alpha.4"
+scitt-client = { version = "=0.1.0-alpha.3", default-features = false, features = ["aws-lc"] }
 ```
 
 ## Check a receipt
@@ -52,16 +52,17 @@ fn check(
 use scitt::client::Options;
 use scitt::key::PublicKey;
 use scitt::receipt::TrustedLog;
-use scitt_client::{Client, Roots};
+use scitt_client::{Client, Settings};
 
 let key = PublicKey::from_pem(&std::fs::read_to_string("service.pem")?)?;
 let log = TrustedLog::with_key(key);
-let client = Client::new("https://log.example", &Roots::Platform)?;
-let registered = client.register(std::fs::read("statement")?, &log, Options::default())?;
+let client = Client::new("https://log.example", &Settings::default())?;
+let registered = client.register(std::fs::read("statement")?, &log, &Options::default())?;
 std::fs::write("receipt", registered.receipt())?;
 ```
 
-The receipt was checked before you get it. A program with another HTTP library, or
+The receipt was checked before you get it. `Settings` has the defaults of the
+command: TLS with ML-KEM and an ML-DSA receipt. A program with another HTTP library, or
 an asynchronous one, takes the module `client` of `scitt`: it says which request
 to send next, and you send it.
 
@@ -74,6 +75,7 @@ to send next, and you send it.
 | `checkpoint` | Signed checkpoints and the cosignatures of witnesses |
 | `policy` | Which logs and witnesses a caller trusts, and how many are enough |
 | `log_proof` | One file that proves an entry and its position |
+| `post_quantum` | Whether every signature of an entry is ML-DSA |
 | `client` | The rules of a registration, without a connection |
 | `tree`, `tile` | The Merkle tree, its proofs, and the files that a log serves |
 | `key` | Public keys and algorithms |

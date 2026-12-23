@@ -32,7 +32,7 @@ Copy the private keys once, to another place, and keep them there:
 | File | Needed to |
 |---|---|
 | `receipt-key.pem` | Give receipts |
-| `checkpoint-key.pem`, `checkpoint-key-ml-dsa-44.pem` | Register anything |
+| `checkpoint-key.pem`, and `checkpoint-key-ed25519.pem` if there is one | Register anything |
 | `operator-key.pem` | Change the policy, or [override](#if-the-anchor-file-is-lost) |
 
 There is no way to replace a lost key in this version.

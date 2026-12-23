@@ -5,15 +5,11 @@ template = "index.html"
 [extra]
 eyebrow = "Open source · Written in Rust · One program, one SQLite file"
 lead = "scitt-server records signed statements in a log that can only grow, and answers each with a receipt that anyone can check offline. It follows SCITT, the IETF architecture for the transparency of supply chains."
-pq_line = "**Post-quantum:** key exchange with ML-KEM and signatures with ML-DSA (FIPS 203 and 204) are there today, and required by default from 0.1.0-alpha.3. See [post-quantum](@/docs/post-quantum.md)."
+pq_line = "**Post-quantum by default:** key exchange with ML-KEM and signatures with ML-DSA (FIPS 203 and 204) are required. Whatever is weaker is an option that says so. See [post-quantum](@/docs/post-quantum.md)."
 
-# The section on post-quantum. `pq_today` is the version of scitt-server and
-# scitt-client that the middle column is about; scripts/website.py compares it
-# with data/crates.toml.
-pq_title = "Post-quantum first"
-pq_intro = "A log is meant to be checked for years, and its traffic can be recorded today. So the project requires post-quantum algorithms by default from its next release on; in the current one they are there to choose."
-pq_today = "0.1.0-alpha.2"
-pq_from = "0.1.0-alpha.3"
+# The section on post-quantum.
+pq_title = "Post-quantum by default"
+pq_intro = "A log is meant to be checked for years, and its traffic can be recorded today. So both programs require post-quantum algorithms. Each weaker choice is an option with a name, and it can be seen."
 pq_protects = [
   "**ML-KEM** (FIPS 203) protects traffic that somebody records today and could read later with a quantum computer.",
   "**ML-DSA** (FIPS 204) protects signatures for the years that a log lives, against somebody who can forge a classical one by then and make a receipt with a date of today.",
@@ -22,28 +18,28 @@ pq_protects = [
 pq_costs = [
   "A statement signed with ML-DSA-65 has about 3.5 KB, not 0.25 KB, and its receipt about 4 KB.",
   "Many SCITT services and clients do not know ML-DSA yet and cannot check such a receipt.",
-  "From 0.1.0-alpha.3, older TLS clients connect only if the operator allows them with an option that says so.",
+  "Older TLS clients, such as those on OpenSSL before 3.5, connect only if the operator allows them.",
 ]
 
 [[extra.pq]]
 where = "Connections"
-today = "X25519MLKEM768 comes first; a classical exchange with a peer that does not have it"
-next = "TLS 1.3 with ML-KEM only"
+default = "TLS 1.3 with ML-KEM only"
+weaker = "`--allow-classical-tls`, for the service and for the client"
 
 [[extra.pq]]
 where = "Receipts"
-today = "ML-DSA-65 with --algorithm ml-dsa-65, else ES256"
-next = "ML-DSA always"
+default = "ML-DSA-65, or ML-DSA-87"
+weaker = "None in the service. The client takes one of another service with `--allow-classical-receipt`"
 
 [[extra.pq]]
 where = "Checkpoints"
-today = "ML-DSA-44 beside Ed25519, in a log with ML-DSA receipts"
-next = "ML-DSA-44 always"
+default = "ML-DSA-44"
+weaker = "A signature with Ed25519 beside it, with `--classical-checkpoint-key`"
 
 [[extra.pq]]
 where = "Issuers"
-today = "ML-DSA-65 and ML-DSA-87 are accepted, and classical algorithms too"
-next = "ML-DSA only, unless the signed policy admits a classical algorithm for an issuer"
+default = "ML-DSA-65 or ML-DSA-87"
+weaker = "One issuer at a time, with `--classical-issuer`. The signed policy in the log names it"
 
 [[extra.start]]
 title = "Install"
@@ -108,7 +104,7 @@ link_text = "Run it under systemd"
 
 ## Known limitations
 
-Of scitt-server 0.1.0-alpha.2; [status](@/docs/status.md) has the whole list.
+Of scitt-server 0.1.0-alpha.3; [status](@/docs/status.md) has the whole list.
 
 - **No witnesses.** An operator can show different logs to different people, and
   nobody notices unless users compare checkpoints.
