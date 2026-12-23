@@ -2,7 +2,7 @@
 
 State: 22 December 2026, while only alphas are published. This document gives the
 reasons. The exact rules are in [spec.md](spec.md); where the two differ, the
-specification holds. D1 to D18 are the decisions in
+specification holds. D1 to D19 are the decisions in
 [decisions.md](decisions.md).
 
 How to read the claims: a linked claim was read at that source, in the
@@ -20,7 +20,8 @@ answers each with a receipt that can be checked offline. The proposal:
 | Interface | All of SCRAPI 11, plus read-only resources for auditors |
 | What is logged | Signed statements over a **hash** only ([RFC 9995][rfc9995]); everything else is refused by default |
 | Log | RFC 9162 SHA-256 tree in one SQLite file, one writer, served as [C2SP tiles][tiles] |
-| Receipts | COSE receipts ([RFC 9942][rfc9942]), classic (ES256) and post-quantum (ML-DSA) |
+| Receipts | COSE receipts ([RFC 9942][rfc9942]) |
+| Post-quantum | Required by default: ML-KEM for traffic, ML-DSA for signatures (D19) |
 | Against a lying operator | Signed checkpoints, cosigned by independent witnesses over the [C2SP witness protocol][witness] |
 | Policy | Itself a signed statement in the log, as [RFC 9943][rfc9943] section 5.1.1.1 requires |
 | Shape | One program, and a library `scitt` that sipnab and vcon-server share |
@@ -279,19 +280,21 @@ P-256 certificate, 1,033 with two. Tree, digests and index take about 0.12 GB
 per million entries (index 46 MB, two sets of 32-byte hashes 64 MB, and
 overhead).
 
-| Per million entries | `kid` | 1 certificate | 2 certificates |
-|---|---|---|---|
-| Disk | 0.4 GB | 0.8 GB | 1.2 GB |
+These are classical signatures. With `kid` and ML-DSA-65, the default (D19), a
+statement has 3,464 bytes, with ML-DSA-87 4,815.
 
-| Load | Entries in 10 years | Disk in 10 years |
-|---|---|---|
-| 10,000 a day | 37 million | 14 to 44 GB |
-| 100,000 a day | 365 million | 140 to 440 GB |
-| 1 million a day | 3.7 billion | 1.4 to 4.4 TB |
+| Per million entries | ML-DSA-65, `kid` | ML-DSA-87, `kid` | ES256, `kid` | ES256, 1 certificate | ES256, 2 certificates |
+|---|---|---|---|---|---|
+| Disk | 3.8 GB | 5.2 GB | 0.4 GB | 0.8 GB | 1.2 GB |
+
+| Load | Entries in 10 years | Disk with ML-DSA-65 | Disk with ES256 |
+|---|---|---|---|
+| 10,000 a day | 37 million | 140 GB | 14 to 44 GB |
+| 100,000 a day | 365 million | 1.4 TB | 140 to 440 GB |
+| 1 million a day | 3.7 billion | 14 TB | 1.4 to 4.4 TB |
 
 With little traffic nearly every entry gets a checkpoint of its own. That adds
-about 0.2 KB for each, or 3.5 KB if the log also signs with ML-DSA-44
-(measured on the test vectors), until old checkpoints may be deleted.
+about 3.4 KB for each, signed with ML-DSA-44 (measured on the test vectors), until old checkpoints may be deleted.
 
 Storing each certificate chain once would remove most of the difference
 between the columns. An ES256 receipt is about 0.9 KB at a million entries and

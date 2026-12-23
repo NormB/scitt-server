@@ -236,6 +236,19 @@ use it.
 | LIB-275 | A private key together with a public key, or with a second form of itself, that does not belong to it MUST be refused as `key`. | RFC 9881 6; as a condition: Own | Own test |
 | LIB-276 | Signing a statement or a receipt MUST refuse a key that is not one for its algorithm: `key`. -8 is refused as in LIB-254. | Section 3.5 | Own test |
 
+### 3.7 Post-quantum
+
+A signature is **post-quantum** here if it is ML-DSA (FIPS 204): -49 or -50 for
+statements and receipts, type `h'06'` for checkpoints and cosignatures. Every
+other one is **classical**.
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| LIB-280 | The library MUST read and check classical signatures as well: it has to understand what others make. It MUST say of every algorithm, key and key line whether it is post-quantum. | Own (D19) | Each algorithm of section 3.5, each type of section 6.1 |
+| LIB-281 | One type MUST answer for everything at once: given a checked statement and, if there are, its checked receipt and checked checkpoint, it says that all their signatures are post-quantum, or names the parts that are not: `statement`, `receipt`, `checkpoint`, `witnesses`. The checkpoint is named unless a line of type `h'06'` by a given key of the log verified. The witnesses are named if cosignatures of type `h'06'` alone do not satisfy the quorum; with `quorum none` they never are. A receipt for another entry than the statement's MUST be an error, `proof`, and not an answer. | Own (D19) | Every mix of statement, receipt and checkpoint; a quorum met only together with type `h'04'`; a receipt of another entry |
+| LIB-283 | The documentation of LIB-281 MUST say that the answer is about signatures only. It does not say that the checkpoint covers the entry: that takes LIB-431 or a proof file (LIB-532). Nor does it hold for extension lines of a checkpoint, which type `h'06'` does not sign. | Own (D19) | Review |
+| LIB-282 | The documentation MUST use the word "post-quantum" together with FIPS 203 or FIPS 204, and MUST NOT promise more: no "quantum-proof", no "quantum-safe". | Own (D19) | A search in CI |
+
 ## 4. Entries and the tree
 
 ### 4.1 What is hashed
@@ -429,13 +442,13 @@ line here.
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
-| LIB-501 | The library MUST write checkpoints with exactly three lines of text, a signature line of type `h'01'`, and, if the caller has such a key, a second one of type `h'06'`. The name in both is the origin. | tlog-checkpoint; no extension lines: its advice, as a rule: Own | `log-only`, `log-signs-twice`, byte for byte |
+| LIB-501 | The library MUST write checkpoints with exactly three lines of text and one or two signature lines, of type `h'06'`, `h'01'` or both, for the keys the caller has. The name in each is the origin. | tlog-checkpoint; no extension lines: its advice, as a rule: Own | `log-only`, `log-signs-twice`, `log-ml-dsa-only`, byte for byte |
 | LIB-502 | An origin or key name MUST be 1 to 255 bytes of UTF-8 without `+`, Unicode spaces or control characters. | tlog-cosignature | Own test |
 | LIB-503 | When reading: valid UTF-8; no byte below `h'20'` but LF; the last byte LF; text and signatures split at the last empty line; at least one signature line, and every one of the form above; size without leading zeros and at most 2^63-1; the root 32 bytes, and `H()` if the size is 0; base64 canonical. Else `note`. | signed-note, tlog-checkpoint, tlog-witness | `empty-log-other-root`, `leading-zero`, `no-blank-line`, `no-final-newline`, `carriage-return`, `root-31-bytes`, `root-not-canonical` |
 | LIB-504 | Extension lines MUST be accepted when reading, returned as unverified text, and included in the signed bytes. | tlog-checkpoint | `extension-line` |
 | LIB-505 | Two signature lines with the same name and key id MUST be refused: `note`. | tlog-checkpoint | `same-signature-twice` |
 | LIB-506 | Signatures of unknown keys MUST be ignored. A signature line whose name and key id are those of a known key and that does not verify MUST make the whole note invalid: `signature`. | signed-note | `unknown-signer`, `bad-cosignature`, `bad-ml-dsa-cosignature` |
-| LIB-507 | The caller gives one or more key lines of the log, and those of the witnesses. The origin MUST be compared first; another one is `issuer`. At least one line by a given key of the log MUST be there, and every line by a given key MUST verify; else the result is `signature`. The result MUST say which of them signed, so that a caller who trusts only the ML-DSA key gives only that one. | tlog-checkpoint | `other-origin`, `no-log-signature`, `wrong-signature`, `log-signs-twice` |
+| LIB-507 | The caller gives one or more key lines of the log, and those of the witnesses. The origin MUST be compared first; another one is `issuer`. At least one line by a given key of the log MUST be there, and every line by a given key MUST verify; else the result is `signature`. The result MUST say which of them signed, so that a caller who trusts only the ML-DSA key gives only that one: with both given, a line by the Ed25519 key alone is enough. | tlog-checkpoint | `other-origin`, `no-log-signature`, `wrong-signature`, `log-signs-twice` |
 | LIB-508 | The result MUST list each witness whose cosignature verified, with its time. Two key lines with the same public key MUST NOT count as two witnesses. | tlog-cosignature, tlog-policy | `two-witnesses`, `ml-dsa-witness`; own test |
 | LIB-509 | A key line MUST be refused if its key id is not the one computed from its name, type and key. | signed-note (recommended id); as a condition: Own | Own test |
 | LIB-510 | At least 16 signature lines MUST be accepted; more than 64, or a note over 262,144 bytes, is `limit`. | signed-note (16); upper bounds: Own | Own test |
@@ -603,7 +616,8 @@ n starts again at 0 when polling begins.
 | `statement.json`, `reject` | Refuse each with the given category, under `key` if the case names one, else under `reject_key` |
 | `tree.json` | Compute every root and path; accept every path; refuse each after any one bit is changed |
 | `receipt.json` | As above, each `accept` case with its own `entry`. For `accept`, also return the root, and size and index as unproven |
-| `checkpoint.json` | Read and write as given; the witnesses and times listed; the quorum as listed; the same categories |
+| `service.json` | For a server: accept or refuse each policy and `keys` statement, with the reason. `<name>` stands for the COSE key of that name in `keys.json`, in base64url |
+| `checkpoint.json` | Read and write as given; `accept_ml_dsa` with the key line `log_vkey_ml_dsa` alone; the witnesses and times listed; the quorum as listed; the same categories |
 | `keys.json` | Read `keys` and `rsa_keys`, with these thumbprints; refuse each of `reject` with its category |
 | `rsa.json` | As `statement.json` |
 | `ccf.json` | With the feature of 5.4: verify each `accept` and return its root; refuse each `reject` with its category. `signed_root` marks receipts whose signature is good: only the check itself refuses them |
@@ -635,7 +649,7 @@ says when, over what, and who may ask.
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
-| SRV-101 | The checks MUST be made in this order, and the first that fails gives the answer: length; rate limit; access token, if used; media type; SCITT level of section 3.3; profile of section 3.4 with the values of the policy; a policy row for `iss`; the issuer's key; the signature. | Own; signature and policy checks: 9943 6.3 | One statement for each check that fails it and all later ones |
+| SRV-101 | The checks MUST be made in this order, and the first that fails gives the answer: length; rate limit; access token, if used; media type; SCITT level of section 3.3; profile of section 3.4 with the values of the policy; a policy row for `iss`; the algorithm; the issuer's key; the signature. | Own; signature and policy checks: 9943 6.3 | One statement for each check that fails it and all later ones |
 | SRV-102 | Accepted media types: `application/cose` and `application/scitt-statement+cose`, with or without parameters. | SCRAPI 2.3, 9943 10.1 | Own test |
 | SRV-103 | What is stored and hashed MUST be the registered form of section 4.1. Attached receipts (394) are dropped. | 9943 6.3 | `transparent-form` gives the entry of `ed25519-kid` |
 | SRV-104 | Nothing outside the statement, the policy and the time MUST decide whether a statement is registered. Tokens, addresses and headers may only cause a refusal for that request. | SCRAPI 4.4.2.3 | Own test: the same statement with and without a token |
@@ -675,12 +689,11 @@ They are signed with an **operator key**, which is not needed on the server.
 
 | Member | Type | Meaning |
 |---|---|---|
-| `type`, `version` | `"policy"`, 1 | Version of this format |
+| `type`, `version` | `"policy"`, 2 | Version of this format |
 | `number`, `previous` | integer, text or null | SRV-206 |
 | `name` | URI | `iss` of receipts |
 | `origin` | text | Origin of checkpoints |
-| `operator_keys` | array | COSE keys, base64url. Who may sign the next service statement |
-| `algorithms` | array of integers | Statement signatures. Default: all of section 3.5 except -8 and -257 |
+| `operator_keys` | array | COSE keys, base64url, ML-DSA-65 or -87. Who may sign the next service statement |
 | `hash_algorithms` | array of integers | Default -16, -43, -44 |
 | `extra_headers` | array of integers | Labels allowed beyond LIB-243. Default none |
 | `limits` | object | `statement`, `iss`, `sub`, `certificates`; defaults of LIB-246 and LIB-247; `statement` at most 65,536 |
@@ -696,6 +709,7 @@ An issuer row:
 | Member | Meaning |
 |---|---|
 | `iss` | Compared byte for byte. One row for each |
+| `algorithms` | Numbers of section 3.5 that this issuer may sign with. Default -49 and -50. A classical number here is the operator's choice, and everybody can see it in the log |
 | `keys` | COSE keys. The statement's `kid` must be the thumbprint of one |
 | `roots` | Root certificates, DER in base64. `x5chain` must lead to one |
 | `name_in_certificate` | Default true: the first certificate must have `iss` as a URI name |
@@ -713,13 +727,18 @@ An issuer row:
 | SRV-217 | Every certificate in `x5chain` MUST be part of the path that was checked; reason `chain`. Otherwise a certificate could carry any content into the log. | Own (D3) | A foreign certificate added to a good chain |
 | SRV-218 | A policy with an issuer row for the log's own name MUST be refused, so that no issuer can speak as the service. | Own | Own test |
 | SRV-219 | A version of the program that does not check certificates MUST refuse a policy that has `roots`, and every statement with `x5chain` or `x5t`, reason `chain`. | Own: an operator must not believe that something is checked that is not | Own test |
+| SRV-223 | All `operator_keys` MUST be ML-DSA-65 or ML-DSA-87. Any one of them can sign the next policy, so the weakest would count. | Own (D19) | `operator-key-classical`, `operator-key-mixed` |
+| SRV-224 | `algorithms` in a row MUST NOT be empty, hold a number twice, or hold -8 or a number outside section 3.5. A row with a key that none of its algorithms can use MUST be refused. | Own (D19) | `algorithms-*`, `key-without-algorithm` in `service.json` |
+| SRV-225 | A classical issuer MUST be named as such by `policy sign`, by `policy next` and `apply`, and at every start. `init` and `policy next` MUST take a classical key only through an option that says so. | Own (D19) | Own test of each command |
+| SRV-226 | Every entry whose statement has a classical signature MUST be marked. `verify` MUST check the marks and give their number; the metrics MUST count new entries by both kinds. | Own (D19) | A mark that was changed |
+| SRV-227 | A log that begins with a policy of version 1 (0.1.0-alpha.2 and before) MUST be refused, with that reason. | Own: no log was meant to last yet | `version-1` |
 
 ### 11.3 The keys statement
 
 ```json
 {"type": "keys", "version": 1, "number": 1, "previous": null,
  "name": "https://log.example", "origin": "log.example/tlog/1",
- "receipt_keys": [{"alg": -7, "key": "<COSE key, base64url>", "state": "active"}],
+ "receipt_keys": [{"alg": -49, "key": "<COSE key, base64url>", "state": "active"}],
  "checkpoint_keys": ["<key line>"]}
 ```
 
@@ -737,6 +756,9 @@ An issuer row:
 | SRV-230 | The statement MUST be complete each time. One that leaves out a receipt key of the statement before, or makes a withdrawn key active again, MUST be refused. | SRV-505; Own | Own test |
 | SRV-231 | At least one receipt key MUST be active. `checkpoint_keys` MUST be present, and may be empty only until the first checkpoint is published. | SRV-504, SRV-601 | Own test |
 | SRV-232 | The service MUST NOT start if it does not have the private key of the first active receipt key. | Own | Refused start |
+| SRV-233 | The first active receipt key MUST be ML-DSA-65 or ML-DSA-87, so that a plain request gets a post-quantum receipt. Classical receipt keys MAY follow it, for clients that do not know ML-DSA (SRV-510). | Own (D19) | `keys-first-classical`, `keys-classical-second` |
+| SRV-234 | `checkpoint_keys` MUST hold a key line of type `h'06'`, and MAY hold one of type `h'01'` beside it. | Own (D19); tlog-checkpoint | `checkpoint-key-classical-only` |
+| SRV-235 | `init` without options MUST make ML-DSA-65 keys for receipts and for the operator, and an ML-DSA-44 key for checkpoints. ML-DSA-87 MAY be chosen for the first two. | Own (D19) | Own test |
 
 ### 11.4 Changing the policy or the keys
 
@@ -805,7 +827,7 @@ crash: it is ignored, and removed before the next line is written.
 | Too long | 413 | Statement Too Large | `length` |
 | Media type | 415 | Unsupported Media Type | `media-type` |
 | `encoding`, `header`, `critical`, `claims` | 400 | Malformed request | The category |
-| Algorithm not in the policy | 400 | Bad Signature Algorithm | `algorithm` |
+| Algorithm not in the issuer's row | 400 | Bad Signature Algorithm | `algorithm` |
 | No payload | 400 | Payload Missing | `payload-missing` |
 | Profile | 400 | Rejected | The reason word of section 3.4 |
 | Policy row | 400 | Rejected | `issuer`, `subject`, `key`, `chain`, `certificate-name`, `certificate-time` |
@@ -834,7 +856,11 @@ the interface and do not change.
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
-| SRV-410 | TLS 1.2 or later, or plain HTTP on a loopback address or a Unix socket. Plain HTTP on another address MUST need the option `--insecure-plain-http-on-network`, for example behind a proxy in a container, and MUST be logged as a warning at every start. | SCRAPI 4.4.1.2; Own | Refused start |
+| SRV-410 | TLS 1.3 only, or plain HTTP on a loopback address or a Unix socket. Plain HTTP on another address MUST need the option `--insecure-plain-http-on-network`, for example behind a proxy in a container, and MUST be logged as a warning at every start. | SCRAPI 4.4.1.2; Own (D19) | Refused start |
+| SRV-414 | The key exchange MUST contain ML-KEM ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)): X25519MLKEM768, SecP256r1MLKEM768 or SecP384r1MLKEM1024 of [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html), in this order, as far as the TLS library has them. A client that offers none MUST be refused, and the log line MUST say that this is the reason and name the option of SRV-415. | Own (D19) | A client for each group; one with secp256r1 only; one with TLS 1.2 only |
+| SRV-415 | The option `--allow-classical-tls` adds secp256r1, secp384r1 and TLS 1.2. It MUST be logged as a warning at every start and MUST show in the metrics. The metrics MUST count connections as post-quantum, classical, and refused for want of ML-KEM. | Own (D19): a weaker choice is named and visible | Own test of each count |
+| SRV-416 | On plain HTTP the start MUST say that the service cannot see whether the proxy in front of it uses ML-KEM, and the documentation MUST say that this is then the operator's task. The service MUST NOT take a header of the proxy as proof. | Own (D19) | Own test |
+| SRV-417 | The documentation MUST say that the certificate, and with it the proof of who the server is, stays classical: public authorities do not issue ML-DSA certificates yet. | Own (D19) | Review |
 | SRV-411 | Time to read a request, number of connections and length of the queue MUST be limited. | SCRAPI 4.4.1.1 | Own test: slow sender |
 | SRV-412 | Browsers MAY read from any origin; `POST` from another origin MUST NOT be enabled. | Own | Own test |
 | SRV-413 | No request, whatever its path, query, headers or body, MUST lead to an error of the log: SRV-306 stops the service, so such a request would stop it for everybody. A size, index or tile number over 2^63-1 is 404. | Own | Each number in a path at 2^63-1, 2^63 and 2^64; fuzzing of paths |
@@ -877,8 +903,8 @@ the interface and do not change.
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
-| SRV-601 | Each committed batch MUST give one checkpoint, signed with Ed25519, type `h'01'`, and also with ML-DSA-44, type `h'06'`, if the service has such a key. | [tlog-checkpoint][cp]; the [witness network](https://witness-network.org/participate) asks for this type | Own test |
-| SRV-607 | `init` MUST make the Ed25519 checkpoint key always, and one for ML-DSA-44 too if a receipt key is one for ML-DSA. The C2SP formats have no other ML-DSA for checkpoints. | tlog-cosignature; Own (D17) | Own test for each type of receipt key |
+| SRV-601 | Each committed batch MUST give one checkpoint, signed with ML-DSA-44, type `h'06'`, and also with Ed25519, type `h'01'`, if the log has such a key. The time in the first MUST NOT go back while the size grows. | [tlog-checkpoint][cp], [tlog-cosignature][cosig]; Own (D19) | Own test |
+| SRV-607 | The Ed25519 checkpoint key MUST be made only on request (`init --classical-checkpoint-key`). The reason for it: on 22 December 2026 the [witness network](https://witness-network.org/participate) asked logs for type `h'01'`. The documentation MUST say so, and that who wants post-quantum checkpoints trusts the ML-DSA key alone (LIB-507). | Own (D19) | Own test |
 | SRV-602 | The newest checkpoint MUST be sent to each witness of the policy, at most once in 10 seconds by default, with a proof from the size the witness last confirmed. | [tlog-witness][witness] | Against an outside witness |
 | SRV-603 | A cosignature MUST be checked before it is stored or served. | LIB-506 | Own test |
 | SRV-604 | On 409 with a size not above ours the service MUST send again with a proof from that size. | tlog-witness | Own test |
@@ -939,6 +965,20 @@ the interface and do not change.
 | O-8 | Whether `sub` may be missing from a receipt after a removal (SRV-804): 9943 section 6 requires it | SRV-804 |
 | O-10 | Form of access tokens | Stage 2, if they are kept |
 | O-11 | Which algorithms a policy for US government use allows, and the choice of the cryptographic library (D17) | Stage 2 |
+
+## Part 3: the program scitt-client
+
+## 20. Post-quantum in the client
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| CLI-101 | TLS as in SRV-410 and SRV-414. A service without ML-KEM MUST be refused. The message MUST say that TLS 1.3 with ML-KEM could not be agreed on, that the statement was not sent, and which alert came: TLS does not tell a client more. The option `--allow-classical-tls` allows it for one call and MUST give a warning. | Own (D19) | A service for each group; one without ML-KEM |
+| CLI-102 | `keygen` MUST make an ML-DSA-65 key if no algorithm is named, and MUST have ML-DSA-87 as a choice. For a classical one it MUST say on the terminal what it is. | Own (D19) | Own test |
+| CLI-103 | `verify` MUST name the algorithm of each signature it checks (statement, receipt, checkpoint, each cosignature) and say whether it is post-quantum. In the JSON output that is `signatures`, a list of objects with `part`, `algorithm`, `number` and `post_quantum`. A version that does not check checkpoints yet lists the first two only. | LIB-280 | Every mix |
+| CLI-104 | With `--require-post-quantum`, `verify` MUST fail if LIB-281 names a part, and MUST name it. The exit code is 11, another than that of a signature that does not verify. | LIB-281 | Every mix |
+| CLI-105 | `register` MUST ask for a post-quantum receipt by default, and so MUST `register --resume`. If none of the service keys given is ML-DSA, it MUST refuse **before** it sends the statement: an entry cannot be taken back. If the first receipt is classical, it MUST ask for one under a given ML-DSA key (LIB-616) before it judges the first, which can be under a key that was not given. Both requests share one deadline (LIB-622). | Own (D19) | A service with a classical key only; one with both |
+| CLI-106 | If no post-quantum receipt comes after the statement was sent, and the classical one that came verifies under a given key, the program MUST say that the statement is registered, keep that receipt, and end with exit code 12. If no receipt could be checked, it MUST NOT say that the statement is registered: it says that nothing is proven and that an entry may exist, keeps no receipt, and ends as for a receipt that does not verify. | Own (D19) | A service that ignores `alg`, with and without its classical key given |
+| CLI-107 | `--allow-classical-receipt` turns CLI-105 off for one call. Asking for a classical algorithm by name needs it too. | Own (D19) | Own test |
 
 [sc]: https://github.com/action-state-group/scitt-cose/tree/9131dcfa2f730938478a2604248dd1fe17c59d75/test-vectors
 [ccf]: https://datatracker.ietf.org/doc/html/draft-ietf-scitt-receipts-ccf-profile-08

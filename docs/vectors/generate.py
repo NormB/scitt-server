@@ -384,6 +384,7 @@ def ml_dsa(number, label):
 ISSUER_P384 = Ecdsa("scitt-server test vector: issuer p384", P_384)
 LOG_P384 = Ecdsa("scitt-server test vector: receipt p384", P_384)
 ISSUER_65, ISSUER_87 = ml_dsa(-49, "issuer ml-dsa-65"), ml_dsa(-50, "issuer ml-dsa-87")
+OPERATOR_65 = ml_dsa(-49, "operator ml-dsa-65")
 LOG_65, LOG_87 = ml_dsa(-49, "receipt ml-dsa-65"), ml_dsa(-50, "receipt ml-dsa-87")
 
 # RFC 9964 appendix A.2: the keys with a seed of zeros. Thumbprint, and the
@@ -411,6 +412,7 @@ KEYS = {
     "issuer-pq87": ISSUER_87,
     "receipt-pq65": LOG_65,
     "receipt-pq87": LOG_87,
+    "operator-pq65": OPERATOR_65,
 }
 
 # --- COSE --------------------------------------------------------------------
@@ -1018,6 +1020,8 @@ def checkpoint_vectors(entry):
         "name": "log-signs-twice", "witnesses": [],
         "note": plain + ml_dsa_line(ORIGIN, CHECKPOINT_44, 7, root, when),
     })
+    alone = {"name": "log-ml-dsa-only", "witnesses": [], "size": 7, "root": root,
+             "note": body + "\n" + ml_dsa_line(ORIGIN, CHECKPOINT_44, 7, root, when)}
     for g in good:
         g.update(size=7, root=root)
     bad = [
@@ -1045,6 +1049,7 @@ def checkpoint_vectors(entry):
         "log_vkey_ml_dsa": vkey(ORIGIN, 6, CHECKPOINT_44.public),
         "witness_vkeys": keys + [vkey(fourth, 6, WITNESS_44.public)],
         "accept": good,
+        "accept_ml_dsa": [alone],
         "reject": [{"name": a, "error": b, "note": c} for a, b, c in bad],
         "policy_2_of_3": "log %s\n" % vkey(ORIGIN, 1, CHECKPOINT.public)
         + "".join("witness w%d %s\n" % (i + 1, k) for i, k in enumerate(keys))
@@ -1483,6 +1488,78 @@ def ccf_vectors(entry):
     return {"statement": "ed25519-kid in statement.json", "entry": entry, "accept": good, "reject": bad}
 
 
+# --- policy and keys statements (spec sections 11.2 and 11.3) -----------------
+
+
+def service_vectors():
+    """JSON texts. <name> stands for a COSE key of keys.json, in base64url."""
+    row = {"iss": ISS, "algorithms": [-49, -50], "keys": ["<issuer-pq65>"]}
+    policy = {
+        "type": "policy", "version": 2, "number": 1, "previous": None, "name": LOG_ISS, "origin": ORIGIN,
+        "operator_keys": ["<operator-pq65>"], "hash_algorithms": [-16, -43, -44], "extra_headers": [],
+        "limits": {"statement": 49152, "iss": 512, "sub": 256, "certificates": 4}, "issuers": [row],
+        "witnesses": "quorum none\n", "receipt_after_quorum": False, "removal": False, "order": "none",
+        "runs_until": None,
+    }
+    line = vkey(ORIGIN, 6, CHECKPOINT_44.public)
+    old_line = vkey(ORIGIN, 1, CHECKPOINT.public)
+
+    def receipt_key(name, alg, state="active", **more):
+        return {"alg": alg, "key": "<%s>" % name, "state": state, **more}
+
+    first = receipt_key("receipt-pq65", -49)
+    keys = {"type": "keys", "version": 1, "number": 1, "previous": None, "name": LOG_ISS, "origin": ORIGIN,
+            "receipt_keys": [first], "checkpoint_keys": [line]}
+    cases = []
+
+    def case(name, accept, note, base, **change):
+        value = {k: v for k, v in {**base, **change}.items() if v != "absent"}
+        cases.append({"name": name, "accept": accept, "note": note, "json": json.dumps(value)})
+
+    def with_row(name, accept, note, **change):
+        case(name, accept, note, policy, issuers=[{k: v for k, v in {**row, **change}.items() if v != "absent"}])
+
+    case("policy", True, "every member", policy)
+    with_row("algorithms-default", True, "no algorithms in the row: -49 and -50", algorithms="absent")
+    with_row("algorithms-classical", True, "a classical issuer, visible in the log", algorithms=[-7], keys=["<issuer-p256>"])
+    with_row("algorithms-both", True, "an issuer on the way from ES256 to ML-DSA", algorithms=[-7, -49],
+             keys=["<issuer-p256>", "<issuer-pq65>"])
+    with_row("algorithms-empty", False, "an empty list", algorithms=[])
+    with_row("algorithms-twice", False, "a number twice", algorithms=[-49, -49])
+    with_row("algorithms-eddsa", False, "-8 is not for writing", algorithms=[-8], keys=["<issuer-ed25519>"])
+    with_row("algorithms-unknown", False, "a number outside section 3.5", algorithms=[-49, -999])
+    with_row("key-without-algorithm", False, "an ES256 key in a row without a classical number", keys=["<issuer-p256>"])
+    case("operator-key-classical", False, "an ES256 operator key", policy, operator_keys=["<issuer-p256>"])
+    case("operator-key-mixed", False, "one of two operator keys is classical", policy,
+         operator_keys=["<operator-pq65>", "<issuer-p256>"])
+    case("operator-key-none", False, "no operator key", policy, operator_keys=[])
+    case("global-algorithms", False, "the member of version 1", policy, algorithms=[-49])
+    case("version-1", False, "version 1", policy, version=1)
+    case("own-name", False, "an issuer with the name of the log", policy, issuers=[{**row, "iss": LOG_ISS}])
+    case("issuer-twice", False, "two rows for one issuer", policy, issuers=[row, row])
+    case("keys", True, "ML-DSA for receipts and checkpoints", keys)
+    case("keys-classical-second", True, "ES256 after ML-DSA", keys, receipt_keys=[first, receipt_key("receipt-p256", -7)])
+    case("keys-both-checkpoint-lines", True, "an Ed25519 key line beside the ML-DSA one", keys, checkpoint_keys=[line, old_line])
+    case("keys-first-classical", False, "ES256 before ML-DSA", keys, receipt_keys=[receipt_key("receipt-p256", -7), first])
+    case("keys-retired-first", False, "the first ACTIVE key is classical", keys,
+         receipt_keys=[receipt_key("receipt-pq65", -49, "retired"), receipt_key("receipt-p256", -7)])
+    case("keys-none-active", False, "no active key", keys, receipt_keys=[receipt_key("receipt-pq65", -49, "retired")])
+    case("keys-alg-of-other-key", False, "-7 for an ML-DSA key", keys, receipt_keys=[receipt_key("receipt-pq65", -7)])
+    case("keys-withdrawn-no-reason", False, "withdrawn without time and reason", keys,
+         receipt_keys=[first, receipt_key("receipt-pq87", -50, "withdrawn")])
+    case("keys-reason-not-withdrawn", False, "a reason for an active key", keys,
+         receipt_keys=[receipt_key("receipt-pq65", -49, at=IAT, reason="x")])
+    case("checkpoint-key-classical-only", False, "Ed25519 alone", keys, checkpoint_keys=[old_line])
+    case("checkpoint-key-other-name", False, "a key line with another name", keys,
+         checkpoint_keys=[vkey("other.example", 6, CHECKPOINT_44.public)])
+    whole = json.dumps(policy)
+    cases.append({"name": "member-twice", "accept": False, "note": "a member twice",
+                  "json": '{"type": "policy", ' + whole[1:]})
+    case("member-unknown", False, "a member that is not in the table", policy, colour="blue")
+    case("member-missing", False, "no origin", policy, origin="absent")
+    return {"cases": cases}
+
+
 # --- the client's state machine (spec section 7) -----------------------------
 
 BASE = "https://log.example"
@@ -1736,6 +1813,7 @@ def main():
     receipts = receipt_vectors(sha256(STATEMENT))
     write("receipt.json", receipts)
     write("ccf.json", ccf_vectors(sha256(STATEMENT)))
+    write("service.json", service_vectors())
     write("client.json", client_vectors())
     two = [next(r for r in receipts["accept"] if r["name"] == name) for name in ("es256", "ed25519")]
     other = next(r for r in receipts["reject"] if r["name"] == "unknown-vds")
