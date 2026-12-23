@@ -1,34 +1,86 @@
 # Security policy
 
-Only experimental alphas of `scitt`, `scitt-server` and `scitt-client` are
-published. They are not for real use, and no version is supported: a fix goes
-into the next alpha. Reports about the design and about the code on `main` are
-welcome now, while changes are cheap.
+## Reporting a vulnerability
 
-## Reporting a problem
+**Do not open a public issue for a security problem.**
 
-**Do not open a public issue for a security problem.** Report it privately
-through
+Report it privately through
 [GitHub's security advisories](https://github.com/NormB/scitt-server/security/advisories/new):
-on this repository, the Security tab, then "Report a vulnerability". Say:
+on this repository, open the Security tab and choose "Report a vulnerability".
+Include:
 
 - what the problem is, and in which file or section
 - how to reproduce it, or how an attack would go
-- what an attacker could gain
+- what an attacker could do with it
 - a name or handle for the credit, if you want one
 
-The maintainer answers in the advisory. The project has one maintainer, so no
-time for an answer is promised. A fix comes first; then the advisory is
-published, with the credit you asked for.
+## Response
 
-## What counts
+These are targets, not guarantees: the project has one maintainer.
 
-Anything that would let somebody:
+| Stage | Target |
+|---|---|
+| Acknowledgment | 48 hours |
+| Initial assessment | 7 days |
+| Fix for a critical problem | 30 days |
+| Public disclosure | After the fix is released |
 
-- get a receipt accepted for a statement that was not recorded
-- change, remove or reorder what is in a log without it being seen
-- have a statement recorded that the log's policy refuses
-- crash the software, or make it use memory or time without limit, with
-  input it reads
-- learn a private key, or get personal data into a log that is meant to
-  refuse it
+## Supported versions
+
+Only experimental alphas of `scitt`, `scitt-server` and `scitt-client` are
+published. They are not for real use. A fix is made on `main` and ships in the
+next alpha of the crate; no older version gets one. Reports about the design and
+about the code on `main` are welcome now, while changes are cheap.
+
+## Scope
+
+A report that somebody can do one of these is in scope:
+
+- **Receipts**: get a receipt accepted for a statement that was not recorded.
+- **The log**: change, remove or reorder what is in a log without `verify`, the
+  start of the service or a kept checkpoint showing it, apart from the known
+  limits below.
+- **The policy**: have a statement recorded that the policy of the log refuses,
+  or change the policy without the operator key.
+- **Keys**: learn a private key, or make a program use a key that others can
+  read.
+- **Content**: get content past the rule that only digests are logged.
+- **Parsing**: crash a program, or make it use memory or time without limit, with
+  input that it reads.
+- **TLS and HTTP**: get around TLS, or smuggle a request between two others.
+
+Out of scope, because they are known and documented:
+
+- A dishonest operator who shows different logs to different people. There are no
+  witnesses yet.
+- A changed time of registration in the database. The time is not in the tree.
+- A copy of the log that runs elsewhere with a copy of its anchor file.
+- A flood of requests. There are no rate limits yet.
+- Whatever needs the private keys, or root on the host.
+- Reports of scanners without a demonstrated effect.
+
+## Post-quantum key exchange
+
+`scitt-server` and `scitt-client` agree on X25519MLKEM768 in TLS 1.3 when both
+ends have it. The groups, in their order:
+
+| Built on | Groups of the server |
+|---|---|
+| AWS-LC (default) | X25519MLKEM768, SecP256r1MLKEM768, secp256r1, secp384r1 |
+| OpenSSL 3.5 or later | X25519MLKEM768, secp256r1, secp384r1 |
+
+TLS 1.2 has no such group, and certificates are classical. Using these libraries
+does not make a program validated: nothing here is, under FIPS 140-3 or anything
+else.
+
+## Verifying a release
+
+Each [release on GitHub](https://github.com/NormB/scitt-server/releases) has the
+crate file, `SHA256SUMS` and a signed statement of the commit and the workflow
+that made them. [Checking a release](RELEASING.md#checking-a-release) has the
+commands.
+
+## Disclosure
+
+A fix is released first. The advisory is then published on GitHub, with credit to
+the reporter unless they ask not to be named.
