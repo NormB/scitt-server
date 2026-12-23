@@ -28,6 +28,33 @@ where to read more; sections up to 23 December 2026 have an older, shorter form.
     trusted log shows its keys.
   - Do: Nothing.
   - Docs: [Library](crates/scitt/README.md)
+- **`scitt-client verify`: each signature is named, and whether it is post-quantum.**
+  - Effect: `signatures` in the output lists statement and receipt; `--require-post-quantum` ends with status 11 if one is not ML-DSA (FIPS 204).
+  - Docs: [Post-quantum](crates/scitt-client/README.md#post-quantum)
+- **`scitt-client keygen`: `--algorithm ml-dsa-87` makes a key of that kind.**
+  - Effect: Statements can be signed with ML-DSA-87.
+
+### Changed
+
+- **`scitt-client`: a service without post-quantum TLS is refused.**
+  - Was: The key exchange with ML-KEM (FIPS 203) was tried first, and a classical one was taken.
+  - Effect: Nothing is sent without TLS 1.3 and ML-KEM. The status is 7, and the message says why.
+  - Do: For an older service add `--allow-classical-tls` to the call.
+  - Docs: [Post-quantum](crates/scitt-client/README.md#post-quantum)
+- **`scitt-client register`: the receipt has to be a post-quantum one.**
+  - Effect: Without an ML-DSA key of the service nothing is sent. If only a classical receipt comes, it is saved and the status is 12.
+  - Do: Give the service's ML-DSA key, or add `--allow-classical-receipt`.
+  - Limit: Many services have no ML-DSA key yet.
+  - Docs: [Post-quantum](crates/scitt-client/README.md#post-quantum)
+- **`scitt-client keygen`: the default is ML-DSA-65.**
+  - Was: `--algorithm` had to be given.
+  - Do: Name `--algorithm es256` for a service that knows no ML-DSA. A warning says that the key is classical.
+- **`scitt-client`: the output has another form in two places.**
+  - Effect: `algorithm` is a name, with `algorithm_number` and `post_quantum` beside it. `warnings` is a list and replaces `warning`.
+  - Do: Adapt programs that read it.
+- **`scitt-client`: the library takes `Settings`.**
+  - Effect: `Client::new` takes `&Settings` in place of `&Roots`, and `register` and `resume` take `&Options`.
+  - Do: Put `Roots` into `Settings::roots`.
 
 ### Changed
 

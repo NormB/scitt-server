@@ -24,6 +24,7 @@ const MAX_HEAD_LEN: usize = 16_384;
 #[derive(Debug)]
 pub(crate) struct Http {
     agent: Agent,
+    classical_tls: bool,
 }
 
 /// An answer, its body cut at the length that the request allows.
@@ -40,11 +41,25 @@ pub(crate) struct Failure {
     pub(crate) cause: String,
     /// False if it is certain that nothing of the request was sent.
     pub(crate) maybe_sent: bool,
+    /// True if classical TLS was not allowed, and the two sides found no TLS
+    /// that both have.
+    pub(crate) no_post_quantum_tls: bool,
+}
+
+impl Failure {
+    /// As an error of a request of which nothing was sent.
+    pub(crate) fn into_error(self) -> Error {
+        if self.no_post_quantum_tls {
+            Error::NoPostQuantumTls { cause: self.cause }
+        } else {
+            Error::NoConnection { cause: self.cause }
+        }
+    }
 }
 
 impl Http {
     /// Without `roots` it sends plain `http`, and with them `https` only.
-    pub(crate) fn new(roots: Option<&Roots>) -> Result<Self, Error> {
+    pub(crate) fn new(roots: Option<&Roots>, classical_tls: bool) -> Result<Self, Error> {
         let mut config = Agent::config_builder()
             .https_only(roots.is_some())
             .http_status_as_error(false)
@@ -59,11 +74,11 @@ impl Http {
         if let Some(roots) = roots {
             let tls = TlsConfig::builder()
                 .root_certs(certificates(roots)?)
-                .unversioned_rustls_crypto_provider(Arc::new(provider()))
+                .unversioned_rustls_crypto_provider(Arc::new(provider(classical_tls)))
                 .build();
             config = config.tls_config(tls);
         }
-        Ok(Self { agent: config.build().new_agent() })
+        Ok(Self { agent: config.build().new_agent(), classical_tls })
     }
 
     pub(crate) fn send(&self, request: &Request<'_>) -> Result<Answer, Failure> {
@@ -84,10 +99,14 @@ impl Http {
         };
         let response = response.map_err(|error| Failure {
             maybe_sent: maybe_sent(&error),
+            no_post_quantum_tls: !self.classical_tls && tls_error(&error).is_some_and(no_agreement),
             cause: error.to_string(),
         })?;
-        read(response, request.max_answer_len)
-            .map_err(|error| Failure { maybe_sent: true, cause: error.to_string() })
+        read(response, request.max_answer_len).map_err(|error| Failure {
+            maybe_sent: true,
+            no_post_quantum_tls: false,
+            cause: error.to_string(),
+        })
     }
 }
 
@@ -108,29 +127,38 @@ fn read(mut response: Response<Body>, max_len: usize) -> io::Result<Answer> {
 
 /// False for the errors that come before the first byte of a request.
 fn maybe_sent(error: &ureq::Error) -> bool {
+    if let Some(error) = tls_error(error) {
+        return !(no_agreement(error) || matches!(error, rustls::Error::InvalidCertificate(_)));
+    }
     match error {
         ureq::Error::HostNotFound
         | ureq::Error::ConnectionFailed
         | ureq::Error::Tls(_)
         | ureq::Error::Timeout(Timeout::Resolve | Timeout::Connect) => false,
-        ureq::Error::Rustls(error) => tls_maybe_sent(error),
-        ureq::Error::Io(error) => {
-            let tls = error.get_ref().and_then(|inner| inner.downcast_ref());
-            error.kind() != io::ErrorKind::ConnectionRefused && tls.is_none_or(tls_maybe_sent)
-        }
+        ureq::Error::Io(error) => error.kind() != io::ErrorKind::ConnectionRefused,
         _ => true,
     }
 }
 
-/// False if the two sides did not agree on a connection.
-const fn tls_maybe_sent(error: &rustls::Error) -> bool {
+/// The error of the TLS library behind `error`, if it is one.
+fn tls_error(error: &ureq::Error) -> Option<&rustls::Error> {
+    match error {
+        ureq::Error::Rustls(error) => Some(error),
+        ureq::Error::Io(error) => error.get_ref()?.downcast_ref(),
+        _ => None,
+    }
+}
+
+/// True if the two sides have no version or no algorithm in common.
+const fn no_agreement(error: &rustls::Error) -> bool {
     use rustls::{AlertDescription, Error};
-    !matches!(
+    matches!(
         error,
-        Error::InvalidCertificate(_)
-            | Error::PeerIncompatible(_)
+        Error::PeerIncompatible(_)
             | Error::AlertReceived(
-                AlertDescription::HandshakeFailure | AlertDescription::ProtocolVersion
+                AlertDescription::HandshakeFailure
+                    | AlertDescription::InsufficientSecurity
+                    | AlertDescription::ProtocolVersion
             )
     )
 }
@@ -170,47 +198,58 @@ fn certificates(roots: &Roots) -> Result<RootCerts, Error> {
     Ok(RootCerts::new_with_certs(&found))
 }
 
-/// The algorithms for TLS: those of NIST, and X25519 only together with
-/// ML-KEM-768. The post-quantum key exchange comes first.
+/// The algorithms for TLS: TLS 1.3 with a key exchange that has ML-KEM
+/// ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)), and with
+/// `classical` also TLS 1.2 and the curves of NIST alone, in the last place.
+///
+/// Without a cipher suite for TLS 1.2 rustls does not offer that version.
 #[cfg(feature = "aws-lc")]
-fn provider() -> CryptoProvider {
+fn provider(classical: bool) -> CryptoProvider {
     use rustls::crypto::aws_lc_rs::{cipher_suite, default_provider, kx_group};
 
-    CryptoProvider {
+    let mut provider = CryptoProvider {
         cipher_suites: vec![
             cipher_suite::TLS13_AES_256_GCM_SHA384,
             cipher_suite::TLS13_AES_128_GCM_SHA256,
-            cipher_suite::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
-            cipher_suite::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
-            cipher_suite::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
-            cipher_suite::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
         ],
         kx_groups: vec![
             kx_group::X25519MLKEM768,
             kx_group::SECP256R1MLKEM768,
-            kx_group::SECP256R1,
-            kx_group::SECP384R1,
+            kx_group::SECP384R1MLKEM1024,
         ],
         ..default_provider()
-    }
-}
-
-/// The same with OpenSSL, but for the key exchange `SecP256r1MLKEM768`, which
-/// `rustls-openssl` does not have. What this OpenSSL cannot do is offered all
-/// the same, so that a connection fails and does not get weaker in silence.
-#[cfg(all(feature = "openssl", not(feature = "aws-lc")))]
-fn provider() -> CryptoProvider {
-    use rustls_openssl::{cipher_suite, custom_provider, kx_group};
-
-    custom_provider(
-        vec![
-            cipher_suite::TLS13_AES_256_GCM_SHA384,
-            cipher_suite::TLS13_AES_128_GCM_SHA256,
+    };
+    if classical {
+        provider.cipher_suites.extend([
             cipher_suite::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
             cipher_suite::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
             cipher_suite::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
             cipher_suite::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
-        ],
-        vec![kx_group::X25519MLKEM768, kx_group::SECP256R1, kx_group::SECP384R1],
-    )
+        ]);
+        provider.kx_groups.extend([kx_group::SECP256R1, kx_group::SECP384R1]);
+    }
+    provider
+}
+
+/// The same with OpenSSL. Of the key exchanges with ML-KEM `rustls-openssl` has
+/// the first one only. What this OpenSSL cannot do is offered all the same, so
+/// that a connection fails and does not get weaker in silence.
+#[cfg(all(feature = "openssl", not(feature = "aws-lc")))]
+fn provider(classical: bool) -> CryptoProvider {
+    use rustls_openssl::{cipher_suite, custom_provider, kx_group};
+
+    let mut provider = custom_provider(
+        vec![cipher_suite::TLS13_AES_256_GCM_SHA384, cipher_suite::TLS13_AES_128_GCM_SHA256],
+        vec![kx_group::X25519MLKEM768],
+    );
+    if classical {
+        provider.cipher_suites.extend([
+            cipher_suite::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+            cipher_suite::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+            cipher_suite::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+            cipher_suite::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+        ]);
+        provider.kx_groups.extend([kx_group::SECP256R1 as _, kx_group::SECP384R1]);
+    }
+    provider
 }

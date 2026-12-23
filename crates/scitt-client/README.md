@@ -23,6 +23,9 @@ ML-KEM (FIPS 203) protects traffic that is recorded today, and ML-DSA (FIPS 204)
 signatures for years. Many services do not know ML-DSA yet.
 [Post-quantum](https://scitt-server.com/docs/post-quantum/) has more.
 
+The rest of this page describes what will be 0.1.0-alpha.3, which is not
+released yet. [Below](#post-quantum) is how to allow less.
+
 ```sh
 cargo install --locked scitt-client@0.1.0-alpha.2
 ```
@@ -70,17 +73,18 @@ The last command says what is proven and what is not:
 ```
 
 This is shortened: each word comes with a sentence, and the output also has
-the issuer, the subject, the digest and what the receipt says.
+the issuer, the subject, the digest, the algorithm of each signature and what
+the receipt says.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `keygen` | Makes a key pair for ML-DSA-65, which is post-quantum, or ES256. The private key is in a file with the mode 0600, not encrypted |
+| `keygen` | Makes a key pair for ML-DSA-65, or with `--algorithm` for ML-DSA-87 or the classical ES256. The private key is in a file with the mode 0600, not encrypted |
 | `sign` | Writes a statement: issuer, subject, time and the digest of the file |
 | `fetch-keys` | Fetches the public keys of a service, unchecked |
 | `register` | Sends a statement, waits for the receipt, checks it against the key you give, and only then saves it. `--resume` goes on after a wait that was too long |
-| `verify` | Checks the issuer's signature, and the file and the receipt if they are given. It needs no network |
+| `verify` | Checks the issuer's signature, and the file and the receipt if they are given. It says of each signature whether it is post-quantum (ML-DSA, FIPS 204). It needs no network |
 | `inspect` | Shows what is in a statement, a receipt or a public key, and checks nothing |
 
 `scitt-client <command> --help` has the options. No command writes over a file.
@@ -90,6 +94,30 @@ One that is interrupted can leave an empty file behind.
 and so is the digest. A digest of something that can be guessed, such as a
 name or a number, tells it to whoever tries. Sign a file that also holds 128
 random bits then.
+
+## Post-quantum
+
+| | Default | The other choice |
+|---|---|---|
+| Connection | TLS 1.3 with X25519MLKEM768, SecP256r1MLKEM768 or SecP384r1MLKEM1024 (ML-KEM, FIPS 203). A service without one is refused, and nothing is sent | `--allow-classical-tls`, for one call: also TLS 1.2 and the curves P-256 and P-384. With a warning |
+| Your key | ML-DSA-65 (FIPS 204) | `keygen --algorithm es256`. With a warning, there and at `sign` |
+| Receipt | ML-DSA-65 or ML-DSA-87. Without such a key in the file of `--service-key` nothing is sent, because an entry cannot be taken back | `--allow-classical-receipt`, for one call |
+| `verify` | Takes classical signatures too, and says of each what it is | `--require-post-quantum`, which is stricter: a classical signature ends it with status 11 |
+
+Two things are not refused, and `register` gives no warning of them: a statement
+that is signed with a classical key, and plain `http` to an address of the same
+machine, which has no TLS.
+
+If the first receipt that comes is classical, and the service said where the
+receipt is, `register` asks there for one under each ML-DSA key that you gave. If
+none comes, there are two ends:
+
+- The classical receipt verifies under a key that you gave. Then the statement
+  **is** registered, the receipt is saved, and the status is 12.
+- It does not. Then nothing is proven, though there may be an entry. Nothing is
+  saved, and the status is 4.
+
+The certificate of the service, and so the proof of who it is, stays classical.
 
 ## Output and exit status
 
@@ -107,14 +135,18 @@ No private key is ever printed. A wrong command line gives a text and no JSON.
 | 4 | A check failed: signature, receipt or file |
 | 5 | The service refused the statement |
 | 6 | The service accepted the statement, and no receipt came in time. `location` is for `--resume` |
-| 7 | Not registered: no connection, or the service is too busy |
+| 7 | Nothing was registered now: no connection, none with ML-KEM, or the service is too busy. With `--resume` this says nothing about an earlier run |
 | 8 | Unknown whether it is registered: the answer was lost |
 | 9 | The service does not keep to the protocol |
 | 10 | No receipt under the algorithm of `--algorithm`. This says nothing about whether the statement is registered |
+| 11 | Only with `verify --require-post-quantum`: every check passed, and a signature is classical |
+| 12 | The statement **is** registered, and only a classical receipt came. It is checked and saved |
 
-A service can have several keys, for example one of ES256 and one of ML-DSA-65.
-`--resume <location> --algorithm ml-dsa-65` then fetches the second receipt. The
-file of `--service-key` needs both keys; `fetch-keys` writes all of them.
+A service can have several keys for receipts, for example one of ML-DSA-65 and
+one of ES256 for others who know no ML-DSA. `--resume <location> --algorithm
+es256 --allow-classical-receipt` asks for the receipt under the second. The file
+of `--service-key` needs that key. scitt-server does not do this yet: it has one
+key for receipts, and the answer for any other algorithm is status 10.
 
 After 8, a service that names its entries by the hash of the statement, as
 scitt-server does, can be asked with `--resume /entries/<entry>`. The word
@@ -122,10 +154,9 @@ scitt-server does, can be asked with `--resume /entries/<entry>`. The word
 
 ## On the network
 
-- `https` with TLS 1.2 or 1.3 and algorithms of NIST; the one other, X25519, is
-  used only together with ML-KEM. That key exchange, X25519MLKEM768, comes
-  first and is meant to resist quantum computers. `http` is for a service on
-  the same machine, at an address such as `http://127.0.0.1:8080`.
+- `https` with TLS 1.3, a key exchange with ML-KEM and algorithms of NIST; the
+  one other, X25519, is used only together with ML-KEM. `http` is for a service
+  on the same machine, at an address such as `http://127.0.0.1:8080`.
 - The certificate of the service is checked against the authorities of the
   system, or against those in the file of `--ca` only.
 - No redirect is followed. An answer is read up to 65,537 bytes, and all
@@ -144,7 +175,8 @@ some of these.
 ## The library
 
 `Client` sends the requests that `scitt::client` asks for, and gives back a
-receipt only after it was checked. It blocks the calling thread.
+receipt only after it was checked. It blocks the calling thread. Its `Settings`
+have the same defaults as the command.
 
 ```toml
 [dependencies]
@@ -176,7 +208,8 @@ A build has one cryptographic library, for the signatures and for TLS:
   ```
 
 With both features or none the build stops. The connection to OpenSSL's TLS
-algorithms is [rustls-openssl](https://crates.io/crates/rustls-openssl). Using
+algorithms is [rustls-openssl](https://crates.io/crates/rustls-openssl). It has
+X25519MLKEM768 only of the three key exchanges above. Using
 a library that also exists in a validated form does not make this program
 validated: it is not, under FIPS 140-3 or anything else.
 
@@ -185,6 +218,6 @@ validated: it is not, under FIPS 140-3 or anything else.
 Independent open-source software, not a product of the IETF. The rules that it
 follows are in the
 [specification](https://github.com/NormB/scitt-server/blob/main/docs/spec.md),
-section 7.
+sections 7 and 20.
 
 Minimum Rust version: 1.85. License: MIT or Apache-2.0, at your choice.

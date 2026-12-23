@@ -5,6 +5,8 @@ use std::fmt;
 
 use scitt::client::{Outcome, StatementError, Unavailable};
 
+use crate::Registered;
+
 /// Why there is no checked receipt, or no key.
 ///
 /// Texts in it can come from the service or from the network.
@@ -24,6 +26,27 @@ pub enum Error {
     /// There was no connection, so the statement was not sent.
     NoConnection {
         /// What went wrong.
+        cause: String,
+    },
+    /// The service has no TLS 1.3 with a key exchange that has ML-KEM
+    /// ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)). Nothing was
+    /// sent. [`Settings::allow_classical_tls`](crate::Settings) allows others.
+    NoPostQuantumTls {
+        /// What the two sides said.
+        cause: String,
+    },
+    /// The trusted log has no key for ML-DSA
+    /// ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)), or a classical
+    /// receipt was asked for. Nothing was sent, because an entry cannot be
+    /// taken back. [`Settings::allow_classical_receipts`](crate::Settings)
+    /// allows it.
+    NoPostQuantumKey,
+    /// **The statement is registered**, and the service gave a classical
+    /// receipt only.
+    ClassicalReceipt {
+        /// The receipt that came. It is checked.
+        registered: Registered,
+        /// Why there is no post-quantum one.
         cause: String,
     },
     /// The registration ended without a receipt.
@@ -65,12 +88,29 @@ impl fmt::Display for Error {
             Self::NoConnection { cause } => {
                 write!(f, "no connection, so the statement was not sent: {cause}")
             }
+            Self::NoPostQuantumTls { cause } => write!(
+                f,
+                "no agreement with the service on TLS 1.3 with a post-quantum key exchange \
+                 (ML-KEM, FIPS 203), so nothing was sent: {cause}"
+            ),
+            Self::NoPostQuantumKey => f.write_str(
+                "a post-quantum receipt needs an ML-DSA key (FIPS 204) of the service, and \
+                 ML-DSA as the algorithm if one is named, so nothing was sent",
+            ),
+            Self::ClassicalReceipt { cause, .. } => write!(
+                f,
+                "the statement is registered, but the service gave no post-quantum receipt: {cause}"
+            ),
             Self::Ended { outcome, cause } => {
                 write_outcome(f, outcome)?;
                 cause.as_ref().map_or(Ok(()), |cause| write!(f, " ({cause})"))
             }
             Self::Receipt { error, .. } => {
-                write!(f, "the service sent a receipt that is not valid here: {error}")
+                write!(
+                    f,
+                    "the service sent a receipt that is not valid here, so nothing is proven, but \
+                     there may be an entry: {error}"
+                )
             }
             Self::NoAnswer { cause } => write!(f, "the service did not send its keys: {cause}"),
             Self::KeysStatus(status) => {
