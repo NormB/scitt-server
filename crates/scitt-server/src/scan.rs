@@ -35,7 +35,7 @@ use crate::{Error, ErrorKind, anchor, files, store};
 pub(crate) const RECENT: u64 = 65_536;
 /// The tiles, with 65,536 entries, after which the check beside the service writes
 /// down how far it is.
-pub(crate) const PART: u64 = 256;
+pub(crate) const PART: u64 = if cfg!(test) { 1 } else { 256 };
 /// How long that check may take before it is said that it does not end.
 const LONG: u64 = 7 * 24 * 3600;
 /// How often the log may be opened until then.
@@ -320,8 +320,12 @@ mod tests {
 
     use super::*;
     use crate::checkpoint::{Role, Signer};
-    use crate::store::{Entry, Maker, Store};
-    use crate::{Service, Setup, init};
+    use crate::state::{Known, Seal};
+    use crate::store::{Entry, Maker, New, Store};
+    use crate::{
+        Change, KeyChanges, PolicyChanges, Service, Setup, WitnessAccess, apply, init, next_keys,
+        next_policy, read_private_key, sign_change,
+    };
 
     const SIZE: u64 = 1400;
 
@@ -337,6 +341,9 @@ mod tests {
             let setup = Setup::new("https://log.example");
             let setup = setup.issuer("urn:x", key.public_key().clone());
             init(&path, &setup).expect("a log");
+            let changes = PolicyChanges::default().issuer("urn:y", key.public_key().clone());
+            let policy = next_policy(&path, &changes).expect("the next policy");
+            change(&path, Change::Policy, &policy);
             let mut store = Store::open(&path.join(files::DATABASE)).expect("the log");
             let anchor = store.anchor_path().expect("a path");
             assert_eq!(store.confirm(&anchor, false, true), Ok(()));
@@ -355,8 +362,9 @@ mod tests {
                     classical: index.is_multiple_of(2),
                 }
             };
-            let entries: Vec<Entry> = (2..SIZE).map(entry).collect();
-            for part in entries.chunks(300) {
+            let entries: Vec<Entry> = (3..SIZE).map(entry).collect();
+            let (first, more) = entries.split_at(299);
+            for part in std::iter::once(first).chain(more.chunks(300)) {
                 store.append(part, Maker::Issuer, &signer).expect("a commit");
             }
             Self(path)
@@ -364,7 +372,7 @@ mod tests {
 
         fn change(&self, sql: &str) {
             let db = Connection::open(self.0.join(files::DATABASE)).expect("the database");
-            assert_eq!(db.execute(sql, params![]), Ok(1), "{sql}");
+            db.execute(sql, params![]).expect(sql);
         }
 
         /// Opens it, and waits until every entry is checked.
@@ -381,6 +389,14 @@ mod tests {
         }
     }
 
+    /// Puts a statement of the operator into the log.
+    fn change(path: &Path, change: Change, json: &str) {
+        let key = read_private_key(&path.join(files::OPERATOR_KEY)).expect("the operator key");
+        let signed = sign_change(change, json.as_bytes(), &key).expect("a statement");
+        let access = WitnessAccess::default();
+        apply(path, None, &access, change, signed.statement()).expect("it is the next one");
+    }
+
     impl Drop for Log {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
@@ -392,43 +408,184 @@ mod tests {
     /// then no start goes on before the log is right again.
     #[test]
     fn damage_in_an_old_entry_stops_the_service() {
-        let harms = [
-            (
-                "a statement",
-                "UPDATE entry SET statement = x'00' WHERE number = 300",
-                "UPDATE entry SET statement = x'000000000000012c' WHERE number = 300",
-                "entry 300",
-            ),
-            (
-                "a missing statement of the service",
-                "INSERT INTO own VALUES (400)",
-                "DELETE FROM own WHERE number = 400",
-                "the list of the statements",
-            ),
-        ];
-        for (what, harm, repair, why) in harms {
-            let log = Log::new("old");
-            drop(log.open().expect(what));
-            // The rules come from the list, so the second one is not read there.
+        let log = Log::new("old");
+        assert_eq!(log.open().expect("a log").failure(), None);
+        log.change("UPDATE entry SET statement = x'00' WHERE number = 300");
+        let service = log.open().expect("the start does not read that one");
+        let error = service.failure().expect("it is found").to_string();
+        assert!(error.contains("entry 300"), "{error}");
+        assert!(service.statement(&[0; 32]).is_err(), "nothing is read");
+        drop(service);
+        let text = std::fs::read_to_string(log.0.join(files::DAMAGE)).expect("the file");
+        assert!(text.contains("entry 300"), "it is written down: {text}");
+        let error = log.open().map(|_| ()).expect_err("not before it is right");
+        assert!(error.to_string().contains("entry 300"), "{error}");
+        // Also if the file could not be written: the check goes on where it was.
+        std::fs::remove_file(log.0.join(files::DAMAGE)).expect("the file");
+        let error = log.open().map(|_| ()).expect_err("the same");
+        assert!(error.to_string().contains("entry 300"), "{error}");
+
+        log.change("UPDATE entry SET statement = x'000000000000012c' WHERE number = 300");
+        let service = log.open().expect("it is right again");
+        assert_eq!((service.failure(), service.unchecked()), (None, 0));
+    }
+
+    /// The entries are older than those that a start reads. Nothing but the record
+    /// says that these rows are wrong.
+    #[test]
+    fn a_start_believes_no_table_that_somebody_changed() {
+        let log = Log::new("tables");
+        drop(log.open().expect("a log"));
+        for (harm, why) in [
+            ("DELETE FROM own WHERE number = 2", "the list of the statements"),
+            ("INSERT INTO own VALUES (400)", ""),
+            ("UPDATE own SET number = 400 WHERE number = 2", ""),
+            ("INSERT INTO restored VALUES (302)", "list of restored"),
+            ("UPDATE log SET url = 'https://other.example'", "address of the service"),
+            ("UPDATE log SET anchor = '/tmp/other'", "path of the anchor file"),
+            ("UPDATE entry SET time = 1900000001 WHERE number = 1399", "time of the newest"),
+        ] {
+            let database = log.0.join(files::DATABASE);
+            let kept = std::fs::read(&database).expect("the database");
             log.change(harm);
-            match log.open() {
-                Ok(service) => {
-                    let error = service.failure().expect(what).to_string();
-                    assert!(error.contains(why), "{what}: {error}");
-                    assert!(service.statement(&[0; 32]).is_err(), "{what}: nothing is read");
-                    drop(service);
-                    let text = std::fs::read_to_string(log.0.join(files::DAMAGE));
-                    assert!(text.expect("the file").contains(why), "{what}: it is written down");
-                    let error = log.open().map(|_| ()).expect_err("not before it is right");
-                    assert!(error.to_string().contains(why), "{what}: {error}");
-                }
-                Err(_) => assert_ne!(what, "a statement", "only the rules are read at the start"),
-            }
-            log.change(repair);
-            let service = log.open().expect("it is right again");
-            assert_eq!((service.failure(), service.unchecked()), (None, 0), "{what}");
-            assert!(!log.0.join(files::DAMAGE).exists(), "{what}: the note is gone");
+            let error = log.open().map(|_| ()).expect_err(harm).to_string();
+            assert!(error.contains(why), "{harm}: {error}");
+            std::fs::write(&database, kept).expect("the database");
         }
+        assert_eq!(log.open().expect("it is right again").failure(), None);
+    }
+
+    fn store_of(log: &Log) -> (Store, crate::policy::Rules, Known) {
+        let mut store = Store::open(&log.0.join(files::DATABASE)).expect("the log");
+        let rules = store.rules().expect("the rules");
+        let mut keys = files::PrivateKeys::read(&log.0, "checkpoint-key").expect("the keys");
+        let key = keys.take(rules.keys.checkpoint[0].key()).expect("the key");
+        let seal = Seal::new(&key, rules.policy.name()).expect("a key").expect("a seed");
+        let known = store.begin(Some(seal), rules.policy.name()).expect("the tables");
+        (store, rules, known)
+    }
+
+    /// An older record, no record and one of somebody else say nothing.
+    #[test]
+    fn a_start_believes_the_record_of_the_newest_checkpoint_alone() {
+        let log = Log::new("record");
+        let reason = |log: &Log| match store_of(log).2 {
+            Known::Record => String::new(),
+            Known::Nothing(why) => why,
+        };
+        assert!(reason(&log).contains("another state"), "entries came without a record");
+        drop(log.open().expect("a log"));
+        assert_eq!(reason(&log), "");
+        log.change("CREATE TABLE before AS SELECT * FROM state");
+        let next = next_keys(&log.0, &KeyChanges::default()).expect("the next keys");
+        change(&log.0, Change::Keys, next.json());
+        assert_eq!(reason(&log), "", "a change of the service writes it too");
+        log.change("CREATE TABLE after AS SELECT * FROM state");
+        for (harm, why) in [
+            ("INSERT OR REPLACE INTO state SELECT * FROM before", "another state"),
+            ("UPDATE state SET tag = zeroblob(32)", "did not write"),
+            ("UPDATE state SET tag = x''", "did not write"),
+            ("UPDATE state SET record = CAST(replace(record, '1', '2') AS BLOB)", "did not write"),
+            ("DELETE FROM state", "no record"),
+        ] {
+            log.change(harm);
+            assert!(reason(&log).contains(why), "{harm}: {}", reason(&log));
+            // A list of restored checkpoints can be missing too, so an anchor file
+            // that is behind confirms nothing.
+            let anchor = log.0.with_added_extension("anchor");
+            let whole = std::fs::read_to_string(&anchor).expect("the anchor file");
+            let (before, _) = whole.trim_end().rsplit_once('\n').expect("two lines");
+            std::fs::write(&anchor, format!("{before}\n")).expect("the anchor file");
+            let service = Service::start(&log.0, None, HASHES).expect("it reads every entry");
+            assert!(service.read_only().is_some(), "{harm}");
+            assert_eq!(service.unchecked(), 0, "{harm}: every entry was compared");
+            drop(service);
+            std::fs::write(&anchor, whole).expect("the anchor file");
+            log.change("INSERT OR REPLACE INTO state SELECT * FROM after");
+        }
+        assert_eq!(reason(&log), "", "it is right again");
+    }
+
+    /// Old files with their record and their checkpoint are a rollback. The anchor
+    /// file finds that, and not the record.
+    #[test]
+    fn the_record_does_not_confirm_an_old_log() {
+        let log = Log::new("rollback");
+        drop(log.open().expect("a log"));
+        let old = std::fs::read(log.0.join(files::DATABASE)).expect("the database");
+        for _ in 0..2 {
+            let next = next_keys(&log.0, &KeyChanges::default()).expect("the next keys");
+            change(&log.0, Change::Keys, next.json());
+        }
+        std::fs::write(log.0.join(files::DATABASE), old).expect("the database");
+        assert_eq!(store_of(&log).2, Known::Record);
+        let service = Service::start(&log.0, None, HASHES).expect("it can be read");
+        assert!(service.read_only().is_some());
+    }
+
+    #[test]
+    fn the_check_goes_on_after_a_restart() {
+        let log = Log::new("resume");
+        drop(log.open().expect("a log"));
+        let anchor = log.0.with_added_extension("anchor");
+        let start = |now| {
+            let (mut store, rules, known) = store_of(&log);
+            assert_eq!(known, Known::Record);
+            let rest = store.check(&rules, HASHES, now).expect("a log that is right");
+            assert_eq!(store.confirm(&anchor, false, true), Ok(()));
+            store.convert().expect("the record is written");
+            (rest.tiles, store)
+        };
+        let (left, store) = start(100);
+        assert_eq!((left, store.progress().starts), (5, 1), "all but the newest tile");
+        assert!(store.progress().complete > 0, "from the first start");
+        drop(store);
+        // Each start does one part, so they come to an end by themselves.
+        let (left, mut store) = start(200);
+        assert_eq!((left, store.progress().starts, store.progress().since), (4, 2, 100));
+        store.set_checked(Some(2), 300).expect("the check beside the service");
+        drop(store);
+        let (left, mut store) = start(400);
+        assert_eq!((left, store.progress().starts), (1, 3));
+        store.set_checked(None, 500).expect("it is at the end");
+        assert_eq!((store.progress().left, store.progress().complete), (None, 500));
+        drop(store);
+        let (left, store) = start(600);
+        assert_eq!((left, store.progress().starts, store.progress().since), (5, 1, 600));
+        let progress = Progress { left: Some(5), since: 600, starts: 1, complete: 500 };
+        assert!(!warn(progress, 600 + LONG));
+        assert!(warn(progress, 601 + LONG), "after a week");
+        assert!(warn(Progress { starts: 4, ..progress }, 600), "after three starts");
+        assert_eq!(store.size(), SIZE);
+    }
+
+    #[test]
+    fn nothing_is_written_after_damage_was_found() {
+        let log = Log::new("stopped");
+        let (mut store, rules, _) = store_of(&log);
+        let anchor = log.0.with_added_extension("anchor");
+        assert_eq!(store.confirm(&anchor, false, true), Ok(()));
+        store.published().fail(Error::new("entry 300 is wrong"));
+        let keys = &rules.keys.checkpoint;
+        let signer = Signer::read(Role::Log, &log.0, rules.policy.origin(), keys, None);
+        let new = New { id: [1; 32], statement: vec![1], classical: false, certificates: None };
+        let error = store.register(vec![new], 1, &signer.expect("the keys"));
+        assert_eq!(error, Err(Error::new("entry 300 is wrong")));
+        drop(store);
+        assert_eq!(store_of(&log).0.size(), SIZE);
+    }
+
+    /// Another state of the disk is no damage.
+    #[test]
+    fn a_file_that_cannot_be_read_is_no_damage() {
+        let missing = Path::new("/there-is-no-such-directory/log.sqlite");
+        let error = store::open_to_read(missing).expect_err("no file");
+        assert_eq!(error.kind(), ErrorKind::Unreadable);
+        let file = std::env::temp_dir().join(format!("scitt-server-junk-{}", std::process::id()));
+        std::fs::write(&file, [7; 4096]).expect("a file");
+        let error = store::open_to_read(&file).expect_err("no database");
+        assert_eq!(error.kind(), ErrorKind::Other);
+        std::fs::remove_file(&file).expect("the file");
     }
 
     /// A tile that a start does not read. No receipt is signed over it, also
@@ -436,6 +593,7 @@ mod tests {
     #[test]
     fn no_receipt_rests_on_a_wrong_tile() {
         let log = Log::new("tile");
+        drop(log.open().expect("a log"));
         let hashes: Vec<u8> = {
             let db = Connection::open(log.0.join(files::DATABASE)).expect("the database");
             tiles::load(&db, (0, 1)).expect("the database").expect("a tile")
