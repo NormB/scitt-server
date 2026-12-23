@@ -97,8 +97,8 @@ READ-ONLY: <file> has a checkpoint of 6 entries, and the log has 5: entries are 
 …
 ```
 
-The first start of a copy compares every entry before it answers, which takes minutes for a
-long log.
+The first start of a copy compares every entry before it answers, which can take
+minutes for a long log.
 
 Receipts of the entries that it has are still given. A checkpoint that somebody
 kept shows the same, with exit status 3:

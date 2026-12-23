@@ -87,7 +87,8 @@ scitt-server export --data ./mirror --out ./files
 ```
 
 With [witnesses](@/docs/witnesses.md) in the policy, the export of a log ends with the checkpoint
-that the service shows at `/tlog/1/checkpoint`, and fails while there is none.
+that the service shows at `/tlog/1/checkpoint`, and fails while there is none. That of a
+copy ends with the newest checkpoint of the copy.
 
 Any web server that serves the directory then serves the log. That takes the readers of a
 large log away from the service that registers. A second run writes only what is new.

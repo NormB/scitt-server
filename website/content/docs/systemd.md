@@ -87,8 +87,8 @@ StartLimitIntervalSec=300
 StartLimitBurst=5
 
 [Service]
-# It has started when it answers. Each start checks the whole log first, however long
-# that takes.
+# It has started when it answers. The first start after 0.1.0, from a backup or after
+# `restore` checks the whole log before, however long that takes.
 Type=notify
 TimeoutStartSec=infinity
 User=scitt
@@ -146,7 +146,8 @@ WantedBy=multi-user.target
 ```
 
 After a failed write the service stops, because nobody knows then what is on the
-disk. `Restart=on-failure` starts it again, and each start checks the whole log.
+disk. `Restart=on-failure` starts it again, and each start checks the
+newest entries before it answers.
 
 ## Start it
 

@@ -116,7 +116,7 @@ The service writes to standard error, which under systemd is the journal:
 
 A process that ends by itself has the reason in its last line. After a failed
 write it always ends: nobody knows then what is on the disk, and the next start
-checks the whole log.
+checks the newest entries before it answers.
 
 ## Is it up?
 
