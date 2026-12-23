@@ -134,6 +134,8 @@ pre:focus-visible, table:focus-visible { outline-offset: 0; }
 .foot { border-top: 1px solid var(--line); background: var(--panel); color: var(--muted); font-size: 0.94rem; padding: 3rem 1rem 1.5rem; margin-top: 5rem; }
 .foot-inner { max-width: 80rem; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr)); gap: 2rem; }
 .foot-brand p { margin: 0.6rem 0 0; max-width: 24rem; }
+.foot-brand .name { display: inline-flex; vertical-align: middle; }
+.foot-version { margin-left: 0.6rem; vertical-align: middle; color: var(--muted); font-size: 0.88rem; }
 .foot-group h2 { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--fg); margin: 0 0 0.6rem; }
 .foot-group ul { list-style: none; margin: 0; padding: 0; }
 .foot-group li { margin: 0; }
