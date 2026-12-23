@@ -45,6 +45,8 @@ Nothing yet.
 - **`scitt-server`: the time of an entry never goes back.**
   - Effect: with a clock that is behind, new entries get the time of the newest
     one. The start and the metrics say so.
+- **`scitt-server`: a reader that stops early no longer ends a command.**
+  - Was: `scitt-server verify | head -n 1` could end with status 101.
 - **`scitt-server`: a policy can be longer than 65,536 bytes.**
   - Was: about 20 issuers with ML-DSA keys were the most.
 
