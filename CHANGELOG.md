@@ -27,14 +27,8 @@ follow [Semantic Versioning](https://semver.org/).
   change is an entry of the log, signed by the operator.
 - `scitt-server verify --checkpoint` checks that the log continues a checkpoint
   that somebody kept.
-- `scitt`: the feature `openssl` takes the cryptography from the OpenSSL of the
-  system, 3.5 or later, instead of AWS-LC. It needs the default features off.
 - `scitt-client` and `scitt-server`: the same feature `openssl`, for the
   signatures and for TLS.
-- `scitt`: `Registration::resume_with_algorithm` asks a service for a receipt
-  under one algorithm, for example ML-DSA-65.
-- `scitt`: the feature `experimental-ccf` checks the receipts of Microsoft's
-  scitt-ccf-ledger.
 
 ### Changed
 
@@ -44,9 +38,26 @@ follow [Semantic Versioning](https://semver.org/).
   checkpoints that the log must continue.
 - `scitt-server`: the log has a new format, and one of 0.1.0-alpha.1 is
   refused. Make a new log.
-- `scitt`: an RSA key with an exponent of 2^33 or more is refused by a rule of
-  the library, whatever cryptographic library it is built on. AWS-LC refused
-  such keys before.
+
+## [scitt 0.1.0-alpha.3] - 2026-12-22
+
+Experimental: for trying out. The interface will change.
+
+### Added
+
+- The feature `openssl` takes the cryptography from the OpenSSL of the system,
+  3.5 or later, instead of AWS-LC. It needs the default features off.
+- `Registration::resume_with_algorithm` asks a service for a receipt under one
+  algorithm, for example ML-DSA-65. If the service has none, the run ends with
+  the new `Outcome::NotAvailable`.
+- The feature `experimental-ccf` checks the receipts of Microsoft's
+  scitt-ccf-ledger.
+
+### Changed
+
+- An RSA key with an exponent of 2^33 or more is refused by a rule of the
+  library, whatever cryptographic library it is built on. AWS-LC refused such
+  keys before.
 
 ## [scitt-client 0.1.0-alpha.1] - 2026-12-22
 
