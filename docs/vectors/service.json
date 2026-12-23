@@ -1,0 +1,184 @@
+{
+ "cases": [
+  {
+   "name": "policy",
+   "accept": true,
+   "note": "every member",
+   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "algorithms-default",
+   "accept": true,
+   "note": "no algorithms in the row: -49 and -50",
+   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "algorithms-classical",
+   "accept": true,
+   "note": "a classical issuer, visible in the log",
+   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-7], \"keys\": [\"<issuer-p256>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "algorithms-both",
+   "accept": true,
+   "note": "an issuer on the way from ES256 to ML-DSA",
+   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-7, -49], \"keys\": [\"<issuer-p256>\", \"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "algorithms-empty",
+   "accept": false,
+   "note": "an empty list",
+   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "algorithms-twice",
+   "accept": false,
+   "note": "a number twice",
+   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -49], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "algorithms-eddsa",
+   "accept": false,
+   "note": "-8 is not for writing",
+   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-8], \"keys\": [\"<issuer-ed25519>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "algorithms-unknown",
+   "accept": false,
+   "note": "a number outside section 3.5",
+   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -999], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "key-without-algorithm",
+   "accept": false,
+   "note": "an ES256 key in a row without a classical number",
+   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-p256>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "operator-key-classical",
+   "accept": false,
+   "note": "an ES256 operator key",
+   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<issuer-p256>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "operator-key-mixed",
+   "accept": false,
+   "note": "one of two operator keys is classical",
+   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\", \"<issuer-p256>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "operator-key-none",
+   "accept": false,
+   "note": "no operator key",
+   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "global-algorithms",
+   "accept": false,
+   "note": "the member of version 1",
+   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null, \"algorithms\": [-49]}"
+  },
+  {
+   "name": "version-1",
+   "accept": false,
+   "note": "version 1",
+   "json": "{\"type\": \"policy\", \"version\": 1, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "own-name",
+   "accept": false,
+   "note": "an issuer with the name of the log",
+   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://log.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "issuer-twice",
+   "accept": false,
+   "note": "two rows for one issuer",
+   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}, {\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "keys",
+   "accept": true,
+   "note": "ML-DSA for receipts and checkpoints",
+   "json": "{\"type\": \"keys\", \"version\": 1, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"receipt_keys\": [{\"alg\": -49, \"key\": \"<receipt-pq65>\", \"state\": \"active\"}], \"checkpoint_keys\": [\"log.example/tlog/1+99be476f+BtdlVjpYXHKfVqQOPoVYBU54HcSP1LArlyxzOozTYcygW6F9tPPDIl+jYTcKxTrlah8DGq5Y/R0/9RwrCUPt+vbEHC6n5L435pu3P9sUqGzthJL2WtcUCx+rgqR9EOVnyzjbIiZUAKa7a85RQqAn2BvQMtVOyacBbJegVDYr/csvw8ewl+pkwDBWMVpI0gkuO86DU0l5QPXagHBvyulPm0DJJIpSw8uIyIIMP8+Q/gy92WHy13XMLNpzZvF2Wx5z1pkAimTb3cg3iF1ePqAdWQi8Zco4dAPc221a0/lGZkuCx90qVgGAGH7BtkTD7DIAemALpLXB/dZxYVlj3eZZIMWD7F5MkfwZ24S5KiDQkvvwfdj2Xx7ActentxIz+oVRuj1Jg4axjFDXvRgmdBgyWNdwAyamLPjwgqaQBSwBB1sGzoYfs0FuxbIiCVtD+hHLAS+w+Mby4jU+RFK5UPQKHnXSD5P8w2DahDDrQsiI2FDAC4pIWdTCBW0UtHbPxws/aU8QYAyK00Na0uMSAUfscqfansNhkOix0T/oGMcES1O2KMFuAQU9HmU67sWw+7nhPyahf3scNaGY3WECUktLjSYr69mjHrSA2QyoiSYh8j9BCWATOplleJ69B94wutYq8akhRmvglie/AvI0skNtIwv6TVF/rsnyszG8oQpkAZAdcnOxbIPRm4So1C4o7kxCQYyrDZLwTQhSD9XtsRZcpzietByYbfhbp/Op/KIT/AxubHTezEON25gX2zoEyvk4UfruBl+e/GRC7OHXwKwj4WXrL3L+GDMc10OUptoBwrseHavYTRWF/e+RTSlhcKkSenyLNA8dUvyn2+f3e962F294wLIW3iU7HHgMHJceXS2KCEREQjoHEDlGkvfrXwDSxXonmG1VJD65O6xc3kFeVJjNPRooSNGmKSs8Hf3lqLatoOgOTQp9TB2NwVaNQu3xQNkyzIVh+SvWP8WCAfNg1FIOvAHvXQJRXmJ58sVbgxv7pp8AST8kZnO+nykz5cCDYUKFEdOtDHumOu1qPIeUUYrN5O5qt0mMLjUUmcn3VWwilEVxPf0GIy7aPSS0UcLuvHvcBlV1DQ6q47pnRSobe/LaXz9vQsl0MdqN9BmA2kCp0tj1OCnooOIyOS3HrNFdikZ+5vu99aJJJz5Ha8Gz8MmF8oj18lGSXHusIVSFtfjb0G7dxIlAvqpZEiJ4rR0nJ8nmduALMfA3003D5fUXnTinzcmz+S4Rqkduo0i2f8orT3+JIssg0Qjnvk29Ph5MjTPENRLCZHkkloFpmChtTMiRgO5WcCrPrEhJrho4R72KLQWLRNhjYDQ/7p2m+qd1aTVrx8Cn6nQfJsXZHPn9ev138wFEcDqWy4XqT7CSxLRAH0htGOBQ5hl9QBQxKYnJCcWCCmcYxMfTBP1iTci5OTbA19XpVybAn/y7FS7P6nhuhjykt54sl/85V/GVehVwzRtaiFDRKuV5qHCQxVyN4he5e3yjTL+Dh8+skzeNa6lYuGd2Hrk4t6mzSyibYyEFRuhQWofk49IjyBnGS6evcU/chmL1hjiiPs1gJEqwNBK0eUp8c6SxM0cFt+JGgEB+tkYzlPlwQtAdYS0TaU9bH7K3SujTPFANw5sqHAquXopm/47ph42ZSdHahDAdHYVmnlwnjgRFxEgJ8t57sSxY3G0QDVAK5rjWIhamd0SLAO7nAwv4ChKfEb9zwtgNwGX4K7fT1RY7hn1hLIZP7EgCyBs=\"]}"
+  },
+  {
+   "name": "keys-classical-second",
+   "accept": true,
+   "note": "ES256 after ML-DSA",
+   "json": "{\"type\": \"keys\", \"version\": 1, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"receipt_keys\": [{\"alg\": -49, \"key\": \"<receipt-pq65>\", \"state\": \"active\"}, {\"alg\": -7, \"key\": \"<receipt-p256>\", \"state\": \"active\"}], \"checkpoint_keys\": [\"log.example/tlog/1+99be476f+BtdlVjpYXHKfVqQOPoVYBU54HcSP1LArlyxzOozTYcygW6F9tPPDIl+jYTcKxTrlah8DGq5Y/R0/9RwrCUPt+vbEHC6n5L435pu3P9sUqGzthJL2WtcUCx+rgqR9EOVnyzjbIiZUAKa7a85RQqAn2BvQMtVOyacBbJegVDYr/csvw8ewl+pkwDBWMVpI0gkuO86DU0l5QPXagHBvyulPm0DJJIpSw8uIyIIMP8+Q/gy92WHy13XMLNpzZvF2Wx5z1pkAimTb3cg3iF1ePqAdWQi8Zco4dAPc221a0/lGZkuCx90qVgGAGH7BtkTD7DIAemALpLXB/dZxYVlj3eZZIMWD7F5MkfwZ24S5KiDQkvvwfdj2Xx7ActentxIz+oVRuj1Jg4axjFDXvRgmdBgyWNdwAyamLPjwgqaQBSwBB1sGzoYfs0FuxbIiCVtD+hHLAS+w+Mby4jU+RFK5UPQKHnXSD5P8w2DahDDrQsiI2FDAC4pIWdTCBW0UtHbPxws/aU8QYAyK00Na0uMSAUfscqfansNhkOix0T/oGMcES1O2KMFuAQU9HmU67sWw+7nhPyahf3scNaGY3WECUktLjSYr69mjHrSA2QyoiSYh8j9BCWATOplleJ69B94wutYq8akhRmvglie/AvI0skNtIwv6TVF/rsnyszG8oQpkAZAdcnOxbIPRm4So1C4o7kxCQYyrDZLwTQhSD9XtsRZcpzietByYbfhbp/Op/KIT/AxubHTezEON25gX2zoEyvk4UfruBl+e/GRC7OHXwKwj4WXrL3L+GDMc10OUptoBwrseHavYTRWF/e+RTSlhcKkSenyLNA8dUvyn2+f3e962F294wLIW3iU7HHgMHJceXS2KCEREQjoHEDlGkvfrXwDSxXonmG1VJD65O6xc3kFeVJjNPRooSNGmKSs8Hf3lqLatoOgOTQp9TB2NwVaNQu3xQNkyzIVh+SvWP8WCAfNg1FIOvAHvXQJRXmJ58sVbgxv7pp8AST8kZnO+nykz5cCDYUKFEdOtDHumOu1qPIeUUYrN5O5qt0mMLjUUmcn3VWwilEVxPf0GIy7aPSS0UcLuvHvcBlV1DQ6q47pnRSobe/LaXz9vQsl0MdqN9BmA2kCp0tj1OCnooOIyOS3HrNFdikZ+5vu99aJJJz5Ha8Gz8MmF8oj18lGSXHusIVSFtfjb0G7dxIlAvqpZEiJ4rR0nJ8nmduALMfA3003D5fUXnTinzcmz+S4Rqkduo0i2f8orT3+JIssg0Qjnvk29Ph5MjTPENRLCZHkkloFpmChtTMiRgO5WcCrPrEhJrho4R72KLQWLRNhjYDQ/7p2m+qd1aTVrx8Cn6nQfJsXZHPn9ev138wFEcDqWy4XqT7CSxLRAH0htGOBQ5hl9QBQxKYnJCcWCCmcYxMfTBP1iTci5OTbA19XpVybAn/y7FS7P6nhuhjykt54sl/85V/GVehVwzRtaiFDRKuV5qHCQxVyN4he5e3yjTL+Dh8+skzeNa6lYuGd2Hrk4t6mzSyibYyEFRuhQWofk49IjyBnGS6evcU/chmL1hjiiPs1gJEqwNBK0eUp8c6SxM0cFt+JGgEB+tkYzlPlwQtAdYS0TaU9bH7K3SujTPFANw5sqHAquXopm/47ph42ZSdHahDAdHYVmnlwnjgRFxEgJ8t57sSxY3G0QDVAK5rjWIhamd0SLAO7nAwv4ChKfEb9zwtgNwGX4K7fT1RY7hn1hLIZP7EgCyBs=\"]}"
+  },
+  {
+   "name": "keys-both-checkpoint-lines",
+   "accept": true,
+   "note": "an Ed25519 key line beside the ML-DSA one",
+   "json": "{\"type\": \"keys\", \"version\": 1, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"receipt_keys\": [{\"alg\": -49, \"key\": \"<receipt-pq65>\", \"state\": \"active\"}], \"checkpoint_keys\": [\"log.example/tlog/1+99be476f+BtdlVjpYXHKfVqQOPoVYBU54HcSP1LArlyxzOozTYcygW6F9tPPDIl+jYTcKxTrlah8DGq5Y/R0/9RwrCUPt+vbEHC6n5L435pu3P9sUqGzthJL2WtcUCx+rgqR9EOVnyzjbIiZUAKa7a85RQqAn2BvQMtVOyacBbJegVDYr/csvw8ewl+pkwDBWMVpI0gkuO86DU0l5QPXagHBvyulPm0DJJIpSw8uIyIIMP8+Q/gy92WHy13XMLNpzZvF2Wx5z1pkAimTb3cg3iF1ePqAdWQi8Zco4dAPc221a0/lGZkuCx90qVgGAGH7BtkTD7DIAemALpLXB/dZxYVlj3eZZIMWD7F5MkfwZ24S5KiDQkvvwfdj2Xx7ActentxIz+oVRuj1Jg4axjFDXvRgmdBgyWNdwAyamLPjwgqaQBSwBB1sGzoYfs0FuxbIiCVtD+hHLAS+w+Mby4jU+RFK5UPQKHnXSD5P8w2DahDDrQsiI2FDAC4pIWdTCBW0UtHbPxws/aU8QYAyK00Na0uMSAUfscqfansNhkOix0T/oGMcES1O2KMFuAQU9HmU67sWw+7nhPyahf3scNaGY3WECUktLjSYr69mjHrSA2QyoiSYh8j9BCWATOplleJ69B94wutYq8akhRmvglie/AvI0skNtIwv6TVF/rsnyszG8oQpkAZAdcnOxbIPRm4So1C4o7kxCQYyrDZLwTQhSD9XtsRZcpzietByYbfhbp/Op/KIT/AxubHTezEON25gX2zoEyvk4UfruBl+e/GRC7OHXwKwj4WXrL3L+GDMc10OUptoBwrseHavYTRWF/e+RTSlhcKkSenyLNA8dUvyn2+f3e962F294wLIW3iU7HHgMHJceXS2KCEREQjoHEDlGkvfrXwDSxXonmG1VJD65O6xc3kFeVJjNPRooSNGmKSs8Hf3lqLatoOgOTQp9TB2NwVaNQu3xQNkyzIVh+SvWP8WCAfNg1FIOvAHvXQJRXmJ58sVbgxv7pp8AST8kZnO+nykz5cCDYUKFEdOtDHumOu1qPIeUUYrN5O5qt0mMLjUUmcn3VWwilEVxPf0GIy7aPSS0UcLuvHvcBlV1DQ6q47pnRSobe/LaXz9vQsl0MdqN9BmA2kCp0tj1OCnooOIyOS3HrNFdikZ+5vu99aJJJz5Ha8Gz8MmF8oj18lGSXHusIVSFtfjb0G7dxIlAvqpZEiJ4rR0nJ8nmduALMfA3003D5fUXnTinzcmz+S4Rqkduo0i2f8orT3+JIssg0Qjnvk29Ph5MjTPENRLCZHkkloFpmChtTMiRgO5WcCrPrEhJrho4R72KLQWLRNhjYDQ/7p2m+qd1aTVrx8Cn6nQfJsXZHPn9ev138wFEcDqWy4XqT7CSxLRAH0htGOBQ5hl9QBQxKYnJCcWCCmcYxMfTBP1iTci5OTbA19XpVybAn/y7FS7P6nhuhjykt54sl/85V/GVehVwzRtaiFDRKuV5qHCQxVyN4he5e3yjTL+Dh8+skzeNa6lYuGd2Hrk4t6mzSyibYyEFRuhQWofk49IjyBnGS6evcU/chmL1hjiiPs1gJEqwNBK0eUp8c6SxM0cFt+JGgEB+tkYzlPlwQtAdYS0TaU9bH7K3SujTPFANw5sqHAquXopm/47ph42ZSdHahDAdHYVmnlwnjgRFxEgJ8t57sSxY3G0QDVAK5rjWIhamd0SLAO7nAwv4ChKfEb9zwtgNwGX4K7fT1RY7hn1hLIZP7EgCyBs=\", \"log.example/tlog/1+7e061b72+AXNLY8GhWbCmf559S7+SWhwaKHZZIPwa7/Z4fVQ3LKJw\"]}"
+  },
+  {
+   "name": "keys-first-classical",
+   "accept": false,
+   "note": "ES256 before ML-DSA",
+   "json": "{\"type\": \"keys\", \"version\": 1, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"receipt_keys\": [{\"alg\": -7, \"key\": \"<receipt-p256>\", \"state\": \"active\"}, {\"alg\": -49, \"key\": \"<receipt-pq65>\", \"state\": \"active\"}], \"checkpoint_keys\": [\"log.example/tlog/1+99be476f+BtdlVjpYXHKfVqQOPoVYBU54HcSP1LArlyxzOozTYcygW6F9tPPDIl+jYTcKxTrlah8DGq5Y/R0/9RwrCUPt+vbEHC6n5L435pu3P9sUqGzthJL2WtcUCx+rgqR9EOVnyzjbIiZUAKa7a85RQqAn2BvQMtVOyacBbJegVDYr/csvw8ewl+pkwDBWMVpI0gkuO86DU0l5QPXagHBvyulPm0DJJIpSw8uIyIIMP8+Q/gy92WHy13XMLNpzZvF2Wx5z1pkAimTb3cg3iF1ePqAdWQi8Zco4dAPc221a0/lGZkuCx90qVgGAGH7BtkTD7DIAemALpLXB/dZxYVlj3eZZIMWD7F5MkfwZ24S5KiDQkvvwfdj2Xx7ActentxIz+oVRuj1Jg4axjFDXvRgmdBgyWNdwAyamLPjwgqaQBSwBB1sGzoYfs0FuxbIiCVtD+hHLAS+w+Mby4jU+RFK5UPQKHnXSD5P8w2DahDDrQsiI2FDAC4pIWdTCBW0UtHbPxws/aU8QYAyK00Na0uMSAUfscqfansNhkOix0T/oGMcES1O2KMFuAQU9HmU67sWw+7nhPyahf3scNaGY3WECUktLjSYr69mjHrSA2QyoiSYh8j9BCWATOplleJ69B94wutYq8akhRmvglie/AvI0skNtIwv6TVF/rsnyszG8oQpkAZAdcnOxbIPRm4So1C4o7kxCQYyrDZLwTQhSD9XtsRZcpzietByYbfhbp/Op/KIT/AxubHTezEON25gX2zoEyvk4UfruBl+e/GRC7OHXwKwj4WXrL3L+GDMc10OUptoBwrseHavYTRWF/e+RTSlhcKkSenyLNA8dUvyn2+f3e962F294wLIW3iU7HHgMHJceXS2KCEREQjoHEDlGkvfrXwDSxXonmG1VJD65O6xc3kFeVJjNPRooSNGmKSs8Hf3lqLatoOgOTQp9TB2NwVaNQu3xQNkyzIVh+SvWP8WCAfNg1FIOvAHvXQJRXmJ58sVbgxv7pp8AST8kZnO+nykz5cCDYUKFEdOtDHumOu1qPIeUUYrN5O5qt0mMLjUUmcn3VWwilEVxPf0GIy7aPSS0UcLuvHvcBlV1DQ6q47pnRSobe/LaXz9vQsl0MdqN9BmA2kCp0tj1OCnooOIyOS3HrNFdikZ+5vu99aJJJz5Ha8Gz8MmF8oj18lGSXHusIVSFtfjb0G7dxIlAvqpZEiJ4rR0nJ8nmduALMfA3003D5fUXnTinzcmz+S4Rqkduo0i2f8orT3+JIssg0Qjnvk29Ph5MjTPENRLCZHkkloFpmChtTMiRgO5WcCrPrEhJrho4R72KLQWLRNhjYDQ/7p2m+qd1aTVrx8Cn6nQfJsXZHPn9ev138wFEcDqWy4XqT7CSxLRAH0htGOBQ5hl9QBQxKYnJCcWCCmcYxMfTBP1iTci5OTbA19XpVybAn/y7FS7P6nhuhjykt54sl/85V/GVehVwzRtaiFDRKuV5qHCQxVyN4he5e3yjTL+Dh8+skzeNa6lYuGd2Hrk4t6mzSyibYyEFRuhQWofk49IjyBnGS6evcU/chmL1hjiiPs1gJEqwNBK0eUp8c6SxM0cFt+JGgEB+tkYzlPlwQtAdYS0TaU9bH7K3SujTPFANw5sqHAquXopm/47ph42ZSdHahDAdHYVmnlwnjgRFxEgJ8t57sSxY3G0QDVAK5rjWIhamd0SLAO7nAwv4ChKfEb9zwtgNwGX4K7fT1RY7hn1hLIZP7EgCyBs=\"]}"
+  },
+  {
+   "name": "keys-retired-first",
+   "accept": false,
+   "note": "the first ACTIVE key is classical",
+   "json": "{\"type\": \"keys\", \"version\": 1, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"receipt_keys\": [{\"alg\": -49, \"key\": \"<receipt-pq65>\", \"state\": \"retired\"}, {\"alg\": -7, \"key\": \"<receipt-p256>\", \"state\": \"active\"}], \"checkpoint_keys\": [\"log.example/tlog/1+99be476f+BtdlVjpYXHKfVqQOPoVYBU54HcSP1LArlyxzOozTYcygW6F9tPPDIl+jYTcKxTrlah8DGq5Y/R0/9RwrCUPt+vbEHC6n5L435pu3P9sUqGzthJL2WtcUCx+rgqR9EOVnyzjbIiZUAKa7a85RQqAn2BvQMtVOyacBbJegVDYr/csvw8ewl+pkwDBWMVpI0gkuO86DU0l5QPXagHBvyulPm0DJJIpSw8uIyIIMP8+Q/gy92WHy13XMLNpzZvF2Wx5z1pkAimTb3cg3iF1ePqAdWQi8Zco4dAPc221a0/lGZkuCx90qVgGAGH7BtkTD7DIAemALpLXB/dZxYVlj3eZZIMWD7F5MkfwZ24S5KiDQkvvwfdj2Xx7ActentxIz+oVRuj1Jg4axjFDXvRgmdBgyWNdwAyamLPjwgqaQBSwBB1sGzoYfs0FuxbIiCVtD+hHLAS+w+Mby4jU+RFK5UPQKHnXSD5P8w2DahDDrQsiI2FDAC4pIWdTCBW0UtHbPxws/aU8QYAyK00Na0uMSAUfscqfansNhkOix0T/oGMcES1O2KMFuAQU9HmU67sWw+7nhPyahf3scNaGY3WECUktLjSYr69mjHrSA2QyoiSYh8j9BCWATOplleJ69B94wutYq8akhRmvglie/AvI0skNtIwv6TVF/rsnyszG8oQpkAZAdcnOxbIPRm4So1C4o7kxCQYyrDZLwTQhSD9XtsRZcpzietByYbfhbp/Op/KIT/AxubHTezEON25gX2zoEyvk4UfruBl+e/GRC7OHXwKwj4WXrL3L+GDMc10OUptoBwrseHavYTRWF/e+RTSlhcKkSenyLNA8dUvyn2+f3e962F294wLIW3iU7HHgMHJceXS2KCEREQjoHEDlGkvfrXwDSxXonmG1VJD65O6xc3kFeVJjNPRooSNGmKSs8Hf3lqLatoOgOTQp9TB2NwVaNQu3xQNkyzIVh+SvWP8WCAfNg1FIOvAHvXQJRXmJ58sVbgxv7pp8AST8kZnO+nykz5cCDYUKFEdOtDHumOu1qPIeUUYrN5O5qt0mMLjUUmcn3VWwilEVxPf0GIy7aPSS0UcLuvHvcBlV1DQ6q47pnRSobe/LaXz9vQsl0MdqN9BmA2kCp0tj1OCnooOIyOS3HrNFdikZ+5vu99aJJJz5Ha8Gz8MmF8oj18lGSXHusIVSFtfjb0G7dxIlAvqpZEiJ4rR0nJ8nmduALMfA3003D5fUXnTinzcmz+S4Rqkduo0i2f8orT3+JIssg0Qjnvk29Ph5MjTPENRLCZHkkloFpmChtTMiRgO5WcCrPrEhJrho4R72KLQWLRNhjYDQ/7p2m+qd1aTVrx8Cn6nQfJsXZHPn9ev138wFEcDqWy4XqT7CSxLRAH0htGOBQ5hl9QBQxKYnJCcWCCmcYxMfTBP1iTci5OTbA19XpVybAn/y7FS7P6nhuhjykt54sl/85V/GVehVwzRtaiFDRKuV5qHCQxVyN4he5e3yjTL+Dh8+skzeNa6lYuGd2Hrk4t6mzSyibYyEFRuhQWofk49IjyBnGS6evcU/chmL1hjiiPs1gJEqwNBK0eUp8c6SxM0cFt+JGgEB+tkYzlPlwQtAdYS0TaU9bH7K3SujTPFANw5sqHAquXopm/47ph42ZSdHahDAdHYVmnlwnjgRFxEgJ8t57sSxY3G0QDVAK5rjWIhamd0SLAO7nAwv4ChKfEb9zwtgNwGX4K7fT1RY7hn1hLIZP7EgCyBs=\"]}"
+  },
+  {
+   "name": "keys-none-active",
+   "accept": false,
+   "note": "no active key",
+   "json": "{\"type\": \"keys\", \"version\": 1, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"receipt_keys\": [{\"alg\": -49, \"key\": \"<receipt-pq65>\", \"state\": \"retired\"}], \"checkpoint_keys\": [\"log.example/tlog/1+99be476f+BtdlVjpYXHKfVqQOPoVYBU54HcSP1LArlyxzOozTYcygW6F9tPPDIl+jYTcKxTrlah8DGq5Y/R0/9RwrCUPt+vbEHC6n5L435pu3P9sUqGzthJL2WtcUCx+rgqR9EOVnyzjbIiZUAKa7a85RQqAn2BvQMtVOyacBbJegVDYr/csvw8ewl+pkwDBWMVpI0gkuO86DU0l5QPXagHBvyulPm0DJJIpSw8uIyIIMP8+Q/gy92WHy13XMLNpzZvF2Wx5z1pkAimTb3cg3iF1ePqAdWQi8Zco4dAPc221a0/lGZkuCx90qVgGAGH7BtkTD7DIAemALpLXB/dZxYVlj3eZZIMWD7F5MkfwZ24S5KiDQkvvwfdj2Xx7ActentxIz+oVRuj1Jg4axjFDXvRgmdBgyWNdwAyamLPjwgqaQBSwBB1sGzoYfs0FuxbIiCVtD+hHLAS+w+Mby4jU+RFK5UPQKHnXSD5P8w2DahDDrQsiI2FDAC4pIWdTCBW0UtHbPxws/aU8QYAyK00Na0uMSAUfscqfansNhkOix0T/oGMcES1O2KMFuAQU9HmU67sWw+7nhPyahf3scNaGY3WECUktLjSYr69mjHrSA2QyoiSYh8j9BCWATOplleJ69B94wutYq8akhRmvglie/AvI0skNtIwv6TVF/rsnyszG8oQpkAZAdcnOxbIPRm4So1C4o7kxCQYyrDZLwTQhSD9XtsRZcpzietByYbfhbp/Op/KIT/AxubHTezEON25gX2zoEyvk4UfruBl+e/GRC7OHXwKwj4WXrL3L+GDMc10OUptoBwrseHavYTRWF/e+RTSlhcKkSenyLNA8dUvyn2+f3e962F294wLIW3iU7HHgMHJceXS2KCEREQjoHEDlGkvfrXwDSxXonmG1VJD65O6xc3kFeVJjNPRooSNGmKSs8Hf3lqLatoOgOTQp9TB2NwVaNQu3xQNkyzIVh+SvWP8WCAfNg1FIOvAHvXQJRXmJ58sVbgxv7pp8AST8kZnO+nykz5cCDYUKFEdOtDHumOu1qPIeUUYrN5O5qt0mMLjUUmcn3VWwilEVxPf0GIy7aPSS0UcLuvHvcBlV1DQ6q47pnRSobe/LaXz9vQsl0MdqN9BmA2kCp0tj1OCnooOIyOS3HrNFdikZ+5vu99aJJJz5Ha8Gz8MmF8oj18lGSXHusIVSFtfjb0G7dxIlAvqpZEiJ4rR0nJ8nmduALMfA3003D5fUXnTinzcmz+S4Rqkduo0i2f8orT3+JIssg0Qjnvk29Ph5MjTPENRLCZHkkloFpmChtTMiRgO5WcCrPrEhJrho4R72KLQWLRNhjYDQ/7p2m+qd1aTVrx8Cn6nQfJsXZHPn9ev138wFEcDqWy4XqT7CSxLRAH0htGOBQ5hl9QBQxKYnJCcWCCmcYxMfTBP1iTci5OTbA19XpVybAn/y7FS7P6nhuhjykt54sl/85V/GVehVwzRtaiFDRKuV5qHCQxVyN4he5e3yjTL+Dh8+skzeNa6lYuGd2Hrk4t6mzSyibYyEFRuhQWofk49IjyBnGS6evcU/chmL1hjiiPs1gJEqwNBK0eUp8c6SxM0cFt+JGgEB+tkYzlPlwQtAdYS0TaU9bH7K3SujTPFANw5sqHAquXopm/47ph42ZSdHahDAdHYVmnlwnjgRFxEgJ8t57sSxY3G0QDVAK5rjWIhamd0SLAO7nAwv4ChKfEb9zwtgNwGX4K7fT1RY7hn1hLIZP7EgCyBs=\"]}"
+  },
+  {
+   "name": "keys-alg-of-other-key",
+   "accept": false,
+   "note": "-7 for an ML-DSA key",
+   "json": "{\"type\": \"keys\", \"version\": 1, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"receipt_keys\": [{\"alg\": -7, \"key\": \"<receipt-pq65>\", \"state\": \"active\"}], \"checkpoint_keys\": [\"log.example/tlog/1+99be476f+BtdlVjpYXHKfVqQOPoVYBU54HcSP1LArlyxzOozTYcygW6F9tPPDIl+jYTcKxTrlah8DGq5Y/R0/9RwrCUPt+vbEHC6n5L435pu3P9sUqGzthJL2WtcUCx+rgqR9EOVnyzjbIiZUAKa7a85RQqAn2BvQMtVOyacBbJegVDYr/csvw8ewl+pkwDBWMVpI0gkuO86DU0l5QPXagHBvyulPm0DJJIpSw8uIyIIMP8+Q/gy92WHy13XMLNpzZvF2Wx5z1pkAimTb3cg3iF1ePqAdWQi8Zco4dAPc221a0/lGZkuCx90qVgGAGH7BtkTD7DIAemALpLXB/dZxYVlj3eZZIMWD7F5MkfwZ24S5KiDQkvvwfdj2Xx7ActentxIz+oVRuj1Jg4axjFDXvRgmdBgyWNdwAyamLPjwgqaQBSwBB1sGzoYfs0FuxbIiCVtD+hHLAS+w+Mby4jU+RFK5UPQKHnXSD5P8w2DahDDrQsiI2FDAC4pIWdTCBW0UtHbPxws/aU8QYAyK00Na0uMSAUfscqfansNhkOix0T/oGMcES1O2KMFuAQU9HmU67sWw+7nhPyahf3scNaGY3WECUktLjSYr69mjHrSA2QyoiSYh8j9BCWATOplleJ69B94wutYq8akhRmvglie/AvI0skNtIwv6TVF/rsnyszG8oQpkAZAdcnOxbIPRm4So1C4o7kxCQYyrDZLwTQhSD9XtsRZcpzietByYbfhbp/Op/KIT/AxubHTezEON25gX2zoEyvk4UfruBl+e/GRC7OHXwKwj4WXrL3L+GDMc10OUptoBwrseHavYTRWF/e+RTSlhcKkSenyLNA8dUvyn2+f3e962F294wLIW3iU7HHgMHJceXS2KCEREQjoHEDlGkvfrXwDSxXonmG1VJD65O6xc3kFeVJjNPRooSNGmKSs8Hf3lqLatoOgOTQp9TB2NwVaNQu3xQNkyzIVh+SvWP8WCAfNg1FIOvAHvXQJRXmJ58sVbgxv7pp8AST8kZnO+nykz5cCDYUKFEdOtDHumOu1qPIeUUYrN5O5qt0mMLjUUmcn3VWwilEVxPf0GIy7aPSS0UcLuvHvcBlV1DQ6q47pnRSobe/LaXz9vQsl0MdqN9BmA2kCp0tj1OCnooOIyOS3HrNFdikZ+5vu99aJJJz5Ha8Gz8MmF8oj18lGSXHusIVSFtfjb0G7dxIlAvqpZEiJ4rR0nJ8nmduALMfA3003D5fUXnTinzcmz+S4Rqkduo0i2f8orT3+JIssg0Qjnvk29Ph5MjTPENRLCZHkkloFpmChtTMiRgO5WcCrPrEhJrho4R72KLQWLRNhjYDQ/7p2m+qd1aTVrx8Cn6nQfJsXZHPn9ev138wFEcDqWy4XqT7CSxLRAH0htGOBQ5hl9QBQxKYnJCcWCCmcYxMfTBP1iTci5OTbA19XpVybAn/y7FS7P6nhuhjykt54sl/85V/GVehVwzRtaiFDRKuV5qHCQxVyN4he5e3yjTL+Dh8+skzeNa6lYuGd2Hrk4t6mzSyibYyEFRuhQWofk49IjyBnGS6evcU/chmL1hjiiPs1gJEqwNBK0eUp8c6SxM0cFt+JGgEB+tkYzlPlwQtAdYS0TaU9bH7K3SujTPFANw5sqHAquXopm/47ph42ZSdHahDAdHYVmnlwnjgRFxEgJ8t57sSxY3G0QDVAK5rjWIhamd0SLAO7nAwv4ChKfEb9zwtgNwGX4K7fT1RY7hn1hLIZP7EgCyBs=\"]}"
+  },
+  {
+   "name": "keys-withdrawn-no-reason",
+   "accept": false,
+   "note": "withdrawn without time and reason",
+   "json": "{\"type\": \"keys\", \"version\": 1, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"receipt_keys\": [{\"alg\": -49, \"key\": \"<receipt-pq65>\", \"state\": \"active\"}, {\"alg\": -50, \"key\": \"<receipt-pq87>\", \"state\": \"withdrawn\"}], \"checkpoint_keys\": [\"log.example/tlog/1+99be476f+BtdlVjpYXHKfVqQOPoVYBU54HcSP1LArlyxzOozTYcygW6F9tPPDIl+jYTcKxTrlah8DGq5Y/R0/9RwrCUPt+vbEHC6n5L435pu3P9sUqGzthJL2WtcUCx+rgqR9EOVnyzjbIiZUAKa7a85RQqAn2BvQMtVOyacBbJegVDYr/csvw8ewl+pkwDBWMVpI0gkuO86DU0l5QPXagHBvyulPm0DJJIpSw8uIyIIMP8+Q/gy92WHy13XMLNpzZvF2Wx5z1pkAimTb3cg3iF1ePqAdWQi8Zco4dAPc221a0/lGZkuCx90qVgGAGH7BtkTD7DIAemALpLXB/dZxYVlj3eZZIMWD7F5MkfwZ24S5KiDQkvvwfdj2Xx7ActentxIz+oVRuj1Jg4axjFDXvRgmdBgyWNdwAyamLPjwgqaQBSwBB1sGzoYfs0FuxbIiCVtD+hHLAS+w+Mby4jU+RFK5UPQKHnXSD5P8w2DahDDrQsiI2FDAC4pIWdTCBW0UtHbPxws/aU8QYAyK00Na0uMSAUfscqfansNhkOix0T/oGMcES1O2KMFuAQU9HmU67sWw+7nhPyahf3scNaGY3WECUktLjSYr69mjHrSA2QyoiSYh8j9BCWATOplleJ69B94wutYq8akhRmvglie/AvI0skNtIwv6TVF/rsnyszG8oQpkAZAdcnOxbIPRm4So1C4o7kxCQYyrDZLwTQhSD9XtsRZcpzietByYbfhbp/Op/KIT/AxubHTezEON25gX2zoEyvk4UfruBl+e/GRC7OHXwKwj4WXrL3L+GDMc10OUptoBwrseHavYTRWF/e+RTSlhcKkSenyLNA8dUvyn2+f3e962F294wLIW3iU7HHgMHJceXS2KCEREQjoHEDlGkvfrXwDSxXonmG1VJD65O6xc3kFeVJjNPRooSNGmKSs8Hf3lqLatoOgOTQp9TB2NwVaNQu3xQNkyzIVh+SvWP8WCAfNg1FIOvAHvXQJRXmJ58sVbgxv7pp8AST8kZnO+nykz5cCDYUKFEdOtDHumOu1qPIeUUYrN5O5qt0mMLjUUmcn3VWwilEVxPf0GIy7aPSS0UcLuvHvcBlV1DQ6q47pnRSobe/LaXz9vQsl0MdqN9BmA2kCp0tj1OCnooOIyOS3HrNFdikZ+5vu99aJJJz5Ha8Gz8MmF8oj18lGSXHusIVSFtfjb0G7dxIlAvqpZEiJ4rR0nJ8nmduALMfA3003D5fUXnTinzcmz+S4Rqkduo0i2f8orT3+JIssg0Qjnvk29Ph5MjTPENRLCZHkkloFpmChtTMiRgO5WcCrPrEhJrho4R72KLQWLRNhjYDQ/7p2m+qd1aTVrx8Cn6nQfJsXZHPn9ev138wFEcDqWy4XqT7CSxLRAH0htGOBQ5hl9QBQxKYnJCcWCCmcYxMfTBP1iTci5OTbA19XpVybAn/y7FS7P6nhuhjykt54sl/85V/GVehVwzRtaiFDRKuV5qHCQxVyN4he5e3yjTL+Dh8+skzeNa6lYuGd2Hrk4t6mzSyibYyEFRuhQWofk49IjyBnGS6evcU/chmL1hjiiPs1gJEqwNBK0eUp8c6SxM0cFt+JGgEB+tkYzlPlwQtAdYS0TaU9bH7K3SujTPFANw5sqHAquXopm/47ph42ZSdHahDAdHYVmnlwnjgRFxEgJ8t57sSxY3G0QDVAK5rjWIhamd0SLAO7nAwv4ChKfEb9zwtgNwGX4K7fT1RY7hn1hLIZP7EgCyBs=\"]}"
+  },
+  {
+   "name": "keys-reason-not-withdrawn",
+   "accept": false,
+   "note": "a reason for an active key",
+   "json": "{\"type\": \"keys\", \"version\": 1, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"receipt_keys\": [{\"alg\": -49, \"key\": \"<receipt-pq65>\", \"state\": \"active\", \"at\": 1798000000, \"reason\": \"x\"}], \"checkpoint_keys\": [\"log.example/tlog/1+99be476f+BtdlVjpYXHKfVqQOPoVYBU54HcSP1LArlyxzOozTYcygW6F9tPPDIl+jYTcKxTrlah8DGq5Y/R0/9RwrCUPt+vbEHC6n5L435pu3P9sUqGzthJL2WtcUCx+rgqR9EOVnyzjbIiZUAKa7a85RQqAn2BvQMtVOyacBbJegVDYr/csvw8ewl+pkwDBWMVpI0gkuO86DU0l5QPXagHBvyulPm0DJJIpSw8uIyIIMP8+Q/gy92WHy13XMLNpzZvF2Wx5z1pkAimTb3cg3iF1ePqAdWQi8Zco4dAPc221a0/lGZkuCx90qVgGAGH7BtkTD7DIAemALpLXB/dZxYVlj3eZZIMWD7F5MkfwZ24S5KiDQkvvwfdj2Xx7ActentxIz+oVRuj1Jg4axjFDXvRgmdBgyWNdwAyamLPjwgqaQBSwBB1sGzoYfs0FuxbIiCVtD+hHLAS+w+Mby4jU+RFK5UPQKHnXSD5P8w2DahDDrQsiI2FDAC4pIWdTCBW0UtHbPxws/aU8QYAyK00Na0uMSAUfscqfansNhkOix0T/oGMcES1O2KMFuAQU9HmU67sWw+7nhPyahf3scNaGY3WECUktLjSYr69mjHrSA2QyoiSYh8j9BCWATOplleJ69B94wutYq8akhRmvglie/AvI0skNtIwv6TVF/rsnyszG8oQpkAZAdcnOxbIPRm4So1C4o7kxCQYyrDZLwTQhSD9XtsRZcpzietByYbfhbp/Op/KIT/AxubHTezEON25gX2zoEyvk4UfruBl+e/GRC7OHXwKwj4WXrL3L+GDMc10OUptoBwrseHavYTRWF/e+RTSlhcKkSenyLNA8dUvyn2+f3e962F294wLIW3iU7HHgMHJceXS2KCEREQjoHEDlGkvfrXwDSxXonmG1VJD65O6xc3kFeVJjNPRooSNGmKSs8Hf3lqLatoOgOTQp9TB2NwVaNQu3xQNkyzIVh+SvWP8WCAfNg1FIOvAHvXQJRXmJ58sVbgxv7pp8AST8kZnO+nykz5cCDYUKFEdOtDHumOu1qPIeUUYrN5O5qt0mMLjUUmcn3VWwilEVxPf0GIy7aPSS0UcLuvHvcBlV1DQ6q47pnRSobe/LaXz9vQsl0MdqN9BmA2kCp0tj1OCnooOIyOS3HrNFdikZ+5vu99aJJJz5Ha8Gz8MmF8oj18lGSXHusIVSFtfjb0G7dxIlAvqpZEiJ4rR0nJ8nmduALMfA3003D5fUXnTinzcmz+S4Rqkduo0i2f8orT3+JIssg0Qjnvk29Ph5MjTPENRLCZHkkloFpmChtTMiRgO5WcCrPrEhJrho4R72KLQWLRNhjYDQ/7p2m+qd1aTVrx8Cn6nQfJsXZHPn9ev138wFEcDqWy4XqT7CSxLRAH0htGOBQ5hl9QBQxKYnJCcWCCmcYxMfTBP1iTci5OTbA19XpVybAn/y7FS7P6nhuhjykt54sl/85V/GVehVwzRtaiFDRKuV5qHCQxVyN4he5e3yjTL+Dh8+skzeNa6lYuGd2Hrk4t6mzSyibYyEFRuhQWofk49IjyBnGS6evcU/chmL1hjiiPs1gJEqwNBK0eUp8c6SxM0cFt+JGgEB+tkYzlPlwQtAdYS0TaU9bH7K3SujTPFANw5sqHAquXopm/47ph42ZSdHahDAdHYVmnlwnjgRFxEgJ8t57sSxY3G0QDVAK5rjWIhamd0SLAO7nAwv4ChKfEb9zwtgNwGX4K7fT1RY7hn1hLIZP7EgCyBs=\"]}"
+  },
+  {
+   "name": "checkpoint-key-classical-only",
+   "accept": false,
+   "note": "Ed25519 alone",
+   "json": "{\"type\": \"keys\", \"version\": 1, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"receipt_keys\": [{\"alg\": -49, \"key\": \"<receipt-pq65>\", \"state\": \"active\"}], \"checkpoint_keys\": [\"log.example/tlog/1+7e061b72+AXNLY8GhWbCmf559S7+SWhwaKHZZIPwa7/Z4fVQ3LKJw\"]}"
+  },
+  {
+   "name": "checkpoint-key-other-name",
+   "accept": false,
+   "note": "a key line with another name",
+   "json": "{\"type\": \"keys\", \"version\": 1, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"receipt_keys\": [{\"alg\": -49, \"key\": \"<receipt-pq65>\", \"state\": \"active\"}], \"checkpoint_keys\": [\"other.example+c95f9eb8+BtdlVjpYXHKfVqQOPoVYBU54HcSP1LArlyxzOozTYcygW6F9tPPDIl+jYTcKxTrlah8DGq5Y/R0/9RwrCUPt+vbEHC6n5L435pu3P9sUqGzthJL2WtcUCx+rgqR9EOVnyzjbIiZUAKa7a85RQqAn2BvQMtVOyacBbJegVDYr/csvw8ewl+pkwDBWMVpI0gkuO86DU0l5QPXagHBvyulPm0DJJIpSw8uIyIIMP8+Q/gy92WHy13XMLNpzZvF2Wx5z1pkAimTb3cg3iF1ePqAdWQi8Zco4dAPc221a0/lGZkuCx90qVgGAGH7BtkTD7DIAemALpLXB/dZxYVlj3eZZIMWD7F5MkfwZ24S5KiDQkvvwfdj2Xx7ActentxIz+oVRuj1Jg4axjFDXvRgmdBgyWNdwAyamLPjwgqaQBSwBB1sGzoYfs0FuxbIiCVtD+hHLAS+w+Mby4jU+RFK5UPQKHnXSD5P8w2DahDDrQsiI2FDAC4pIWdTCBW0UtHbPxws/aU8QYAyK00Na0uMSAUfscqfansNhkOix0T/oGMcES1O2KMFuAQU9HmU67sWw+7nhPyahf3scNaGY3WECUktLjSYr69mjHrSA2QyoiSYh8j9BCWATOplleJ69B94wutYq8akhRmvglie/AvI0skNtIwv6TVF/rsnyszG8oQpkAZAdcnOxbIPRm4So1C4o7kxCQYyrDZLwTQhSD9XtsRZcpzietByYbfhbp/Op/KIT/AxubHTezEON25gX2zoEyvk4UfruBl+e/GRC7OHXwKwj4WXrL3L+GDMc10OUptoBwrseHavYTRWF/e+RTSlhcKkSenyLNA8dUvyn2+f3e962F294wLIW3iU7HHgMHJceXS2KCEREQjoHEDlGkvfrXwDSxXonmG1VJD65O6xc3kFeVJjNPRooSNGmKSs8Hf3lqLatoOgOTQp9TB2NwVaNQu3xQNkyzIVh+SvWP8WCAfNg1FIOvAHvXQJRXmJ58sVbgxv7pp8AST8kZnO+nykz5cCDYUKFEdOtDHumOu1qPIeUUYrN5O5qt0mMLjUUmcn3VWwilEVxPf0GIy7aPSS0UcLuvHvcBlV1DQ6q47pnRSobe/LaXz9vQsl0MdqN9BmA2kCp0tj1OCnooOIyOS3HrNFdikZ+5vu99aJJJz5Ha8Gz8MmF8oj18lGSXHusIVSFtfjb0G7dxIlAvqpZEiJ4rR0nJ8nmduALMfA3003D5fUXnTinzcmz+S4Rqkduo0i2f8orT3+JIssg0Qjnvk29Ph5MjTPENRLCZHkkloFpmChtTMiRgO5WcCrPrEhJrho4R72KLQWLRNhjYDQ/7p2m+qd1aTVrx8Cn6nQfJsXZHPn9ev138wFEcDqWy4XqT7CSxLRAH0htGOBQ5hl9QBQxKYnJCcWCCmcYxMfTBP1iTci5OTbA19XpVybAn/y7FS7P6nhuhjykt54sl/85V/GVehVwzRtaiFDRKuV5qHCQxVyN4he5e3yjTL+Dh8+skzeNa6lYuGd2Hrk4t6mzSyibYyEFRuhQWofk49IjyBnGS6evcU/chmL1hjiiPs1gJEqwNBK0eUp8c6SxM0cFt+JGgEB+tkYzlPlwQtAdYS0TaU9bH7K3SujTPFANw5sqHAquXopm/47ph42ZSdHahDAdHYVmnlwnjgRFxEgJ8t57sSxY3G0QDVAK5rjWIhamd0SLAO7nAwv4ChKfEb9zwtgNwGX4K7fT1RY7hn1hLIZP7EgCyBs=\"]}"
+  },
+  {
+   "name": "member-twice",
+   "accept": false,
+   "note": "a member twice",
+   "json": "{\"type\": \"policy\", \"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+  },
+  {
+   "name": "member-unknown",
+   "accept": false,
+   "note": "a member that is not in the table",
+   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"origin\": \"log.example/tlog/1\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null, \"colour\": \"blue\"}"
+  },
+  {
+   "name": "member-missing",
+   "accept": false,
+   "note": "no origin",
+   "json": "{\"type\": \"policy\", \"version\": 2, \"number\": 1, \"previous\": null, \"name\": \"https://log.example\", \"operator_keys\": [\"<operator-pq65>\"], \"hash_algorithms\": [-16, -43, -44], \"extra_headers\": [], \"limits\": {\"statement\": 49152, \"iss\": 512, \"sub\": 256, \"certificates\": 4}, \"issuers\": [{\"iss\": \"https://issuer.example\", \"algorithms\": [-49, -50], \"keys\": [\"<issuer-pq65>\"]}], \"witnesses\": \"quorum none\\n\", \"receipt_after_quorum\": false, \"removal\": false, \"order\": \"none\", \"runs_until\": null}"
+  }
+ ]
+}

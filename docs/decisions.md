@@ -12,7 +12,7 @@ the sources are in [design.md](design.md); the exact rules in
 | D2 | What one log entry is | SHA-256 of the statement | Decided, 2026-12-22 | **Impossible** in a running log |
 | D3 | What may be logged | Hash envelopes only, by default | Decided, 2026-12-22 | Loosening: low. Tightening: old entries stay |
 | D4 | Storage, tiles, witnesses | One SQLite file; C2SP formats | Decided, 2026-12-22 | Storage: medium. Formats: high |
-| D5 | Receipt algorithm | ES256 (-7) or ML-DSA-65 (-49), both if wanted; others as a choice | Working assumption, 2026-12-22 | Low |
+| D5 | Receipt algorithm | ML-DSA-65 (-49), or ML-DSA-87; a classical one only as a second receipt | Decided with D19, 2026-12-22 | Low |
 | D6 | Who runs the first service, and priority | The owner, privately; no public instance before stage 3 | Decided, 2026-12-22 | A public promise is hard to take back |
 | D7 | Removal of a statement body | Possible, off unless the policy says so | Working assumption, 2026-12-22 | High: must be announced from entry 0 |
 | D8 | sipnab's statement | Hash envelope over a salted record | Working assumption, 2026-12-22 | Low now, higher once statements are logged |
@@ -26,6 +26,7 @@ the sources are in [design.md](design.md); the exact rules in
 | D16 | Outside review | One, before "experimental" is dropped | Working assumption, 2026-12-22 | - |
 | D17 | Post-quantum signatures, standards, cryptographic library | ML-DSA from the start; NIST algorithms; a library chosen at build | Decided, 2026-12-22; details open | Low for the library, high for formats |
 | D18 | Two receipts with different algorithms | `GET /entries/{id}?alg=` for the second one | Decided, 2026-12-22 | Low |
+| D19 | Post-quantum required by default | ML-KEM for traffic, ML-DSA for signatures; anything weaker is a named, visible choice | Decided, 2026-12-22 | Loosening: low. Old entries keep their signatures |
 
 ## D1. Build, or join an existing project
 
@@ -86,17 +87,17 @@ them means a successor log.
 
 ## D5. Receipt algorithm
 
-*Working assumption, 22 December 2026.*
+*Decided with D19, 22 December 2026.*
 
 | Option | For | Against |
 |---|---|---|
-| **a. ES256, number -7** | In the RFC examples; the scitt-cose verifiers accept it; wide hardware support | RFC 9864 marks the number as deprecated |
+| a. ES256, number -7 | In the RFC examples; the scitt-cose verifiers accept it; wide hardware support | RFC 9864 marks the number as deprecated |
 | b. ESP256, number -9 (same mathematics) | The preferred number | Verifier support not checked |
 | c. Ed25519, number -19 | Simple; preferred number; capsule-anchor uses it | Less common in hardware keys |
 | **d. ML-DSA-65** | Meant to resist quantum computers | Receipts of 4 KB; few verifiers |
 
-**Recommendation:** a and d, together where a receipt has to hold for decades
-(D17). ES384 and ML-DSA-87 for those who must use them, c as a choice.
+**Choice (D19):** d, always. A classical receipt, a or another, only as a second
+one beside it.
 **Cost later:** low. A new key and a fresh receipt; old receipts stay valid.
 
 ## D6. Who runs the first service, and what waits for it
@@ -255,7 +256,7 @@ working group (D2).
 | Question | Decision | Consequence |
 |---|---|---|
 | Post-quantum signatures | From the start, for statements, receipts and checkpoints: ML-DSA-65 and ML-DSA-87 ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)) beside the classic ones; ML-DSA-44 where the C2SP formats use it | A classic statement can have a post-quantum receipt, and the reverse |
-| Which algorithms | Only those approved in the current NIST standards: ECDSA, Ed25519, RSA ([FIPS 186-5](https://csrc.nist.gov/pubs/fips/186-5/final)) and ML-DSA | RSA for statements only, from 2048 bits: PS256 (-37) preferred, RS256 (-257) read and written, off in a service unless its policy allows it. Not in receipts: a log chooses a new key, so it needs no old algorithm |
+| Which algorithms | Only those approved in the current NIST standards: ECDSA, Ed25519, RSA ([FIPS 186-5](https://csrc.nist.gov/pubs/fips/186-5/final)) and ML-DSA | RSA for statements only, from 2048 bits: PS256 (-37) preferred, RS256 (-257) read and written, in a service only if the policy names it for an issuer. Not in receipts: a log chooses a new key, so it needs no old algorithm |
 | Which library | Chosen when building: AWS-LC (default) or OpenSSL from 3.5; wolfSSL later | All calls go through one private module, and every verdict is the same with each (LIB-262) |
 
 **Until when.** [NIST IR 8547](https://csrc.nist.gov/pubs/ir/8547/final)
@@ -317,3 +318,56 @@ nothing from us. Option e can be added later without touching c.
 
 **Cost later:** low. The parameter is an addition; if SCRAPI ever defines a
 way, the service can offer both.
+
+## D19. Post-quantum required by default
+
+*Decided, 22 December 2026.*
+
+The default is post-quantum everywhere. A weaker choice is possible where
+others need it, but it has a name that says what it is, and it can be seen.
+
+| Where | Default | The weaker choice, and where it shows |
+|---|---|---|
+| TLS of service and client | TLS 1.3 with ML-KEM; others are refused | `--allow-classical-tls`; warning at every start, metrics |
+| Receipts | ML-DSA-65 or -87 | A classical key as a second one (D18), never instead; listed in the log |
+| Operator keys | ML-DSA-65 or -87 | None |
+| Checkpoints | ML-DSA-44, the one ML-DSA that the C2SP formats have | An Ed25519 line beside it, for witnesses that ask for one; listed in the log |
+| Statements of issuers | ML-DSA-65 or -87 | `algorithms` of one issuer in the policy; in the log, marked at every entry |
+| `scitt-client` | ML-DSA-65 keys; a post-quantum receipt or an error | Options for one call |
+| The library | Reads everything | Says of each signature what it is, and has one check for all of them |
+
+**What it protects**
+
+- **ML-KEM** ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)): traffic
+  that somebody records today and could read later with a quantum computer.
+  The groups of [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html) join
+  ML-KEM with a classical exchange, so both have to be broken.
+- **ML-DSA** ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)): the
+  signatures, for the years the log lives. Who can forge a classical signature
+  one day can make a receipt or a statement with a date of today.
+- **SHA-256 in the tree** is not weakened in a way that matters here. NIST takes
+  the search for a collision in a 256-bit hash as the measure of one of its
+  post-quantum security categories
+  ([IR 8547](https://csrc.nist.gov/pubs/ir/8547/final)).
+
+**What it does not protect**
+
+- Who the server is: TLS certificates stay classical until public authorities
+  issue ML-DSA ones. That matters only against an attacker who has a quantum
+  computer at the time of the connection.
+- Statements of issuers with a classical signature. A post-quantum receipt shows
+  that such a statement was in the log at a time; that keeps its value if the
+  time is before the classical signature could be forged.
+- Anything, if ML-KEM or ML-DSA has a flaw that is not known yet.
+
+**The price**
+
+- Many SCITT services and clients do not know ML-DSA yet. A client that knows
+  only SCRAPI and ES256 cannot check our first receipt; the operator has to add
+  a classical key for it, and it has to ask with `alg`.
+- Old TLS clients cannot connect: those without TLS 1.3 or without ML-KEM.
+- Size: a statement with ML-DSA-65 has 3.5 KB in place of 0.25, so a log grows
+  about ten times faster (see the design, Growth).
+
+**Cost later:** loosening is an option or a policy. A signature that is in the
+log stays what it is.
