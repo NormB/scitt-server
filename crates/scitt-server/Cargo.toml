@@ -35,7 +35,7 @@ hyper = { version = "1.13.1", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1.22", features = ["tokio"] }
 memchr = "2.8.4"
 rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "fallible_uint"] }
-rustix = { version = "1.1.7", features = ["fs", "process"] }
+rustix = { version = "1.1.7", features = ["fs", "net", "process"] }
 rustls = { version = "0.23.49", default-features = false, features = ["std", "tls12"] }
 rustls-native-certs = "0.8.5"
 rustls-openssl = { version = "0.4.2", default-features = false, features = ["tls12"], optional = true }
