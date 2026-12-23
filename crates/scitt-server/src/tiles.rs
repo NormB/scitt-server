@@ -131,6 +131,11 @@ impl<'a> Tree<'a> {
         let path = tree::inclusion_proof(index, self.size, |subtree| self.hash_of(subtree))?;
         Ok(InclusionProof::new(index, self.size, path))
     }
+
+    /// The proof that this tree starts with its first `older` entries.
+    pub(crate) fn consistency(&mut self, older: u64) -> Result<Vec<Hash>, Error> {
+        tree::consistency_proof(older, self.size, |subtree| self.hash_of(subtree))
+    }
 }
 
 /// Computes the tree again from its leaves, and compares each tile of the
@@ -259,7 +264,7 @@ impl Request {
 
 #[cfg(test)]
 mod tests {
-    use scitt::tree::{leaf_hash, verify_inclusion};
+    use scitt::tree::{leaf_hash, verify_consistency, verify_inclusion};
 
     use super::*;
 
@@ -287,6 +292,12 @@ mod tests {
                 let result =
                     verify_inclusion(&leaf(index), index, size, &proof.path, &expected.root());
                 assert_eq!(result, Ok(()), "{index} of {size}");
+            }
+            for older in (1..size).step_by(997).chain([size - 1, size]) {
+                let path = tree.consistency(older).expect("a proof");
+                let before = Tree::new(&db, older).root().expect("the older root");
+                let result = verify_consistency(older, size, &path, &before, &expected.root());
+                assert_eq!(result, Ok(()), "from {older} to {size}");
             }
         }
         let mut check = Check::new(&db);

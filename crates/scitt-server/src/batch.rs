@@ -12,9 +12,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 
 use scitt::receipt::InclusionProof;
 
-use crate::Error;
 use crate::checkpoint::Signer;
 use crate::store::{New, Store};
+use crate::{Error, RegisterError};
 
 /// The most statements in one commit.
 const MAX_BATCH: usize = 1000;
@@ -31,7 +31,7 @@ pub(crate) struct Place {
 #[derive(Debug)]
 struct Job {
     new: New,
-    done: Arc<OnceLock<Result<Place, Error>>>,
+    done: Arc<OnceLock<Result<Place, RegisterError>>>,
 }
 
 /// The statements that wait to be written.
@@ -77,7 +77,7 @@ impl Queue {
         signer: &Signer,
         now: impl Fn() -> Result<u64, Error>,
         new: New,
-    ) -> Result<Place, Error> {
+    ) -> Result<Place, RegisterError> {
         let done = Arc::new(OnceLock::new());
         let mut state = lock(&self.state)?;
         state.waiting.push_back(Job { new, done: Arc::clone(&done) });
@@ -91,7 +91,7 @@ impl Queue {
             }
             if state.waiting.is_empty() {
                 // Somebody took this statement, and panicked.
-                return Err(poisoned());
+                return Err(poisoned().into());
             }
             state.writing = true;
             let count = state.waiting.len().min(MAX_BATCH);
@@ -114,7 +114,12 @@ fn write(
 ) {
     let (statements, places): (Vec<_>, Vec<_>) =
         jobs.into_iter().map(|job| (job.new, job.done)).unzip();
-    let written = now().and_then(|time| lock(store)?.register(statements, time, signer));
+    let written = now().map_err(RegisterError::from).and_then(|time| {
+        let mut store = lock(store)?;
+        // A witness can have shown a newer state while these waited.
+        store.standing()?.check()?;
+        Ok(store.register(statements, time, signer)?)
+    });
     // Nobody else sets a result: each job was taken once.
     match written {
         Ok(found) => {
@@ -163,7 +168,8 @@ mod tests {
         let signer = Signer::generate(Role::Log, "log.example/tlog/1", false).expect("keys");
         Store::create(&path, "https://log.example", &anchor, &first, &signer).expect("a log");
         let mut store = Store::open(&path).expect("the log");
-        assert_eq!(store.confirm(&anchor), Ok(Standing::Confirmed));
+        assert_eq!(store.confirm(&anchor, false), Ok(()));
+        assert_eq!(store.standing(), Ok(Standing::Confirmed));
         let store = Mutex::new(store);
 
         let queue = Queue::default();

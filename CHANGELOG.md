@@ -11,6 +11,21 @@ an older, shorter form.
 
 ### Added
 
+- **`scitt-server`: witnesses sign the checkpoints of a log.**
+  - Effect: `--witnesses` of `init` and `policy next` names them. `serve` sends them each new checkpoint and stores the signatures it has checked.
+  - Limit: No receipt waits for them. `scitt-client` does not check their signatures.
+  - Docs: [Witnesses of the log](crates/scitt-server/README.md#witnesses-of-the-log)
+- **`scitt-server`: a witness that knows a newer state stops an older copy.**
+  - Effect: Each start asks the witnesses, for ten seconds at most. If one shows what the log signed and does not have, nothing is registered.
+  - Do: Keep the anchor file on another disk all the same.
+  - Limit: If that file is lost, a quorum of witnesses has to confirm the log, or an operator signs an override.
+  - Docs: [Witnesses of the log](crates/scitt-server/README.md#witnesses-of-the-log)
+- **`scitt-server`: metrics for each witness, and a warning if signatures are missing.**
+  - Effect: `scitt_cosignature_size`, `scitt_cosignature_seconds` and `scitt_quorum_missing_seconds` are there if the policy names witnesses.
+- **`scitt`: a policy with two keys of one name and one key id is refused.**
+  - Effect: A signature line could not say which of the two made it.
+- **`scitt`: `Policy::is_enough` says whether some of the witnesses satisfy the quorum.**
+  - Effect: It needs no signatures, so a caller can ask before there are any.
 - **`scitt-conformance`: a new program tests any transparency service against RFC 10103.**
   - Effect: 39 checks, each with its section and MUST or SHOULD, as text and JSON, with an exit status for CI.
   - Do: Give it a statement or an issuer key that the service accepts. It makes one entry, or two after a 202.
@@ -58,6 +73,19 @@ an older, shorter form.
 
 ### Changed
 
+- **`scitt-server`: the database has a new format, and 0.1.0 cannot open it.**
+  - Effect: The first `serve`, or the first command that changes the log, converts a log of 0.1.0 at once. Commands that read take both formats.
+  - Do: Run `scitt-server backup` before, if you may want to go back to 0.1.0.
+  - Limit: A log that is read-only because nothing confirms it is not converted.
+  - Docs: [Versions](crates/scitt-server/README.md#versions)
+- **`scitt-server`: `/tlog/1/checkpoint` waits for the witnesses that the policy names.**
+  - Effect: It is 404 until enough have signed one. Without witnesses in the policy it stays the newest.
+  - Do: Read `/tlog/1/checkpoint/newest` for the newest of all.
+- **`scitt-server`: in the library, `apply` takes a `WitnessAccess`.**
+  - Effect: `Service::read_only` returns a `String`, because a witness can change it while the service runs.
+  - Do: Pass `&WitnessAccess::default()` for a log without witnesses.
+- **`scitt-server verify` checks the stored signatures of witnesses.**
+  - Effect: One that does not verify is an error, if the policy in force names the witness.
 - **`scitt-client verify`: breaking: a classical signature no longer counts by itself.**
   - Was: Without `--require-post-quantum`, `verify` ended with status 0 for ES256 and others.
   - Effect: It ends with status 11, for the issuer and for a receipt that is needed.

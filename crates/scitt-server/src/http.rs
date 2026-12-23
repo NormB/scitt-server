@@ -72,11 +72,21 @@ const PROBLEM: &str = "application/concise-problem-details+cbor";
 
 pub(crate) const NOTE: &str = "text/plain; charset=utf-8";
 
+/// What the start page says of a log that asks for no witness.
+const WITHOUT_WITNESSES: &str = "\
+The policy of this log asks for no witnesses, so nothing here shows that everybody
+sees the same log: for that you rely on the operator.";
+
+/// The same if it does.
+const WITH_WITNESSES: &str = "\
+Its policy names witnesses, which sign a checkpoint only if it extends the last one
+that they signed. They do not check the entries, the policy or the times. This helps
+only who checks the signatures of witnesses that he chose himself.";
+
 const START_PAGE: &str = "\
 scitt-server: a SCITT transparency service
 
-Its checkpoints have no witnesses yet, so nothing here shows that everybody sees
-the same log: for that you rely on the operator.
+{witnesses}
 
 POST /entries                       register a signed statement
 GET  /entries/{id}                  a new receipt for an entry
@@ -86,7 +96,8 @@ GET  /.well-known/scitt-keys        every key that ever signed receipts
 GET  /.well-known/scitt-keys/{kid}  one of them
 GET  /keys                          which of them are good, signed by the operator
 GET  /policy                        who may register, signed by the operator
-GET  /tlog/1/checkpoint             the newest signed checkpoint
+GET  /tlog/1/checkpoint             the newest checkpoint that enough witnesses signed
+GET  /tlog/1/checkpoint/newest      the newest of all, with the signatures so far
 GET  /tlog/1/checkpoint/{size}      that of another size
 GET  /tlog/1/tile/...               the tree, see c2sp.org/tlog-tiles
 GET  /tlog/1/statements/{n}         256 statements with their times
@@ -136,7 +147,10 @@ impl Options {
 }
 
 /// Serves the SCITT Reference APIs on `listener`, until the process gets SIGINT
-/// or SIGTERM.
+/// or SIGTERM. The checkpoints of the log are sent to the witnesses of its
+/// policy, see [`WitnessAccess`](crate::WitnessAccess). At the start these are
+/// asked what they know of the log, for ten seconds at most, and nothing is
+/// registered before.
 ///
 /// Without [`Options::tls`] nothing is encrypted, and a receipt can be exchanged on the
 /// way by whoever sits between. `listener` then belongs on a loopback address,
@@ -149,6 +163,7 @@ impl Options {
 /// what is on the disk.
 pub fn serve(service: Service, listener: TcpListener, options: Options) -> Result<(), Error> {
     let service = service.with_client_limits(options.client_limits.clone());
+    service.convert()?;
     serve_site(service, listener, options)
 }
 
@@ -198,7 +213,7 @@ fn serve_site(site: impl Site, listener: TcpListener, options: Options) -> Resul
     let classical_tls_allowed = tls.as_ref().is_some_and(Tls::allows_classical);
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build();
     let runtime = runtime.map_err(|error| Error::new(format!("threads: {error}")))?;
-    runtime.block_on(async {
+    let ended = runtime.block_on(async {
         let signal = |kind| signal(kind).map_err(|error| Error::new(format!("signals: {error}")));
         let mut interrupt = signal(SignalKind::interrupt())?;
         let mut terminate = signal(SignalKind::terminate())?;
@@ -221,7 +236,11 @@ fn serve_site(site: impl Site, listener: TcpListener, options: Options) -> Resul
         };
         let doors = Doors { listener, metrics, tls: config, classical_tls_allowed, client_limits };
         run(site, doors, LIMITS, stop).await
-    })
+    });
+    // What still uses the storage gets time to end. A question to a name server
+    // that does not answer would take longer.
+    runtime.shutdown_timeout(LIMITS.read_time);
+    ended
 }
 
 /// What the requests share.
@@ -587,7 +606,8 @@ enum Resource<'a> {
     Key(&'a str),
     /// The statement of the service that is in force.
     InForce(Change),
-    /// The newest checkpoint, or that of a size.
+    /// The newest checkpoint that enough witnesses signed, the `newest` of all,
+    /// or that of a size.
     Checkpoint(Option<&'a str>),
     Tile(&'a str),
     /// 256 statements with their times.
@@ -768,6 +788,10 @@ impl Site for Service {
         Self::metrics(self, counts, queue)
     }
 
+    async fn beside(shared: &Arc<Shared<Self>>) {
+        Self::follow_witnesses(shared).await;
+    }
+
     async fn route(shared: Arc<Shared<Self>>, request: Request<Incoming>) -> Answer {
         let path = request.uri().path().to_owned();
         let query = request.uri().query().unwrap_or_default().to_owned();
@@ -834,7 +858,10 @@ impl Shared<Service> {
 fn get(service: &Service, path: &str, query: &str) -> Result<Answer, Error> {
     let cose = |body| respond(StatusCode::OK, COSE, body);
     let answer = match Resource::of(path) {
-        Some(Resource::Start) => Some(respond(StatusCode::OK, "text/plain", START_PAGE)),
+        Some(Resource::Start) => {
+            let text = if service.needs_witnesses() { WITH_WITNESSES } else { WITHOUT_WITNESSES };
+            Some(respond(StatusCode::OK, "text/plain", START_PAGE.replace("{witnesses}", text)))
+        }
         Some(Resource::Receipt(id)) => {
             let Some(id) = entry_id(id) else { return Ok(invalid_locator()) };
             let asked = asked_algorithm(query);
@@ -877,14 +904,22 @@ fn get(service: &Service, path: &str, query: &str) -> Result<Answer, Error> {
             service.in_force(change)?.map(|statement| log_file(COSE, statement, false))
         }
         Some(Resource::Checkpoint(size)) => {
-            let none = || not_found("checkpoint: the log has no checkpoint of this size");
-            let size = match size.map(number) {
-                Some(None) => return Ok(none()),
-                size => size.flatten(),
+            let (found, none) = match size {
+                None => (
+                    service.witnessed_checkpoint()?,
+                    "checkpoint: not enough witnesses have signed one yet",
+                ),
+                Some(size) => {
+                    let found = match number(size) {
+                        Some(size) => service.checkpoint(Some(size))?,
+                        None if size == "newest" => service.checkpoint(None)?,
+                        None => None,
+                    };
+                    (found, "checkpoint: the log has no checkpoint of this size")
+                }
             };
             // Witnesses can sign one of a size later, so it can change too.
-            let found = service.checkpoint(size)?;
-            Some(found.map_or_else(none, |note| log_file(NOTE, note, false)))
+            Some(found.map_or_else(|| not_found(none), |note| log_file(NOTE, note, false)))
         }
         Some(Resource::Tile(path)) => {
             let none = || not_found("tile: the log has no such tile");

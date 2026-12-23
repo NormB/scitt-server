@@ -124,6 +124,18 @@ impl Signer {
     }
 }
 
+/// The stored checkpoint without the signatures of witnesses: the lines in the
+/// name of the log are its own ([`verify_stored`]).
+pub(crate) fn of_log_alone(note: &SignedCheckpoint) -> Result<SignedCheckpoint, Error> {
+    let text = note.to_string();
+    let wrong = || Error::new("a stored checkpoint has no signature");
+    let (body, lines) = text.rsplit_once("\n\n").ok_or_else(wrong)?;
+    let start = format!("\u{2014} {} ", note.checkpoint().origin());
+    let own = lines.split_inclusive('\n').filter(|line| line.starts_with(&start));
+    let text = format!("{body}\n\n{}", own.collect::<String>());
+    Ok(SignedCheckpoint::read(text.as_bytes())?)
+}
+
 /// Checks a checkpoint of the log with these keys. Every key must have signed
 /// it. Returns its size and root.
 pub(crate) fn verify(note: &[u8], keys: &[KeyLine]) -> Result<(u64, Hash), Error> {

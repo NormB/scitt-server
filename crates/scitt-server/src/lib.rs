@@ -46,10 +46,12 @@ compile_error!("scitt-server needs Unix: it checks who can read a private key");
 mod anchor;
 mod batch;
 mod checkpoint;
+mod cosigners;
 mod error;
 mod files;
 mod http;
 mod metrics;
+mod outgoing;
 mod policy;
 mod rates;
 mod service;
@@ -59,6 +61,7 @@ mod tls;
 mod verify;
 pub mod witness;
 
+pub use cosigners::WitnessAccess;
 pub use error::{Error, ErrorKind, Refusal, RegisterError};
 pub use files::{make_key, read_private_key};
 #[doc(hidden)]

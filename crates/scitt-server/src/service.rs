@@ -14,9 +14,11 @@ use scitt::receipt::{LogClaims, UnsignedReceipt};
 use scitt::signer::{self, SigningKey};
 use scitt::statement::Statement;
 use scitt::tree::Hash;
+use tokio::sync::Notify;
 
 use crate::batch::{self, Place, Queue};
 use crate::checkpoint::{self, Role, Signer};
+use crate::cosigners::{Cosigners, WitnessAccess};
 use crate::files::{self, PrivateKeys, WriteLock};
 use crate::http::KeySet;
 use crate::metrics::{self, Counts, Disks, LogNumbers, Now};
@@ -26,7 +28,7 @@ use crate::store::{self, Entry, Maker, New, Standing, Store};
 use crate::tiles::Request;
 use crate::{Error, Refusal, RegisterError};
 
-const CONFIRMED: &str = "the anchor file confirms the log: there is nothing to override";
+const CONFIRMED: &str = "the log is confirmed: there is nothing to override";
 
 /// Enough for more than 10,000 lines of the anchor file.
 const MIN_FREE_ANCHOR_DISK: u64 = 1 << 20;
@@ -47,6 +49,7 @@ pub struct Setup {
     classical_receipt_key: bool,
     classical_checkpoint_key: bool,
     removal: bool,
+    witnesses: Option<String>,
 }
 
 impl Setup {
@@ -65,6 +68,7 @@ impl Setup {
             classical_receipt_key: false,
             classical_checkpoint_key: false,
             removal: false,
+            witnesses: None,
         }
     }
 
@@ -149,6 +153,15 @@ impl Setup {
         self.removal = true;
         self
     }
+
+    /// Has the checkpoints signed by the witnesses in `policy`, the text of a file
+    /// as in [tlog-policy](https://c2sp.org/tlog-policy) without a `log` line.
+    /// Each witness needs its URL there. Without this the log has none.
+    #[must_use]
+    pub fn witnesses(mut self, policy: &str) -> Self {
+        self.witnesses = Some(policy.to_owned());
+        self
+    }
 }
 
 /// Makes a log in `directory`, which must be empty or not there, and its anchor
@@ -194,7 +207,9 @@ pub fn init(directory: &Path, setup: &Setup) -> Result<(), Error> {
         let (id, statement) = policy::registered(&store::read_stored(&bytes)?);
         Ok(Entry { index: 0, id, time, statement, classical: false })
     };
-    let first = own(Policy::first(name, &origin, &operators, &setup.issuers, setup.removal)?)?;
+    let (removal, witnesses) = (setup.removal, setup.witnesses.as_deref());
+    let first = Policy::first(name, &origin, &operators, &setup.issuers, removal, witnesses)?;
+    let first = own(first)?;
     let mut keys = vec![ReceiptKey::active(receipt.public_key().clone(), algorithm)];
     if let Some(classical) = &classical {
         keys.push(ReceiptKey::active(classical.public_key().clone(), Algorithm::Es256));
@@ -247,6 +262,16 @@ fn write_public_keys(directory: &Path, operators: &[PublicKey], keys: &Keys) -> 
     Ok(())
 }
 
+/// The same if `rules` are known to be the newest.
+fn write_public_keys_of(standing: &Standing, directory: &Path, rules: &Rules) -> Result<(), Error> {
+    match standing {
+        Standing::Confirmed => {
+            write_public_keys(directory, rules.policy.operator_keys(), &rules.keys)
+        }
+        _ => Ok(()),
+    }
+}
+
 pub(crate) fn now() -> Result<u64, Error> {
     let time = SystemTime::now().duration_since(UNIX_EPOCH);
     Ok(time.map_err(|_| Error::new("the clock is before 1970"))?.as_secs())
@@ -280,6 +305,9 @@ pub fn next_policy(directory: &Path, changes: &PolicyChanges) -> Result<String, 
     for issuer in &changes.added {
         draft.add_issuer(issuer)?;
     }
+    if let Some(witnesses) = &changes.witnesses {
+        draft.set_witnesses(witnesses)?;
+    }
     draft.to_pretty_json()
 }
 
@@ -297,6 +325,7 @@ pub fn classical_issuers(policy: &[u8]) -> Result<Vec<String>, Error> {
 pub struct PolicyChanges {
     added: Vec<NewIssuer>,
     removed: Vec<String>,
+    witnesses: Option<String>,
 }
 
 impl PolicyChanges {
@@ -321,6 +350,14 @@ impl PolicyChanges {
     #[must_use]
     pub fn without_issuer(mut self, name: &str) -> Self {
         self.removed.push(name.to_owned());
+        self
+    }
+
+    /// As [`Setup::witnesses`], in place of all that the policy has. The text
+    /// `quorum none` takes them out.
+    #[must_use]
+    pub fn witnesses(mut self, policy: &str) -> Self {
+        self.witnesses = Some(policy.to_owned());
         self
     }
 }
@@ -506,7 +543,9 @@ pub fn backup(directory: &Path, to: &Path) -> Result<(), Error> {
 /// start on, and it needs their private keys: this looks for them first. The
 /// private key of a receipt key that is no longer active is not needed.
 ///
-/// `anchor` is as in [`Service::open_with_anchor`].
+/// `anchor` is as in [`Service::open_with_anchor`]. If the policy in force names
+/// witnesses, they are asked first for what they know of this log, as
+/// [`Service::ask_witnesses`] does; `access` says how.
 ///
 /// # Errors
 ///
@@ -514,11 +553,12 @@ pub fn backup(directory: &Path, to: &Path) -> Result<(), Error> {
 /// too if it does not follow the state of the log, if no operator key of the
 /// policy in force signed it, if a private key is missing, or if the log cannot
 /// be written. While the log is [`read_only`](Service::read_only) only
-/// [`Change::Override`] is taken, and not even that if the anchor file knows a
-/// state that this log does not have.
+/// [`Change::Override`] is taken, and not even that if the anchor file or a
+/// witness knows a state that this log does not have.
 pub fn apply(
     directory: &Path,
     anchor: Option<&Path>,
+    access: &WitnessAccess,
     change: Change,
     statement: &[u8],
 ) -> Result<Applied, Error> {
@@ -527,6 +567,7 @@ pub fn apply(
     if Change::of(statement.cose().payload().unwrap_or_default())? != change {
         return Err(Error::new("the statement is of another type"));
     }
+    log.ask_witnesses(access)?;
     let (id, form) = policy::registered(&statement);
     if log.rules.policy.is_own(&statement)
         && let Some(Entry { index, .. }) = log.store.find(&id)?
@@ -549,11 +590,14 @@ pub fn apply(
         log.write_public_keys(directory)?;
         return log.applied(index, change);
     }
-    match (&log.standing, change) {
+    let standing = log.store.standing()?;
+    match (&standing, change) {
         (Standing::Confirmed, Change::Override) => return Err(Error::new(CONFIRMED)),
-        (Standing::Confirmed, _) | (Standing::Unconfirmed(_), Change::Override) => {}
-        (Standing::Unconfirmed(why) | Standing::Contradicted(why), _) => {
-            return Err(Error::new(format!("the log is read-only: {why}")));
+        (Standing::Unconfirmed(_), Change::Override) => {}
+        (standing, _) => {
+            if let Some(why) = standing.read_only() {
+                return Err(Error::new(format!("the log is read-only: {why}")));
+            }
         }
     }
     let next = log.rules.check(&statement, || log.store.state())?;
@@ -569,7 +613,6 @@ pub fn apply(
     let signer = Signer::read(Role::Log, directory, origin, &keys.checkpoint, leaving)?;
     if change == Change::Override {
         log.store.override_anchor(&log.anchor)?;
-        log.standing = Standing::Confirmed;
     }
     let index = log.store.size();
     let time = log.store.not_before(now()?);
@@ -637,7 +680,7 @@ struct OpenLog {
     store: Store,
     rules: Rules,
     anchor: PathBuf,
-    standing: Standing,
+    cosigners: Cosigners,
     /// The last field, so that it is given back after the database is closed.
     lock: WriteLock,
 }
@@ -654,8 +697,19 @@ impl OpenLog {
         let rules = store.rules()?;
         store.check(&rules)?;
         let anchor = anchor.map_or_else(|| store.anchor_path(), |path| Ok(path.to_owned()))?;
-        let standing = store.confirm(&anchor)?;
-        Ok(Self { store, rules, anchor, standing, lock })
+        let cosigners = Cosigners::new(&rules)?;
+        store.confirm(&anchor, cosigners.can_ask())?;
+        Ok(Self { store, rules, anchor, cosigners, lock })
+    }
+
+    fn ask_witnesses(&mut self, access: &WitnessAccess) -> Result<(), Error> {
+        self.cosigners.set_access(access)?;
+        if let Standing::Unasked(_) = self.store.standing()? {
+            self.cosigners.load(&mut self.store, &self.rules)?;
+            let answers = self.cosigners.ask()?;
+            self.cosigners.settle(&mut self.store, &self.anchor, &answers)?;
+        }
+        Ok(())
     }
 
     /// What to say of a change that is entry `entry`, the newest of its kind.
@@ -676,12 +730,7 @@ impl OpenLog {
     /// Lets the files with public keys say what the log says, if this is its
     /// newest state.
     fn write_public_keys(&self, directory: &Path) -> Result<(), Error> {
-        match self.standing {
-            Standing::Confirmed => {
-                write_public_keys(directory, self.rules.policy.operator_keys(), &self.rules.keys)
-            }
-            Standing::Unconfirmed(_) | Standing::Contradicted(_) => Ok(()),
-        }
+        write_public_keys_of(&self.store.standing()?, directory, &self.rules)
     }
 }
 
@@ -689,7 +738,7 @@ impl OpenLog {
 /// a time.
 #[derive(Debug)]
 pub struct Service {
-    store: Mutex<Store>,
+    pub(crate) store: Mutex<Store>,
     queue: Queue,
     rules: Rules,
     /// The key that signs receipts, one for ML-DSA.
@@ -699,13 +748,16 @@ pub struct Service {
     key_set: KeySet,
     signer: Signer,
     url: String,
-    numbers: Arc<LogNumbers>,
+    pub(crate) numbers: Arc<LogNumbers>,
     directory: PathBuf,
     min_free_disk: u64,
     /// Only a service that is offered over HTTP has limits.
     rates: Option<Rates>,
-    anchor: PathBuf,
-    standing: Standing,
+    pub(crate) anchor: PathBuf,
+    standing: Arc<Mutex<Standing>>,
+    pub(crate) cosigners: Cosigners,
+    /// The log has new entries, which the witnesses have not signed.
+    pub(crate) grown: Notify,
     /// The last field, so that it is given back after the database is closed.
     _lock: WriteLock,
 }
@@ -744,7 +796,8 @@ impl Service {
     ///
     /// The anchor file then says whether this is the newest state of the log.
     /// If it does not, the service gives receipts and registers nothing: see
-    /// [`read_only`](Self::read_only).
+    /// [`read_only`](Self::read_only). If the policy names witnesses, they have to
+    /// be asked first too.
     ///
     /// # Errors
     ///
@@ -773,10 +826,13 @@ impl Service {
         let key_set = KeySet::new(&keys.receipt)?;
         // A crash can have come between new keys and the files.
         log.write_public_keys(directory)?;
-        let OpenLog { store, rules, anchor, standing, lock } = log;
+        let OpenLog { mut store, rules, anchor, cosigners, lock } = log;
+        cosigners.load(&mut store, &rules)?;
         Ok(Self {
             anchor,
-            standing,
+            standing: store.shared_standing(),
+            cosigners,
+            grown: Notify::new(),
             url: store.url()?,
             numbers: store.numbers(),
             store: Mutex::new(store),
@@ -793,14 +849,60 @@ impl Service {
         })
     }
 
-    /// Why nothing is registered, if the anchor file does not confirm that this
-    /// is the newest state of the log.
+    /// Brings a log of 0.1.0 to the format of this version, if this is known to be
+    /// its newest state.
+    pub(crate) fn convert(&self) -> Result<(), Error> {
+        self.store()?.convert()
+    }
+
+    /// How the witnesses that the policy names are reached. Without this it is as
+    /// [`WitnessAccess::default`] says.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] if a file or a URL in `access` cannot be used.
+    pub fn witness_access(mut self, access: &WitnessAccess) -> Result<Self, Error> {
+        self.cosigners.set_access(access)?;
+        Ok(self)
+    }
+
+    /// Whether the policy asks for the signature of a witness.
     #[must_use]
-    pub fn read_only(&self) -> Option<&str> {
-        match &self.standing {
-            Standing::Confirmed => None,
-            Standing::Unconfirmed(why) | Standing::Contradicted(why) => Some(why),
+    pub fn needs_witnesses(&self) -> bool {
+        !self.rules.policy.witnesses().is_enough(|_| false)
+    }
+
+    /// What the operator has to hear at each start about the witnesses.
+    pub fn witness_warnings(&self) -> impl Iterator<Item = &str> {
+        self.cosigners.warnings().iter().map(String::as_str)
+    }
+
+    /// The witnesses are asked: a crash can have come between new keys and the
+    /// files with the public ones.
+    pub(crate) fn has_settled(&self) -> Result<(), Error> {
+        write_public_keys_of(&self.standing()?, &self.directory, &self.rules)
+    }
+
+    pub(crate) fn standing(&self) -> Result<Standing, Error> {
+        Ok(batch::lock(&self.standing)?.clone())
+    }
+
+    /// Why nothing is registered, if nothing confirms that this is the newest
+    /// state of the log. This can change while the service runs: a log whose
+    /// policy names witnesses waits for [`ask_witnesses`](Self::ask_witnesses) or
+    /// [`serve`](crate::serve), and one of them can show a newer state later.
+    #[must_use]
+    pub fn read_only(&self) -> Option<String> {
+        match self.standing() {
+            Ok(standing) => standing.read_only().map(str::to_owned),
+            Err(error) => Some(error.to_string()),
         }
+    }
+
+    /// Whether the witnesses have still to be asked for what they know.
+    #[must_use]
+    pub fn waits_for_witnesses(&self) -> bool {
+        matches!(self.standing(), Ok(Standing::Unasked(_)))
     }
 
     /// How many seconds the newest entry is ahead of the clock. The time of an
@@ -826,17 +928,21 @@ impl Service {
     }
 
     /// The JSON with which the operator lets the log go on from the state that
-    /// it has now, although no anchor file confirms it. **If the log ever had
+    /// it has now, although nothing confirms it. **If the log ever had
     /// more entries, it then contradicts receipts that are out.**
     ///
     /// # Errors
     ///
-    /// [`Error`] if the anchor file confirms the log, or if it knows a state
-    /// that this log does not have. Then nobody can go on.
+    /// [`Error`] if the log is confirmed, or if the anchor file or a witness knows
+    /// a state that this log does not have: then nobody can go on. [`Error`] too if
+    /// the witnesses have not been [asked](Self::ask_witnesses).
     pub fn next_override(&self) -> Result<String, Error> {
-        match &self.standing {
+        match self.standing()? {
             Standing::Confirmed => Err(Error::new(CONFIRMED)),
-            Standing::Contradicted(why) => Err(Error::new(why.clone())),
+            Standing::Contradicted(why) => Err(Error::new(why)),
+            standing @ Standing::Unasked(_) => {
+                Err(Error::new(standing.read_only().unwrap_or_default()))
+            }
             Standing::Unconfirmed(_) => {
                 let (size, root) = self.store()?.state()?;
                 self.rules.draft_override(size, &root)
@@ -874,7 +980,7 @@ impl Service {
 
     /// The free bytes on the disks of the log and of the anchor file, and
     /// whether one has too few.
-    fn disks(&self) -> Disks {
+    pub(crate) fn disks(&self) -> Disks {
         let free = |path: &Path| {
             let found = rustix::fs::statvfs(path).ok()?;
             Some(found.f_bavail.saturating_mul(found.f_frsize))
@@ -889,9 +995,18 @@ impl Service {
     /// The numbers for the operator, while `queue` requests use the log.
     pub(crate) fn metrics(&self, counts: &Counts, queue: usize) -> String {
         let disks = self.disks();
-        metrics::text(&self.numbers, counts, self.rates().map(Rates::numbers), {
-            Now { time: now().unwrap_or(0), queue, disks, unconfirmed: self.read_only().is_some() }
-        })
+        // Only a panic in the middle of a change leaves none.
+        let standing = self.standing().unwrap_or(Standing::Unasked(None));
+        let witnesses = self.cosigners.state(&standing);
+        let by_witness = witnesses.as_ref().is_some_and(|state| state.contradict);
+        let unconfirmed = match standing {
+            Standing::Confirmed | Standing::Unasked(None) => false,
+            Standing::Unasked(Some(_)) | Standing::Unconfirmed(_) => true,
+            Standing::Contradicted(_) => !by_witness,
+        };
+        let now = Now { time: now().unwrap_or(0), queue, disks, unconfirmed };
+        let rates = self.rates().map(Rates::numbers);
+        metrics::text(&self.numbers, counts, rates, now, witnesses.as_ref())
     }
 
     /// Registers a statement, and returns when it is on the disk. The same
@@ -914,10 +1029,7 @@ impl Service {
             }
             return Err(refusal.into());
         }
-        if self.read_only().is_some() {
-            let detail = "read-only: nothing confirms that this is the newest state of the log";
-            return Err(Refusal::new(503, "Service Unavailable", detail).into());
-        }
+        self.standing()?.check()?;
         if self.disks().too_low {
             let detail = "read-only: the disk of the log or of its anchor file is almost full";
             return Err(Refusal::new(503, "Service Unavailable", detail).into());
@@ -939,6 +1051,7 @@ impl Service {
         if let Some(rates) = self.rates().filter(|_| place.is_new) {
             rates.add_entry(statement.issuer());
         }
+        self.grown.notify_one();
         Ok(Registered { id, receipt: self.sign(&id, statement.subject(), &place, &self.key)? })
     }
 
@@ -1008,6 +1121,16 @@ impl Service {
     /// [`Error`] if the log cannot be read.
     pub fn checkpoint(&self, size: Option<u64>) -> Result<Option<Vec<u8>>, Error> {
         self.store()?.checkpoint(size)
+    }
+
+    /// The newest signed checkpoint that enough witnesses have signed, if there is
+    /// one. If the policy asks for no witness, it is the newest of all.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] if the log cannot be read.
+    pub fn witnessed_checkpoint(&self) -> Result<Option<Vec<u8>>, Error> {
+        self.store()?.witnessed_checkpoint()
     }
 
     /// The keys that verify the checkpoints.

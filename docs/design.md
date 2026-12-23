@@ -394,8 +394,10 @@ log need 2k - n dishonest witnesses. With 2 of 3 that is **one**; with 3 of 4
 it is two; with half or fewer it is none at all. Start with 2 of 3 and say so;
 aim for 3 of 4.
 
-Cosignatures arrive after the first receipt. Once a cosigned checkpoint covers
-an entry, `GET /entries/{id}` answers with a receipt at that size.
+Cosignatures arrive after the first receipt. Once a checkpoint with a quorum
+covers an entry, `GET /entries/{id}` answers with a receipt at that size.
+A witness never delays an entry, and what it says stops the log only with a
+signature of the log itself under it.
 
 | Client holds, offline | It can detect | It cannot detect |
 |---|---|---|
@@ -450,7 +452,7 @@ What affects registration is not in this file but in the signed policy.
   commit time, age of the last cosignature for each witness, disk space, state
   (writing, read-only). Never an `iss` or `sub`.
 - **Upgrade**: the file holds a schema version. A newer program upgrades it
-  after a backup; an older one refuses it. The entry rule never changes within
+  before it first writes, in one transaction; an older one refuses it. The entry rule never changes within
   a log.
 
 ### Backup and restore without a fork
@@ -463,7 +465,7 @@ good faith.
 |---|---|
 | Every start is read-only first | Writing starts only after the checks below |
 | Check 1: anchor file | Newer than the database: refuse to write |
-| Check 2: witnesses | Each is asked for its latest checkpoint. Larger than ours, or different: refuse. A witness refuses the older size itself, with 409 and the size it knows |
+| Check 2: witnesses | Each is asked for its latest checkpoint. Larger than ours, or different: refuse, now and at every later start. One that does not answer within 10 seconds is reported and asked again. A witness refuses the older size itself, with 409 and the size it knows |
 | Check 3: nobody answers | Stay read-only. An operator command can override; the override is logged as a statement |
 | Repair | `restore` fetches the missing entries from a follower or a tile export, and checks them against the newest checkpoint |
 | Entries are lost for good | **The log is closed.** A successor log with a new name and new keys starts, and says so. Holders of lost receipts can register again |

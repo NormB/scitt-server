@@ -10,8 +10,8 @@ use std::process::Stdio;
 use common::{Directory, Log, Server, program};
 use scitt::key::Algorithm;
 use scitt_server::{
-    Change, Error, PolicyChanges, Service, backup, next_policy, read_private_key, sign_change,
-    verify,
+    Change, Error, PolicyChanges, Service, WitnessAccess, backup, next_policy, read_private_key,
+    sign_change, verify,
 };
 
 fn register(log: &Log, subjects: std::ops::Range<u32>) {
@@ -32,7 +32,13 @@ fn copy(from: &Path, to: &Path) {
 fn apply(log: &Log, change: Change, json: &str) -> Result<u64, Error> {
     let key = read_private_key(&log.path().join("operator-key.pem")).expect("the operator key");
     let signed = sign_change(change, json.as_bytes(), &key)?;
-    let applied = scitt_server::apply(log.path(), None, change, signed.statement())?;
+    let applied = scitt_server::apply(
+        log.path(),
+        None,
+        &WitnessAccess::default(),
+        change,
+        signed.statement(),
+    )?;
     Ok(applied.entry())
 }
 
@@ -42,7 +48,7 @@ fn next_override(log: &Log) -> Result<String, Error> {
 
 fn read_only(log: &Log) -> String {
     let service = Service::open(log.path()).expect("the log opens");
-    service.read_only().unwrap_or_default().to_owned()
+    service.read_only().unwrap_or_default()
 }
 
 /// SRV-702, SRV-701: receipts are given, and nothing else.
@@ -89,7 +95,13 @@ fn an_older_copy_registers_nothing() {
     );
     let key = read_private_key(&log.path().join("operator-key.pem")).expect("the operator key");
     let signed = sign_change(Change::Override, json.as_bytes(), &key).expect("a signature");
-    let error = scitt_server::apply(log.path(), Some(&other), Change::Override, signed.statement());
+    let error = scitt_server::apply(
+        log.path(),
+        Some(&other),
+        &WitnessAccess::default(),
+        Change::Override,
+        signed.statement(),
+    );
     let error = error.expect_err("written by hand").to_string();
     assert!(error.contains("entries are lost"), "{error}");
     assert_eq!(verify(log.path(), &[]).expect("a good log").size(), 4, "nothing is written");

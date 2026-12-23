@@ -109,9 +109,13 @@ pub struct TestWitness {
 
 impl TestWitness {
     pub fn new() -> Self {
+        Self::named(NAME)
+    }
+
+    pub fn named(name: &str) -> Self {
         let directory = Directory::new();
         let data = directory.path().join("witness");
-        let keys = scitt_server::witness::init(&data, NAME, false).expect("a new witness");
+        let keys = scitt_server::witness::init(&data, name, false).expect("a new witness");
         Self { directory, keys }
     }
 

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use scitt::checkpoint::KeyLine;
+use scitt::checkpoint::{KeyLine, SignedCheckpoint};
 use scitt::statement::Statement;
 use scitt::tree::{Hash, leaf_hash};
 
@@ -59,7 +59,8 @@ impl Verified {
 /// Checks the whole log in `directory` without a network and without a key
 /// file: that the entries are complete and in order, that each identifier is
 /// that of its statement, that the policy in force lets each statement in with a
-/// valid signature, and that the tree has the stored tiles and every checkpoint.
+/// valid signature, that the tree has the stored tiles and every checkpoint, and
+/// that the signatures of the witnesses on them verify.
 ///
 /// `known` has checkpoints that somebody kept: a user, or a copy of the log.
 /// The log must continue each of them. Without one, this does not show that
@@ -111,7 +112,7 @@ pub fn verify(directory: &Path, known: &[Vec<u8>]) -> Result<Verified, Error> {
         match (&rules, &first) {
             (Some(rules), _) => {
                 let leaving = rules.leaving.as_ref().filter(|_| own.last() == Some(&index));
-                roots.compare(&db, &rules.keys.checkpoint, leaving)
+                roots.compare(&db, rules, leaving)
             }
             (None, None) => {
                 first = Some(entry.statement);
@@ -129,7 +130,7 @@ pub fn verify(directory: &Path, known: &[Vec<u8>]) -> Result<Verified, Error> {
                         return Err(fork(size));
                     }
                 }
-                roots.compare(&db, &found.keys.checkpoint, None)?;
+                roots.compare(&db, &found, None)?;
                 rules = Some(found);
                 Ok(())
             }
@@ -140,6 +141,7 @@ pub fn verify(directory: &Path, known: &[Vec<u8>]) -> Result<Verified, Error> {
     if store::own_numbers(&db)? != own {
         return Err(Error::new("the list of the statements of the service is wrong"));
     }
+    store::check_cosigned(&db, &rules.keys.checkpoint[0])?;
     Ok(Verified {
         size: roots.check.size(),
         root: roots.check.root(),
@@ -185,9 +187,10 @@ impl Roots<'_> {
     fn compare(
         &mut self,
         db: &rusqlite::Connection,
-        keys: &[KeyLine],
+        rules: &Rules,
         leaving: Option<&KeyLine>,
     ) -> Result<(), Error> {
+        let keys = &rules.keys.checkpoint;
         let now = (self.check.size(), self.check.root());
         if let Some(note) = store::checkpoint_of(db, Some(now.0))? {
             let place = format!("checkpoint {}", now.0);
@@ -195,6 +198,13 @@ impl Roots<'_> {
             let stated = stated.map_err(|error| error.within(&place))?;
             if stated != now {
                 return Err(Error::new("the entries give another root").within(&place));
+            }
+            let witnesses = rules.policy.witness_keys();
+            if !witnesses.is_empty() {
+                let signed = SignedCheckpoint::read(&note)?.verify(&keys[..1], witnesses);
+                signed.map_err(|_| {
+                    Error::new("the signature of a witness does not verify").within(&place)
+                })?;
             }
             self.checkpoints += 1;
         }

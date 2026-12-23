@@ -13,7 +13,7 @@ use common::{Log, program};
 use scitt::key::KeyType;
 use scitt::signer::Signer;
 use scitt::signer::SigningKey;
-use scitt_server::{Change, sign_change, verify};
+use scitt_server::{Change, WitnessAccess, sign_change, verify};
 
 /// Makes a program that hands its input to this process and writes what `key`
 /// signs, and the file with the public key. The program works once.
@@ -129,5 +129,12 @@ fn a_change_is_signed_by_any_signer() {
     let key: Box<dyn Signer<Error = scitt::Error>> =
         Box::new(scitt_server::read_private_key(&file).expect("the operator key"));
     let signed = sign_change(Change::Keys, &json, &*key).expect("a signature");
-    scitt_server::apply(log.path(), None, Change::Keys, signed.statement()).expect("in the log");
+    scitt_server::apply(
+        log.path(),
+        None,
+        &WitnessAccess::default(),
+        Change::Keys,
+        signed.statement(),
+    )
+    .expect("in the log");
 }

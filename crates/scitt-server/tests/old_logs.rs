@@ -11,7 +11,7 @@ mod common;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use common::witness::{TestLog, ask, last};
 use common::{Directory, ISSUER, LOG, Server, draft, mode, program, sign};
@@ -156,6 +156,115 @@ fn a_log_of_0_1_0_alpha_3_opens() {
     place.sign_and_apply("policy", &json);
     place.register(ISSUER, &place.key("issuer.pem"), "urn:example:newer");
     assert_eq!(size(), 6, "with a policy of version 3");
+}
+
+/// The format of the database, and how many tables it has.
+fn format(place: &Place) -> (i32, i32) {
+    let db = rusqlite::Connection::open(place.at("log/log.sqlite")).expect("the database");
+    let number = |sql: &str| db.query_row(sql, [], |row| row.get(0)).expect("a number");
+    (number("PRAGMA user_version"), number("SELECT count(*) FROM sqlite_schema WHERE sql <> ''"))
+}
+
+fn serving(place: &Place) -> Command {
+    let mut serve = place.command(&["serve", "--listen", "127.0.0.1:0"]);
+    serve.arg("--anchor").arg(place.at("log.anchor"));
+    serve
+}
+
+/// SRV-905: who only reads a log of 0.1.0 leaves it as it is. The first start of
+/// `serve` brings it to the format of today, and says so once.
+#[test]
+fn a_log_of_0_1_0_is_converted_by_the_first_start() {
+    let (_directory, place) = copy(&logs().join("0.1.0"));
+    let old = format(&place);
+    assert_eq!(old.0, 6, "the format of 0.1.0");
+    let verify = || scitt_server::verify(&place.at("log"), &[]).expect("a good log").size();
+    assert_eq!(verify(), SIZE);
+    run(&mut place.command(&["policy", "next"]));
+    run(place.command(&["backup"]).arg("--out").arg(place.at("backup")));
+    drop(place.service());
+    assert_eq!(format(&place), old, "after commands that read");
+    // A log that is not known to be the newest state is not converted either.
+    let anchor = place.at("log.anchor");
+    fs::rename(&anchor, place.at("away")).expect("the anchor file");
+    let output = place.command(&["override", "next"]).arg("--anchor").arg(&anchor).output();
+    assert!(output.expect("it runs").status.success(), "an override is possible");
+    let server = Server::run(serving(&place)).expect("it starts");
+    assert_eq!(server.get("/").status, 200, "it answers");
+    drop(server);
+    assert_eq!(format(&place), old, "it is read-only");
+    fs::rename(place.at("away"), &anchor).expect("the anchor file");
+
+    let errors = place.at("errors");
+    for is_first in [true, false] {
+        let file = fs::File::create(&errors).expect("a file");
+        let server = Server::run_with(serving(&place), file.into()).expect("it starts");
+        assert_eq!(server.get("/").status, 200, "it answers");
+        assert_eq!(format(&place).0, 7, "without a new entry");
+        let statement = sign(
+            &place.key("issuer.pem"),
+            draft(ISSUER, &format!("urn:example:{is_first}"))
+                .key(place.key("issuer.pem").public_key()),
+        );
+        assert_eq!(server.post(&statement).status, 201, "it goes on");
+        drop(server);
+        let said = fs::read_to_string(&errors).expect("the output");
+        assert_eq!(said.contains("CONVERTED: "), is_first, "{said}");
+    }
+    assert_eq!(verify(), SIZE + 2);
+
+    // The commands that change the log do it too.
+    let (_directory, place) = copy(&logs().join("0.1.0"));
+    let json = run(&mut place.command(&["policy", "next"]));
+    place.sign_and_apply("policy", &json);
+    assert_eq!(format(&place).0, 7);
+}
+
+/// SRV-905: the change is whole or not there, whenever the process ends.
+#[test]
+fn a_kill_leaves_one_format_or_the_other() {
+    let (_directory, place) = copy(&logs().join("0.1.0"));
+    let old = format(&place);
+    let database = place.at("log/log.sqlite");
+    let original = fs::read(&database).expect("the database");
+
+    // Somebody else writes, so the change waits in the middle.
+    let mut db = rusqlite::Connection::open(&database).expect("the database");
+    let kind = rusqlite::TransactionBehavior::Immediate;
+    let other = db.transaction_with_behavior(kind).expect("a transaction");
+    let mut child =
+        serving(&place).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("it runs");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    child.kill().expect("killed");
+    child.wait().expect("ended");
+    drop(other);
+    drop(db);
+    assert_eq!(format(&place), old, "nothing has changed");
+
+    let mut new = None;
+    for round in 0..40 {
+        for file in ["log/log.sqlite-wal", "log/log.sqlite-shm"] {
+            let _ = fs::remove_file(place.at(file));
+        }
+        fs::write(&database, &original).expect("the old database");
+        let mut child =
+            serving(&place).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("it runs");
+        std::thread::sleep(std::time::Duration::from_millis(3 * round));
+        child.kill().expect("killed");
+        child.wait().expect("ended");
+        let found = format(&place);
+        if found != old {
+            assert_eq!(found, (7, old.1 + 2), "round {round}: all or nothing");
+            new = Some(found);
+        }
+        let verified = scitt_server::verify(&place.at("log"), &[]).expect("a good log");
+        assert_eq!(verified.size(), SIZE, "round {round}");
+    }
+    let server = Server::run(serving(&place)).expect("it starts");
+    assert_eq!(server.get("/").status, 200, "it answers");
+    drop(server);
+    let last = format(&place);
+    assert!(last.0 == 7 && new.is_none_or(|new| new == last), "{last:?}");
 }
 
 /// The number of entries that [`write_the_files`] makes, and of those that the

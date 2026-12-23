@@ -13,6 +13,7 @@ use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::str::FromStr;
+use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use scitt::checkpoint::KeyLine;
@@ -20,13 +21,14 @@ use scitt::key::{Algorithm, KeyType, PublicKey};
 use scitt_server::witness::{self, EvidenceKind, Witness, WitnessOptions};
 use scitt_server::{
     Change, ClientLimits, ErrorKind, KeyChanges, KeyState, Network, PolicyChanges, ReceiptKey,
-    Service, Setup, Tls,
+    Service, Setup, Tls, WitnessAccess,
 };
 use signer_command::KeyOptions;
 
 const MISSING: &str = "\
-This version sends no checkpoints of its log to witnesses, cannot remove a \
-statement, and has no certificates of issuers.";
+A log has no witnesses unless its policy names them (--witnesses): without \
+them nothing shows that everybody sees the same log. This version cannot remove \
+a statement, and has no certificates of issuers.";
 
 const WITNESS_LIMITS: &str = "\
 A witness that the operator of the log runs adds nothing. A witness does not \
@@ -88,6 +90,8 @@ enum Command {
         allow_removal: bool,
         #[command(flatten)]
         issuers: Issuers,
+        #[command(flatten)]
+        witnesses: WitnessFile,
     },
     /// Run the service.
     Serve(ServeOptions),
@@ -149,6 +153,76 @@ struct ServeOptions {
     /// the log, in MiB. Receipts are given all the same.
     #[arg(long, value_name = "MIB", default_value_t = 256)]
     min_free_disk: u32,
+    #[command(flatten)]
+    witnesses: WitnessConnection,
+    /// Send a checkpoint to a witness of the policy at most once in this time.
+    #[arg(long, value_name = "SECONDS", default_value_t = 10,
+        value_parser = clap::value_parser!(u32).range(1..))]
+    witness_interval: u32,
+    /// Warn if no checkpoint is signed by enough witnesses for longer than this
+    /// while the log has newer entries.
+    #[arg(long, value_name = "SECONDS", default_value_t = 600,
+        value_parser = clap::value_parser!(u32).range(1..))]
+    quorum_warning: u32,
+}
+
+/// Who signs the checkpoints of the log.
+#[derive(Debug, Args)]
+struct WitnessFile {
+    /// A file with the witnesses that sign the checkpoints of the log, and how
+    /// many are needed: `witness`, `group` and `quorum` lines as in
+    /// c2sp.org/tlog-policy, each witness with its URL. The policy then has
+    /// these and no others; `quorum none` alone takes all out.
+    #[arg(long, value_name = "FILE")]
+    witnesses: Option<PathBuf>,
+}
+
+impl WitnessFile {
+    fn read(&self) -> Result<Option<String>, String> {
+        let text = |path: &PathBuf| {
+            let text = String::from_utf8(read(path)?);
+            text.map_err(|_| format!("{}: it is no text", path.display()))
+        };
+        self.witnesses.as_ref().map(text).transpose()
+    }
+}
+
+/// How the witnesses that the policy names are reached.
+#[derive(Debug, Args)]
+struct WitnessConnection {
+    /// Trust only the certificate authorities in this PEM file when a witness
+    /// is asked, and not those of the system.
+    #[arg(long, value_name = "PEM")]
+    witness_ca: Option<PathBuf>,
+    /// Ask witnesses over TLS without ML-KEM too, and over TLS 1.2.
+    #[arg(long)]
+    allow_classical_tls_to_witnesses: bool,
+    /// Ask witnesses that have an http URL with a loopback address too.
+    #[arg(long)]
+    allow_http_to_witnesses: bool,
+    /// The witness with the first URL in the policy shows the checkpoints that it
+    /// signed at the second one. Can be repeated.
+    #[arg(long, num_args = 2, value_names = ["URL", "MONITORING_URL"])]
+    witness_monitoring: Vec<String>,
+}
+
+impl WitnessConnection {
+    fn access(&self) -> WitnessAccess {
+        let mut access = WitnessAccess::default();
+        if let Some(file) = &self.witness_ca {
+            access = access.authorities(file);
+        }
+        if self.allow_classical_tls_to_witnesses {
+            access = access.allow_classical_tls();
+        }
+        if self.allow_http_to_witnesses {
+            access = access.allow_http();
+        }
+        for [submission, monitoring] in self.witness_monitoring.as_chunks::<2>().0 {
+            access = access.monitoring(submission, monitoring);
+        }
+        access
+    }
 }
 
 /// What one client can take from the others.
@@ -331,6 +405,8 @@ enum PolicyCommand {
         /// Take an issuer out, with all its keys. Can be repeated.
         #[arg(long, value_name = "NAME")]
         remove_issuer: Vec<String>,
+        #[command(flatten)]
+        witnesses: WitnessFile,
     },
     /// Sign the JSON of a policy, and show what it says. This needs neither
     /// the log nor a network: do it where the operator key is.
@@ -418,6 +494,8 @@ enum OverrideCommand {
         /// The anchor file, if it is not where it was at `init`.
         #[arg(long, value_name = "FILE")]
         anchor: Option<PathBuf>,
+        #[command(flatten)]
+        witnesses: WitnessConnection,
     },
     /// Sign the JSON of an override, and show what it says. This needs neither
     /// the log nor a network: do it where the operator key is.
@@ -447,6 +525,8 @@ struct ApplyOptions {
     /// The anchor file, if it is not where it was at `init`.
     #[arg(long, value_name = "FILE")]
     anchor: Option<PathBuf>,
+    #[command(flatten)]
+    witnesses: WitnessConnection,
     /// The file with the signed statement.
     statement: PathBuf,
 }
@@ -518,6 +598,7 @@ fn main() -> ExitCode {
             classical_checkpoint_key,
             allow_removal,
             issuers,
+            witnesses,
         } => {
             let mut setup = Setup::new(&url).algorithm(algorithm.into());
             if classical_receipt_key {
@@ -535,13 +616,13 @@ fn main() -> ExitCode {
             if let Some(anchor) = anchor {
                 setup = setup.anchor(&anchor);
             }
-            init(&data, setup, &operator_key, &issuers)
+            init(&data, setup, &operator_key, &issuers, &witnesses)
         }
         Command::Serve(options) => serve(&options),
         Command::Verify { data, checkpoint } => verify(&data, &checkpoint),
         Command::Backup { data, out } => backup(&data, &out),
-        Command::Policy(PolicyCommand::Next { data, issuers, remove_issuer }) => {
-            next_policy(&data, &issuers, &remove_issuer)
+        Command::Policy(PolicyCommand::Next { data, issuers, remove_issuer, witnesses }) => {
+            next_policy(&data, &issuers, &remove_issuer, &witnesses)
         }
         Command::Policy(PolicyCommand::Sign(options)) => sign(Change::Policy, &options),
         Command::Policy(PolicyCommand::Apply(options)) => apply(Change::Policy, &options),
@@ -550,8 +631,8 @@ fn main() -> ExitCode {
         Command::Keys(KeysCommand::Next(options)) => next_keys(&options),
         Command::Keys(KeysCommand::Sign(options)) => sign(Change::Keys, &options),
         Command::Keys(KeysCommand::Apply(options)) => apply(Change::Keys, &options),
-        Command::Override(OverrideCommand::Next { data, anchor }) => {
-            next_override(&data, anchor.as_deref())
+        Command::Override(OverrideCommand::Next { data, anchor, witnesses }) => {
+            next_override(&data, anchor.as_deref(), &witnesses)
         }
         Command::Override(OverrideCommand::Sign(options)) => sign(Change::Override, &options),
         Command::Override(OverrideCommand::Apply(options)) => apply(Change::Override, &options),
@@ -592,7 +673,16 @@ fn print_line(line: std::fmt::Arguments<'_>) -> std::io::Result<()> {
     }
 }
 
-fn init(data: &Path, mut setup: Setup, operators: &[PathBuf], issuers: &Issuers) -> Outcome {
+fn init(
+    data: &Path,
+    mut setup: Setup,
+    operators: &[PathBuf],
+    issuers: &Issuers,
+    witnesses: &WitnessFile,
+) -> Outcome {
+    if let Some(text) = witnesses.read()? {
+        setup = setup.witnesses(&text);
+    }
     for file in operators {
         setup = setup.operator(read_public_key(file)?);
     }
@@ -647,8 +737,16 @@ fn read(path: &Path) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))
 }
 
-fn next_policy(data: &Path, issuers: &Issuers, remove: &[String]) -> Outcome {
+fn next_policy(
+    data: &Path,
+    issuers: &Issuers,
+    remove: &[String],
+    witnesses: &WitnessFile,
+) -> Outcome {
     let mut changes = PolicyChanges::default();
+    if let Some(text) = witnesses.read()? {
+        changes = changes.witnesses(&text);
+    }
     for name in remove {
         changes = changes.without_issuer(name);
     }
@@ -720,8 +818,10 @@ fn next_keys(options: &NextKeys) -> Outcome {
     Ok(())
 }
 
-fn next_override(data: &Path, anchor: Option<&Path>) -> Outcome {
-    let service = Service::open_with_anchor(data, anchor)?;
+fn next_override(data: &Path, anchor: Option<&Path>, witnesses: &WitnessConnection) -> Outcome {
+    let service = Service::open_with_anchor(data, anchor)?.witness_access(&witnesses.access())?;
+    warn_about_witnesses(&service);
+    service.ask_witnesses()?;
     let json = service.next_override()?;
     eprintln!("The log is not confirmed: {}.", service.read_only().unwrap_or_default());
     eprintln!("Go on only if you are sure that it never had more entries than now.");
@@ -759,7 +859,14 @@ fn sign(change: Change, options: &SignOptions) -> Outcome {
 fn apply(change: Change, options: &ApplyOptions) -> Outcome {
     let statement = read(&options.statement)?;
     let anchor = options.anchor.as_deref();
-    let applied = scitt_server::apply(&options.data, anchor, change, &statement)?;
+    let access = options.witnesses.access();
+    if options.witnesses.allow_classical_tls_to_witnesses {
+        eprintln!("CLASSICAL TLS TO WITNESSES ALLOWED: they are asked without ML-KEM too.");
+    }
+    if options.witnesses.allow_http_to_witnesses {
+        eprintln!("HTTP TO WITNESSES ALLOWED: those on this machine are asked without TLS too.");
+    }
+    let applied = scitt_server::apply(&options.data, anchor, &access, change, &statement)?;
     warn_about_classical(applied.classical_issuers());
     say!("in the log as entry {}, and in force from the next one on", applied.entry());
     if change == Change::Keys {
@@ -821,9 +928,16 @@ fn warn_about_dropped(key: &KeyLine) {
     );
 }
 
+fn warn_about_witnesses(service: &Service) {
+    for warning in service.witness_warnings() {
+        eprintln!("{}", printable(warning));
+    }
+}
+
 fn warn(service: &Service) {
     warn_about_classical(service.classical_issuers());
     warn_about_keys(service.receipt_keys());
+    warn_about_witnesses(service);
     if service.anchor_is_beside_log() {
         eprintln!(
             "The anchor file is on the same file system as the log. If a snapshot of it is \
@@ -980,8 +1094,12 @@ fn client_limits(
 
 fn serve(options: &ServeOptions) -> Outcome {
     let tls = check_network(&options.network)?;
-    let service = Service::open_with_anchor(&options.data, options.anchor.as_deref())?;
-    if let Some(why) = service.read_only() {
+    let access = (options.witnesses.access())
+        .interval(Duration::from_secs(options.witness_interval.into()))
+        .quorum_limit(Duration::from_secs(options.quorum_warning.into()));
+    let service = Service::open_with_anchor(&options.data, options.anchor.as_deref())?
+        .witness_access(&access)?;
+    if let Some(why) = service.read_only().filter(|_| !service.waits_for_witnesses()) {
         eprintln!("READ-ONLY: {why}. Receipts are given, and nothing is registered.");
     }
     warn(&service);

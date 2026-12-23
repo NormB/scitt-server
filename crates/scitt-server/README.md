@@ -36,6 +36,9 @@ Every exception but one is an option that says so:
 | `serve --allow-classical-tls` | TLS clients without ML-KEM that have secp256r1 or secp384r1, and TLS 1.2 | A warning at each start, and the metrics |
 | `init` and `policy next` with `--classical-issuer` | One issuer that cannot use ML-DSA yet | The signed policy in the log and each start name it. The metrics count classical entries and name no issuer; `verify` names each issuer that has some |
 | `init --classical-checkpoint-key` | A signature with Ed25519 beside that of ML-DSA-44, for readers that know nothing else | A second private key, `checkpoint-key-ed25519.pem`, and a second line in `checkpoint-public-keys.txt` |
+| `serve`, `apply` and `override next` with `--allow-classical-tls-to-witnesses` | Witnesses of the log without ML-KEM | A warning at each start |
+| The same with `--allow-http-to-witnesses` | Witnesses of the log on the same machine, without TLS | A warning at each start |
+| `init` and `policy next` with `--witnesses`, if the quorum needs witnesses with Ed25519 keys | A quorum that is not post-quantum | `policy sign` and each start say so |
 | `witness init --classical-witness-key` | A second signature of the witness with Ed25519 | A warning at each start, and a second line in `witness-public-keys.txt` |
 | `witness serve --allow-classical-tls-to-logs` | Logs without ML-KEM, when the witness asks them for their checkpoints | A warning at each start |
 
@@ -86,6 +89,7 @@ scitt-client register --url http://127.0.0.1:8080 \
 | Log | In this version one SQLite file. An answer with a receipt is sent only after the entry is on the disk | [Checkpoints and tiles](https://scitt-server.com/docs/checkpoints/) |
 | Reading it | A signed checkpoint for each commit, the tree as tiles, and every statement, for everybody | [Checkpoints and tiles](https://scitt-server.com/docs/checkpoints/) |
 | Old copies | Each start compares the log with an anchor file on another disk. If that knows a newer state, nothing is registered | [Backup](https://scitt-server.com/docs/backup/) |
+| Witnesses | Others sign the checkpoints. A reader who checks the signatures of witnesses of his choice can then see that they all saw the same log | [Witnesses of the log](#witnesses-of-the-log) |
 | Network | TLS, with a renewal at a SIGHUP | [TLS](https://scitt-server.com/docs/tls/) |
 | Witness | Signs the checkpoints of the logs of other operators | [Witness](#witness) |
 | Operation | Backup while it runs, `verify` offline, numbers for Prometheus, a limit for free disk | [Monitoring](https://scitt-server.com/docs/monitoring/) |
@@ -236,6 +240,74 @@ issuer, `scitt_connections_refused_total` counts connections, and
 `scitt_rate_forgotten_addresses_total` grows if there are too many addresses to limit
 each.
 
+## Witnesses of the log
+
+Without witnesses an operator can show different logs to different people. A witness
+signs a checkpoint only if it extends the last one that it signed for this log. Name
+them in the policy, in the format of [tlog-policy](https://c2sp.org/tlog-policy):
+
+```sh
+# witnesses.txt: name, key line and URL of each, and how many have to sign.
+#   witness w1 witness.example/w1+13b30043+Bi... https://witness.example
+#   witness w2 other.example/w+86fa1b2c+Bk...    https://other.example
+#   witness w3 third.example+5520ad91+BqT...     https://third.example
+#   group enough 2 w1 w2 w3
+#   quorum enough
+scitt-server init ... --witnesses witnesses.txt                          # a new log
+scitt-server policy next --data log --witnesses witnesses.txt > policy.json  # a log that runs
+```
+
+The second one is then signed and applied like every policy. Give each witness the
+first line of `checkpoint-public-keys.txt` and the URL of the log, as `log` line of
+its file.
+
+While `serve` runs, it sends the newest checkpoint to each witness that has a URL,
+checks the signature that comes back, and stores it.
+
+- **Nobody waits for a witness.** `POST /entries` answers with a receipt at once.
+  Later `GET /entries/{id}` gives a receipt for the newest checkpoint that enough
+  witnesses have signed.
+- `/tlog/1/checkpoint` is the newest checkpoint with enough signatures, and 404 before
+  there is one. `/tlog/1/checkpoint/newest` is the newest of all, with the signatures
+  so far.
+- **At a start the witnesses are asked first what they know of the log**, for ten
+  seconds at most. Nothing is registered before. A witness that does not answer in that
+  time is reported, and asked again.
+- **If a witness shows a checkpoint that this log signed and does not have, the log is
+  read-only at once.** It is an older copy, or there are two versions of the log. No
+  option lets it go on. If the ML-DSA-44 key signed that checkpoint, the anchor file gets
+  a line about it, so that each later start is read-only too.
+- If the anchor file is lost, the log goes on with a new one if enough witnesses for the
+  quorum show that its newest checkpoint is the last that they signed. With `quorum none`
+  every witness with a URL has to show that. Until then the log gives receipts and
+  registers nothing, and it names the witnesses that are missing. If this is certainly the
+  newest state, an operator can sign an `override`.
+- Nothing else that a witness answers stops the log. It is reported and tried again.
+- `serve` waits up to 10 seconds at its end for work on the disk that still runs. What
+  takes longer is cut off as by a kill: nothing that was acknowledged is lost.
+
+| Option | What it does |
+|---|---|
+| `--witness-ca` | Trusts only the authorities in this PEM file, and not those of the system |
+| `--witness-monitoring URL MONITORING_URL` | Asks for the checkpoints that a witness signed at another address than in the policy |
+| `--allow-classical-tls-to-witnesses` | Connects without ML-KEM too |
+| `--allow-http-to-witnesses` | Connects without TLS too, to witnesses with an `http` URL and a loopback address |
+| `serve --witness-interval` | The shortest time between two checkpoints to a witness: 10 seconds |
+| `serve --quorum-warning` | When a missing quorum is a warning: after 600 seconds |
+
+The metrics have the size and the time of the last signature of each witness
+(`scitt_cosignature_size`, `scitt_cosignature_seconds`), its failures
+(`scitt_cosignature_failures_total`), and `scitt_quorum_size` and
+`scitt_quorum_missing_seconds` for all together.
+
+**What it is worth.** With k of n witnesses needed, 2k - n dishonest ones are enough to
+hide a second log: one with 2 of 3, two with 3 of 4, and none at all with half or fewer.
+A witness that you run yourself adds nothing, and one that is named twice counts twice:
+`policy sign` warns about that. A witness does not check the entries, the policy or the
+times, and a receipt is given before any witness has signed. A reader has to check the
+signatures, and to choose which witnesses to believe: a dishonest log would name those
+that suit it.
+
 ## Witness
 
 `scitt-server witness` signs the checkpoints of the logs of other operators, by
@@ -301,10 +373,8 @@ the start is refused. A log that is taken out of the file and put back keeps its
 
 ## What it does not do yet
 
-- **The log does not use witnesses.** It sends its checkpoints to none, so an
-  operator can show different logs to different people. Two checkpoints that
-  contradict each other prove it, but nobody compares them unless the users do.
-  The program can be a [witness](#witness) for other logs.
+- No receipt waits for witnesses: the policy member `receipt_after_quorum` is refused.
+- `scitt-client` does not check the signatures of witnesses. The library does.
 - No way to repair a log from which entries are lost, and none to start a
   successor. It can only be read.
 - **A changed time of registration is not found.** The time is in the signed
@@ -321,6 +391,11 @@ says what the finished service will do.
 - **A log made with 0.1.0 opens in every later version 0.x, or that version has a command
   that converts it.** The same is true for its key files, its anchor file and the state of
   a witness. An older program can refuse a log to which a newer one has written.
+- **0.2.0 changes the format of the database.** The first `serve` that finds the log
+  confirmed, or the first command that changes it, converts a log of 0.1.0 at once and says
+  so. **0.1.0 cannot open it after that.** To keep a way back, run `scitt-server backup`
+  before, and never let a backup go on once the log has new entries. Commands that only
+  read, such as `verify`, take both formats and change nothing.
 - The entry of a statement is the SHA-256 of its bytes with an empty unprotected header.
   How others read RFC 9942 here is still open; a log made with 0.1.0 keeps this rule for
   good. Its signed policy names the rule, as `entry_rule`, and `receipt_profile`.
