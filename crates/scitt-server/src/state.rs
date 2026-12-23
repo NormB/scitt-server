@@ -310,3 +310,41 @@ impl Kept {
 fn digest(rows: &BTreeMap<String, u64>) -> Hash {
     rows.iter().fold([0; 32], |all, (key, size)| chain(&all, *size, &sha256(key.as_bytes())))
 }
+
+#[cfg(test)]
+mod tests {
+    use scitt::key::KeyType;
+
+    use super::*;
+
+    #[test]
+    fn the_mac_is_that_of_one_key_and_one_log() {
+        let key = SigningKey::generate(KeyType::MlDsa44).expect("a key");
+        let seal = |key: &SigningKey, log: &str| {
+            Seal::new(key, log).expect("PEM").expect("a seed").tag(b"record")
+        };
+        let own = seal(&key, "https://log.example");
+        let pem = key.to_pkcs8_pem().expect("PEM");
+        let same = SigningKey::from_pkcs8_pem(pem.as_str()).expect("the key");
+        assert_eq!(seal(&same, "https://log.example"), own, "read again");
+        assert_ne!(seal(&key, "https://other.example"), own);
+        let other = SigningKey::generate(KeyType::MlDsa44).expect("a key");
+        assert_ne!(seal(&other, "https://log.example"), own);
+        let classical = SigningKey::generate(KeyType::Ed25519).expect("a key");
+        assert!(Seal::new(&classical, "https://log.example").expect("PEM").is_none());
+    }
+
+    /// The first vector of RFC 4231, and the first of RFC 5869.
+    #[test]
+    fn hmac_and_hkdf_are_those_of_the_standards() {
+        let hkdf = tls::hkdf();
+        let tag = hkdf.hmac_sign(&OkmBlock::new(&[0x0b; 20]), b"Hi There");
+        let expected = "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7";
+        assert_eq!(hex::encode(tag.as_ref()), expected);
+        let salt = hex::decode("000102030405060708090a0b0c").expect("hex");
+        let info = hex::decode("f0f1f2f3f4f5f6f7f8f9").expect("hex");
+        let key = hkdf.extract_from_secret(Some(&salt), &[0x0b; 22]).expand_block(&[&info]);
+        let expected = "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf";
+        assert_eq!(hex::encode(key.as_ref()), expected);
+    }
+}
