@@ -663,6 +663,14 @@ fn a_wrong_row_about_a_witness_is_ignored_and_written_again() {
         let log = stub.log();
         let server = start(&log, &[]);
         register(&log, &server, "urn:example:1");
+        // Checkpoint 2 must get no signature, so its request has to be over.
+        wait_until("it is asked for the next one", || {
+            let size = |body: &String| {
+                let (_, note) = body.split_once("\n\n").expect("a proof and a note");
+                read(note.as_bytes()).checkpoint().size()
+            };
+            stub.state().requests.iter().any(|body| size(body) == 3)
+        });
         stub.state().mode = Mode::Sign;
         wait_until("it signs", || served(&server, "").is_some_and(|found| found.0 == 3));
         drop(server);
