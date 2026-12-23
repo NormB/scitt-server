@@ -25,7 +25,7 @@ use crate::attach::{self, Attach};
 use crate::digest::{self, GivenDigest, hash_name};
 use crate::files::{self, NewFile};
 use crate::keys::{self, KeyStates, KeysStatement, Newness, State, StatesOptions};
-use crate::receipts::{self, Checked, Outcome, ReceiptOptions, Registration, Source};
+use crate::receipts::{self, Checked, MAX_RECEIPTS, Outcome, ReceiptOptions, Registration, Source};
 use crate::report::{Exit, Failure, Members, cbor_to_json, hex, map_to_json, members};
 use crate::signer_command::KeyOptions;
 
@@ -447,7 +447,7 @@ fn sign(options: &Sign) -> Result<Members, Failure> {
     file.keep()?;
 
     let mut warnings = key_warnings(key.public_key());
-    warnings.extend(options.digest.iter().flat_map(GivenDigest::warnings));
+    warnings.extend(options.digest.iter().flat_map(|digest| digest.warnings(digest::TO_SIGN)));
     let mut out = statement_to_json(statement.cose());
     out.insert("statement".to_owned(), shown(&options.out));
     out.insert("key".to_owned(), key_to_json(key.public_key()));
@@ -681,7 +681,13 @@ fn verify(options: &Verify) -> Result<Members, Failure> {
     if let Some(rule) = broken {
         warnings.push(format!("The statement breaks a rule of RFC 9943: {rule}"));
     }
-    warnings.extend(options.digest.iter().flat_map(GivenDigest::warnings).map(str::to_owned));
+    warnings.extend(
+        options
+            .digest
+            .iter()
+            .flat_map(|digest| digest.warnings(digest::TO_COMPARE))
+            .map(str::to_owned),
+    );
     let states = || services.iter().filter_map(|service| service.states.as_ref());
     for warning in states().flat_map(KeyStates::warnings).map(str::to_owned) {
         if !warnings.contains(&warning) {
@@ -880,7 +886,7 @@ fn check_statement(
             return Err(Failure::new(Exit::Check, "digest", message));
         }
         claims.proven("digest", "The statement is about the digest that you gave.");
-        claims.not_proven("file", digest::GIVEN);
+        claims.not_proven("file", digest::TO_COMPARE);
         return Ok(());
     }
     claims.not_proven("file", "No file was given, so none was compared.");
@@ -964,6 +970,9 @@ impl Claims {
                 Outcome::Unreadable(error) => format!("It cannot be read: {error}."),
                 Outcome::Unsupported => {
                     "It has a kind of tree that this version cannot check.".to_owned()
+                }
+                Outcome::NoKey(Some(error)) if error.category() == Category::Signature => {
+                    format!("It does not verify under any key that you gave: {error}.")
                 }
                 _ => {
                     "It was not checked: no key that you gave is the one that it names.".to_owned()
@@ -1164,10 +1173,13 @@ fn inspect_statement(statement: &Statement) -> Members {
 fn inspect_cose(cose: &CoseStatement) -> Members {
     let mut out = statement_to_json(cose);
     out.append(&mut headers_to_json(cose));
+    let receipts = cose.receipts().ok();
+    let stated = receipts.as_deref().filter(|receipts| receipts.len() <= MAX_RECEIPTS);
     let stated =
-        |receipts: Vec<&[u8]>| receipts.into_iter().map(Source::stated_by).collect::<Value>();
+        stated.map(|receipts| receipts.iter().map(|receipt| Source::stated_by(receipt)).collect());
     out.insert("kind".to_owned(), "statement".into());
-    out.insert("receipts".to_owned(), cose.receipts().ok().map(stated).into());
+    out.insert("receipts".to_owned(), receipts.map(|receipts| receipts.len()).into());
+    out.insert("stated_receipts".to_owned(), stated.unwrap_or(Value::Null));
     out
 }
 

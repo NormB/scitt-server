@@ -9,7 +9,7 @@ use clap::Args;
 use scitt::cbor::Value as Cbor;
 use scitt::key::{Algorithm, PublicKey};
 use scitt::receipt::{self, InclusionProof, Receipt, TrustedLog, VerifiedReceipt};
-use scitt::statement::CoseStatement;
+use scitt::statement::{CoseStatement, HashAlgorithm};
 use scitt::{Category, ccf};
 use serde_json::{Value, json};
 
@@ -21,6 +21,26 @@ use crate::report::{Exit, Failure, hex};
 /// The labels of a receipt: the kind of its tree, and its proofs.
 const VDS: i64 = 395;
 const VDP: i64 = 396;
+
+/// The most receipts in one statement. Nobody signs label 394, so whoever
+/// passes a statement on can fill it.
+pub(crate) const MAX_RECEIPTS: usize = 64;
+
+/// The receipts in a statement, not read.
+pub(crate) fn receipts_in(statement: &CoseStatement) -> Result<Vec<&[u8]>, Failure> {
+    let wrong = |error| Failure::input("the receipts in the statement", error);
+    let receipts = statement.receipts().map_err(wrong)?;
+    check_count(receipts.len())?;
+    Ok(receipts)
+}
+
+pub(crate) fn check_count(receipts: usize) -> Result<(), Failure> {
+    if receipts <= MAX_RECEIPTS {
+        return Ok(());
+    }
+    let message = format!("{receipts} receipts for one statement: the most is {MAX_RECEIPTS}");
+    Err(Failure::new(Exit::Input, "limit", message))
+}
 
 /// How the user names receipts and the services that may have signed them.
 #[derive(Args)]
@@ -98,8 +118,7 @@ impl ReceiptOptions {
 
     /// The receipts in `statement`, and then those in files.
     pub(crate) fn sources(&self, statement: &CoseStatement) -> Result<Vec<Source>, Failure> {
-        let wrong = |error| Failure::input("the receipts in the statement", error);
-        let inside = statement.receipts().map_err(wrong)?;
+        let inside = receipts_in(statement)?;
         let mut sources: Vec<Source> = inside
             .into_iter()
             .map(|bytes| Source {
@@ -131,15 +150,24 @@ impl Service {
 
     /// Checks a receipt under the keys of this service.
     fn verify(&self, receipt: &AnyReceipt, entry: &[u8; 32]) -> Result<Registration, scitt::Error> {
-        match receipt.verify(entry, &self.log) {
+        let mut found = receipt.verify(entry, &self.log);
+        if let (AnyReceipt::Ccf(_), Err(error)) = (receipt, &found) {
+            let named = |log: TrustedLog| match &self.name {
+                Some(name) => log.named(name),
+                None => log,
+            };
+            let logs = self.keys.iter().cloned().map(TrustedLog::with_key).map(named);
+            found = receipt.verify_with_one_of(entry, logs, *error);
+        }
+        match found {
             // It names another log, whatever key it is under.
             Err(error) if error.category() == Category::Issuer => Err(error),
             // The key need not be among those that the user trusts: fetch-keys
             // leaves it out, and the statement has it. This never proves more.
             Err(error) => {
                 let withdrawn = self.states.as_ref().map(KeyStates::withdrawn_keys);
-                let log = TrustedLog::with_keys(withdrawn.unwrap_or_default());
-                receipt.verify(entry, &log).map_err(|_| error)
+                let logs = withdrawn.unwrap_or_default().into_iter().map(TrustedLog::with_key);
+                receipt.verify_with_one_of(entry, logs, error).map_err(|_| error)
             }
             found => found,
         }
@@ -151,7 +179,13 @@ impl Service {
         let Some(id) = receipt.key_id() else {
             return self.name.is_some() && self.name.as_deref() == receipt.log_name();
         };
-        let names = |key: &PublicKey| id == key.thumbprint() || id == key.id();
+        let names = |key: &PublicKey| match receipt {
+            // The SHA-256 of the key's SPKI in lower-case hexadecimal digits.
+            AnyReceipt::Ccf(_) if id.len() == 64 => {
+                id == hex(&HashAlgorithm::Sha256.digest(&key.to_spki())).as_bytes()
+            }
+            _ => id == key.thumbprint() || id == key.id(),
+        };
         let withdrawn = self.states.as_ref().map(KeyStates::withdrawn_keys).unwrap_or_default();
         self.keys.iter().chain(&withdrawn).any(names)
     }
@@ -195,6 +229,26 @@ impl AnyReceipt {
             Self::Malformed(error) => Err(*error),
             Self::OtherTree => unreachable!("such a receipt is not checked"),
         }
+    }
+
+    /// Checks the receipt with each of `logs`, which have one key each, whatever
+    /// `kid` it has: that of scitt-ccf-ledger is not the thumbprint of the key.
+    /// `error` is what a check before this one said.
+    fn verify_with_one_of(
+        &self,
+        entry: &[u8; 32],
+        logs: impl Iterator<Item = TrustedLog>,
+        mut error: scitt::Error,
+    ) -> Result<Registration, scitt::Error> {
+        for log in logs {
+            match self.verify(entry, &log) {
+                Ok(found) => return Ok(found),
+                // A signature that failed says more than a key that does not fit.
+                Err(other) if error.category() == Category::Key => error = other,
+                Err(_) => {}
+            }
+        }
+        Err(error)
     }
 
     fn key_id(&self) -> Option<&[u8]> {

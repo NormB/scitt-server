@@ -171,11 +171,19 @@ says of itself if it does not, and `result`:
 | `invalid` | It is wrong. If you gave a service key, the status is 4, also beside a good receipt |
 
 In `proven`, `not_proven` and `signatures`, what is about a receipt has its number as
-`receipt`. Receipts of scitt-ccf-ledger are checked, too.
+`receipt`. Receipts of scitt-ccf-ledger are checked, too. A statement can have 64
+receipts at most. `inspect` shows what each says of itself, unchecked, as
+`stated_receipts`.
 
 With `--service-name` for each service, in the order of the keys, you also say what
 it has to call itself. `--keys-statement` can be there several times: each belongs to
 the service whose key it names.
+
+## A digest in place of the file
+
+`verify --digest sha256:...` compares two digests and reads no file. Take the digest
+from the thing itself, such as the image reference that you run or your own
+`sha256sum`, and not from whoever gave you the statement.
 
 ## Statements of others
 

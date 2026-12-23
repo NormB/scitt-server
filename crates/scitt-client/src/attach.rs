@@ -5,11 +5,11 @@
 use std::path::PathBuf;
 
 use clap::Args;
-use scitt::statement::{self, CoseStatement};
+use scitt::statement::{self, CoseStatement, Statement};
 use serde_json::{Value, json};
 
 use crate::files::{self, NewFile};
-use crate::receipts::Source;
+use crate::receipts::{Source, check_count, receipts_in};
 use crate::report::{Exit, Failure, Members, hex, members};
 
 const NOT_CHECKED: &str = "Nothing was checked, neither the statement nor that a receipt is for \
@@ -33,13 +33,17 @@ pub(crate) fn attach(options: &Attach) -> Result<Members, Failure> {
     let name = options.statement.display().to_string();
     let wrong = |error| Failure::input(&name, error);
     let bytes = files::read(&options.statement, statement::MAX_LEN)?;
-    let cose = CoseStatement::read(&bytes).map_err(wrong)?;
+    // Neither level reads all that the other does: only the second understands
+    // more critical headers than alg.
+    let cose = match Statement::read(&bytes) {
+        Ok(statement) => statement.cose().clone(),
+        Err(_) => CoseStatement::read(&bytes).map_err(wrong)?,
+    };
     if Source::is_receipt(&cose) {
         let message = format!("{name} is a receipt, not a statement");
         return Err(Failure::new(Exit::Input, "header", message));
     }
-    let mut all: Vec<Vec<u8>> =
-        cose.receipts().map_err(wrong)?.into_iter().map(Vec::from).collect();
+    let mut all: Vec<Vec<u8>> = receipts_in(&cose)?.into_iter().map(Vec::from).collect();
     let before = all.len();
     for path in &options.receipts {
         let receipt = Source::from_file(path)?;
@@ -48,6 +52,7 @@ pub(crate) fn attach(options: &Attach) -> Result<Members, Failure> {
             all.push(receipt.bytes().to_vec());
         }
     }
+    check_count(all.len())?;
     let new: Vec<&[u8]> = all[before..].iter().map(Vec::as_slice).collect();
     let transparent = cose.with_receipts(&new).map_err(wrong)?;
     let mut file = NewFile::create(&options.out)?;

@@ -9,8 +9,13 @@ use scitt::statement::HashAlgorithm;
 
 use crate::report::hex;
 
-/// What the output says about such a digest.
-pub(crate) const GIVEN: &str = "The digest was given, not computed: no file was read. A wrong one \
+/// What `verify` says about such a digest.
+pub(crate) const TO_COMPARE: &str = "The digest was given, not computed: no file was read. Take it \
+    from the thing itself, such as the image reference that you run or your own sha256sum, and not \
+    from whoever gave you the statement.";
+
+/// What `sign` says about it.
+pub(crate) const TO_SIGN: &str = "The digest was given, not computed: no file was read. A wrong one \
     gives a statement about something else, or about nothing.";
 
 const EMPTY: &str = "This is the digest of no bytes at all. A command that failed before this one \
@@ -34,9 +39,9 @@ pub(crate) struct GivenDigest {
 }
 
 impl GivenDigest {
-    pub(crate) fn warnings(&self) -> Vec<&'static str> {
+    pub(crate) fn warnings(&self, given: &'static str) -> Vec<&'static str> {
         let empty = self.bytes == self.hash.digest(b"");
-        [Some(GIVEN), empty.then_some(EMPTY)].into_iter().flatten().collect()
+        [Some(given), empty.then_some(EMPTY)].into_iter().flatten().collect()
     }
 }
 

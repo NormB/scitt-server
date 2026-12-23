@@ -264,6 +264,11 @@ impl Log {
     /// The same, from a service with this name.
     pub fn receipt_as(&self, name: &str, statement: &[u8]) -> Vec<u8> {
         let statement = Statement::read(statement).expect("a statement");
+        self.receipt_for(name, statement.subject(), &statement.cose().entry())
+    }
+
+    /// The same for an entry.
+    pub fn receipt_for(&self, name: &str, subject: &str, entry: &[u8]) -> Vec<u8> {
         let algorithm = match self.0.public_key().key_type() {
             KeyType::P256 => Algorithm::Es256,
             KeyType::MlDsa65 => Algorithm::MlDsa65,
@@ -271,9 +276,8 @@ impl Log {
             other => panic!("no service has a key of the type {other:?} here"),
         };
         let proof = InclusionProof::new(1, 2, vec![[7; 32]]);
-        let claims = LogClaims::new(name, statement.subject(), 1_798_000_000);
-        let entry = statement.cose().entry();
-        UnsignedReceipt::new(&entry, &proof, &claims, self.0.public_key(), algorithm)
+        let claims = LogClaims::new(name, subject, 1_798_000_000);
+        UnsignedReceipt::new(entry, &proof, &claims, self.0.public_key(), algorithm)
             .and_then(|receipt| receipt.sign(&self.0))
             .expect("a receipt")
     }

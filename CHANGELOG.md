@@ -29,7 +29,7 @@ an older, shorter form.
   - Effect: `sign_with` of a statement or a receipt takes one, and checks the signature first. `ecdsa_from_der` converts what most devices give.
 - **`scitt-client attach`: a statement and its receipts in one file.**
   - Effect: `verify` reads the receipts in it, also of several services and of scitt-ccf-ledger, and says of each whose it is and what it proves.
-  - Limit: Whether two services belong to one operator, no program can tell. Receipts with the tree MMR are not checked.
+  - Limit: 64 receipts at most, and none with the tree MMR. Whether two services belong to one operator, no program can tell.
   - Docs: [Statements with receipts](crates/scitt-client/README.md#statements-with-receipts)
 - **`scitt-client verify --require-receipts`: ask for the receipts of several services.**
   - Effect: `--service-key` can be there once for each service, and two receipts of one service count once.

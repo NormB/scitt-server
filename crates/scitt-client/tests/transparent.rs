@@ -147,24 +147,21 @@ fn two_receipts_of_one_service_count_once() {
     let two = Two::new();
     let place = &two.place;
     let statement = place.read("statement");
-    let two_needed = ["--require-receipts", "2"];
-    // A second receipt under the same key, and one of the same name under
-    // another key.
-    let mut signature_again = two.logs[0].receipt_as(NAME, &statement);
-    if signature_again == place.read("one") {
-        signature_again = two.logs[0].receipt_as("https://another-name.example", &statement);
-    }
-    place.write("again", &signature_again);
+    // A second receipt under the same key with another name, and one with the
+    // same name under another key.
+    place.write("again", &two.logs[0].receipt_as("https://another-name.example", &statement));
     place.write("same-name", &two.logs[1].receipt_as(NAME, &statement));
-    for (second, keys) in [("again", &ONE[..]), ("again", &BOTH), ("same-name", &BOTH)] {
+    for second in ["again", "same-name"] {
         two.attach(&["one", second]);
-        let ended = two.verify(keys);
+        let ended = two.verify(&BOTH);
         assert_eq!((ended.status, results(&ended)), (0, vec!["registered"; 2]), "{second}");
-        let ended = two.verify(&[keys, &two_needed].concat());
-        let expected =
-            if keys.len() == 2 { (3, "require-receipts") } else { (4, "not-registered") };
-        assert_eq!(end(&ended), (expected.0, Some(expected.1)), "{second}: {ended:?}");
+        let ended = two.verify(&[&BOTH[..], &["--require-receipts", "2"]].concat());
+        assert_eq!(end(&ended), (4, Some("not-registered")), "{second}: {ended:?}");
+        assert_eq!(results(&ended), ["registered"; 2], "{second}: both are good");
     }
+    // More services than keys.
+    let ended = two.verify(&[&ONE[..], &["--require-receipts", "2"]].concat());
+    assert_eq!(end(&ended), (3, Some("require-receipts")), "{ended:?}");
     // One key is not two services.
     place.write("copy.pem", &place.read("one.pem"));
     let ended = two.verify(&[&ONE[..], &["--service-key", "copy.pem"]].concat());
@@ -226,6 +223,76 @@ fn a_good_receipt_does_not_hide_a_bad_one() {
     assert_eq!(end(&two.verify(&ONE)), (4, Some("not-registered")));
 }
 
+/// The statement with these bytes as its unprotected header.
+fn with_unprotected(statement: &[u8], unprotected: &[u8]) -> Vec<u8> {
+    let bytes = CoseStatement::read(statement).expect("a statement").registered_form();
+    // The tag, an array of 4, and the protected header with one byte of length.
+    assert_eq!(bytes[..3], [0xd2, 0x84, 0x58]);
+    let at = 4 + usize::from(bytes[3]);
+    assert_eq!(bytes[at], 0xa0, "an empty map");
+    [&bytes[..at], unprotected, &bytes[at + 1..]].concat()
+}
+
+/// CLI-152: label 394 is not signed, so anybody can write anything there.
+#[test]
+fn what_is_no_list_of_receipts_is_refused() {
+    let two = Two::new();
+    let place = &two.place;
+    let statement = place.read("statement");
+    for (what, value) in [
+        ("a number", &[0x01][..]),
+        ("an empty list", &[0x80]),
+        ("a list of numbers", &[0x81, 0x01]),
+    ] {
+        let header = [&[0xa1, 0x19, 0x01, 0x8a], value].concat();
+        place.write("transparent", &with_unprotected(&statement, &header));
+        for more in [&ONE[..], &[], &["--allow-nonconforming"]] {
+            let ended = two.verify(more);
+            assert_eq!(ended.status, 3, "{what}: {ended:?}");
+        }
+    }
+
+    // As many as are read, and one more.
+    let cose = CoseStatement::read(&statement).expect("a statement");
+    place.write("transparent", &cose.with_receipts(&[&b"x"[..]; 64]).expect("a statement"));
+    assert_eq!(end(&two.verify(&ONE)), (4, Some("not-registered")));
+    let line = ["attach", "--statement", "transparent", "--receipt", "one", "--out", "more"];
+    assert_eq!(end(&place.run(&line)), (3, Some("limit")));
+    assert!(!place.has("more"));
+    place.write("transparent", &cose.with_receipts(&[&b"x"[..]; 65]).expect("a statement"));
+    for keys in [&ONE[..], &[]] {
+        assert_eq!(end(&two.verify(keys)), (3, Some("limit")));
+    }
+    let shown = place.ok(&["inspect", "transparent"]);
+    assert_eq!((&shown["receipts"], &shown["stated_receipts"]), (&json!(65), &Value::Null));
+}
+
+/// CLI-151: a critical header that `verify` understands.
+#[test]
+fn attach_takes_every_statement_that_verify_takes() {
+    let place = Place::new();
+    let case = vector("refusals.json", "statements_accept", "crit-258");
+    let statement = bytes(&case, "statement");
+    assert!(CoseStatement::read(&statement).is_err(), "it takes the rules of a statement");
+    place.write("statement", &statement);
+    place.write("key.pub", pem("keys", case["key"].as_str().expect("a name")).as_bytes());
+    let log = Log::new(KeyType::MlDsa65);
+    let entry = Statement::read(&statement).expect("a statement").cose().entry();
+    place.write("receipt", &log.receipt_for(NAME, "s", &entry));
+    place.write("one.pem", log.0.public_key().to_pem().as_bytes());
+    place.ok(&[
+        "attach",
+        "--statement",
+        "statement",
+        "--receipt",
+        "receipt",
+        "--out",
+        "transparent",
+    ]);
+    let ended = place.run(&[&VERIFY[..], &ONE, &["--allow-classical-signatures"]].concat());
+    assert_eq!((ended.status, results(&ended)), (0, vec!["registered"]), "{ended:?}");
+}
+
 /// CLI-104 and CLI-109 with several receipts.
 #[test]
 fn a_classical_or_withdrawn_receipt_does_not_count_beside_others() {
@@ -235,6 +302,13 @@ fn a_classical_or_withdrawn_receipt_does_not_count_beside_others() {
     let classical = Log::new(KeyType::P256);
     place.write("classical", &classical.receipt_as("https://classical.example", &statement));
     place.write("classical.pem", classical.0.public_key().to_pem().as_bytes());
+    // Alone, it is the one that is needed.
+    two.attach(&["classical"]);
+    let ended = two.verify(&["--service-key", "classical.pem"]);
+    assert_eq!(end(&ended), (11, Some("classical-signature")), "{ended:?}");
+    assert_eq!(results(&ended), ["classical"]);
+    assert_eq!(words(&ended.json, "proven"), ["issuer-signature"]);
+
     two.attach(&["classical", "one"]);
     let keys = [&ONE[..], &["--service-key", "classical.pem"]].concat();
     let ended = two.verify(&keys);
@@ -383,8 +457,8 @@ fn receipts_with_other_trees_have_their_verdict() {
         "{ended:?}"
     );
     let shown = place.ok(&["inspect", "transparent"]);
-    assert_eq!(shown["receipts"][1]["tree"], 2);
-    assert_eq!(shown["receipts"].as_array().map(Vec::len), Some(2));
+    assert_eq!(shown["receipts"], 2, "as in 0.1.0");
+    assert_eq!(shown["stated_receipts"][1]["tree"], 2);
     assert_eq!(place.ok(&["inspect", "unknown"])["kind"], "receipt");
 
     let alone = ["--service-key", "service.pem", "--receipt", "unknown"];
@@ -397,6 +471,69 @@ fn receipts_with_other_trees_have_their_verdict() {
     let ended =
         place.run(&[&usual[..], &["--service-key", "service.pem", "--receipt", "known"]].concat());
     assert_eq!(end(&ended), (4, Some("proof")), "{ended:?}");
+}
+
+/// A receipt as scitt-ccf-ledger writes it: its `kid` is the SHA-256 of the
+/// key's SPKI in hexadecimal digits. Made from one of the vectors.
+fn ccf_receipt(log: &Log, case: &Value) -> Vec<u8> {
+    let bytes = bytes(case, "receipt");
+    let len = usize::from(bytes[3]);
+    let (protected, rest) = bytes[4..].split_at(len);
+    // alg -35 and a kid of 32 bytes come first.
+    assert_eq!(protected[..7], [0xa4, 0x01, 0x38, 0x22, 0x04, 0x58, 0x20]);
+    let id = common::hex(&HashAlgorithm::Sha256.digest(&log.0.public_key().to_spki()));
+    let protected =
+        [&[0xa4, 0x01, 0x26, 0x04, 0x58, 0x40], id.as_bytes(), &protected[39..]].concat();
+    let len = u8::try_from(protected.len()).expect("a length");
+    let root = self::bytes(case, "root");
+    let signed =
+        [&[0x84, 0x6a][..], b"Signature1", &[0x58, len], &protected, &[0x40, 0x58, 0x20], &root]
+            .concat();
+    let signature = log.0.sign(&signed).expect("a signature");
+    let unprotected = &rest[..rest.len() - 99];
+    assert_eq!(rest[rest.len() - 99..][..3], [0xf6, 0x58, 0x60], "no payload, and P-384");
+    [&bytes[..2], &[0x58, len], &protected, unprotected, &[0xf6, 0x58, 0x40], &signature].concat()
+}
+
+/// CLI-152, CLI-154: no `kid` of such a receipt is the thumbprint of a key.
+#[test]
+fn a_receipt_of_scitt_ccf_ledger_is_checked_with_each_key_of_the_service() {
+    let place = Place::new();
+    let statement = bytes(&vector("statement.json", "accept", "ed25519-kid"), "statement");
+    place.write("transparent", &statement);
+    place.write("key.pub", pem("keys", "issuer-ed25519").as_bytes());
+    let [old, new, other] = [(); 3].map(|()| Log::new(KeyType::P256));
+    let good = ccf_receipt(&new, &vector("ccf.json", "accept", "entry-4-of-7"));
+    let mut bad = good.clone();
+    *bad.last_mut().expect("a signature") ^= 1;
+    place.write("good", &good);
+    place.write("bad", &bad);
+    let file = |name: &str, logs: &[&Log]| {
+        let keys: String = logs.iter().map(|log| log.0.public_key().to_pem()).collect();
+        place.write(name, keys.as_bytes());
+    };
+    file("two.pem", &[&old, &new]);
+    file("turned.pem", &[&new, &old]);
+    file("one.pem", &[&new]);
+    file("others.pem", &[&old, &other]);
+    let run = |keys: &str, receipts: &[&str]| {
+        let receipts = receipts.iter().flat_map(|receipt| ["--receipt", *receipt]);
+        let more = ["--allow-classical-signatures", "--service-key", keys].into_iter();
+        place.run(&VERIFY.into_iter().chain(more).chain(receipts).collect::<Vec<_>>())
+    };
+    for keys in ["one.pem", "two.pem", "turned.pem"] {
+        let ended = run(keys, &["good"]);
+        assert_eq!((ended.status, results(&ended)), (0, vec!["registered"]), "{keys}: {ended:?}");
+        // The kid is that of a key which the user gave.
+        let ended = run(keys, &["good", "bad"]);
+        assert_eq!(end(&ended), (4, Some("signature")), "{keys}: {ended:?}");
+        assert_eq!(results(&ended), ["registered", "invalid"], "{keys}");
+    }
+    let ended = run("others.pem", &["good"]);
+    assert_eq!((end(&ended), results(&ended)), ((4, Some("signature")), vec!["no-key"]));
+    let not = ended.json["not_proven"].to_string();
+    assert!(not.contains("does not verify under any key that you gave"), "{not}");
+    assert!(!not.contains("It was not checked"), "{not}");
 }
 
 /// CLI-156, CLI-157.
@@ -434,6 +571,7 @@ fn a_digest_takes_the_place_of_the_file_and_is_said_to_be_given() {
     assert_eq!(words(&ended.json, "proven"), ["issuer-signature", "digest"]);
     assert!(words(&ended.json, "not_proven").contains(&"file".to_owned()));
     assert!(ended.stderr.contains("given, not computed"), "{}", ended.stderr);
+    assert!(ended.stderr.contains("Take it from the thing itself"), "{}", ended.stderr);
     let other = format!("sha-256:{}", hex(HashAlgorithm::Sha256, b"other"));
     assert_eq!(end(&run(&["--digest", &other])), (4, Some("digest")));
     let longer = format!("sha-512:{}", hex(HashAlgorithm::Sha512, &content));
