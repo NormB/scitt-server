@@ -68,11 +68,17 @@ impl Signer {
     }
 
     /// Reads the private keys that belong to `lines`, which are those of the
-    /// log.
-    pub(crate) fn read(directory: &Path, origin: &str, lines: &[KeyLine]) -> Result<Self, Error> {
+    /// log, and that of a line which is `leaving`, if it is still there.
+    pub(crate) fn read(
+        directory: &Path,
+        origin: &str,
+        lines: &[KeyLine],
+        leaving: Option<&KeyLine>,
+    ) -> Result<Self, Error> {
         let mut found = PrivateKeys::read(directory, files::CHECKPOINT_KEY_NAMES)?;
-        let key = |line: &KeyLine| Ok((line.clone(), found.take(line.key())?));
-        let keys = lines.iter().map(key).collect::<Result<_, Error>>()?;
+        let mut key = |line: &KeyLine| Ok((line.clone(), found.take(line.key())?));
+        let mut keys = lines.iter().map(&mut key).collect::<Result<Vec<_>, Error>>()?;
+        keys.extend(leaving.and_then(|line| key(line).ok()));
         Ok(Self { origin: origin.to_owned(), keys })
     }
 }
@@ -85,4 +91,28 @@ pub(crate) fn verify(note: &[u8], keys: &[KeyLine]) -> Result<(u64, Hash), Error
         return Err(Error::new("a key of the log did not sign the checkpoint"));
     }
     Ok((verified.checkpoint().size(), *verified.checkpoint().root()))
+}
+
+/// Whether this key signed the checkpoint.
+pub(crate) fn is_signed_by(note: &[u8], key: &KeyLine) -> Result<bool, Error> {
+    Ok(SignedCheckpoint::read(note)?.verify(std::slice::from_ref(key), &[]).is_ok())
+}
+
+/// [`verify`] for a checkpoint that the log stores. In the name of the log only
+/// `keys` may have signed it, and the key that is `leaving` with the statement
+/// that this checkpoint is the first to cover.
+pub(crate) fn verify_stored(
+    note: &[u8],
+    keys: &[KeyLine],
+    leaving: Option<&KeyLine>,
+) -> Result<(u64, Hash), Error> {
+    let stated = verify(note, keys)?;
+    let by_leaving = leaving.map_or(Ok(false), |key| is_signed_by(note, key))?;
+    let start = format!("\u{2014} {} ", keys.first().map_or("", KeyLine::name));
+    let lines = note.split(|byte| *byte == b'\n');
+    let own = lines.filter(|line| line.starts_with(start.as_bytes())).count();
+    if own != keys.len() + usize::from(by_leaving) {
+        return Err(Error::new("a key that the log does not have at this size signed it too"));
+    }
+    Ok(stated)
 }

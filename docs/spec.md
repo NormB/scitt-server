@@ -678,7 +678,7 @@ They are signed with an **operator key**, which is not needed on the server.
 | SRV-201 | Entry 0 MUST be a `policy` signed by one of the operator keys it lists. Entry 1 MUST be a `keys` statement. Both MUST be written in one transaction, before the first checkpoint. | 9943 5.1.2, 9.4.3; two entries: LIB-402 | First published size is 2 |
 | SRV-202 | A later service statement MUST be signed by an operator key of the policy then in force. | Own (D12) | Refused with another key |
 | SRV-203 | Service statements MUST be accepted from a local command only. The same bytes sent to `POST /entries` MUST be refused, unless they are in the log already. | Own | Own test |
-| SRV-204 | A service statement takes effect from the entry after it. | 9943 5.1.1.1 | Replay test |
+| SRV-204 | A service statement takes effect from the entry after it. The checkpoint that is the first to cover a `keys` statement is an exception: SRV-601 says who signs it. | 9943 5.1.1.1 | Replay test |
 | SRV-205 | JSON MUST be refused with a repeated member, a member not named here, or a wrong type. | Own | Own test |
 | SRV-206 | `policy` and `keys` statements MUST each carry `number`, from 1 upward without gaps, and `previous`, the entry of the one before, `null` for the first. | Own | Own test |
 | SRV-207 | A command that writes to the log (the `apply` step of `policy`, `keys`, `remove`, `override` and `successor`) MUST take the lock of SRV-305 itself, and MUST refuse while the service runs. SRV-304 and SRV-701 to SRV-704 hold for it as for the service; only `override` passes SRV-704 without a confirmation. | Own: no second way into the running service; the price is a restart | Refused beside a running service; killed at random moments as in SRV-309 |
@@ -755,12 +755,12 @@ An issuer row:
 |---|---|---|---|
 | SRV-230 | The statement MUST be complete each time. One that leaves out a receipt key of the statement before, or makes a withdrawn key active again, MUST be refused. | SRV-505; Own | Own test |
 | SRV-231 | At least one receipt key MUST be active. | SRV-504 | `keys-none-active` |
-| SRV-232 | The service MUST have the private key of every active receipt key and of every checkpoint key, and MUST NOT start without one of them. `keys apply` MUST check that before it writes. | Own | Refused start; refused `apply` |
+| SRV-232 | The service MUST have the private key of every active receipt key and of every checkpoint key, and MUST NOT start without one of them. `keys apply` MUST check that before it writes, for the keys that the new statement names and not for those of the statement before: a lost key can then be replaced. `policy apply` and `override apply` need the private keys of the checkpoint keys in force. | Own | Refused start; refused `apply`; a lost key replaced |
 | SRV-233 | The first active receipt key MUST be ML-DSA-65 or ML-DSA-87, so that a plain request gets a post-quantum receipt. Classical receipt keys MAY follow it, for clients that do not know ML-DSA (SRV-510). | Own (D19) | `keys-first-classical`, `keys-classical-second` |
-| SRV-234 | `checkpoint_keys` MUST hold a key line of type `h'06'`, and MAY hold one of type `h'01'` beside it. | Own (D19); tlog-checkpoint | `checkpoint-key-classical-only` |
+| SRV-234 | `checkpoint_keys` MUST hold a key line of type `h'06'`, and MAY hold at most one of type `h'01'` beside it. The line of type `h'06'` MUST be the first. | Own (D19); tlog-checkpoint | `checkpoint-key-classical-only` |
 | SRV-235 | `init` without options MUST make ML-DSA-65 keys for receipts and for the operator, and an ML-DSA-44 key for checkpoints. ML-DSA-87 MAY be chosen for the first two. | Own (D19) | Own test |
 | SRV-236 | From one `keys` statement to the next a receipt key MUST only go from `active` to `retired` or `withdrawn`, and from `retired` to `withdrawn`. Its `alg` MUST NOT change. `at` and `reason` of a withdrawn key stay as they are. | Own | `transitions` in `service.json` |
-| SRV-237 | The checkpoint key of type `h'06'` MUST be the same in every `keys` statement of a log: witnesses and clients know the log by it. A line of type `h'01'` MAY be added or dropped. If the key is stolen, the log ends and a successor begins (SRV-707). | tlog-cosignature; the witness network's rule that a known log is not reconfigured | `transitions` in `service.json` |
+| SRV-237 | The checkpoint key of type `h'06'` MUST be the same in every `keys` statement of a log: witnesses and clients know the log by it. A line of type `h'01'` MAY be added or dropped, and replacing one is both in one statement. Whoever knows the log by that key alone, such as a witness, then sees another log: `keys next` and `keys apply` MUST say so and name the key, and `keys sign`, which does not know the log, MUST say that it can be so. If the key of type `h'06'` is stolen, the log ends and a successor begins (SRV-707). | tlog-cosignature; the witness network's rule that a known log is not reconfigured | `transitions` in `service.json` |
 | SRV-238 | `init` MUST be able to take several operator keys. With only one it MUST say that nobody can change the policy or the keys any more if that key is lost. | Own (D12) | Own test |
 | SRV-239 | `init --classical-receipt-key` MUST add an ES256 receipt key after the ML-DSA one, and `keys next` MUST be able to add one later. Both MUST say what it is for: clients that know no ML-DSA. | Own (D18, D19) | Both receipts of one entry |
 | SRV-240 | A `policy` or `keys` statement MAY have up to 4,194,304 bytes: one ML-DSA key takes about 2.6 KB in a policy. For every other statement the limit of section 8 stays, also at `POST /entries`. Whoever reads the log needs the larger limit for these two (LIB-701). | Own (D19) | A policy over 65,536 bytes through signing, applying, `verify` and its receipt |
@@ -773,10 +773,17 @@ An issuer row:
 | `policy sign --key FILE`, `keys sign --key FILE` | On the operator's machine | Checks the JSON, shows it, writes the signed statement |
 | `policy apply`, `keys apply` | On the server, with the service stopped | Checks the statement against the log and writes it (SRV-207). The one that is in force already is a success; an older one that is in the log is an error, because applying it changes nothing |
 
+The service finds a private key by its public key, in the regular files of the
+log's directory whose names begin with `receipt-key` or `checkpoint-key` and end
+with `.pem`. Each of these files MUST be private (SRV-508), whichever key it
+has. One that cannot be read matters only if a key is missing, and is then named.
+
 A receipt key is replaced like this:
 
 1. `keys make --algorithm ml-dsa-65 --out FILE`, on the server: makes a private
-   key and a file with the public one.
+   key and a file with the public one. `FILE` has such a name, for example
+   `receipt-key-2.pem` in the log's directory. There is never a private key
+   without its public one.
 2. `keys next --add FILE.pub --retire KID`: prints the next statement. The new
    key comes first.
 3. `keys sign` with the operator key, elsewhere.
@@ -799,7 +806,7 @@ well. The statement
 |---|---|---|---|
 | SRV-220 | `scitt-server verify`, given only what is public (sections 13.3 and 13.4), MUST repeat every decision: each entry against the policy in force before it, the tree against each checkpoint given, service statements in order. It MUST name the first entry that fails. | 9943 5.1.1.2, 5.1.3 | One changed byte in each kind of data |
 | SRV-221 | The time of registration MUST be stored and published for each entry, because certificates are checked against it. It MUST NOT be before that of the newest entry: if the clock is behind, the time of the newest entry is taken. | 9943 5.1.1.2, 7 | SRV-220 with an expired certificate |
-| SRV-222 | `verify --checkpoint FILE` MUST tell whether the log continues a checkpoint that somebody kept. The signature of the file by a checkpoint key of this log MUST be checked first; without it the answer is about the file and never `fork`. Then: if the log has at least that size, and its root at that size is another one, the answer is `fork`; if the log is smaller, `entries lost`; else the log continues it. The three answers MUST have different exit codes. | LIB-531; Own | A checkpoint of the same log, of a log restored to a smaller size, of a fork, and one with a wrong signature |
+| SRV-222 | `verify --checkpoint FILE` MUST tell whether the log continues a checkpoint that somebody kept. The signature of the file by a checkpoint key of this log MUST be checked first; without it the answer is about the file and never `fork`. That key is the one of type `h'06'`, which never changes (SRV-237). A file with a signature of type `h'01'` alone counts as not signed: whoever can forge or steal a classical key could otherwise make a fork that the log never signed (SRV-607). Then: if the log has at least that size, and its root at that size is another one, the answer is `fork`; if the log is smaller, `entries lost`; else the log continues it. The three answers MUST have different exit codes. | LIB-531; Own | A checkpoint of the same log, of a log restored to a smaller size, of a fork, and one with a wrong signature |
 
 ## 12. The log
 
@@ -920,7 +927,7 @@ the interface and do not change.
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
-| SRV-601 | Each committed batch MUST give one checkpoint, signed with ML-DSA-44, type `h'06'`, and also with Ed25519, type `h'01'`, if the log has such a key. The time in the first MUST NOT go back while the size grows: if the clock is behind, SRV-221 gives it. | [tlog-checkpoint][cp], [tlog-cosignature][cosig]; Own (D19) | Own test |
+| SRV-601 | Each committed batch MUST give one checkpoint, signed with ML-DSA-44, type `h'06'`, and also with Ed25519, type `h'01'`, if the log has such a key, and by no other key of the log. The checkpoint that is the first to cover a `keys` statement MUST be signed with the keys that this statement names. A key of type `h'01'` that it drops MUST sign this one checkpoint too if its private key is still there, so that whoever knows the log by it sees the change; if not, `keys apply` MUST say that they see no checkpoint of the change. `verify` MUST refuse a stored checkpoint with any other signature in the name of the log. The time in the signature of type `h'06'` MUST NOT go back while the size grows: if the clock is behind, SRV-221 gives it. | [tlog-checkpoint][cp], [tlog-cosignature][cosig]; Own (D19) | Own test |
 | SRV-607 | The Ed25519 checkpoint key MUST be made only on request (`init --classical-checkpoint-key`). The reason for it: on 22 December 2026 the [witness network](https://witness-network.org/participate) asked logs for type `h'01'`. The documentation MUST say so, and that who wants post-quantum checkpoints trusts the ML-DSA key alone (LIB-507). | Own (D19) | Own test |
 | SRV-602 | The newest checkpoint MUST be sent to each witness of the policy, at most once in 10 seconds by default, with a proof from the size the witness last confirmed. | [tlog-witness][witness] | Against an outside witness |
 | SRV-603 | A cosignature MUST be checked before it is stored or served. | LIB-506 | Own test |

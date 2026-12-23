@@ -67,8 +67,8 @@ pub use http::status_of_get;
 pub use http::{Options, serve};
 pub use policy::{Change, KeyState, ReceiptKey};
 pub use service::{
-    Applied, KeyChanges, PolicyChanges, Registered, Service, Setup, Signed, apply, backup,
-    classical_issuers, init, next_keys, next_policy, receipt_keys, sign_change,
+    Applied, DraftKeys, KeyChanges, PolicyChanges, Registered, Service, Setup, Signed, apply,
+    backup, classical_issuers, init, next_keys, next_policy, sign_change,
 };
 pub use tls::Tls;
 pub use verify::{Verified, verify};

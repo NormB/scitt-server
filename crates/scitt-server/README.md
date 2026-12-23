@@ -91,8 +91,6 @@ disk, and out of what you restore.
 
 ## Keys
 
-This is newer than 0.1.0-alpha.3.
-
 A new receipt key takes the place of the old one in five steps. `<thumbprint>` is
 that of the old key, which `serve` prints when it starts.
 
@@ -127,7 +125,10 @@ Then start the service, and delete the old private key.
   files.
 - **The ML-DSA-44 key for checkpoints never changes**, because others know the log
   by it. An Ed25519 one beside it can be added and dropped with
-  `--classical-checkpoint-key` and `--no-classical-checkpoint-key`.
+  `--classical-checkpoint-key` and `--no-classical-checkpoint-key`. Whoever knows
+  the log by the Ed25519 key alone, such as a witness, then sees another log. The
+  dropped key signs one last checkpoint, that of the change, if its private key
+  is still there: delete that only after `keys apply`.
 - **Operators.** `init --operator-key` takes the public key of one more operator.
   Any one of them can sign the next policy and the next keys. With a single key
   nobody can change them any more if it is lost.

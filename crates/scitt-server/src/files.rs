@@ -7,6 +7,7 @@ use std::io::{ErrorKind, Read as _, Write as _};
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
+use rustix::fs::{Mode, OFlags};
 use scitt::key::{KeyType, PublicKey};
 use scitt::signer::SigningKey;
 use zeroize::Zeroizing;
@@ -66,13 +67,13 @@ pub(crate) fn sync_directory(path: &Path) -> Result<(), Error> {
 pub(crate) fn write_new(path: &Path, text: &str) -> Result<(), Error> {
     let mut options = OpenOptions::new();
     let options = options.write(true).create_new(true).mode(0o600);
-    options
-        .open(path)
-        .and_then(|mut file| {
-            file.write_all(text.as_bytes())?;
-            file.sync_all()
-        })
-        .map_err(Error::file(path))
+    let mut file = options.open(path).map_err(Error::file(path))?;
+    let written = file.write_all(text.as_bytes()).and_then(|()| file.sync_all());
+    written.map_err(|error| {
+        // Not a part of it.
+        let _ = std::fs::remove_file(path);
+        Error::file(path)(error)
+    })
 }
 
 /// Gives a file of the log this text, all of it or nothing. With an empty text
@@ -107,15 +108,23 @@ pub(crate) fn replace(path: &Path, text: &str) -> Result<(), Error> {
 /// # Errors
 ///
 /// [`Error`] if one of the files exists or cannot be written, or if there are no
-/// keys of this type.
+/// keys of this type. There is then no private key without its public one.
 pub fn make_key(path: &Path, key_type: KeyType) -> Result<PublicKey, Error> {
     let public = path.with_added_extension("pub");
-    if public.symlink_metadata().is_ok() {
-        return Err(Error::new(format!("{}: the file exists already", public.display())));
+    for path in [path, &public] {
+        if path.symlink_metadata().is_ok() {
+            return Err(Error::new(format!("{}: the file exists already", path.display())));
+        }
     }
     let key = SigningKey::generate(key_type)?;
-    write_new(path, key.to_pkcs8_pem()?.as_str())?;
+    let pem = key.to_pkcs8_pem()?;
+    // The public key is on the disk before there is a private one.
     write_new(&public, &key.public_key().to_pem())?;
+    let written = sync_directory(parent(path)).and_then(|()| write_new(path, pem.as_str()));
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&public);
+        return Err(error);
+    }
     sync_directory(parent(path))?;
     Ok(key.public_key().clone())
 }
@@ -131,8 +140,9 @@ pub(crate) struct PrivateKeys {
 }
 
 impl PrivateKeys {
-    /// Reads every file whose name begins with `names` and ends with `.pem`. One
-    /// that others can use is an error, whichever key it has.
+    /// Reads every regular file whose name begins with `names` and ends with
+    /// `.pem`. One that others can use is an error, whichever key it has. One
+    /// that cannot be read matters only if a key is missing.
     pub(crate) fn read(directory: &Path, names: &str) -> Result<Self, Error> {
         let place = format!("{}/{names}*.pem", directory.display());
         let mut found = Self { place, keys: Vec::new(), damaged: Vec::new() };
@@ -143,12 +153,23 @@ impl PrivateKeys {
                 continue;
             }
             let path = directory.join(&name);
-            match SigningKey::from_pkcs8_pem(&read_private(&path)?) {
-                Ok(key) => found.keys.push(key),
+            // So that opening a pipe does not wait for somebody to write.
+            let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
+            let file = match rustix::fs::open(&path, flags, Mode::empty()) {
+                Ok(file) => File::from(file),
                 Err(error) => {
-                    let place = path.display().to_string();
-                    found.damaged.push(Error::from(error).within(&place));
+                    // One that is gone, or a link to nothing, is no key either.
+                    found.damaged.push(Error::file(&path)(error.into()));
+                    continue;
                 }
+            };
+            if !file.metadata().map_err(Error::file(&path))?.is_file() {
+                continue;
+            }
+            check_private(&file, &path)?;
+            match read_pem(file).map_err(Error::file(&path)).and_then(|pem| to_key(&pem, &path)) {
+                Ok(key) => found.keys.push(key),
+                Err(error) => found.damaged.push(error),
             }
         }
         Ok(found)
@@ -176,23 +197,36 @@ impl PrivateKeys {
 ///
 /// [`Error`] if others can use the file, or if it has no such key.
 pub fn read_private_key(path: &Path) -> Result<SigningKey, Error> {
-    let pem = read_private(path)?;
-    let place = path.display().to_string();
-    SigningKey::from_pkcs8_pem(&pem).map_err(|error| Error::from(error).within(&place))
+    to_key(&read_private(path)?, path)
+}
+
+fn to_key(pem: &str, path: &Path) -> Result<SigningKey, Error> {
+    let place = || path.display().to_string();
+    SigningKey::from_pkcs8_pem(pem).map_err(|error| Error::from(error).within(&place()))
 }
 
 /// Reads a file that nobody but its owner can read or write.
 pub(crate) fn read_private(path: &Path) -> Result<Zeroizing<String>, Error> {
     let file = File::open(path).map_err(Error::file(path))?;
+    check_private(&file, path)?;
+    read_pem(file).map_err(Error::file(path))
+}
+
+/// Refuses a file that others than its owner can read or write.
+fn check_private(file: &File, path: &Path) -> Result<(), Error> {
     let mode = file.metadata().map_err(Error::file(path))?.permissions().mode();
     if mode & 0o077 != 0 {
         let place = path.display().to_string();
         let text = format!("others than its owner can use this private key: chmod 600 {place}");
         return Err(Error::new(text).within(&place));
     }
+    Ok(())
+}
+
+fn read_pem(file: File) -> std::io::Result<Zeroizing<String>> {
     // As long as it can get, so that no copy of the key is left behind.
     let mut pem = Zeroizing::new(String::with_capacity(MAX_KEY_FILE_LEN));
-    file.take(MAX_KEY_FILE_LEN as u64).read_to_string(&mut pem).map_err(Error::file(path))?;
+    file.take(MAX_KEY_FILE_LEN as u64).read_to_string(&mut pem)?;
     Ok(pem)
 }
 

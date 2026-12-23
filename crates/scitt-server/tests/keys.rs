@@ -14,15 +14,16 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::{Directory, ISSUER, LOG, Log, Server, program};
-use scitt::checkpoint::SignedCheckpoint;
+use rusqlite::Connection;
+use scitt::checkpoint::{Checkpoint, KeyLine, SignatureType, SignedCheckpoint};
 use scitt::client::FetchedKeys;
 use scitt::key::{Algorithm, KeyType, PublicKey};
 use scitt::receipt::{Receipt, TrustedLog};
 use scitt::signer::SigningKey;
 use scitt::statement::Statement;
 use scitt_server::{
-    Change, Error, KeyChanges, KeyState, PolicyChanges, ReceiptKey, Service, Signed, make_key,
-    next_keys, next_policy, read_private_key, sign_change, verify,
+    Change, Error, ErrorKind, KeyChanges, KeyState, PolicyChanges, ReceiptKey, Service, Setup,
+    Signed, make_key, next_policy, read_private_key, sign_change, verify,
 };
 
 const WITHOUT_ML_DSA: &str = "It is for clients that do not know ML-DSA";
@@ -46,6 +47,11 @@ fn new_key(log: &Log, name: &str, key_type: KeyType) -> PublicKey {
     make_key(&log.path().join(name), key_type).expect("a new key")
 }
 
+/// The JSON of the next keys.
+fn next_keys(data: &Path, changes: &KeyChanges) -> Result<String, Error> {
+    scitt_server::next_keys(data, changes).map(|draft| draft.json().to_owned())
+}
+
 fn sign_keys(json: &str, key: &SigningKey) -> Signed {
     sign_change(Change::Keys, json.as_bytes(), key).expect("a signature")
 }
@@ -60,13 +66,31 @@ fn change(log: &Log, changes: &KeyChanges) -> Result<u64, Error> {
     apply(log, Change::Keys, &sign_keys(&next_keys(log.path(), changes)?, &operator(log)))
 }
 
-/// The error of the next keys with an edit by hand.
-fn refused(log: &Log, edit: impl Fn(&mut serde_json::Value)) -> String {
+/// The next keys with an edit by hand, signed by the operator.
+fn edited(log: &Log, edit: impl Fn(&mut serde_json::Value)) -> Signed {
     let json = next_keys(log.path(), &KeyChanges::default()).expect("the keys");
     let mut json: serde_json::Value = serde_json::from_str(&json).expect("JSON");
     edit(&mut json);
-    let signed = sign_keys(&json.to_string(), &operator(log));
-    apply(log, Change::Keys, &signed).expect_err("refused").to_string()
+    sign_keys(&json.to_string(), &operator(log))
+}
+
+fn refused(log: &Log, edit: impl Fn(&mut serde_json::Value)) -> String {
+    apply(log, Change::Keys, &edited(log, edit)).expect_err("refused").to_string()
+}
+
+/// The error of `verify` for a copy of the log in which somebody wrote this
+/// statement as the next entry, without asking the program.
+fn verify_with(log: &Log, statement: &Signed) -> String {
+    let copy = Directory::new();
+    let data = copy.path().join("log");
+    scitt_server::backup(log.path(), &data).expect("a copy");
+    let db = Connection::open(data.join("log.sqlite")).expect("the database");
+    let entry = Statement::read(statement.statement()).expect("a statement").cose().entry();
+    let sql = "INSERT INTO entry SELECT count(*), ?1, max(time), ?2, 0 FROM entry";
+    db.execute(sql, (entry, statement.statement())).expect("an entry");
+    db.execute("INSERT INTO own SELECT max(number) FROM entry", []).expect("its number");
+    drop(db);
+    verify(&data, &[]).expect_err("a wrong entry").to_string()
 }
 
 fn size(log: &Log) -> u64 {
@@ -232,6 +256,9 @@ fn one_entry_has_two_receipts() {
     let other = other.expect("under the classical key");
     assert_eq!(other, Says { algorithm: -7, ..plain }, "for the same tree");
     assert_eq!(served_keys(&server), [first.clone(), classical.clone()], "both keys");
+    let (posted, new_path) = register(&log, &server, "urn:example:2");
+    let posted = read(&posted, &new_path, &first).expect("the answer to a POST");
+    assert_eq!(posted.algorithm, -49, "the first key signs it");
     let unknown = server.get(&format!("/entries/{}?alg=-7", "ab".repeat(32)));
     assert_eq!((unknown.status, unknown.word().as_str()), (404, "entry"), "in every case");
     drop(server);
@@ -241,8 +268,12 @@ fn one_entry_has_two_receipts() {
 
     // It is withdrawn, and leaves the files to hand out.
     let changes = KeyChanges::default().withdraw(&id(&classical), 1, "no longer trusted");
-    assert_eq!(change(&log, &changes), Ok(4), "the next entry");
+    assert_eq!(change(&log, &changes), Ok(5), "the next entry");
     assert!(!log.path().join("receipt-public-key-classical.pem").exists(), "nothing to hand out");
+    let server = log.start();
+    let reply = server.get(&format!("{path}?alg=-7"));
+    assert_eq!((reply.status, reply.word().as_str()), (404, "algorithm"), "it signs no more");
+    assert_eq!(served_keys(&server), [first, classical], "it is served all the same");
 }
 
 /// SRV-238, SRV-239, SRV-202.
@@ -336,13 +367,16 @@ fn a_withdrawn_key_is_named_at_every_start_and_signs_no_more() {
     };
     let KeyState::Withdrawn { at, reason } = state else { panic!("{state:?}") };
     assert_eq!((key, at, reason.as_str()), (old, 1_798_000_000, "copied\u{1b}[2J"), "as stated");
-    let error = refused(&log, |json| {
+    let revive = |json: &mut serde_json::Value| {
         let first = json["receipt_keys"][0].clone();
         let mut again = first.clone();
         again["key"] = json["receipt_keys"][1]["key"].clone();
         json["receipt_keys"] = vec![first, again].into();
-    });
+    };
+    let error = refused(&log, revive);
     assert!(error.contains("stays that"), "it does not come back: {error}");
+    let error = verify_with(&log, &edited(&log, revive));
+    assert!(error.contains("entry 4") && error.contains("stays that"), "{error}");
     assert_eq!(size(&log), 4, "nothing is written");
 }
 
@@ -417,16 +451,7 @@ fn only_an_operator_in_force_changes_the_keys() {
     drop(server);
     assert_eq!(size(&log), 3, "nothing is written");
 
-    // Somebody writes them into the database.
-    let copy = log.beside("copy");
-    scitt_server::backup(log.path(), &copy).expect("a copy");
-    let db = rusqlite::Connection::open(copy.join("log.sqlite")).expect("the database");
-    let entry = Statement::read(by_old.statement()).expect("a statement").cose().entry();
-    db.execute("INSERT INTO entry VALUES (3, ?1, 1, ?2, 0)", (entry, by_old.statement()))
-        .expect("an entry");
-    db.execute("INSERT INTO own VALUES (3)", []).expect("an entry");
-    drop(db);
-    let error = verify(&copy, &[]).expect_err("the old operator").to_string();
+    let error = verify_with(&log, &by_old);
     assert!(error.contains("entry 3") && error.contains("no operator key"), "{error}");
 
     assert_eq!(apply(&log, Change::Keys, &by_new), Ok(3), "the new operator");
@@ -457,10 +482,13 @@ fn keys_that_do_not_follow_are_refused() {
     let other = Log::new(Algorithm::MlDsa65);
     let foreign = next_keys(other.path(), &KeyChanges::default()).expect("the keys");
     let foreign: serde_json::Value = serde_json::from_str(&foreign).expect("JSON");
-    let error = refused(&log, |json| {
+    let swap = |json: &mut serde_json::Value| {
         json["checkpoint_keys"] = foreign["checkpoint_keys"].clone();
-    });
+    };
+    let error = refused(&log, swap);
     assert!(error.contains("it never changes"), "{error}");
+    let error = verify_with(&log, &edited(&log, swap));
+    assert!(error.contains("entry 4") && error.contains("it never changes"), "{error}");
     let error = next_keys(log.path(), &KeyChanges::default().retire(&id(&receipt_key(&log))));
     let error = error.expect_err("no key would be left").to_string();
     assert!(error.contains("no receipt key is active"), "{error}");
@@ -470,40 +498,279 @@ fn keys_that_do_not_follow_are_refused() {
     assert_eq!(size(&log), 4, "nothing more is written");
 }
 
+/// The number of signatures under the newest checkpoint, and the note. The keys
+/// of the log signed it, and the file with public keys names them.
+fn checkpoint(log: &Log) -> (usize, Vec<u8>) {
+    let service = Service::open(log.path()).expect("the log");
+    let keys = service.checkpoint_keys();
+    let note = service.checkpoint(None).expect("the log").expect("a checkpoint");
+    let verified = SignedCheckpoint::read(&note).expect("a checkpoint").verify(keys, &[]);
+    assert_eq!(verified.expect("signed").log_keys(), keys, "by all keys");
+    let file = std::fs::read_to_string(log.path().join("checkpoint-public-keys.txt"));
+    let lines: Vec<String> = keys.iter().map(ToString::to_string).collect();
+    assert_eq!(file.expect("a file").lines().collect::<Vec<_>>(), lines, "to hand out");
+    (text(&note).lines().filter(|line| line.starts_with('\u{2014}')).count(), note)
+}
+
+fn register_one(log: &Log, subject: &str) {
+    let service = Service::open(log.path()).expect("the log");
+    service.register(&log.statement(subject)).expect("a registration");
+}
+
 /// SRV-237, SRV-222, SRV-601: the classical signature of checkpoints comes and
-/// goes, and the other one stays.
+/// goes, and the other one stays. A key that goes signs the checkpoint of that.
 #[test]
-fn a_classical_checkpoint_key_can_be_added_and_dropped() {
+fn a_classical_checkpoint_key_can_be_added_replaced_and_dropped() {
     let log = Log::new(Algorithm::MlDsa65);
-    let checkpoint = |signatures: usize| {
-        let service = Service::open(log.path()).expect("the log");
-        let keys = service.checkpoint_keys().to_vec();
-        assert_eq!(keys.len(), signatures, "keys");
-        let note = service.checkpoint(None).expect("the log").expect("a checkpoint");
-        let lines = text(&note).lines().filter(|line| line.starts_with('\u{2014}')).count();
-        assert_eq!(lines, signatures, "signatures");
-        let verified = SignedCheckpoint::read(&note).expect("a checkpoint").verify(&keys, &[]);
-        assert_eq!(verified.expect("signed").log_keys(), keys, "by all keys");
-        let file = std::fs::read_to_string(log.path().join("checkpoint-public-keys.txt"));
-        let lines: Vec<String> = keys.iter().map(ToString::to_string).collect();
-        assert_eq!(file.expect("a file").lines().collect::<Vec<_>>(), lines, "to hand out");
-        (note, keys[0].clone())
+    let signed_by = |note: &[u8], key: &PublicKey| {
+        let line = KeyLine::new("log.example/tlog/1", SignatureType::Ed25519, key.clone());
+        let note = SignedCheckpoint::read(note).expect("a checkpoint");
+        note.verify(&[line.expect("a key line")], &[]).is_ok()
     };
-    let first = checkpoint(1);
-    let key = new_key(&log, "checkpoint-key-ed25519.pem", KeyType::Ed25519);
-    let changes = KeyChanges::default().classical_checkpoint_key(key);
-    assert_eq!(change(&log, &changes), Ok(2), "added");
-    let second = checkpoint(2);
-    drop(log.start());
+    // The key that goes, and whether it signed the checkpoint of that.
+    let change = |changes: &KeyChanges| {
+        let signed = sign_keys(&next_keys(log.path(), changes).expect("keys"), &operator(&log));
+        let [first, again] = [0, 1].map(|_| {
+            let applied = scitt_server::apply(log.path(), None, Change::Keys, signed.statement());
+            let applied = applied.expect("applied");
+            applied.dropped_checkpoint_key().map(|(key, signed)| (key.key().clone(), signed))
+        });
+        assert_eq!(first, again, "the same when it is applied again");
+        first
+    };
+    let mut known = vec![checkpoint(&log)];
+    let one = new_key(&log, "checkpoint-key-ed25519.pem", KeyType::Ed25519);
+    let changes = KeyChanges::default().classical_checkpoint_key(one.clone());
+    assert_eq!(change(&changes), None, "added");
+    known.push(checkpoint(&log));
+
+    let two = new_key(&log, "checkpoint-key-2.pem", KeyType::Ed25519);
+    let changes = KeyChanges::default().classical_checkpoint_key(two.clone());
+    let draft = scitt_server::next_keys(log.path(), &changes).expect("the keys");
+    assert_eq!(draft.dropped_checkpoint_key().map(KeyLine::key), Some(&one), "it is named");
+    assert_eq!(change(&changes), Some((one.clone(), true)), "replaced");
+    known.push(checkpoint(&log));
+    register_one(&log, "urn:example:1");
+    known.push(checkpoint(&log));
+
+    // The private key of the one that goes is lost.
+    std::fs::remove_file(log.path().join("checkpoint-key-2.pem")).expect("its private key");
+    assert!(Service::open(log.path()).is_err(), "the service needs it");
     let changes = KeyChanges::default().without_classical_checkpoint_key();
-    assert_eq!(change(&log, &changes), Ok(3), "dropped");
-    std::fs::remove_file(log.path().join("checkpoint-key-ed25519.pem")).expect("its private key");
-    let third = checkpoint(1);
-    assert_eq!((&first.1, &first.1), (&second.1, &third.1), "the key that others know");
-    let known = [first.0, second.0, third.0];
+    assert_eq!(change(&changes), Some((two.clone(), false)), "dropped");
+    known.push(checkpoint(&log));
+    register_one(&log, "urn:example:2");
+    known.push(checkpoint(&log));
+
+    let counts: Vec<usize> = known.iter().map(|(count, _)| *count).collect();
+    assert_eq!(counts, [1, 2, 3, 2, 1, 1], "signatures");
+    let by = |key| known.iter().map(|(_, note)| signed_by(note, key)).collect::<Vec<_>>();
+    assert_eq!(by(&one), [false, true, true, false, false, false], "by the first");
+    assert_eq!(by(&two), [false, false, true, true, false, false], "by the second");
+    let known: Vec<Vec<u8>> = known.into_iter().map(|(_, note)| note).collect();
     let verified = verify(log.path(), &known).expect("it continues all of them");
-    assert_eq!((verified.size(), verified.checkpoints()), (4, 3), "every one is signed");
+    assert_eq!((verified.size(), verified.checkpoints()), (7, 6), "every one is signed");
     assert!(next_keys(log.path(), &changes).is_err(), "there is none to drop");
+}
+
+/// The three commands say what it costs that a checkpoint key goes.
+#[test]
+fn a_dropped_checkpoint_key_is_named_in_each_step() {
+    for is_there in [true, false] {
+        let log = Log::with(Setup::classical_checkpoint_key);
+        let private = log.path().join("checkpoint-key-ed25519.pem");
+        let key = read_private_key(&private).expect("a key").public_key().clone();
+        if !is_there {
+            std::fs::remove_file(&private).expect("the private key");
+        }
+        let (json, signed) = (log.beside("keys.json"), log.beside("keys.cose"));
+        let mut next = command(&["keys", "next"], log.path());
+        let next = run(next.arg("--no-classical-checkpoint-key"));
+        let named = format!("CHECKPOINT KEY DROPPED: {}", id(&key));
+        let error = text(&next.stderr);
+        assert!(error.contains(&named) && error.contains("sees another log"), "{error}");
+        std::fs::write(&json, next.stdout).expect("a file");
+        let mut sign = program();
+        sign.args(["keys", "sign", "--key"]).arg(log.path().join("operator-key.pem"));
+        let shown = text(&run(sign.arg("--out").arg(&signed).arg(&json)).stdout);
+        assert!(shown.contains("sees another log after this change"), "{shown}");
+        let output = run(command(&["keys", "apply"], log.path()).arg(&signed));
+        let error = text(&output.stderr);
+        assert!(output.status.success() && error.contains(&named), "{error}");
+        let missing = "readers who know the log only by that key see no checkpoint of the change";
+        assert_eq!(error.contains(missing), !is_there, "{error}");
+    }
+}
+
+/// SRV-601, SRV-222: no other key signs in the name of the log, and a note
+/// without the ML-DSA-44 signature is not taken as one of the log.
+#[test]
+fn a_checkpoint_with_a_signature_by_another_key_is_found() {
+    let log = Log::with(Setup::classical_checkpoint_key);
+    let old = read_private_key(&log.path().join("checkpoint-key-ed25519.pem")).expect("a key");
+    let changes = KeyChanges::default().without_classical_checkpoint_key();
+    assert_eq!(change(&log, &changes), Ok(2), "dropped");
+    register_one(&log, "urn:example:1");
+    let stranger = SigningKey::generate(KeyType::Ed25519).expect("a key");
+    let line = |key: &SigningKey| {
+        let public = key.public_key().clone();
+        KeyLine::new("log.example/tlog/1", SignatureType::Ed25519, public).expect("a key line")
+    };
+    let add = |mut note: SignedCheckpoint, key: &SigningKey| {
+        let line = line(key);
+        let signature = key.sign(&note.checkpoint().to_be_signed(&line, 0)).expect("a signature");
+        note.add_signature(&line, 0, &signature).expect("a new signature");
+        note.to_string().into_bytes()
+    };
+    for (size, key, at_start) in [(4_u64, &old, true), (3, &stranger, false)] {
+        let db = Connection::open(log.database()).expect("the database");
+        let note: Vec<u8> = db
+            .query_row("SELECT note FROM checkpoint WHERE size = ?1", [size], |row| row.get(0))
+            .expect("a checkpoint");
+        let put = |note: &[u8]| {
+            let sql = "UPDATE checkpoint SET note = ?1 WHERE size = ?2";
+            assert_eq!(db.execute(sql, (note, size)), Ok(1), "one checkpoint");
+        };
+        put(&add(SignedCheckpoint::read(&note).expect("a checkpoint"), key));
+        let error = verify(log.path(), &[]).expect_err("a signature too many").to_string();
+        assert!(
+            error.contains(&format!("checkpoint {size}: a key that the log does not")),
+            "{error}"
+        );
+        assert_eq!(Service::open(log.path()).is_err(), at_start, "a start reads the newest");
+        put(&note);
+        assert_eq!(verify(log.path(), &[]).expect("a good log").size(), 4, "as before");
+    }
+
+    // Another tree, signed by the classical key while the log had it.
+    let other = Checkpoint::new("log.example/tlog/1", 2, [7; 32]).expect("a checkpoint");
+    let note = add(SignedCheckpoint::new(other), &old);
+    let error = verify(log.path(), &[note]).expect_err("not signed by the log");
+    assert_eq!(error.kind(), ErrorKind::Other, "no word of a fork: {error}");
+}
+
+/// Files that are no keys, beside those that are.
+#[test]
+fn other_files_with_the_name_of_a_key_do_not_stop_the_service() {
+    let log = Log::new(Algorithm::MlDsa65);
+    let file = |name: &str| log.path().join(name);
+    let link = |to: &Path, name: &str| std::os::unix::fs::symlink(to, file(name)).expect("a link");
+    for names in ["receipt-key", "checkpoint-key"] {
+        link(&log.beside("nothing"), &format!("{names}-gone.pem"));
+        std::fs::create_dir(file(&format!("{names}-directory.pem"))).expect("a directory");
+        let pipe = Command::new("mkfifo").arg(file(&format!("{names}-pipe.pem"))).status();
+        assert!(pipe.expect("it runs").success(), "a pipe");
+        for (name, bytes, mode) in
+            [("binary", &[0xff, 0xfe][..], 0o600), ("closed", b"no key", 0o000)]
+        {
+            let path = file(&format!("{names}-{name}.pem"));
+            std::fs::write(&path, bytes).expect("a file");
+            std::fs::set_permissions(&path, Permissions::from_mode(mode)).expect("the mode");
+        }
+        // The same key twice.
+        std::fs::copy(file(&format!("{names}.pem")), file(&format!("{names}-copy.pem")))
+            .expect("a copy");
+    }
+    // What a crash left of a file with public keys.
+    std::fs::write(file("receipt-public-key.pem.new"), "cut off").expect("a file");
+    let new = new_key(&log, "receipt-key-2.pem", KeyType::MlDsa65);
+    let old = receipt_key(&log);
+    let changes = KeyChanges::default().receipt_key(new.clone()).retire(&id(&old));
+    let signed = sign_keys(&next_keys(log.path(), &changes).expect("the keys"), &operator(&log));
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let data = log.path().to_owned();
+    std::thread::spawn(move || {
+        let applied = scitt_server::apply(&data, None, Change::Keys, signed.statement());
+        sender.send(applied.map(|applied| applied.entry()))
+    });
+    let applied = receiver.recv_timeout(Duration::from_secs(60)).expect("no wait for the pipe");
+    assert_eq!(applied, Ok(2), "the next entry");
+    let public = std::fs::read_to_string(file("receipt-public-key.pem")).expect("a file");
+    assert_eq!(public, new.to_pem() + &old.to_pem(), "whole");
+    assert!(!file("receipt-public-key.pem.new").exists(), "nothing is left over");
+
+    // A key on another disk, while it is there.
+    let elsewhere = log.beside("elsewhere.pem");
+    std::fs::rename(file("receipt-key-2.pem"), &elsewhere).expect("another place");
+    link(&elsewhere, "receipt-key-link.pem");
+    drop(Service::open(log.path()).expect("it follows the link"));
+    std::fs::remove_file(&elsewhere).expect("the key is gone");
+    let error = Service::open(log.path()).expect_err("no key").to_string();
+    assert!(error.contains("is missing"), "{error}");
+    for name in ["link", "gone", "binary", "closed"] {
+        assert!(error.contains(&format!("receipt-key-{name}.pem: ")), "{name}: {error}");
+    }
+}
+
+/// A private key is never there without its public one.
+#[test]
+fn a_key_that_cannot_be_written_leaves_nothing() {
+    let place = Directory::new();
+    let left = || place.path().read_dir().expect("the directory").count();
+    // Room in a name for the private key, and not for the public one.
+    let long = place.path().join(format!("{}.pem", "k".repeat(248)));
+    assert!(make_key(&long, KeyType::MlDsa65).is_err(), "the name of the public key is too long");
+    assert_eq!(left(), 0, "nothing");
+    // Room on the disk for the public key, and not for the private one.
+    let path = place.path().join("key.pem");
+    let script = "trap '' XFSZ; exec prlimit --fsize=200 \"$0\" keys make --algorithm es256 \
+                  --out \"$1\"";
+    let output =
+        run(Command::new("sh").args(["-c", script, env!("CARGO_BIN_EXE_scitt-server")]).arg(&path));
+    let error = text(&output.stderr);
+    assert!(!output.status.success() && error.contains("key.pem: "), "{error}");
+    assert_eq!(left(), 0, "nothing");
+
+    // A file that is there stays as it is, and gets no other one beside it.
+    for name in ["key.pem", "key.pem.pub"] {
+        let there = place.path().join(name);
+        std::fs::write(&there, "mine").expect("a file");
+        let error = make_key(&path, KeyType::MlDsa65).expect_err("not written over").to_string();
+        assert!(error.contains("exists already"), "{error}");
+        assert_eq!(std::fs::read_to_string(&there).expect("the file"), "mine", "unchanged");
+        assert_eq!(left(), 1, "that one only");
+        std::fs::remove_file(&there).expect("the file");
+    }
+}
+
+/// SRV-240, SRV-510: many active keys of one algorithm, of which the first
+/// signs, in a statement that is longer than one of an issuer.
+#[test]
+fn a_keys_statement_can_be_longer_than_the_statement_of_an_issuer() {
+    let log = Log::new(Algorithm::MlDsa65);
+    let old = receipt_key(&log);
+    let new: Vec<PublicKey> = (0..30)
+        .map(|number| new_key(&log, &format!("receipt-key-{number}.pem"), KeyType::MlDsa65))
+        .collect();
+    let changes = new.iter().fold(KeyChanges::default(), |all, key| all.receipt_key(key.clone()));
+    let (json, signed) = (log.beside("keys.json"), log.beside("keys.cose"));
+    std::fs::write(&json, next_keys(log.path(), &changes).expect("the keys")).expect("a file");
+    let mut sign = program();
+    sign.args(["keys", "sign", "--key"]).arg(log.path().join("operator-key.pem"));
+    let output = run(sign.arg("--out").arg(&signed).arg(&json));
+    assert!(output.status.success(), "sign: {}", text(&output.stderr));
+    let len = signed.metadata().expect("the statement").len();
+    assert!(len > 65_536, "{len} bytes are not over the limit");
+    let output = run(command(&["keys", "apply"], log.path()).arg(&signed));
+    assert!(output.status.success(), "apply: {}", text(&output.stderr));
+
+    let server = log.start();
+    let reply = server.get("/keys");
+    assert_eq!(reply.status, 200, "the keys in force");
+    let statement = Statement::read_within(&reply.body, 4 << 20).expect("a statement");
+    assert_eq!(hex::encode(statement.cose().entry()), log.entry(2), "the long statement");
+    let keys = served_keys(&server);
+    assert_eq!(keys, [&new[..], &[old]].concat(), "in the order in which they were given");
+    let (posted, path) = register(&log, &server, "urn:example:1");
+    read(&posted, &path, &new[0]).expect("the first key signs");
+    for query in ["", "?alg=-49"] {
+        let receipt = server.get(&format!("{path}{query}")).body;
+        read(&receipt, &path, &new[0]).expect("the first of those with this algorithm");
+    }
+    let of_keys = format!("/entries/{}", log.entry(2));
+    read(&server.get(&of_keys).body, &of_keys, &new[0]).expect("a receipt of the statement");
+    drop(server);
+    assert_eq!(size(&log), 4, "the whole log is good");
 }
 
 /// SRV-207: the lock lets one of them write, or the other comes too late.

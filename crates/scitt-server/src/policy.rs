@@ -855,6 +855,11 @@ impl Keys {
         Ok(())
     }
 
+    /// The classical checkpoint key of these keys that `next` does not have.
+    pub(crate) fn leaving(&self, next: &Self) -> Option<&KeyLine> {
+        self.checkpoint.iter().find(|line| !next.checkpoint.contains(line))
+    }
+
     fn summary(&self) -> String {
         let mut lines = vec![format!("keys {} of {:?}", self.number, self.name)];
         for ReceiptKey { key, algorithm, state } in &self.receipt {
@@ -877,6 +882,14 @@ impl Keys {
             if line.signature_type() == SignatureType::Ed25519 {
                 lines.push("    CLASSICAL: signs without ML-DSA".to_owned());
             }
+        }
+        if self.number > 1 {
+            // The JSON does not say which one the log has now.
+            lines.push(
+                "  If the log has an Ed25519 checkpoint key that is not listed here, whoever knows \
+                 the log\n  by that key alone sees another log after this change"
+                    .to_owned(),
+            );
         }
         lines.join("\n")
     }
@@ -949,6 +962,9 @@ pub(crate) struct Rules {
     policy_id: Hash,
     /// The entry of the keys.
     keys_id: Hash,
+    /// The checkpoint key that the newest statement of the service took away. It
+    /// can still sign the first checkpoint that covers this statement.
+    pub(crate) leaving: Option<KeyLine>,
 }
 
 impl Rules {
@@ -965,7 +981,7 @@ impl Rules {
             Ok((keys, second.cose().entry()))
         };
         let (keys, keys_id) = read().map_err(|error| error.within("entry 1"))?;
-        Ok(Self { policy, keys, policy_id: first.cose().entry(), keys_id })
+        Ok(Self { policy, keys, policy_id: first.cose().entry(), keys_id, leaving: None })
     }
 
     /// What `statement`, one of the service itself, changes, if it can be the
@@ -1002,9 +1018,13 @@ impl Rules {
 
     /// Puts the change in force that entry `id` makes.
     pub(crate) fn take(&mut self, id: Hash, next: Next) {
+        self.leaving = None;
         match next {
             Next::Policy(policy) => (self.policy, self.policy_id) = (*policy, id),
-            Next::Keys(keys) => (self.keys, self.keys_id) = (keys, id),
+            Next::Keys(keys) => {
+                self.leaving = self.keys.leaving(&keys).cloned();
+                (self.keys, self.keys_id) = (keys, id);
+            }
             Next::Same => {}
         }
     }

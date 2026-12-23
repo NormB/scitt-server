@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: The scitt-server contributors
 //! The SCITT Reference APIs over HTTP.
 
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::fmt::Write as _;
 use std::net::TcpListener;
@@ -361,6 +362,28 @@ fn cose_key(key: &PublicKey) -> Result<Value, Error> {
     Ok(Value::Map(members))
 }
 
+/// The receipt keys as clients fetch them. They stay the same while a service
+/// runs, so they are encoded once.
+#[derive(Debug)]
+pub(crate) struct KeySet {
+    all: Bytes,
+    /// Each by its identifier in base64url.
+    by_id: HashMap<String, Bytes>,
+}
+
+impl KeySet {
+    pub(crate) fn new(keys: &[ReceiptKey]) -> Result<Self, Error> {
+        let mut all = Vec::with_capacity(keys.len());
+        let mut by_id = HashMap::with_capacity(keys.len());
+        for key in keys.iter().map(ReceiptKey::key) {
+            let value = cose_key(key)?;
+            by_id.insert(URL_SAFE_NO_PAD.encode(key.thumbprint()), encode(&value).into());
+            all.push(value);
+        }
+        Ok(Self { all: encode(&Value::Array(all)).into(), by_id })
+    }
+}
+
 /// 64 lowercase hexadecimal digits.
 fn entry_id(text: &str) -> Option<Hash> {
     let digit = |byte: u8| match byte {
@@ -663,17 +686,14 @@ fn get(service: &Service, path: &str, query: &str) -> Result<Answer, Error> {
             Some(cose(statement))
         }
         Some(Resource::KeySet) => {
-            let keys = service.receipt_keys().iter().map(|key| cose_key(key.key()));
-            let keys = Value::Array(keys.collect::<Result<_, _>>()?);
-            Some(respond(StatusCode::OK, CBOR, encode(&keys)))
+            Some(respond(StatusCode::OK, CBOR, service.key_set().all.clone()))
         }
         Some(Resource::Key(id)) => {
-            let mut keys = service.receipt_keys().iter().map(ReceiptKey::key);
-            let Some(key) = keys.find(|key| URL_SAFE_NO_PAD.encode(key.thumbprint()) == id) else {
+            let Some(key) = service.key_set().by_id.get(id) else {
                 let detail = "key: there is no key with this identifier";
                 return Ok(Refusal::new(404, "No such key", detail).into());
             };
-            Some(respond(StatusCode::OK, CBOR, encode(&cose_key(key)?)))
+            Some(respond(StatusCode::OK, CBOR, key.clone()))
         }
         Some(Resource::InForce(change)) => {
             service.in_force(change)?.map(|statement| log_file(COSE, statement, false))

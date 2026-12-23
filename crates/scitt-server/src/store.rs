@@ -221,7 +221,10 @@ impl Store {
         check.finish()?;
         let newest = self.checkpoint(None)?;
         let newest = newest.ok_or_else(|| Error::new("the log has no checkpoint"))?;
-        if checkpoint::verify(&newest, &rules.keys.checkpoint)? != (check.size(), check.root()) {
+        let leaving = rules.leaving.as_ref();
+        let leaving = leaving.filter(|_| own.last().is_some_and(|last| last + 1 == check.size()));
+        let stated = checkpoint::verify_stored(&newest, &rules.keys.checkpoint, leaving)?;
+        if stated != (check.size(), check.root()) {
             return Err(Error::new("the entries do not give the newest checkpoint"));
         }
         if own_numbers(&self.db)? != own {

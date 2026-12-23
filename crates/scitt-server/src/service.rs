@@ -15,8 +15,9 @@ use scitt::statement::Statement;
 use scitt::tree::Hash;
 
 use crate::batch::{self, Place, Queue};
-use crate::checkpoint::Signer;
+use crate::checkpoint::{self, Signer};
 use crate::files::{self, PrivateKeys, WriteLock};
+use crate::http::KeySet;
 use crate::metrics::{self, Counts, Disks, LogNumbers, Now};
 use crate::policy::{self, Change, KeyState, Keys, NewIssuer, Next, Policy, ReceiptKey, Rules};
 use crate::store::{self, Entry, Maker, New, Standing, Store};
@@ -297,14 +298,14 @@ impl PolicyChanges {
     }
 }
 
-/// The keys in force in the log in `directory` as JSON, with `changes`, and with
-/// the number and the previous entry that the next ones must have. The service
-/// can run meanwhile.
+/// The keys in force in the log in `directory`, with `changes`, and with the
+/// number and the previous entry that the next ones must have. The service can
+/// run meanwhile.
 ///
 /// # Errors
 ///
 /// [`Error`] if the changes do not fit the keys, or if the log cannot be read.
-pub fn next_keys(directory: &Path, changes: &KeyChanges) -> Result<String, Error> {
+pub fn next_keys(directory: &Path, changes: &KeyChanges) -> Result<DraftKeys, Error> {
     let db = store::open_to_read(&directory.join(files::DATABASE))?;
     let rules = store::rules(&db)?;
     let mut draft = rules.draft_keys();
@@ -323,16 +324,37 @@ pub fn next_keys(directory: &Path, changes: &KeyChanges) -> Result<String, Error
     }
     let json = draft.to_pretty_json()?;
     rules.check_draft_keys(json.as_bytes())?;
-    Ok(json)
+    let dropped = rules.keys.leaving(&draft).cloned();
+    Ok(DraftKeys { json, receipt: draft.receipt, dropped })
 }
 
-/// The receipt keys in a `keys` statement, given as JSON.
-///
-/// # Errors
-///
-/// [`Error`] if it is not a statement that this version supports.
-pub fn receipt_keys(keys: &[u8]) -> Result<Vec<ReceiptKey>, Error> {
-    Ok(Keys::read(keys)?.receipt)
+/// The next keys of a log, for the operator to edit and sign.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftKeys {
+    json: String,
+    receipt: Vec<ReceiptKey>,
+    dropped: Option<KeyLine>,
+}
+
+impl DraftKeys {
+    /// The JSON, for [`sign_change`].
+    #[must_use]
+    pub fn json(&self) -> &str {
+        &self.json
+    }
+
+    /// The receipt keys, as [`Service::receipt_keys`].
+    #[must_use]
+    pub fn receipt_keys(&self) -> &[ReceiptKey] {
+        &self.receipt
+    }
+
+    /// The classical checkpoint key that the log would have no more. **Whoever
+    /// knows the log by it alone then sees another log.**
+    #[must_use]
+    pub const fn dropped_checkpoint_key(&self) -> Option<&KeyLine> {
+        self.dropped.as_ref()
+    }
 }
 
 /// Changes that [`next_keys`] makes to the keys in force.
@@ -482,7 +504,7 @@ pub fn apply(
             Change::Override if index + 1 != log.store.size() => {
                 return Err(Error::new(format!("this override is entry {index} already")));
             }
-            Change::Override => return Ok(Applied { entry: index, rules: log.rules }),
+            Change::Override => return log.applied(index, change),
         };
         if log.rules.in_force(change) != Some(&id) {
             return Err(Error::new(format!(
@@ -492,7 +514,7 @@ pub fn apply(
         }
         // A crash can have come between the entry and the files.
         log.write_public_keys(directory)?;
-        return Ok(Applied { entry: index, rules: log.rules });
+        return log.applied(index, change);
     }
     match (&log.standing, change) {
         (Standing::Confirmed, Change::Override) => return Err(Error::new(CONFIRMED)),
@@ -502,14 +524,16 @@ pub fn apply(
         }
     }
     let next = log.rules.check(&statement, || log.store.state())?;
-    let keys = if let Next::Keys(keys) = &next {
+    let (keys, leaving) = if let Next::Keys(keys) = &next {
         read_receipt_keys(directory, keys)?;
-        keys
+        (keys, log.rules.keys.leaving(keys))
     } else {
-        &log.rules.keys
+        (&log.rules.keys, None)
     };
-    // The checkpoint of the tree with new keys in it is signed as they say.
-    let signer = Signer::read(directory, log.rules.policy.origin(), &keys.checkpoint)?;
+    // The first checkpoint that covers new keys is signed as they say, and by a
+    // key that leaves with them: whoever knows the log by that one sees why.
+    let origin = log.rules.policy.origin();
+    let signer = Signer::read(directory, origin, &keys.checkpoint, leaving)?;
     if change == Change::Override {
         log.store.override_anchor(&log.anchor)?;
         log.standing = Standing::Confirmed;
@@ -523,7 +547,7 @@ pub fn apply(
         let place = format!("the change is in the log as entry {index}, do the same again");
         error.within(&place)
     })?;
-    Ok(Applied { entry: index, rules: log.rules })
+    log.applied(index, change)
 }
 
 /// A change that is in the log.
@@ -531,6 +555,9 @@ pub fn apply(
 pub struct Applied {
     entry: u64,
     rules: Rules,
+    /// The checkpoint key that the change took away, and whether it signed the
+    /// first checkpoint that covers the change.
+    dropped: Option<(KeyLine, bool)>,
 }
 
 impl Applied {
@@ -549,6 +576,15 @@ impl Applied {
     #[must_use]
     pub fn receipt_keys(&self) -> &[ReceiptKey] {
         &self.rules.keys.receipt
+    }
+
+    /// The classical checkpoint key that the log has no more after this change,
+    /// and whether it signed the first checkpoint that covers the change. It did
+    /// not if its private key was gone. **Whoever knows the log by it alone then
+    /// sees no checkpoint of the change.**
+    #[must_use]
+    pub fn dropped_checkpoint_key(&self) -> Option<(&KeyLine, bool)> {
+        self.dropped.as_ref().map(|(key, signed)| (key, *signed))
     }
 }
 
@@ -589,6 +625,21 @@ impl OpenLog {
         Ok(Self { store, rules, anchor, standing, lock })
     }
 
+    /// What to say of a change that is entry `entry`, the newest of its kind.
+    fn applied(self, entry: u64, change: Change) -> Result<Applied, Error> {
+        let Self { store, mut rules, .. } = self;
+        let dropped = match rules.leaving.take().filter(|_| change == Change::Keys) {
+            Some(key) => {
+                let note = store.checkpoint(Some(entry + 1))?;
+                let note = note.ok_or_else(|| Error::new("the change has no checkpoint"))?;
+                let signed = checkpoint::is_signed_by(&note, &key)?;
+                Some((key, signed))
+            }
+            None => None,
+        };
+        Ok(Applied { entry, rules, dropped })
+    }
+
     /// Lets the files with public keys say what the log says, if this is its
     /// newest state.
     fn write_public_keys(&self, directory: &Path) -> Result<(), Error> {
@@ -610,6 +661,7 @@ pub struct Service {
     key: ActiveKey,
     /// Those that sign if a client asks for their algorithm.
     other_keys: Vec<ActiveKey>,
+    key_set: KeySet,
     signer: Signer,
     url: String,
     numbers: Arc<LogNumbers>,
@@ -679,7 +731,8 @@ impl Service {
         let keys = &log.rules.keys;
         let mut active = read_receipt_keys(directory, keys)?.into_iter();
         let key = active.next().ok_or_else(|| Error::new("no receipt key is active"))?;
-        let signer = Signer::read(directory, log.rules.policy.origin(), &keys.checkpoint)?;
+        let signer = Signer::read(directory, log.rules.policy.origin(), &keys.checkpoint, None)?;
+        let key_set = KeySet::new(&keys.receipt)?;
         // A crash can have come between new keys and the files.
         log.write_public_keys(directory)?;
         let OpenLog { store, rules, anchor, standing, lock } = log;
@@ -693,6 +746,7 @@ impl Service {
             rules,
             key,
             other_keys: active.collect(),
+            key_set,
             signer,
             directory: directory.to_owned(),
             min_free_disk: MIN_FREE_DISK,
@@ -938,6 +992,11 @@ impl Service {
     #[must_use]
     pub const fn receipt_key(&self) -> &PublicKey {
         self.key.1.public_key()
+    }
+
+    /// The receipt keys as clients fetch them.
+    pub(crate) const fn key_set(&self) -> &KeySet {
+        &self.key_set
     }
 
     /// Every receipt key that the log ever had, in the order of preference.

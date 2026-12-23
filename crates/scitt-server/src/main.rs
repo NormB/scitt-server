@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use scitt::checkpoint::KeyLine;
 use scitt::key::{Algorithm, KeyType, PublicKey};
 use scitt_server::{
     Change, ErrorKind, KeyChanges, KeyState, PolicyChanges, ReceiptKey, Service, Setup, Tls,
@@ -519,9 +520,12 @@ fn next_keys(options: &NextKeys) -> Outcome {
     if options.no_classical_checkpoint_key {
         changes = changes.without_classical_checkpoint_key();
     }
-    let json = scitt_server::next_keys(&options.data, &changes)?;
-    warn_about_keys(&scitt_server::receipt_keys(json.as_bytes())?);
-    say!("{json}");
+    let draft = scitt_server::next_keys(&options.data, &changes)?;
+    warn_about_keys(draft.receipt_keys());
+    if let Some(key) = draft.dropped_checkpoint_key() {
+        warn_about_dropped(key);
+    }
+    say!("{}", draft.json());
     Ok(())
 }
 
@@ -567,6 +571,16 @@ fn apply(change: Change, options: &ApplyOptions) -> Outcome {
     say!("in the log as entry {}, and in force from the next one on", applied.entry());
     if change == Change::Keys {
         warn_about_keys(applied.receipt_keys());
+        if let Some((key, signed)) = applied.dropped_checkpoint_key() {
+            warn_about_dropped(key);
+            if !signed {
+                eprintln!(
+                    "Its private key is not there, so it did not sign the checkpoint of this \
+                     change: readers who know the log only by that key see no checkpoint of the \
+                     change."
+                );
+            }
+        }
         say!("The service signs with these keys from its next start on.");
         say!("When it runs, delete the private keys that are no longer active.");
     }
@@ -604,6 +618,14 @@ fn warn_about_keys(keys: &[ReceiptKey]) {
             _ => {}
         }
     }
+}
+
+fn warn_about_dropped(key: &KeyLine) {
+    eprintln!(
+        "CHECKPOINT KEY DROPPED: {}, Ed25519, signs no checkpoint after that of this change. \
+         Whoever knows the log by that key alone, such as a witness, sees another log.",
+        hex(&key.key().thumbprint())
+    );
 }
 
 fn warn(service: &Service) {
