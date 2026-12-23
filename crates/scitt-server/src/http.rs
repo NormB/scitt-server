@@ -897,6 +897,7 @@ pub(crate) async fn run_until(
 mod tests {
     use std::io::{ErrorKind, Read as _, Write as _};
     use std::net::TcpStream;
+    use std::sync::mpsc;
 
     use scitt::key::KeyType;
     use scitt::signer::SigningKey;
@@ -963,5 +964,81 @@ mod tests {
         stop.notify_one();
         assert_eq!(server.join().expect("no panic"), Ok(()), "it stops");
         std::fs::remove_dir_all(&directory).expect("the directory");
+    }
+
+    /// A site whose storage waits until somebody opens the gate.
+    struct Gated {
+        entered: mpsc::Sender<()>,
+        gate: Arc<Mutex<()>>,
+    }
+
+    impl Site for Gated {
+        const FAILED: &'static str = "storage: failed";
+
+        fn refuse(refusal: Refusal) -> Answer {
+            refusal.into()
+        }
+
+        async fn route(shared: Arc<Shared<Self>>, _: Request<Incoming>) -> Answer {
+            let work = |site: &Self| {
+                site.entered.send(()).map_err(|_| Error::new("the test is over"))?;
+                drop(site.gate.lock());
+                Ok(respond(StatusCode::OK, NOTE, "done"))
+            };
+            shared.with_storage(work).await
+        }
+
+        fn metrics(&self, _: &Counts, _: usize) -> String {
+            String::new()
+        }
+    }
+
+    /// SRV-411: more requests than the queue has places for are told so at
+    /// once, and those in it get their answers.
+    #[test]
+    fn a_full_queue_refuses_the_next_request() {
+        let time = Duration::from_secs(20);
+        let (entered, enters) = mpsc::channel();
+        let gate = Arc::new(Mutex::new(()));
+        let closed = gate.lock().expect("the gate");
+        let site = Gated { entered, gate: Arc::clone(&gate) };
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let address = listener.local_addr().expect("an address");
+        let stop = Arc::new(Notify::new());
+        let stopped = Arc::clone(&stop);
+        let server = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build();
+            runtime.expect("threads").block_on(run_until(site, listener, stopped.notified()))
+        });
+        let ask = || {
+            let mut stream = TcpStream::connect(address).expect("a connection");
+            stream.set_read_timeout(Some(time)).expect("a timeout");
+            let request = b"GET / HTTP/1.1\r\nHost: log.example\r\nConnection: close\r\n\r\n";
+            stream.write_all(request).expect("a request");
+            stream
+        };
+        let answer = |mut stream: TcpStream| {
+            let mut answer = Vec::new();
+            stream.read_to_end(&mut answer).expect("an answer");
+            String::from_utf8_lossy(&answer).into_owned()
+        };
+
+        let waiting: Vec<TcpStream> = (0..MAX_QUEUE).map(|_| ask()).collect();
+        for _ in &waiting {
+            enters.recv_timeout(time).expect("a place in the queue");
+        }
+        let refused = answer(ask());
+        assert!(refused.starts_with("HTTP/1.1 503 "), "{refused}");
+        assert!(refused.contains("queue: "), "the word: {refused}");
+        assert!(refused.to_ascii_lowercase().contains("\r\nretry-after: "), "{refused}");
+        drop(closed);
+        for stream in waiting {
+            let answer = answer(stream);
+            assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+        }
+        let after = answer(ask());
+        assert!(after.starts_with("HTTP/1.1 200 "), "there is room again: {after}");
+        stop.notify_one();
+        assert_eq!(server.join().expect("no panic"), Ok(()), "it stops");
     }
 }

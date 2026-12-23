@@ -1027,3 +1027,61 @@ impl Service {
         Ok(self.store()?.size())
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use scitt::statement::{Draft, HashAlgorithm};
+
+    use super::*;
+
+    /// SRV-307, for the disk of the anchor file. Nothing here writes to the paths
+    /// that are put in: they only say whose free space counts.
+    #[test]
+    fn the_disk_of_the_anchor_file_needs_some_space_and_not_as_much() {
+        let directory = std::env::temp_dir().join(format!("scitt-service-{}", std::process::id()));
+        std::fs::create_dir(&directory).expect("a directory");
+        let key = SigningKey::generate(KeyType::MlDsa65).expect("a key");
+        let setup = Setup::new("https://log.example").issuer("urn:x", key.public_key().clone());
+        let data = directory.join("log");
+        init(&data, &setup).expect("a log");
+        let statement = |subject| {
+            let digest = HashAlgorithm::Sha256.digest(b"content");
+            let draft = Draft::hash_envelope("urn:x", subject, HashAlgorithm::Sha256, &digest);
+            let draft = draft.expect("a statement").key(key.public_key());
+            let unsigned = draft.prepare(Algorithm::MlDsa65).expect("a statement");
+            unsigned.sign(&key).expect("a signature")
+        };
+        let mut service = Service::open(&data).expect("the log").min_free_disk(1);
+        let known = service.register(&statement("urn:1")).expect("both disks have space");
+
+        // The file system of /proc has none.
+        let anchor = std::mem::replace(&mut service.anchor, "/proc/log.anchor".into());
+        let refused = service.register(&statement("urn:2")).expect_err("a full disk");
+        assert!(
+            matches!(&refused, RegisterError::Refused(refusal)
+                if refusal.status() == 503 && refusal.word() == "read-only"),
+            "{refused:?}"
+        );
+        assert!(service.receipt(known.id()).expect("the log").is_some(), "receipts are given");
+        assert_eq!(service.size(), Ok(3), "nothing new");
+
+        // The limit of the log is above the free space of the other disk.
+        let free = |path: &Path| {
+            let found = rustix::fs::statvfs(path).expect("a file system");
+            found.f_bavail.saturating_mul(found.f_frsize)
+        };
+        let mut disks = [data, "/dev/shm".into()].map(|path| (free(&path), path));
+        disks.sort();
+        let [(less, small), (more, large)] = disks;
+        assert!(less > MIN_FREE_ANCHOR_DISK, "this test needs {small:?} with some space");
+        service.directory.clone_from(&large);
+        service.anchor = small.join("log.anchor");
+        let mut service = service.min_free_disk(less + (more - less) / 2);
+        service.register(&statement("urn:3")).expect("the anchor file needs less than the log");
+        service.directory = small;
+        service.anchor = large.join("log.anchor");
+        assert!(service.disks().too_low, "the log needs all of its limit");
+        drop((service, anchor));
+        std::fs::remove_dir_all(&directory).expect("the directory");
+    }
+}

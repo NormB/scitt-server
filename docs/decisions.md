@@ -185,7 +185,8 @@ the statement is encoded again and compared byte by byte.
 | b. Anyone with a valid signature | Open | Spam for ever; `iss` means nothing |
 | c. OpenID Connect | Easy for people | Needs the network and cannot be repeated years later |
 
-**Recommendation:** a. Access tokens only for rate limits.
+**Recommendation:** a. No access tokens: they could only serve rate limits, and
+limits by address and issuer need none.
 **Cost later:** low: a new policy statement.
 
 ## D12. Policy format and signer

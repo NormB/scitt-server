@@ -50,14 +50,16 @@ one fault, so the order of checks does not matter for them.
 | `critical` | The `crit` header cannot be satisfied |
 | `claims` | CWT claims missing or wrong |
 | `unsupported` | Well formed, but an algorithm or tree type the library does not have |
-| `key` | No trusted key fits, or the key is not of the algorithm's type |
+| `key` | No trusted key fits, the key is not of the algorithm's type, or a key line is malformed (LIB-509) |
 | `proof` | A proof is malformed or cannot belong to its stated tree |
 | `signature` | The signature does not verify over the bytes rebuilt |
 | `issuer` | The receipt names another log than the caller expects |
 | `limit` | A size limit is exceeded |
-| `note` | A checkpoint, proof file, key line or witness policy is malformed |
+| `note` | A checkpoint, proof file or witness policy is malformed |
 | `quorum` | A valid checkpoint has too few witnesses for the policy |
-| `fork` | Two valid checkpoints of one log contradict each other |
+| `url` | The address of a service has a wrong form, or is not on its host |
+
+`fork` is a result with both checkpoints (LIB-531), not a refusal.
 
 ---
 
@@ -219,7 +221,7 @@ ML-DSA-44 (-48) is for witnesses and checkpoints only, section 6.
 | LIB-258 | RS256 MUST be PKCS #1 v1.5 with SHA-256, the parameters of the hash algorithm written as `NULL`. A signature without them is `signature`. The documentation MUST recommend PS256 instead, and one key for one of the two only. | 8812 2 and 5.2 ("not recommended"); [RFC 8017](https://www.rfc-editor.org/rfc/rfc8017.html) 6 (one scheme per key); refusing the form without `NULL`: Own | `rs256-kid`, `rs256-no-null`; review |
 | LIB-259 | An RSA key in the form of X.509 MUST be read if its algorithm is `rsaEncryption` with the parameters `NULL`, and refused as `key` if it is anything else. | RFC 8017 A.1; refusal: Own | Own test |
 | LIB-260 | A backend MUST refuse, as `signature`: r or s that is 0 or not below the order; an Ed25519 S not below the order; an ML-DSA signature made with a context. | FIPS 186-5 6.4.2, RFC 8032 5.1.7, 9964 5 | `ecdsa-r-0`, `ecdsa-s-0`, `ecdsa-both-0`, `ecdsa-r-n`, `ecdsa-s-n`, `ed25519-s-plus-l`, `ml-dsa-context` |
-| LIB-261 | The cryptographic library MUST be chosen when building, by one of the features `aws-lc` (the default) and `openssl`. None or both MUST be a compile error. | Own (D17) | CI builds: each alone, both, none |
+| LIB-261 | The cryptographic library MUST be chosen when building, by one of the features `aws-lc` (the default) and `openssl`. None or both MUST be a compile error. | Own (D17) | CI builds: each alone, both, none (`scripts/check-openssl.sh`) |
 | LIB-262 | Every verdict MUST be the same with each of them. Where they differ, the rule is this text's and the library applies it itself. | Own (D17) | All tests of the crate and the [Wycheproof](https://github.com/C2SP/wycheproof) cases, with each |
 | LIB-263 | With `openssl`, a library older than 3.5 has no ML-DSA. The crate MUST then answer `unsupported` for every operation with a key, of any type, and say why. It MUST NOT work in part. | Own (D17) | Own test with a version that is too old |
 
@@ -453,7 +455,7 @@ line here.
 | LIB-506 | Signatures of unknown keys MUST be ignored. A signature line whose name and key id are those of a known key and that does not verify MUST make the whole note invalid: `signature`. | signed-note | `unknown-signer`, `bad-cosignature`, `bad-ml-dsa-cosignature` |
 | LIB-507 | The caller gives one or more key lines of the log, and those of the witnesses. The origin MUST be compared first; another one is `issuer`. At least one line by a given key of the log MUST be there, and every line by a given key MUST verify; else the result is `signature`. The result MUST say which of them signed, so that a caller who trusts only the ML-DSA key gives only that one: with both given, a line by the Ed25519 key alone is enough. | tlog-checkpoint | `other-origin`, `no-log-signature`, `wrong-signature`, `log-signs-twice` |
 | LIB-508 | The result MUST list each witness whose cosignature verified, with its time. Two key lines with the same public key MUST NOT count as two witnesses. | tlog-cosignature, tlog-policy | `two-witnesses`, `ml-dsa-witness`; own test |
-| LIB-509 | A key line MUST be refused if its key id is not the one computed from its name, type and key. | signed-note (recommended id); as a condition: Own | Own test |
+| LIB-509 | A key line MUST be refused if its key id is not the one computed from its name, type and key: `key`, as for every other wrong form. A type that the library does not have is `unsupported`. Both hold in a tlog-policy file too. | signed-note (recommended id); as a condition: Own | Own test |
 | LIB-510 | At least 16 signature lines MUST be accepted; more than 64, or a note over 262,144 bytes, is `limit`. | signed-note (16); upper bounds: Own | Own test |
 | LIB-511 | Types `h'04'` and `h'06'` MUST both be supported for witnesses, without a build feature. | tlog-cosignature; Own (D17) | `ml-dsa-witness` |
 
@@ -461,7 +463,7 @@ line here.
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
-| LIB-520 | The library MUST read a tlog-policy file: `log`, `witness`, `group` with a number, `any` or `all`, one `quorum`, comments and empty lines; names defined before they are used; no name twice in a group; no key twice. Up to 32 logs, witnesses and groups each. Else `note`. | tlog-policy | `policy_2_of_3`; own tests |
+| LIB-520 | The library MUST read a tlog-policy file: `log`, `witness`, `group` with a number, `any` or `all`, one `quorum`, comments and empty lines; names defined before they are used; no name twice in a group; no key twice. Up to 32 logs, witnesses and groups each; more is `limit`. A key line is refused as in LIB-509, and any other wrong form as `note`. | tlog-policy | `policy_2_of_3`; own tests |
 | LIB-521 | It MUST say whether the witnesses of LIB-508 satisfy the quorum. | tlog-policy | `quorum` in `checkpoint.json` |
 | LIB-522 | A checkpoint without a satisfied quorum MUST NOT be returned under the same type as one with it. | Own (D4) | Compile-time |
 | LIB-523 | The documentation MUST say: with k of n required, 2k - n dishonest witnesses are enough to hide a second log, and none is needed if 2k is not more than n. | Own (D4) | Review |
@@ -658,12 +660,12 @@ says when, over what, and who may ask.
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
-| SRV-101 | The checks MUST be made in this order, and the first that fails gives the answer: length; rate limit; access token, if used; media type; SCITT level of section 3.3; profile of section 3.4 with the values of the policy; a policy row for `iss`; the algorithm; the issuer's key; the signature. | Own; signature and policy checks: 9943 6.3 | One statement for each check that fails it and all later ones |
+| SRV-101 | The checks MUST be made in this order, and the first that fails gives the answer: length; rate limit (SRV-408); media type; SCITT level of section 3.3; profile of section 3.4 with the values of the policy; a policy row for `iss`; its `sub_prefixes`; the certificates; the algorithm; the issuer's key; the signature. | Own; signature and policy checks: 9943 6.3 | One statement for each check that fails it and, as far as possible, all later ones. The rate limit: with SRV-408 |
 | SRV-102 | Accepted media types: `application/cose` and `application/scitt-statement+cose`, with or without parameters. | SCRAPI 2.3, 9943 10.1 | Own test |
 | SRV-103 | What is stored and hashed MUST be the registered form of section 4.1. Attached receipts (394) are dropped. | 9943 6.3 | `transparent-form` gives the entry of `ed25519-kid` |
-| SRV-104 | Nothing outside the statement, the policy and the time MUST decide whether a statement is registered. Tokens, addresses and headers may only cause a refusal for that request. | SCRAPI 4.4.2.3 | Own test: the same statement with and without a token |
+| SRV-104 | Nothing outside the statement, the policy and the time MUST decide whether a statement is registered. Addresses and headers may only cause a refusal for that request. Access tokens are not planned (O-10). | SCRAPI 4.4.2.3 | Own test: a good and a refused statement, each with and without headers such as `Authorization` |
 | SRV-105 | The policy that counts is the newest in the log at the moment of writing. If it changed since the checks, they MUST be made again. While SRV-207 holds, it cannot change under a running service. | 9943 5.1.1.1 | Own test with a policy change between check and write |
-| SRV-106 | The same registered form MUST give the same entry, index and location every time, and never a second entry. | SCRAPI 2.3.1; Own | Own test, also with 100 requests at once |
+| SRV-106 | The same registered form MUST give the same entry, index and location every time, and never a second entry. | SCRAPI 2.3.1; Own | Own test, also with 100 requests at once, and twice in one batch |
 | SRV-107 | A refusal MUST NOT write to the log. | 9943 6.3 | Size unchanged |
 
 ## 11. The policy in the log
@@ -706,7 +708,7 @@ They are signed with an **operator key**, which is not needed on the server.
 | `receipt_profile` | `"RFC9162_SHA256"` | The tree and the proofs of the receipts: the verifiable data structure 1 of RFC 9942, with the entry as the leaf's input |
 | `operator_keys` | array | COSE keys, base64url, ML-DSA-65 or -87. Who may sign the next service statement |
 | `hash_algorithms` | array of integers | Default -16, -43, -44 |
-| `extra_headers` | array of integers | Labels allowed beyond LIB-243. Default none |
+| `extra_headers` | array of integers | Always empty, any other value is refused. Labels beyond LIB-243 are not planned: a header can hold content, and an entry stays in the log for ever (D3). The member stays, because the policies of existing logs have it |
 | `limits` | object | `statement`, `iss`, `sub`, `certificates`; defaults of LIB-246 and LIB-247; `statement` at most 65,536 |
 | `issuers` | array | Rows, below |
 | `witnesses` | text | A tlog-policy file, `quorum none` if there are none |
@@ -731,9 +733,9 @@ An issuer row:
 | SRV-210 | A statement whose `iss` has no row MUST be refused: reason `issuer`. | Own (D11) | Own test |
 | SRV-211 | With `x5chain`, a path MUST be built and checked to a root of that row, at the time of registration; reasons `chain`, `certificate-time`. | 9943 5.1.1.1 | Own tests: expired, other root, missing link |
 | SRV-212 | With `kid` and no `x5chain`, only the row's keys MUST be tried. A `kid` in a statement with `x5chain` MUST be ignored. | 9943 6 | Own test |
-| SRV-213 | A statement with `x5t` and no `x5chain` MUST be refused: the service does not look for certificates. | Own | Own test |
+| SRV-213 | A statement with `x5t` and no `x5chain` MUST be refused: the service does not look for certificates. | Own | Own test: `x5t` alone, with a good `kid` and signature |
 | SRV-214 | Revocation lists MUST NOT be read. | Own (D11): an auditor could not repeat the answer | Review |
-| SRV-215 | No network request MUST be made to decide on a statement. | Own (D11) | Own test without a network |
+| SRV-215 | No network request MUST be made to decide on a statement. | Own (D11) | Own test: statements whose names and headers are addresses of a listener, which nobody visits. It would not see a name that is only looked up: for that, review |
 | SRV-216 | A policy that would refuse its own next service statement, or lists no operator key, MUST be refused. | Own | Own test |
 | SRV-217 | Every certificate in `x5chain` MUST be part of the path that was checked; reason `chain`. Otherwise a certificate could carry any content into the log. | Own (D3) | A foreign certificate added to a good chain |
 | SRV-218 | A policy with an issuer row for the log's own name MUST be refused, so that no issuer can speak as the service. | Own | Own test |
@@ -825,12 +827,12 @@ well. The statement
 | No. | Requirement | Source | Test |
 |---|---|---|---|
 | SRV-301 | In this version all state of a log is in one SQLite file, except private keys and the anchor file. That is not a promise: another version MAY store it in another way, under SRV-906. Write-ahead log, `synchronous = FULL`, `secure_delete` on. | Own (D4) | Own test reads the settings |
-| SRV-302 | One batch MUST be one transaction: bodies, times, index of entries, tiles, tree state, checkpoint. A batch is what arrived while the batch before was written, at most 1,000 entries; the service never waits on purpose. | Own (D4) | Own test |
+| SRV-302 | One batch MUST be one transaction: bodies, times, index of entries, tiles, tree state, checkpoint. A batch is what arrived while the batch before was written, at most 1,000 entries; the service never waits on purpose. | Own (D4) | Own test: more than 1,000 that wait give two checkpoints; a write that fails leaves nothing. That it does not wait: review |
 | SRV-303 | Indexes MUST be consecutive from 0. | 9162 2.1 | SRV-220 |
 | SRV-304 | A receipt, a checkpoint or a 2xx answer MUST NOT leave the process before the transaction is committed and the anchor file is synced. | 9943 6.3; anchor: Own | SRV-309 |
 | SRV-305 | Two processes MUST NOT write to one log. The second MUST refuse to start. | Own | Own test |
 | SRV-306 | If a commit or a sync fails, the process MUST stop writing and exit. It MUST NOT try the same sync again. | Own: after a failed sync the state of the file is not known | Own test with a failing file system |
-| SRV-307 | If free disk space is under a limit (`--min-free-disk`, default 256 MiB), the log MUST become read-only: `GET` works, `POST` gets 503 with the word `read-only`. The disk of the anchor file needs 1 MiB. A line that is missing after a crash and cannot be added at the start has the same effect. | Own | Own test |
+| SRV-307 | If free disk space is under a limit (`--min-free-disk`, default 256 MiB), the log MUST become read-only: `GET` works, `POST` gets 503 with the word `read-only`. The disk of the anchor file needs 1 MiB. A line that is missing after a crash and cannot be added at the start has the same effect. | Own | Own test for each disk. That the limit of the second is 1 MiB and not another small number: review, because a test would need a file system of that size |
 | SRV-308 | At every start the tree state MUST be computed from the stored tiles and compared with the newest checkpoint; a difference stops the start. It MUST also compare its list of service statements (section 11.1) with the entries, because the policy in force comes from it. It SHOULD compute the tree from all entries and compare each body with its identifier; for a log where that takes too long it MAY leave this to `verify`, and MUST then say so. | Own | One changed byte in a tile and in a body; the newest policy taken out of the list |
 | SRV-309 | A process killed at any moment MUST lose no entry that was answered with 2xx, and MUST start again without help. | Own | Kills at random moments under load, 300 by default; every receipt kept by the client is checked afterwards |
 | SRV-310 | Two different checkpoints of the same size MUST never be signed. | tlog-checkpoint | SRV-309, and section 16 |
@@ -867,7 +869,6 @@ crash: it is ignored, and removed before the next line is written.
 | Profile | 400 | Rejected | The reason word of section 3.4 |
 | Policy row | 400 | Rejected | `issuer`, `subject`, `key`, `chain`, `certificate-name`, `certificate-time` |
 | Signature | 400 | Rejected | `signature` |
-| Token | 401 | Unauthorized | `token` |
 | Unknown entry | 404 | Not Found | `entry` |
 | No such checkpoint, tile or bundle of statements | 404 | Not Found | `checkpoint`, `tile`, `statements` |
 | Entry in the path is not 64 hexadecimal digits (SRV-402) | 400 | Invalid locator | `locator` |
@@ -891,13 +892,13 @@ the interface and do not change.
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
-| SRV-410 | TLS 1.3 only, or plain HTTP on a loopback address or a Unix socket. Plain HTTP on another address MUST need the option `--insecure-plain-http-on-network`, for example behind a proxy in a container, and MUST be logged as a warning at every start. | SCRAPI 4.4.1.2; Own (D19) | Refused start |
+| SRV-410 | TLS 1.3 only, or plain HTTP on a loopback address. A Unix socket is not planned: a proxy on the same machine reaches the loopback address as well. Plain HTTP on another address MUST need the option `--insecure-plain-http-on-network`, for example behind a proxy in a container, and MUST be logged as a warning at every start. | SCRAPI 4.4.1.2; Own (D19) | Refused start |
 | SRV-414 | The key exchange MUST contain ML-KEM ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)): X25519MLKEM768, SecP256r1MLKEM768 or SecP384r1MLKEM1024 of [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html), in this order, as far as the TLS library has them. A client that offers none MUST be refused, and the log line MUST say that this is the reason. It MUST name the option of SRV-415 if that can let the client in, and MUST NOT name it otherwise. | Own (D19) | A client for each group; one with secp256r1 only; one with TLS 1.2 only |
 | SRV-415 | The option `--allow-classical-tls` adds secp256r1, secp384r1 and TLS 1.2. It MUST be logged as a warning at every start and MUST show in the metrics. The metrics MUST count connections as post-quantum, classical, and refused for want of ML-KEM. | Own (D19): a weaker choice is named and visible | Own test of each count |
-| SRV-416 | On plain HTTP the start MUST say that the service cannot see whether the proxy in front of it uses ML-KEM, and the documentation MUST say that this is then the operator's task. The service MUST NOT take a header of the proxy as proof. | Own (D19) | Own test |
+| SRV-416 | On plain HTTP the start MUST say that the service cannot see whether the proxy in front of it uses ML-KEM, and the documentation MUST say that this is then the operator's task. The service MUST NOT take a header of the proxy as proof. | Own (D19) | Own test; the documentation: review |
 | SRV-417 | The documentation MUST say that the certificate, and with it the proof of who the server is, stays classical: public authorities do not issue ML-DSA certificates yet. | Own (D19) | Review |
-| SRV-411 | Time to read a request, number of connections and length of the queue MUST be limited. | SCRAPI 4.4.1.1 | Own test: slow sender |
-| SRV-412 | Browsers MAY read from any origin; `POST` from another origin MUST NOT be enabled. | Own | Own test |
+| SRV-411 | Time to read a request, number of connections and length of the queue MUST be limited. | SCRAPI 4.4.1.1 | Own tests: a slow sender; a client that does not read, while another waits for its place; one request more than the queue has room for |
+| SRV-412 | Browsers MAY read from any origin; `POST` from another origin MUST NOT be enabled. | Own | Own test: no `Access-Control-` header in the answer to a preflight or a `POST` |
 | SRV-413 | No request, whatever its path, query, headers or body, MUST lead to an error of the log: SRV-306 stops the service, so such a request would stop it for everybody. A size, index or tile number over 2^63-1 is 404. | Own | Each number in a path at 2^63-1, 2^63 and 2^64; fuzzing of paths |
 
 ### 13.3 The log for everybody
@@ -940,7 +941,7 @@ the interface and do not change.
 | No. | Requirement | Source | Test |
 |---|---|---|---|
 | SRV-601 | Each committed batch MUST give one checkpoint, signed with ML-DSA-44, type `h'06'`, and also with Ed25519, type `h'01'`, if the log has such a key, and by no other key of the log. The checkpoint that is the first to cover a `keys` statement MUST be signed with the keys that this statement names. A key of type `h'01'` that it drops MUST sign this one checkpoint too if its private key is still there, so that whoever knows the log by it sees the change; if not, `keys apply` MUST say that they see no checkpoint of the change. `verify` MUST refuse a stored checkpoint with any other signature in the name of the log. The time in the signature of type `h'06'` MUST NOT go back while the size grows: if the clock is behind, SRV-221 gives it. | [tlog-checkpoint][cp], [tlog-cosignature][cosig]; Own (D19) | Own test |
-| SRV-607 | The Ed25519 checkpoint key MUST be made only on request (`init --classical-checkpoint-key`). The reason for it: on 22 December 2026 the [witness network](https://witness-network.org/participate) asked logs for type `h'01'`. The documentation MUST say so, and that who wants post-quantum checkpoints trusts the ML-DSA key alone (LIB-507). | Own (D19) | Own test |
+| SRV-607 | The Ed25519 checkpoint key MUST be made only on request (`init --classical-checkpoint-key`). The reason for it: on 22 December 2026 the [witness network](https://witness-network.org/participate) asked logs for type `h'01'`. The documentation MUST say so, and that who wants post-quantum checkpoints trusts the ML-DSA key alone (LIB-507). | Own (D19) | Own test; the documentation: review |
 | SRV-602 | The newest checkpoint MUST be sent to each witness that the policy names with a URL, at most once in 10 seconds by default, with a proof from the size the witness last confirmed, and with the signatures of the log alone. The URL is the submission prefix. A policy file has one URL for a witness, so the monitoring prefix is taken to be the same unless the operator names another. The connection follows SRV-410 and SRV-414. | [tlog-witness][witness], [tlog-policy][pol]; Own | Against an outside witness, and against section 21 |
 | SRV-603 | A cosignature MUST be checked before it is stored or served. | LIB-506 | Own test |
 | SRV-604 | On 409 with a size not above ours the service MUST send again with a proof from that size. | tlog-witness | Own test |
@@ -986,7 +987,7 @@ the interface and do not change.
 | SRV-902 | An unknown setting, or one of the wrong type, MUST stop the start. | Own | Own test |
 | SRV-903 | `iss`, `sub`, certificates, tokens and addresses MUST NOT be in metrics. Logs MUST NOT hold statements or tokens. | Own | Own test searches the output |
 | SRV-904 | Metrics MUST include: entries; refusals by first word; queue; commit time; age of the newest cosignature of each witness; free disk; read-only and why. | Own | Own test |
-| SRV-905 | The database MUST hold a format number. A newer program changes it only on command and after a backup; an older program refuses it. | Own | Own test |
+| SRV-905 | The database MUST hold a format number. A newer program changes it only on command and after a backup; an older program refuses it. | Own | Own test: `serve`, `verify`, `backup`, `policy` and other commands refuse a log with a higher or a lower number, and change nothing. No version converts a log yet |
 | SRV-906 | The entry rule, the tree and the form of service statements MUST NOT change within a log. From 0.1.0 on, a program MUST open every log, anchor file, key file and state of a witness that a released version made, or MUST have a command that converts it (SRV-905). What an entry was accepted for stays a reason to accept it: a stricter rule holds for new entries only. A later version MAY add types and versions of service statements. Each statement is read by the form that it names, and what is logged MUST NOT be read in another way. A program MUST refuse a log with a type or a version that it does not know, and MUST say so. | Own (D2) | A log and a witness of every released version from 0.1.0 on, in CI |
 | SRV-907 | `unsafe` MUST be forbidden in the crate. | Own | Compile-time |
 | SRV-908 | While the log sends its checkpoints to no witnesses, the start page, `--help` and the documentation MUST say so. The documentation MUST say what users have to trust the operator for, and whether an independent audit has been made. | Own (D16) | Own test |
@@ -1001,7 +1002,7 @@ the interface and do not change.
 | O-5 | Media types of service statements in new logs: `application/json`, or registered ones. A log made with 0.1.0 or later keeps `application/json` for good for the types that 0.1.0 has. It is a registered type and true of the payload, whose `type` and `version` say what it is; other types of statements can have another one | First public log |
 | O-7 | One `GET /entries/{id}` over several logs of one service: the newest log first is assumed | Stage 3 |
 | O-8 | Whether `sub` may be missing from a receipt after a removal (SRV-804): 9943 section 6 requires it | SRV-804 |
-| O-10 | Form of access tokens | Stage 2, if they are kept |
+| O-10 | Access tokens: not planned. The signature and the policy already decide who may register, and limits by address and issuer (SRV-408) need no token | - |
 | O-11 | Which algorithms a policy for US government use allows, and the choice of the cryptographic library (D17) | Stage 2 |
 
 ## Part 3: the program scitt-client
