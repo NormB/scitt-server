@@ -1,6 +1,6 @@
 [package]
 name = "scitt-fuzz"
-description = "cargo fuzz targets for everything the scitt library reads from outside."
+description = "cargo fuzz targets for everything that the library and the server read from outside."
 version = "0.0.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
@@ -27,6 +27,7 @@ allow_attributes_without_reason = "deny"
 base64 = "0.23.1"
 libfuzzer-sys = "0.4.10"
 scitt = { path = "../crates/scitt", features = ["experimental-ccf", "signer"] }
+scitt-server = { path = "../crates/scitt-server" }
 
 [[bin]]
 name = "tree_proofs"
@@ -80,6 +81,13 @@ bench = false
 [[bin]]
 name = "client"
 path = "fuzz_targets/client.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "request"
+path = "fuzz_targets/request.rs"
 test = false
 doc = false
 bench = false

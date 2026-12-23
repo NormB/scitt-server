@@ -51,7 +51,8 @@ fn the_numbers_are_right_and_name_nobody() {
         assert_eq!(value(name), Some(expected), "{name} in\n{text}");
     }
     assert!(value("scitt_commit_seconds_sum").is_some_and(|sum| sum > 0.0), "{text}");
-    assert!(value("scitt_disk_free_bytes").is_some_and(|free| free > 0.0), "{text}");
+    assert!(value("scitt_disk_free_bytes{disk=\"log\"}").is_some_and(|free| free > 0.0), "{text}");
+    assert!(value("scitt_disk_free_bytes{disk=\"anchor\"}").is_some(), "{text}");
     for name in ["alice", ISSUER, "127.0.0.1"] {
         assert!(!text.contains(name), "{name} in\n{text}");
     }
