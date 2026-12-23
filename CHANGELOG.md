@@ -21,6 +21,9 @@ an older, shorter form.
 - **`scitt-server`: `/entries/{id}/tlog-proof` answers with a proof file.**
   - Effect: It is for the checkpoint that the witnesses signed. Before that the status is 204, for an unknown entry 404.
   - Docs: [Witnesses of the log](crates/scitt-server/README.md#witnesses-of-the-log)
+- **`scitt`: `certificate::is_valid_at` says whether a certificate is valid at a time.**
+  - Effect: A program can refuse one that has ended, before it signs with it.
+  - Limit: It looks at the dates of that one certificate, and at nothing else.
 - **`scitt`: a policy says how many dishonest witnesses a second log needs.**
   - Effect: `Policy::witnesses_for_a_second_log` gives the number, also for groups of groups.
 - **`scitt-client`: the library fetches proofs and the signed policy.**
@@ -34,7 +37,7 @@ an older, shorter form.
   - Effect: `Policy::read` gives `Category::Note` for a name that is a member of a group more than once.
   - Do: Give each witness and each group one place.
 - **`scitt-client mcp`: an AI agent can check and register statements.**
-  - Effect: A server for the Model Context Protocol with five tools that read. Trusted keys come from you, at the start.
+  - Effect: A server for the Model Context Protocol with five tools that read. Trusted keys and certificates come from you, at the start.
   - Do: Give `--allow-register` only if the agent may sign in your name. It has limits for subjects and entries.
   - Limit: An entry is for ever. A search shows the newest part of a log, unchecked.
   - Docs: [Tools for an AI agent](docs/mcp/README.md)

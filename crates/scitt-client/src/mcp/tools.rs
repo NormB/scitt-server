@@ -5,15 +5,16 @@
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use scitt::cbor::Value as Cbor;
+use scitt::certificate;
 use scitt::checkpoint::SignedCheckpoint;
 use scitt::client::Options as Limits;
 use scitt::key::{Algorithm, PublicKey};
 use scitt::receipt;
 use scitt::signer::Signer as _;
-use scitt::statement::{self, HashAlgorithm, Statement};
+use scitt::statement::{self, Draft, HashAlgorithm, Statement};
 use scitt_client::{Client, Error, Resource};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -24,7 +25,8 @@ use super::foreign::{CONTENT, NAME, foreign, foreign_or_null};
 use super::places::Places;
 use super::{ToolError, bundle, log};
 use crate::commands::{
-    Compared, Findings, Question, algorithm_name, draft_about, key_to_json, signed_statement,
+    Compared, Findings, Question, algorithm_name, check_draft, draft_about, key_to_json,
+    signed_statement,
 };
 use crate::digest::{GivenDigest, hash_name};
 use crate::files::{self, NewFile};
@@ -38,6 +40,11 @@ use crate::signer_command::Key;
 /// The most files of 256 statements that one search reads.
 const MAX_FILES: u32 = 8;
 
+/// The longest type of content, in bytes.
+const CONTENT_TYPE: usize = 127;
+
+const WRONG_RECEIPT: &str = "A receipt is wrong: it does not prove what it says.";
+
 const DEFAULT_MATCHES: usize = 20;
 const MAX_MATCHES: usize = 50;
 
@@ -46,9 +53,10 @@ const CANCELLED: &str = "The call was cancelled.";
 const NOT_CHECKED: &str = "Nothing was checked: this is only what the statement says of itself, and \
     anybody can have written it.";
 
+/// One way to know the issuer with this name.
 pub(super) struct Trusted {
     pub(super) name: String,
-    pub(super) keys: Vec<PublicKey>,
+    pub(super) known_by: Issuer,
 }
 
 /// A statement that was sent, and is or may be in the log.
@@ -64,6 +72,10 @@ pub(super) struct Sent {
 pub(super) struct Writer {
     pub(super) key: Key,
     pub(super) algorithm: Algorithm,
+    /// Those for the statements, in place of the `kid`.
+    pub(super) certificates: Option<Vec<Vec<u8>>>,
+    /// What there is to say about them.
+    pub(super) warnings: Vec<&'static str>,
     pub(super) issuer: String,
     /// How a subject has to begin.
     pub(super) subjects: Vec<String>,
@@ -75,6 +87,42 @@ pub(super) struct Writer {
 }
 
 impl Writer {
+    /// Checks at the start what a service would refuse, or what would be wrong in the
+    /// log for ever.
+    pub(super) fn check_certificates(&self) -> Result<(), Failure> {
+        let Some(found) = &self.certificates else { return Ok(()) };
+        let wrong = |word, text: &str| {
+            Err(Failure::new(Exit::Input, word, format!("--certificates: {text}")))
+        };
+        if !found.first().is_some_and(|first| certificate::names(first, &self.issuer)) {
+            return wrong("certificate-name", "the first one does not have --issuer as a URI");
+        }
+        if !self.is_valid_now() {
+            return wrong("certificate-time", "one of them is not valid now");
+        }
+        // The longest that the tool can make.
+        let digest = GivenDigest { hash: HashAlgorithm::Sha512, bytes: vec![0; 64] };
+        let content_type = format!("a/{}", "a".repeat(CONTENT_TYPE - 2));
+        let draft = draft_about(&self.issuer, &"a".repeat(NAME), &digest, Some(&content_type))?;
+        check_draft(self.named(draft), self.algorithm)
+    }
+
+    /// Whether all certificates for the statements are valid. The server can run for
+    /// weeks.
+    fn is_valid_now(&self) -> bool {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        let mut all = self.certificates.iter().flatten();
+        all.all(|found| certificate::is_valid_at(found, now))
+    }
+
+    /// The draft with what says whose it is.
+    fn named(&self, draft: Draft) -> Draft {
+        match &self.certificates {
+            Some(certificates) => draft.certificates(certificates.clone()),
+            None => draft.key(self.key.public_key()),
+        }
+    }
+
     fn remember(
         &mut self,
         subject: &str,
@@ -91,6 +139,8 @@ impl Writer {
 pub(super) struct Server {
     pub(super) places: Places,
     pub(super) issuers: Vec<Trusted>,
+    /// Those of `--issuer-purpose`, for all certificates.
+    pub(super) purposes: Vec<String>,
     pub(super) services: Vec<Service>,
     pub(super) required: usize,
     pub(super) allow_classical: bool,
@@ -175,6 +225,41 @@ impl Verdict {
     }
 }
 
+/// What it means that a check of the statement itself failed with this word.
+fn wrong_statement(word: &str) -> (Verdict, &'static str) {
+    use Verdict::{CouldNotCheck, NotVerified};
+    match word {
+        "file-digest" => (NotVerified, "The file is NOT the one that this statement is about."),
+        "digest" => (NotVerified, "The digest is NOT the one that this statement is about."),
+        "digest-algorithm" => (
+            CouldNotCheck,
+            "The statement has a digest of another hash algorithm, so the two cannot be \
+                         compared.",
+        ),
+        "content-payload" => (
+            CouldNotCheck,
+            "The statement has content of its own and no digest, so it cannot be \
+                         compared.",
+        ),
+        "chain" => (
+            NotVerified,
+            "The statement has no certificates that lead to one that the user trusts \
+                         for this issuer (--issuer-root) and that keep to the rules.",
+        ),
+        "certificate-name" => (
+            NotVerified,
+            "The certificate does not name the issuer that the statement names. \
+                         Somebody else may have made it.",
+        ),
+        "signature" | "key" => (
+            NotVerified,
+            "The statement is NOT signed with the key in its certificate. Somebody else \
+                         may have made it.",
+        ),
+        _ => (NotVerified, "A check of the statement failed."),
+    }
+}
+
 /// A result, with the members that every one has.
 fn result(verdict: Verdict, reason: &str, explanation: &str, more: Value) -> Value {
     let mut out = members(more);
@@ -236,7 +321,15 @@ impl Server {
             receipts.push(Source::from_bytes(self.bytes(name, receipt::MAX_LEN)?));
         }
         let (file, digest) = (arguments.file.as_deref(), arguments.digest.as_deref());
-        self.check(&bytes, receipts, file, digest, false, is_cancelled)
+        let mut found = self.check(&bytes, receipts, file, digest, false, is_cancelled)?;
+        // Some clients drop an argument with a wrong name, and nobody is told.
+        if let (Some("no-receipt"), Some(text)) =
+            (found["reason"].as_str(), found["explanation"].as_str())
+        {
+            let hint = "If the receipt is in a file of its own, name it in \"receipts\".";
+            found["explanation"] = format!("{text} {hint}").into();
+        }
+        Ok(found)
     }
 
     /// The content of a file, one byte more than `max_len` at most.
@@ -293,7 +386,7 @@ impl Server {
         };
         let shown = statement_to_json(&statement, with_content);
         let mut more = json!({ "statement": shown, "compared_with": kind });
-        let Some(issuer_key) = self.key_of(&statement) else {
+        let Some(issuer) = self.issuer_of(&statement) else {
             let is_known = self.issuers.iter().any(|issuer| issuer.name == statement.issuer());
             return Ok(if is_known {
                 more["used_keys"] = true.into();
@@ -301,8 +394,9 @@ impl Server {
                             with a key of that issuer. Somebody else may have made it.";
                 result(Verdict::NotVerified, "issuer-signature", text, more)
             } else {
-                let text = "The user has given no key for this issuer (--trust-issuer), so nobody \
-                            knows who made this statement.";
+                let text = "The user has given neither a key (--trust-issuer) nor a certificate \
+                            (--issuer-root) for this issuer, so nobody knows who made this \
+                            statement.";
                 result(Verdict::CouldNotCheck, "unknown-issuer", text, more)
             });
         };
@@ -315,7 +409,7 @@ impl Server {
         let question = Question {
             statement: statement.cose(),
             conforming: Ok(&statement),
-            issuer: &Issuer::Key(issuer_key.clone()),
+            issuer,
             compared,
             services: &self.services,
             sources: &sources,
@@ -324,7 +418,13 @@ impl Server {
             allow_classical: self.allow_classical,
         };
         let findings = question.answer();
-        let (verdict, reason, mut text) = self.judge(&findings, sources.len())?;
+        let ended = findings.ended.as_ref().map_err(|failure| failure.kind().1);
+        let (verdict, reason, mut text) = if ended == Err("certificate-time") {
+            let (verdict, reason, text) = self.judge_time(&statement, &sources);
+            (verdict, reason, text.to_owned())
+        } else {
+            self.judge(&findings, sources.len())?
+        };
         if verdict == Verdict::Verified {
             text.push_str(match kind {
                 "file" => " The file is the one that the statement is about.",
@@ -335,9 +435,15 @@ impl Server {
                 }
                 _ => " NO file and no digest was compared, so this says nothing about any file.",
             });
+            if matches!(issuer, Issuer::Roots(..)) {
+                text.push_str(" Whether a certificate of the issuer was revoked was not checked.");
+            }
             text.push_str(" Whether the issuer tells the truth is not known.");
         }
         more["used_keys"] = true.into();
+        if let Some(path) = findings.certificates.get("certificates") {
+            more["certificates"] = path.clone();
+        }
         more["proven"] = json!(findings.claims.words(true));
         more["not_proven"] = json!(findings.claims.words(false));
         let checked = findings.checked.unwrap_or_default();
@@ -347,11 +453,47 @@ impl Server {
         Ok(result(verdict, reason, &text, more))
     }
 
-    /// The key that signed the statement, of those that the user trusts for its
-    /// issuer.
-    fn key_of(&self, statement: &Statement) -> Option<&PublicKey> {
-        let issuers = self.issuers.iter().filter(|issuer| issuer.name == statement.issuer());
-        issuers.flat_map(|issuer| &issuer.keys).find(|key| statement.verify(key).is_ok())
+    /// How the user knows the issuer that the statement names: by a key that signed
+    /// it, or else by the certificates that the statement has to have.
+    fn issuer_of(&self, statement: &Statement) -> Option<&Issuer> {
+        let named = || {
+            let named = self.issuers.iter().filter(|issuer| issuer.name == statement.issuer());
+            named.map(|issuer| &issuer.known_by)
+        };
+        let signed = |known: &&Issuer| match known {
+            Issuer::Key(key) => statement.verify(key).is_ok(),
+            Issuer::Roots(..) => false,
+        };
+        let is_key = |known: &Issuer| matches!(known, Issuer::Key(_));
+        // Without any the reason is the signature, if there is a key that it could be
+        // of.
+        let by_roots = !statement.certificates().is_empty() || !named().any(is_key);
+        named().find(signed).or_else(|| named().find(|known| by_roots && !is_key(known)))
+    }
+
+    /// What it means that a certificate was not valid at the time that counts: of the
+    /// registration, or now if no receipt that counts says when that was.
+    fn judge_time(
+        &self,
+        statement: &Statement,
+        sources: &[Source],
+    ) -> (Verdict, &'static str, &'static str) {
+        const WORD: &str = "certificate-time";
+        let entry = statement.cose().entry();
+        let check = |source: &Source| source.check(&entry, &self.services, self.allow_classical);
+        let checked: Vec<Checked<'_>> = sources.iter().map(check).collect();
+        if checked.iter().any(|receipt| matches!(receipt.outcome, Outcome::Invalid(_))) {
+            return (Verdict::NotVerified, "invalid-receipt", WRONG_RECEIPT);
+        }
+        if checked.iter().any(|receipt| receipt.registered_at().is_some()) {
+            let text = "A certificate of the issuer was not valid when the statement was \
+                        registered.";
+            return (Verdict::NotVerified, WORD, text);
+        }
+        let text = "A certificate of the issuer is not valid now, and no receipt that counts says \
+                    when the statement was registered. The certificate can have been valid then, \
+                    so it is not known who made the statement.";
+        (Verdict::CouldNotCheck, WORD, text)
     }
 
     fn judge(
@@ -373,37 +515,19 @@ impl Server {
                 return Err(ToolError::new("path", "The file could not be read."));
             }
             None => {
-                let (verdict, text) = match word {
-                    "file-digest" => {
-                        (NotVerified, "The file is NOT the one that this statement is about.")
-                    }
-                    "digest" => {
-                        (NotVerified, "The digest is NOT the one that this statement is about.")
-                    }
-                    "digest-algorithm" => (
-                        CouldNotCheck,
-                        "The statement has a digest of another hash algorithm, so the two cannot be \
-                         compared.",
-                    ),
-                    "content-payload" => (
-                        CouldNotCheck,
-                        "The statement has content of its own and no digest, so it cannot be \
-                         compared.",
-                    ),
-                    _ => (NotVerified, "A check of the statement failed."),
-                };
+                let (verdict, text) = wrong_statement(word);
                 return Ok((verdict, word, text.to_owned()));
             }
         };
         let any = |is: fn(&Outcome) -> bool| checked.iter().any(|receipt| is(&receipt.outcome));
         let (verdict, word, text) = if any(|outcome| matches!(outcome, Outcome::Invalid(_))) {
-            (NotVerified, "invalid-receipt", "A receipt is wrong: it does not prove what it says.")
+            (NotVerified, "invalid-receipt", WRONG_RECEIPT)
         } else if !findings.claims.words(true).contains(&"issuer-signature") {
             (
                 NotVerified,
                 "classical-signature",
-                "The signature of the issuer verifies, and it is classical, not post-quantum \
-                 (ML-DSA, FIPS 204). The user has not allowed that (--allow-classical-signatures).",
+                "The signature of the issuer verifies, and it or one of the certificates is \
+                 classical, not post-quantum (ML-DSA, FIPS 204). The user has not allowed that (--allow-classical-signatures).",
             )
         } else if word == "classical-signature" {
             (
@@ -600,10 +724,25 @@ impl Server {
     fn about(&self) -> Result<Value, ToolError> {
         let paths: Vec<String> =
             self.places.names().map(|path| path.display().to_string()).collect();
+        // Each way to know an issuer, once.
+        let mut issuers: Vec<Value> = Vec::new();
+        for Trusted { name, known_by } in &self.issuers {
+            let (by, purpose) = match known_by {
+                Issuer::Key(_) => ("key", None),
+                Issuer::Roots(..) => ("certificate", Some(&self.purposes)),
+            };
+            // Without a purpose of the user the rule is another one, not that all are
+            // good.
+            let purpose = purpose.filter(|purposes| !purposes.is_empty());
+            let issuer = json!({ "name": name, "by": by, "purpose": purpose });
+            if !issuers.contains(&issuer) {
+                issuers.push(issuer);
+            }
+        }
         let started = json!({
             "service": self.client.as_ref().map(|(url, _)| url),
             "directories": paths,
-            "trusted_issuers": self.issuers.iter().map(|issuer| &issuer.name).collect::<Vec<_>>(),
+            "trusted_issuers": issuers,
             "trusted_services": self.services.len(),
             "services_required": self.required,
             "classical_signatures_count": self.allow_classical,
@@ -676,7 +815,7 @@ impl Server {
         let subject = arguments.subject.as_str();
         check_public_text(subject, "subject", NAME)?;
         if let Some(content_type) = &arguments.content_type {
-            check_public_text(content_type, "content type", 127)?;
+            check_public_text(content_type, "content type", CONTENT_TYPE)?;
         }
         if !writer.subjects.iter().any(|prefix| subject.starts_with(prefix.as_str())) {
             let text = "The user did not allow this subject. scitt_about_service shows how it has \
@@ -693,11 +832,14 @@ impl Server {
             let text = "This run has sent as many statements as the user allowed (--max-entries).";
             return Err(ToolError::new("limit", text));
         }
+        if !writer.is_valid_now() {
+            let text = "A certificate of the user (--certificates) is not valid now, so nothing was \
+                        signed or sent. The user has to start this server with a new one.";
+            return Err(ToolError::new("certificate-time", text));
+        }
         let content_type = arguments.content_type.as_deref();
-        let signed =
-            draft_about(&writer.issuer, subject, &digest, content_type).and_then(|draft| {
-                signed_statement(draft.key(writer.key.public_key()), &writer.key, writer.algorithm)
-            });
+        let signed = draft_about(&writer.issuer, subject, &digest, content_type)
+            .and_then(|draft| signed_statement(writer.named(draft), &writer.key, writer.algorithm));
         let (bytes, statement) = signed.map_err(|failure| not_signed(&failure))?;
         let entry = hex(&statement.cose().entry());
 

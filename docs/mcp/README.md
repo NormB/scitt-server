@@ -30,7 +30,9 @@ scitt-client mcp --dir /srv/agent/downloads \
 | Option | What it does |
 |---|---|
 | `--dir DIR` | The tools read files below this directory, and no others. Can be there several times |
-| `--trust-issuer NAME PEM` | A signature of this issuer counts under these keys. Can be there several times. The tools read no certificates; `scitt-client verify` does |
+| `--trust-issuer NAME PEM` | A signature of this issuer counts under these keys. Can be there several times |
+| `--issuer-root NAME PEM` | The same by certificate: the one in the statement has to be under one of these, and name this issuer. Certificates of the same authority for other names do not count. Can be there several times |
+| `--issuer-purpose OID` | The certificate has to be for this purpose. Without the option, an extended key usage has to have code signing if there is one |
 | `--service-key PEM` | Receipts of this service count. Can be there once for each service |
 | `--url URL` | The service that the tools ask. Its keys are those of the first `--service-key`. Without this option no tool uses the network |
 | `--allow-classical-signatures` | Signatures count that are not post-quantum (ML-DSA, FIPS 204) |
@@ -113,7 +115,7 @@ Every result has a `verdict`:
 |---|---|
 | `verified` | An issuer that you named signed it, and a service that you named registered it. If a file or digest was given, the statement is about that. After a registration: the receipt verifies |
 | `not-verified` | A check failed, and `reason` says which one. After a registration: there is no entry, or its receipt does not count |
-| `could-not-check` | Nothing is proven. For example you gave no key for this issuer, or there is no receipt. Also what only shows something has this verdict |
+| `could-not-check` | Nothing is proven. For example you gave no key and no certificate for this issuer, there is no receipt, or a certificate has ended and no receipt says when the statement was registered. Also what only shows something has this verdict |
 
 `keys` says whether the verdict rests on keys that you gave. Keys that a service sends
 about itself never lead to `verified`.
@@ -148,6 +150,12 @@ name. Therefore:
 - The same subject and digest are sent once in a run. A second call gets the name of the
   first entry. If your program gives up on a call that takes long, there can be an entry
   all the same. Many programs wait 60 seconds, so `--timeout` is 45 without the option.
+- Your key then counts for the name of `--issuer`, as if `--trust-issuer` had it: what the
+  agent registers is `verified` when it comes back.
+- `--certificates` puts your certificates into the statements, for a service that knows you
+  by an authority and not by your key. **They are public for ever**, with the names in them.
+  The server does not start with one that has ended or does not name `--issuer`, and signs
+  nothing once one ends.
 - `--signer-command` and `--public-key` take the place of `--key` for a
   [key in a KMS, an HSM or a smart card](../signers/README.md). The program must not need
   the terminal.
@@ -162,7 +170,10 @@ stays there, and `registered` is `unknown`.
 
 - **A text that gives the model orders.** Names and content in a statement come from
   others. They are in `untrusted_text`, cut and with all special characters written out,
-  but a model can still follow them. The server limits what such a model can do.
+  but a model can still follow them. The server limits what such a model can do. In one
+  trial a model checked six packages with these tools, over https. It gave the right answer
+  for each, and did not follow an order in the subject of one. That was one model, once, and
+  it did not try to register anything.
 - **An agent that gives data away.** With `--allow-register` a subject and a digest are
   public for ever, and a model can put anything into them. The names of entries that it
   asks for go to the service.
@@ -170,4 +181,6 @@ stays there, and `registered` is `unknown`.
   Copy the file to a place that nobody else can write to, check it there, and use it there.
 - **An agent with a shell.** It can read your keys if your account can. Use another
   account, or a signer that asks you.
+- **A certificate that was revoked.** Nobody asks the authority. `not_proven` says
+  `revocation` for each statement with certificates.
 - **Symbolic links** below `--dir` are refused, also harmless ones.

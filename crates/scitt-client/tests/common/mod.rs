@@ -4,6 +4,8 @@
 //! receipts, and the command.
 #![allow(dead_code, reason = "each test program uses a part of this")]
 
+pub mod certificates;
+
 use std::io::{self, BufRead as _, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -197,6 +199,35 @@ fn der(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
 /// A certificate for 127.0.0.1 and `key` that `by` signs, an Ed25519 key or
 /// one for P-256: RFC 5280 written out by hand.
 fn certificate(key: &SigningKey, issuer: &str, by: &SigningKey) -> Vec<u8> {
+    certificate_for(&der(0x87, &[&[127, 0, 0, 1]]), "21000101000000Z", key, issuer, by)
+}
+
+/// A certificate for the holder of `key`, signed by somebody with P-256, with these
+/// URIs as names. It ends at this time, in seconds since 1970.
+pub fn certificate_until(key: &SigningKey, uris: &[&str], end: u64) -> Vec<u8> {
+    // The date by the days since 0000-03-01, where a leap day is the last of a year.
+    let (days, seconds) = (end / 86_400 + 719_468, end % 86_400);
+    let (era, day) = (days / 146_097, days % 146_097);
+    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
+    let day = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * day + 2) / 153;
+    let (day, month) =
+        (day - (153 * month + 2) / 5 + 1, if month < 10 { month + 3 } else { month - 9 });
+    let year = era * 400 + year + u64::from(month <= 2);
+    let (hour, minute, second) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    let end = format!("{year:04}{month:02}{day:02}{hour:02}{minute:02}{second:02}Z");
+    let names: Vec<u8> = uris.iter().flat_map(|uri| der(0x86, &[uri.as_bytes()])).collect();
+    let by = SigningKey::generate(KeyType::P256).expect("a key");
+    certificate_for(&names, &end, key, "authority", &by)
+}
+
+fn certificate_for(
+    names: &[u8],
+    end: &str,
+    key: &SigningKey,
+    issuer: &str,
+    by: &SigningKey,
+) -> Vec<u8> {
     let sequence = |parts: &[&[u8]]| der(0x30, parts);
     let is_p256 = by.public_key().key_type() == KeyType::P256;
     let algorithm: &[u8] =
@@ -206,9 +237,9 @@ fn certificate(key: &SigningKey, issuer: &str, by: &SigningKey) -> Vec<u8> {
         let pair = sequence(&[b"\x06\x03\x55\x04\x03", &der(12, &[name.as_bytes()])]);
         sequence(&[&der(0x31, &[&pair])])
     };
-    let validity = sequence(&[&der(23, &[b"260101000000Z"]), &der(24, &[b"21000101000000Z"])]);
-    let address = der(4, &[&sequence(&[&der(0x87, &[&[127, 0, 0, 1]])])]);
-    let extensions = sequence(&[&sequence(&[b"\x06\x03\x55\x1d\x11", &address])]);
+    let validity = sequence(&[&der(23, &[b"260101000000Z"]), &der(24, &[end.as_bytes()])]);
+    let names = der(4, &[&sequence(&[names])]);
+    let extensions = sequence(&[&sequence(&[b"\x06\x03\x55\x1d\x11", &names])]);
     let signed = sequence(&[
         &der(0xa0, &[&[2, 1, 2]]),
         &[2, 1, 1],
@@ -528,6 +559,15 @@ pub fn command(directory: &Path) -> Command {
 pub fn words(json: &Value, list: &str) -> Vec<String> {
     let items = json[list].as_array().expect("a list");
     items.iter().map(|item| item["what"].as_str().expect("a word").to_owned()).collect()
+}
+
+/// An address on which nobody listens. No other test gets the port as long as the
+/// second part is there: it is the port of a connection that is open.
+pub fn closed_port() -> (SocketAddr, impl Sized) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let address = listener.local_addr().expect("an address");
+    let stream = TcpStream::connect(address).expect("a connection");
+    (stream.local_addr().expect("an address"), (listener, stream))
 }
 
 /// A connection that is taken and never answered.

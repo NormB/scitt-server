@@ -212,6 +212,13 @@ pub fn names(certificate: &[u8], uri: &str) -> bool {
     read(&der).is_ok_and(|read| has_name(&read, uri))
 }
 
+/// Whether `time`, in seconds since 1970, is within the dates of a certificate in
+/// DER. Nothing else is checked, and `false` is also for what is no certificate.
+#[must_use]
+pub fn is_valid_at(certificate: &[u8], time: u64) -> bool {
+    check_dates(&CertificateDer::from(certificate), time).is_ok()
+}
+
 /// A purpose for which a certificate can be issued: an object identifier in its
 /// extended key usage.
 ///
