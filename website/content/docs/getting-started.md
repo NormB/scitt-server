@@ -42,16 +42,13 @@ service needs `issuer.pem.pub`.
 
 ## Make a certificate
 
-For this first try it is one that signs itself, for the name `localhost`:
+For this first try you make one yourself, for the name `localhost`:
 
 ```sh
-mkdir -m 700 tls
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 \
-  -subj /CN=localhost -addext subjectAltName=DNS:localhost \
-  -addext basicConstraints=critical,CA:FALSE \
-  -keyout tls/key.pem -out tls/cert.pem 2>/dev/null
-chmod 600 tls/key.pem
+scitt-server cert create --name localhost --dir ./tls >/dev/null
 ```
+
+`tls/cert.pem` and `tls/key.pem` are for the service, and `tls/ca.pem` is for its clients.
 
 TLS is worth it on one machine too: while the service is down, any local program can
 take its port and answer in its place. The certificate is a classical one. The key
@@ -69,7 +66,7 @@ scitt-server init --data ./log --url https://localhost:8443 \
 log:         https://localhost:8443
 receipt key: <thumbprint>
 …
-Start the service with: scitt-server serve --data ./log
+…
 ```
 
 - The receipts are signed with ML-DSA-65. `--algorithm ml-dsa-87` takes the larger
@@ -92,6 +89,7 @@ checkpoint-public-keys.txt
 lock
 log.sqlite
 operator-key.pem
+operator-public-key.pem
 receipt-key.pem
 receipt-public-key.pem
 ```
@@ -114,17 +112,20 @@ Leave it running, and use a second terminal for what follows:
 
 <!-- docs-test: background listening on -->
 ```sh
-scitt-server serve --data ./log --listen 127.0.0.1:8443 \
+scitt-server serve --data ./log \
   --tls-cert tls/cert.pem --tls-key tls/key.pem
 ```
 
 ```text
 log:         https://localhost:8443, 2 entries
 receipt key: <thumbprint>
+limit:       12000 requests a minute from one address
+…
 listening on 127.0.0.1:8443, https
 ```
 
-The two entries are the policy and the keys of the service. If port 8443 is
+The two entries are the policy and the keys of the service. The [limits](@/docs/limits.md)
+are for each client. If port 8443 is
 taken, use another one here and in `init`.
 
 `curl` can ask it if its TLS library has ML-KEM. OpenSSL has it from 3.5 on, as in
@@ -132,7 +133,7 @@ Ubuntu 26.04 and Debian 13. With an older one, leave out the steps with `curl`: 
 client has its own.
 
 ```sh
-curl -sS --cacert tls/cert.pem https://localhost:8443/ | head -n 1
+curl -sS --cacert tls/ca.pem https://localhost:8443/ | head -n 1
 ```
 
 ```text

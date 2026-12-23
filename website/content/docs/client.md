@@ -1,7 +1,7 @@
 +++
 title = "Client"
 description = "Every command, option and exit status of scitt-client, and what it does on the network."
-weight = 42
+weight = 52
 
 [extra]
 group = "reference"
@@ -37,10 +37,15 @@ is sent.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--key` | Required | The private key |
+| `--key` | This or `--signer-command` is needed | The file with the issuer's private key |
+| `--signer-command` | None | Get the signature from this program: for a [key in a device](@/docs/signers.md) |
+| `--public-key` | None | The public key of `--signer-command`. Every signature is checked with it |
+| `--signer-timeout` | `60` | The longest time for `--signer-command`, in seconds |
 | `--issuer` | Required | Who makes the statement, for example a URL of yours. Public for ever |
 | `--subject` | Required | What it is about, for example `urn:example:release:2.1`. Public for ever |
 | `--hash` | `sha-256` | `sha-256`, `sha-384` or `sha-512` |
+| `--digest` | None | The digest in place of a file, such as `sha-256:HEX`. Nobody compares it with anything |
+| `--certificates` | None | Your [certificate](@/docs/issuer-certificates.md) and those between it and the root, in one file. All are public for ever |
 | `--content-type` | None | The media type of the file |
 | `--out` | Required | The file for the statement |
 
@@ -52,14 +57,15 @@ way.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--url` | Required | The service: `https`, or `http://127.0.0.1:PORT` for one on this machine |
+| `--url` | Required | The service, for example `https://log.example` |
 | `--ca` | The authorities of the system | Trust only the certificate authorities in this PEM file |
 | `--allow-classical-tls` | Off | Allow TLS without ML-KEM, and TLS 1.2 |
+| `--allow-http` | Off | Allow an `http` URL, for a service on this machine only, such as one behind a proxy |
 | `--out` | Required | The file for the keys, without those that were withdrawn. The signed statement goes into a second file, with `.keys-statement` added to the name |
 | `--known-statement` | None | A statement about the keys that you have from before. An older one, or one that contradicts it, is refused |
 
 ```sh
-scitt-client fetch-keys --url https://localhost:8443 --ca tls/cert.pem --out fetched.pem | jq .checked
+scitt-client fetch-keys --url https://localhost:8443 --ca tls/ca.pem --out fetched.pem | jq .checked
 ```
 
 ```text
@@ -79,6 +85,7 @@ Registers a statement, checks the receipt, and only then saves it.
 | `--url` | Required | The service |
 | `--ca` | The authorities of the system | Trust only the certificate authorities in this PEM file |
 | `--allow-classical-tls` | Off | Allow TLS without ML-KEM, and TLS 1.2 |
+| `--allow-http` | Off | Allow an `http` URL, for a service on this machine only, such as one behind a proxy |
 | `--service-key` | Required | The public key of the service, or several in one file |
 | `--service-name` | None | Require that the receipt names this service |
 | `--keys-statement` | None | The signed statement of the service about its keys, which `fetch-keys` saves. A receipt under a key that it calls withdrawn proves nothing |
@@ -92,21 +99,41 @@ Registers a statement, checks the receipt, and only then saves it.
 
 ## scitt-client verify
 
-Checks a statement, and its file and receipt if they are given, without a network.
-It prints what is proven and what is not.
+Checks a statement, its file and its [receipts](@/docs/receipts.md), without a network. It
+prints what is proven and what is not.
 
 | Option | Default | Meaning |
 |---|---|---|
 | `--statement` | Required | The statement |
-| `--issuer-key` | Required | The public key of the issuer |
+| `--issuer-key` | This or `--issuer-root` is needed | The public key of the issuer |
+| `--issuer-root` | None | The [certificate](@/docs/issuer-certificates.md) under which the one in the statement has to be, or several in one file |
+| `--issuer-purpose` | Code signing | Require a certificate for this purpose, an object identifier. Can be repeated: one is enough |
 | `--file` | None | The file that the statement is about |
-| `--receipt` | None | The receipt. Needs `--service-key` |
-| `--service-key` | None | The public key of the service, or several in one file |
-| `--service-name` | None | Require that the receipt names this service |
-| `--keys-statement` | None | The signed statement of the service about its keys, which `fetch-keys` saves. A receipt under a key that it calls withdrawn proves nothing |
+| `--digest` | None | The digest that the statement has to be about, in place of the file |
+| `--receipt` | None | A receipt that is not in the statement. Can be repeated |
+| `--service-key` | None | The public keys of a service in one file. Once for each service |
+| `--service-name` | None | Require that the receipts of the service name it like this. With several services once for each, in the order of their keys |
+| `--require-receipts` | 1 if there is a `--service-key` | How many services have to have registered the statement |
+| `--keys-statement` | None | The signed statement of a service about its keys, which `fetch-keys` saves. A receipt under a key that it calls withdrawn proves nothing |
 | `--operator-key` | None | The public key of the operator, to check who signed that statement. Without it, `active` and `retired` are only the word of the service |
 | `--known-statement` | None | A statement about the keys that you have from before. An older one, or one that contradicts it, is refused |
-| `--require-post-quantum` | Off | End with status 11 if a signature is not ML-DSA |
+| `--allow-classical-signatures` | Off | Let signatures count that are not ML-DSA, of the issuer and of services |
+| `--allow-nonconforming` | Off | Take a statement that breaks a rule of RFC 9943. The output names the rule |
+| `--require-post-quantum` | Off | Does nothing: this is the default now |
+
+The key comes from you, also if a statement names one itself. In the output, `receipts`
+has one object for each receipt, with its `result`:
+[one file with its receipts](@/docs/receipts.md#what-each-receipt-shows).
+
+## scitt-client attach
+
+Puts receipts into a statement, so that one file has all of it. It checks nothing.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--statement` | Required | The statement. The receipts that it has stay in it |
+| `--receipt` | Required | A receipt. Can be repeated |
+| `--out` | Required | The file for the statement with its receipts |
 
 ## scitt-client inspect
 
@@ -121,22 +148,53 @@ scitt-client inspect release.statement | jq -c '[.issuer, .subject, .algorithm]'
 ["https://issuer.example","urn:example:release:2.1","ML-DSA-65"]
 ```
 
+## scitt-client mcp
+
+Gives an [AI agent](@/docs/agents.md) tools to check statements and, if you allow it, to
+register its own. It speaks the Model Context Protocol on standard input and output.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--dir` | None | A directory whose files the tools can read, with all below it. Can be repeated |
+| `--trust-issuer` | None | An issuer that you trust: its name, and a file with its public keys. Can be repeated |
+| `--service-key` | None | As for `verify` |
+| `--service-name` | None | As for `verify` |
+| `--require-receipts` | 1 if there is a `--service-key` | As for `verify` |
+| `--keys-statement` | None | As for `verify` |
+| `--operator-key` | None | As for `verify` |
+| `--known-statement` | None | As for `verify` |
+| `--allow-classical-signatures` | Off | As for `verify` |
+| `--url` | None | The service that the tools ask. Without it they use no network |
+| `--ca` | The authorities of the system | As for `register` |
+| `--allow-classical-tls` | Off | As for `register` |
+| `--allow-http` | Off | As for `register` |
+| `--allow-register` | Off | Let the agent sign statements in your name and register them. **An entry is for ever** |
+| `--issuer` | None | Your name in these statements |
+| `--allow-subject` | None | How the subject of such a statement has to begin. Can be repeated |
+| `--statements-dir` | None | Where the registered statements are kept, each with its receipt |
+| `--max-entries` | `10` | The most statements that are sent until the program ends |
+| `--timeout` | `60` | The longest time for one registration, in seconds |
+| `--key` | This or `--signer-command`, with `--allow-register` | The file with your private key |
+| `--signer-command` | None | As for `sign`. It must not need the terminal |
+| `--public-key` | None | As for `sign` |
+| `--signer-timeout` | `60` | As for `sign` |
+
 ## Exit status
 
 | Status | Meaning |
 |---|---|
 | 0 | Done. For `register` and `verify`: everything that was asked for is proven |
-| 1 | A file could not be read or written, or is there already |
+| 1 | A file could not be read or written, or is there already, or the program of `--signer-command` gave no signature |
 | 2 | The command line is wrong. There is no JSON then |
 | 3 | An input is malformed or breaks a rule |
-| 4 | A check failed: signature, receipt, file or the statement about the keys |
+| 4 | A check failed: signature, certificate, receipt, file or the statement about the keys |
 | 5 | The service refused the statement, or a receipt for it |
 | 6 | The service accepted the statement, and no receipt came in time. `location` is for `--resume` |
 | 7 | Nothing was registered now: no connection, none with ML-KEM, or the service is too busy |
 | 8 | Unknown whether it is registered: the answer was lost, or `--resume` got none |
 | 9 | The service does not keep to the protocol |
 | 10 | No receipt under the algorithm of `--algorithm`. This says nothing about whether the statement is registered |
-| 11 | Everything verifies, and a signature is not post-quantum. Only with `--require-post-quantum` |
+| 11 | Everything verifies, and a signature that is needed is not post-quantum. `--allow-classical-signatures` lets it count |
 | 12 | The statement **is** registered, and only a classical receipt came. It is checked and saved |
 | 13 | Every signature verifies, and the receipt rests on a withdrawn key alone. That proves no registration, though there may be an entry |
 
@@ -147,7 +205,7 @@ output. Or send the statement again: the same one never gets a second entry ther
 ## On the network
 
 - `https` with TLS 1.3 and ML-KEM. A service without it is refused, and nothing is
-  sent. `http` is for an address such as `127.0.0.1` only, not for a name.
+  sent. `http` needs `--allow-http`, and is for `localhost` and loopback addresses only.
 - No redirect is followed, and no proxy is used: the variables such as
   `HTTPS_PROXY` are ignored.
 - At most 4 requests send the statement, and 16 ask for the receipt.
@@ -156,5 +214,5 @@ output. Or send the statement again: the same one never gets a second entry ther
 
 ## Not in this version
 
-Certificates in statements, access tokens, checkpoints and witnesses, receipts
-inside a statement, encrypted private keys and keys in hardware.
+Access tokens, proxies, checkpoints and witnesses, and encrypted private keys. Whether a
+certificate was revoked is not checked.

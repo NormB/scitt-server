@@ -39,11 +39,11 @@ REPO = "https://github.com/NormB/scitt-server"
 # description, the group and the weight in the sidebar. A document in docs/ that
 # is not here fails the build, so none is left out by accident.
 PAGES = {
-    "docs/spec.md": ("specification", "Specification", "The exact rules: what a statement, a log entry and a receipt are, and what the server does.", "reference", 45),
-    "docs/design.md": ("design", "Design", "How the service is meant to work, what it defends against and what it leaves out.", "project", 53),
-    "docs/decisions.md": ("decisions", "Decisions", "Each choice with its options, its reason, and what a change would cost later.", "project", 54),
-    "CHANGELOG.md": ("docs/changelog", "Changelog", "What each version of the three crates changed.", "project", 55),
-    "docs/capacity.md": ("capacity", "Capacity", "What the server was measured to handle, on which machine, with which commands, and what limits it.", "project", 56),
+    "docs/spec.md": ("specification", "Specification", "The exact rules: what a statement, a log entry and a receipt are, and what the server does.", "reference", 55),
+    "docs/design.md": ("design", "Design", "How the service is meant to work, what it defends against and what it leaves out.", "project", 63),
+    "docs/decisions.md": ("decisions", "Decisions", "Each choice with its options, its reason, and what a change would cost later.", "project", 64),
+    "CHANGELOG.md": ("docs/changelog", "Changelog", "What each version of the three crates changed.", "project", 65),
+    "docs/capacity.md": ("capacity", "Capacity", "What the server was measured to handle, on which machine, with which commands, and what limits it.", "project", 66),
 }
 
 # Claims the front page must not make (docs/design.md, section 14).
@@ -248,8 +248,9 @@ def check(out, today, versions):
     for name, text in sorted(texts.items()):
         if m := ADDRESS.search(UNTOUCHED.sub("", text)):
             yield f"{name} has {m[0]!r} outside the email_off marks"
-        # The changelog and the design name older ones.
-        if name.startswith("docs/") and name != "docs/changelog/index.html" or name == "index.html":
+        # The changelog, the design and the page on the upgrade name older ones.
+        old = name in ("docs/changelog/index.html", "docs/upgrade/index.html")
+        if name.startswith("docs/") and not old or name == "index.html":
             for other in other_versions(text, versions):
                 yield f"{name} names {other}, which is not the one in website/data/crates.toml"
     for name, built in sorted(pages.items()):

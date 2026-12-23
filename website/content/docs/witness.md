@@ -1,7 +1,7 @@
 +++
 title = "Be a witness"
 description = "Sign the checkpoints of the logs of other operators, so that none of them can show two versions of itself unseen."
-weight = 28
+weight = 34
 
 [extra]
 group = "how-to"
@@ -13,9 +13,8 @@ that it signed for the same log. Whoever asks for checkpoints with its signature
 one log, as long as the witness is honest.
 
 `scitt-server witness` is such a witness, by
-[tlog-witness](https://c2sp.org/tlog-witness@v1.1.0). **The log of scitt-server does not
-send its checkpoints to witnesses yet.** So this version can be a witness for other logs,
-and a log of this version has none by itself.
+[tlog-witness](https://c2sp.org/tlog-witness@v1.1.0). It works with every log that speaks
+this protocol. For your own log, [ask witnesses](@/docs/witnesses.md).
 
 This page goes on from [change the keys](@/docs/change-keys.md): the service runs, and is
 the log that the witness watches.
@@ -62,17 +61,19 @@ has public keys only.
 <!-- docs-test: background listening on -->
 ```sh
 scitt-server witness serve --data ./witness --logs logs.txt \
-  --ca tls/cert.pem --listen 127.0.0.1:8444 \
+  --ca tls/ca.pem --listen 127.0.0.1:8444 \
   --tls-cert tls/cert.pem --tls-key tls/key.pem
 ```
 
 ```text
 log: localhost:8443/tlog/1, not signed yet
+…
 listening on 127.0.0.1:8444, https
 ```
 
-For others to reach it, it needs a certificate or a proxy with one, as the
-[service](@/docs/tls.md) does. `--metrics` serves numbers for each log: the size and the
+For others to reach it, it needs a certificate of a public authority or a proxy with one, as
+the [service](@/docs/tls.md) does. The [limit of connections](@/docs/limits.md) for each
+address holds here too. `--metrics` serves numbers for each log: the size and the
 time of the last signature, how many forks it saw, and why it signs nothing.
 
 At each start the witness asks every log that has a URL for its checkpoint, and signs
@@ -80,14 +81,14 @@ nothing for a log that has not answered. It says so on standard error and asks a
 
 ## Ask for a signature
 
-That is the work of the log, and this version does not do it yet. By hand, the first
-request needs no proof: the size 0, an empty line and the checkpoint. The answer is the
+That is the work of the [log](@/docs/witnesses.md). To see what it does, ask by hand. The
+first request needs no proof: the size 0, an empty line and the checkpoint. The answer is the
 signature of the witness:
 
 ```sh
-curl -s --cacert tls/cert.pem https://localhost:8443/tlog/1/checkpoint > signed.txt
+curl -s --cacert tls/ca.pem https://localhost:8443/tlog/1/checkpoint > signed.txt
 printf 'old 0\n\n' | cat - signed.txt > request.txt
-curl -s --cacert tls/cert.pem --data-binary @request.txt \
+curl -s --cacert tls/ca.pem --data-binary @request.txt \
   https://localhost:8444/add-checkpoint | cut -d ' ' -f 1,2
 ```
 
@@ -105,7 +106,7 @@ SHA-256 of the name of the log:
 ```sh
 name=$(head -n 1 signed.txt)
 hash=$(printf %s "$name" | sha256sum | cut -d ' ' -f 1)
-curl -s --cacert tls/cert.pem "https://localhost:8444/$hash/checkpoint" | grep -c witness.example/w1
+curl -s --cacert tls/ca.pem "https://localhost:8444/$hash/checkpoint" | grep -c witness.example/w1
 ```
 
 ```text

@@ -1,7 +1,7 @@
 +++
 title = "Change the keys"
 description = "Replace the key that signs the receipts, withdraw one that was stolen, and what the users of the service do then."
-weight = 27
+weight = 31
 
 [extra]
 group = "how-to"
@@ -65,7 +65,7 @@ in the log as entry <number>, and in force from the next one on
 
 <!-- docs-test: background listening on -->
 ```sh
-scitt-server serve --data ./log --listen 127.0.0.1:8443 \
+scitt-server serve --data ./log \
   --tls-cert tls/cert.pem --tls-key tls/key.pem
 ```
 
@@ -80,7 +80,7 @@ rm log/receipt-key.pem
 They fetch the keys again. `fetch-keys` also saves the signed statement about them:
 
 ```sh
-scitt-client fetch-keys --url https://localhost:8443 --ca tls/cert.pem --out service.pem | jq -c '[.keys_statement_file, (.keys | length)]'
+scitt-client fetch-keys --url https://localhost:8443 --ca tls/ca.pem --out service.pem | jq -c '[.keys_statement_file, (.keys | length)]'
 ```
 
 ```text
@@ -92,7 +92,7 @@ A receipt from before the change is as good as it was:
 ```sh
 scitt-client verify --statement release.statement --issuer-key issuer.pem.pub \
   --receipt release.receipt --service-key service.pem \
-  --keys-statement service.pem.keys-statement | jq -r .service.key_state.state
+  --keys-statement service.pem.keys-statement | jq -r '.receipts[0].service.key_state.state'
 ```
 
 ```text
@@ -100,10 +100,9 @@ retired
 ```
 
 Here nobody checked who signed the statement, and the client warns about that. With
-`--operator-key FILE` it checks. **Give your users the public key of the operator** by
-another way than the service. OpenSSL 3.5 or later writes it with
-`openssl pkey -in operator-key.pem -pubout`. A key from `scitt-server keys make` has it
-beside it from the start, and `init --operator-key` takes that.
+`--operator-key FILE` it checks. **Give your users `operator-public-key.pem`**, which is in
+the directory of the log, by another way than the service. `scitt-server policy
+operator-keys` prints the same.
 
 ## If a receipt key was stolen
 
@@ -113,7 +112,7 @@ Here one more statement gets a receipt under the key first:
 ```sh
 scitt-client sign --key issuer.pem --issuer https://issuer.example \
   --subject urn:example:release:2.3 --out third.statement later.txt >/dev/null
-scitt-client register --url https://localhost:8443 --ca tls/cert.pem --service-key service.pem \
+scitt-client register --url https://localhost:8443 --ca tls/ca.pem --service-key service.pem \
   --out third.receipt third.statement >/dev/null
 ```
 
@@ -133,7 +132,7 @@ rm log/receipt-key-2.pem
 
 <!-- docs-test: background listening on -->
 ```sh
-scitt-server serve --data ./log --listen 127.0.0.1:8443 \
+scitt-server serve --data ./log \
   --tls-cert tls/cert.pem --tls-key tls/key.pem
 ```
 
@@ -141,7 +140,7 @@ A user who fetches the statement again learns it. With `--known-statement` an ol
 which would hide the withdrawal, is refused:
 
 ```sh
-scitt-client fetch-keys --url https://localhost:8443 --ca tls/cert.pem --out service-2.pem \
+scitt-client fetch-keys --url https://localhost:8443 --ca tls/ca.pem --out service-2.pem \
   --known-statement service.pem.keys-statement | jq '.left_out | length'
 ```
 
@@ -162,7 +161,7 @@ If the log has the statement, a new receipt settles it:
 
 ```sh
 entry=$(scitt-client inspect third.statement | jq -r .entry)
-scitt-client register --url https://localhost:8443 --ca tls/cert.pem --service-key service-2.pem \
+scitt-client register --url https://localhost:8443 --ca tls/ca.pem --service-key service-2.pem \
   --resume "/entries/$entry" --out third-2.receipt third.statement | jq .result
 ```
 

@@ -116,7 +116,7 @@ It is meant for any project that signs statements.
 Linux or another Unix, Rust 1.99 and a C compiler:
 
 ```sh
-cargo install --locked scitt-server@0.1.0 scitt-client@0.1.0
+cargo install --locked scitt-server@0.2.0 scitt-client@0.2.0
 ```
 
 From 0.2.0 on, each [release](https://github.com/NormB/scitt-server/releases) also has

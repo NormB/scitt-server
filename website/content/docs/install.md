@@ -1,35 +1,35 @@
 +++
 title = "Install"
-description = "Both programs with cargo, on AWS-LC or on OpenSSL, and how to check where a crate came from."
+description = "Ready-made programs for Linux, cargo, or a container image, and how to check where they came from."
 weight = 11
 
 [extra]
 group = "start"
 +++
 
-There are no ready-made programs to download yet. cargo builds both from
-crates.io in a few minutes.
+Three ways: a program that is ready to run, cargo, or a
+[container image](@/docs/container.md).
 
-## What you need
-
-| Need | For |
+| Way | Needs |
 |---|---|
-| Linux or another Unix | Both programs. They check who can read a private key |
-| Rust 1.99 for `scitt-server`, 1.85 for `scitt-client` | [rustup](https://rustup.rs/) installs it |
-| A C compiler | The cryptographic library and SQLite, which are built from source |
+| [Program](#take-the-program) | Linux on x86_64 or aarch64, of any age |
+| [Container](@/docs/container.md) | Docker or another program for containers |
+| [cargo](#install-with-cargo) | Linux or another Unix, Rust and a C compiler |
 
-On Debian or Ubuntu, the C compiler and what the guides use:
+## Install with cargo
+
+You need Rust 1.99 for `scitt-server`, or 1.85 for `scitt-client`, which
+[rustup](https://rustup.rs/) installs, and a C compiler. On Debian or Ubuntu, the compiler
+and what the guides use:
 
 ```sh
 sudo apt-get update -qq
 sudo apt-get install -y -qq build-essential curl jq openssl >/dev/null
 ```
 
-## Install with cargo
-
 ```sh
-cargo install --quiet --locked scitt-server@0.1.0
-cargo install --quiet --locked scitt-client@0.1.0
+cargo install --quiet --locked scitt-server@0.2.0
+cargo install --quiet --locked scitt-client@0.2.0
 ```
 
 These are the versions that the pages describe. Check the result:
@@ -40,11 +40,31 @@ scitt-client --version
 ```
 
 ```text
-scitt-server 0.1.0
-scitt-client 0.1.0
+scitt-server 0.2.0
+scitt-client 0.2.0
 ```
 
 Next: [getting started](@/docs/getting-started.md).
+
+## Take the program
+
+Each [release](https://github.com/NormB/scitt-server/releases) has both programs for Linux on
+x86_64 and aarch64. They are static, so they need no library of the system. With the
+[GitHub CLI](https://cli.github.com/):
+
+```sh
+target=$(uname -m)-unknown-linux-musl
+mkdir -p programs ~/.local/bin
+for name in scitt-server scitt-client; do
+  gh release download $name-v0.2.0 --repo NormB/scitt-server --dir programs/$name
+  (cd programs/$name && sha256sum -c --quiet --ignore-missing SHA256SUMS)
+  tar -xzf programs/$name/$name-0.2.0-$target.tar.gz -C programs
+  install programs/$name-0.2.0-$target/$name ~/.local/bin/
+done
+```
+
+The archive of the server also has [systemd units](@/docs/systemd.md). Beside each archive is a
+list of the crates in the program (SBOM).
 
 ## Build on OpenSSL
 
@@ -55,44 +75,43 @@ as in Debian 13:
 <!-- docs-test: skip it needs OpenSSL 3.5, and the CI job openssl builds and tests this -->
 ```sh
 sudo apt-get install -y -qq libssl-dev pkg-config
-cargo install --locked scitt-server@0.1.0 --no-default-features --features openssl
-cargo install --locked scitt-client@0.1.0 --no-default-features --features cli,openssl
+cargo install --locked scitt-server@0.2.0 --no-default-features --features openssl
+cargo install --locked scitt-client@0.2.0 --no-default-features --features cli,openssl
 ```
 
 [Cryptography](@/docs/cryptography.md) has the differences.
 
-## Check where a crate came from
+## Check where a release came from
 
-Each release on GitHub has the crate file, its checksum and a signed statement
-of the commit and the workflow that made it. With the
-[GitHub CLI](https://cli.github.com/):
+Each release on GitHub has the crate file, the programs, their checksums and a signed
+statement of the commit and the workflow that made them:
 
 ```sh
-gh release download scitt-server-v0.1.0 --repo NormB/scitt-server --dir release
+gh release download scitt-server-v0.2.0 --repo NormB/scitt-server --dir release
 cd release
 sha256sum -c SHA256SUMS
-gh attestation verify scitt-server-0.1.0.crate --repo NormB/scitt-server \
-  --bundle scitt-server-0.1.0.intoto.jsonl \
+gh attestation verify scitt-server-0.2.0.crate --repo NormB/scitt-server \
+  --bundle scitt-server-0.2.0.intoto.jsonl \
   --signer-workflow NormB/scitt-server/.github/workflows/release.yml
 ```
 
 ```text
-scitt-server-0.1.0.crate: OK
+scitt-server-0.2.0.crate: OK
 …
 ```
 
-The file that cargo downloads is the same one.
+The crate file that cargo downloads is the same one. For a program, put the name of its archive
+in the place of the crate file.
 
 ## Upgrade
 
+[Upgrade from 0.1.0](@/docs/upgrade.md) has every change that can break something. For every
+version:
+
 - A log made with 0.1.0 opens in every later version 0.x, or that version has a command
   that converts it.
-- A log made with 0.1.0-alpha.3 opens as it is. Once its keys or its policy were changed,
-  0.1.0-alpha.3 refuses it. A log made with an older alpha does not open.
-- 0.1.0-alpha.3 took any text for `runs_until` in a policy. A log that has one there that
-  is no date is refused.
+- [Make a backup](@/docs/backup.md) before.
 - The [changelog](@/docs/changelog.md) says what each version changes.
-- Before a new version, [make a backup](@/docs/backup.md).
 
 ## Uninstall
 

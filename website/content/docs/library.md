@@ -1,7 +1,7 @@
 +++
 title = "Library"
 description = "The crates scitt, scitt-client and scitt-server in a program of your own."
-weight = 44
+weight = 54
 
 [extra]
 group = "reference"
@@ -13,13 +13,13 @@ group = "reference"
 | [`scitt-client`](https://docs.rs/scitt-client) | Registering over HTTPS. It blocks the calling thread | HTTPS |
 | [`scitt-server`](https://docs.rs/scitt-server) | Running the service inside a program or a test | A directory, and a listener that you give |
 
-They follow Cargo's rules for 0.x: a change that breaks a caller needs 0.2.0. The feature
+They follow Cargo's rules for 0.x: a change that breaks a caller needs 0.3.0. The feature
 `ccf` is an exception, because a draft without an assigned number defines its format.
 
 ```toml
 [dependencies]
-scitt = "0.1.0"
-scitt-client = { version = "0.1.0", default-features = false, features = ["aws-lc"] }
+scitt = "0.2.0"
+scitt-client = { version = "0.2.0", default-features = false, features = ["aws-lc"] }
 ```
 
 ## Check a receipt
@@ -77,11 +77,12 @@ to send next, and you send it.
 | `policy` | Which logs and witnesses a caller trusts, and how many are enough |
 | `witness` | Whether a witness signs a checkpoint |
 | `log_proof` | One file that proves an entry and its position |
+| `certificate` | Checks the certificates of an issuer up to one that the caller trusts |
 | `post_quantum` | Whether every signature of an entry is ML-DSA |
 | `client` | The rules of a registration, without a connection |
 | `tree`, `tile` | The Merkle tree, its proofs, and the files that a log serves |
 | `key` | Public keys and algorithms |
-| `signer` | Private keys. Only with the feature `signer` |
+| `signer` | Private keys, and the trait `Signer` for a key that is somewhere else. Only with the feature `signer` |
 | `ccf` | Receipts of Microsoft's scitt-ccf-ledger. Only with the feature `ccf` |
 
 ## Features
@@ -93,5 +94,6 @@ to send next, and you send it.
 | `scitt` | `signer` | Off | Private keys |
 | `scitt` | `ccf` | Off | Receipts of scitt-ccf-ledger |
 | `scitt-client` | `cli` | On | The command. Without it the crate is the library alone |
+| `scitt-client` | `mcp` | On | The command `mcp`, with [tools for an AI agent](@/docs/agents.md) |
 
 Minimum Rust: 1.85 for `scitt` and `scitt-client`, 1.99 for `scitt-server`.

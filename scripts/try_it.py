@@ -43,13 +43,14 @@ DOCS = ROOT / "website/content/docs"
 
 # The guides: pages that go on from each other, in their order.
 GUIDES = [
-    ["getting-started", "first-statement", "client", "http-api", "checkpoints", "policy", "backup", "monitoring",
-     "change-keys", "witness"],
+    ["getting-started", "first-statement", "receipts", "client", "http-api", "checkpoints", "policy", "backup",
+     "monitoring", "change-keys", "witness", "witnesses", "copies", "limits"],
     ["tls"],
+    ["issuer-certificates"],
 ]
 SYSTEM = [["systemd"]]
 # Pages whose commands all have a reason not to run.
-UNTESTED = ["post-quantum"]
+UNTESTED = ["agents", "container", "post-quantum", "signers", "upgrade"]
 INSTALL = "install"
 
 BLOCK = re.compile(r"^(?:<!-- docs-test: (?P<marker>.*?) -->\n)?```(?P<language>\w*)\n(?P<code>.*?)^```$", re.M | re.S)

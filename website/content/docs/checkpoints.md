@@ -1,7 +1,7 @@
 +++
 title = "Checkpoints and tiles"
 description = "How everybody can read the log, follow it, and show that nothing in it was changed."
-weight = 32
+weight = 42
 
 [extra]
 group = "concepts"
@@ -24,7 +24,7 @@ Each commit gives one, in the format of
 [your first statement](@/docs/first-statement.md):
 
 ```sh
-curl -s --cacert tls/cert.pem https://localhost:8443/tlog/1/checkpoint | cut -c 1-60
+curl -s --cacert tls/ca.pem https://localhost:8443/tlog/1/checkpoint | cut -c 1-60
 ```
 
 ```text
@@ -47,7 +47,7 @@ localhost:8443/tlog/1
 the log still continues it:
 
 ```sh
-curl -s --cacert tls/cert.pem https://localhost:8443/tlog/1/checkpoint > checkpoint.txt
+curl -s --cacert tls/ca.pem https://localhost:8443/tlog/1/checkpoint > checkpoint.txt
 scitt-server verify --data ./log --checkpoint checkpoint.txt | tail -n 1
 ```
 
@@ -56,6 +56,10 @@ The log continues each of the 1 checkpoints given.
 ```
 
 The exit status is 3 if entries are lost, and 4 if the log has another version.
+
+With [witnesses](@/docs/witnesses.md) in the policy, `/tlog/1/checkpoint` is the newest
+checkpoint that enough of them signed, and 404 before there is one.
+`/tlog/1/checkpoint/newest` is the newest of all.
 
 **Old checkpoints.** Each commit stores a checkpoint of about 3.4 KB, signed with
 ML-DSA-44. This version keeps all of them. A later one may delete those that are older
@@ -68,14 +72,15 @@ keep a copy of the checkpoint.
 
 | Address | Content |
 |---|---|
-| `/tlog/1/checkpoint` | The newest checkpoint |
+| `/tlog/1/checkpoint` | The newest checkpoint, with witnesses the newest that enough of them signed |
+| `/tlog/1/checkpoint/newest` | The newest of all |
 | `/tlog/1/tile/...` | The tree as [tiles](https://c2sp.org/tlog-tiles) |
 | `/tlog/1/statements/{n}` | Entries 256n to 256n+255, each with its time, as CBOR |
 | `/entries/{id}/statement` | One statement |
 
 Tiles and full bundles of statements never change, so any cache can keep them.
 With these four, others can compute the tree again and repeat every decision of
-the policy.
+the policy. `scitt-server follow` does that, and keeps a [copy](@/docs/copies.md).
 
 ## What an entry is
 
@@ -97,5 +102,6 @@ checkpoints of the same size with different roots prove it, but somebody has to
 compare them.
 
 Independent witnesses are the answer: they sign a checkpoint only if it extends
-the one that they saw before. scitt-server can [be such a witness](@/docs/witness.md) for
-other logs. It does not send the checkpoints of its own log to witnesses yet.
+the one that they saw before. A log [names its witnesses](@/docs/witnesses.md) in its
+policy and sends them each new checkpoint. scitt-server can also
+[be a witness](@/docs/witness.md) for other logs.

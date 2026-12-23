@@ -13,11 +13,13 @@ that has a name and can be seen. The reasons are in
 
 | Where | Default | The weaker choice |
 |---|---|---|
-| **Connections** | TLS 1.3 with ML-KEM only | `--allow-classical-tls`, of `scitt-server serve` and of the client |
+| **Connections** | TLS 1.3 with ML-KEM only, on this machine too | `--allow-classical-tls`, of `scitt-server serve` and of the client. `--plain-http` for a proxy on the same machine |
+| **Connections to witnesses** | The same | `--allow-classical-tls-to-witnesses` |
 | **Receipts** | ML-DSA-65, or ML-DSA-87 with `init --algorithm ml-dsa-87` | `init --classical-receipt-key` adds an ES256 key, which signs only for clients that ask for it. `scitt-client register --allow-classical-receipt` takes such a receipt |
 | **Checkpoints** | ML-DSA-44 | `init --classical-checkpoint-key` adds Ed25519 beside it |
 | **Operator key** | ML-DSA-65 or ML-DSA-87, as the receipts | None |
-| **Issuers** | ML-DSA-65 or ML-DSA-87 | `--classical-issuer`, of `init` and `policy next`, for one issuer |
+| **Issuers** | ML-DSA-65 or ML-DSA-87, for certificates too | `--classical-issuer` and `--classical-issuer-root`, of `init` and `policy next`, for one issuer |
+| **What `verify` counts** | ML-DSA signatures | `scitt-client verify --allow-classical-signatures` |
 | **Your key** | ML-DSA-65 | `scitt-client keygen --algorithm es256` |
 
 ## What it protects
@@ -48,8 +50,8 @@ be checked after that needs ML-DSA.
 
 ## See what you have
 
-- `scitt-client verify` names each signature and says whether it is post-quantum.
-  With `--require-post-quantum` a classical one ends it with status 11.
+- `scitt-client verify` names each signature and says whether it is post-quantum. A
+  classical one that is needed does not count, and ends it with status 11.
 - `scitt-client inspect` shows the algorithm of a receipt as label `1` of the
   protected header: `-49` is ML-DSA-65, `-50` ML-DSA-87, and `-7` ES256.
 - `scitt-server verify` names each issuer with classical entries, and how many.

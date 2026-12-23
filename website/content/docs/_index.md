@@ -6,7 +6,7 @@ template = "section.html"
 page_template = "page.html"
 +++
 
-These pages describe the published versions: scitt-server 0.1.0,
-scitt-client 0.1.0 and scitt 0.1.0. What comes later says so. A
+These pages describe the published versions: scitt-server 0.2.0,
+scitt-client 0.2.0 and scitt 0.2.0. What comes later says so. A
 test runs the commands of the pages with those programs, and compares the tables
 of options with their `--help`.

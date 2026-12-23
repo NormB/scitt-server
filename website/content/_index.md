@@ -47,7 +47,7 @@ weaker = "One issuer at a time, with `--classical-issuer`. The signed policy in 
 
 [[extra.start]]
 title = "Install"
-body = "Both programs with cargo, on Linux or another Unix, and how to check where they came from."
+body = "Programs for Linux, cargo or a container image, and how to check where they came from."
 link = "@/docs/install.md"
 link_text = "Install"
 
@@ -99,11 +99,25 @@ link = "@/docs/backup.md"
 link_text = "Backup and the anchor file"
 
 [[extra.features]]
-title = "A witness for others"
+title = "Witnesses"
 icon = "log"
-body = "The same program signs the checkpoints of other logs, and never two versions of one. So operators can watch over each other."
-link = "@/docs/witness.md"
-link_text = "Be a witness"
+body = "Others sign the checkpoints of the log, and never two versions of it. The same program can be such a witness, so operators can watch over each other."
+link = "@/docs/witnesses.md"
+link_text = "Ask witnesses"
+
+[[extra.features]]
+title = "Copies that check"
+icon = "log"
+body = "Anybody can keep a copy that repeats each decision of the operator, search it, and give the log lost entries back."
+link = "@/docs/copies.md"
+link_text = "Copy, search and restore"
+
+[[extra.features]]
+title = "Made for many clients"
+icon = "program"
+body = "Limits for each address and each issuer, which the operator chooses, so that one client cannot use up what is there for all."
+link = "@/docs/limits.md"
+link_text = "Limits and proxies"
 
 [[extra.features]]
 title = "Nothing else to run"
@@ -115,13 +129,14 @@ link_text = "Run it under systemd"
 
 ## Known limitations
 
-Of scitt-server 0.1.0; [status](@/docs/status.md) has the whole list.
+[Status](@/docs/status.md) has the whole list. No independent audit has been made.
 
-- **The log does not use witnesses yet.** An operator can show different logs to
-  different people, and nobody notices unless users compare checkpoints.
-- **No certificates of issuers.** The policy lists each issuer with its keys.
-- **No rate limits**, only limits on size, time, connections and waiting requests.
-- **No way to repair a log** that lost entries, or to remove a statement.
+- **A log needs witnesses to be believed.** Without them, which its policy has to name, an
+  operator can show different logs to different people. `scitt-client` does not check the
+  signatures of witnesses.
+- **The time of an entry is the word of the operator.**
+- **A statement cannot be removed.**
+- **Revoked certificates** of issuers are not noticed.
 
 ## What it will not do
 
@@ -129,16 +144,17 @@ Of scitt-server 0.1.0; [status](@/docs/status.md) has the whole list.
 - **Tell you that a statement is true.** A receipt shows that the statement was
   recorded, and that it has not changed since. The time is the operator's word.
 - **Prove on its own that everyone sees the same log.** That takes independent
-  witnesses, which the [design](@/docs/design.md) includes.
+  [witnesses](@/docs/witnesses.md).
 
 ## Who it is for
 
-- **Operators** who run a service for others: [run it under systemd](@/docs/systemd.md),
-  [TLS](@/docs/tls.md), [backup](@/docs/backup.md) and
+- **Operators** who run a service for others: [systemd](@/docs/systemd.md) or a
+  [container](@/docs/container.md), [TLS](@/docs/tls.md), [limits](@/docs/limits.md),
+  [sizing](@/docs/sizing.md), [backup](@/docs/backup.md) and
   [monitoring](@/docs/monitoring.md).
 - **Issuers** who sign statements about releases, records or logs: the
   [client](@/docs/client.md) and its exit codes.
-- **Those who check**: a receipt with `scitt-client verify`, or a whole log with
-  `scitt-server verify`. Neither needs a network.
+- **Those who check**: a receipt with `scitt-client verify`, without a network, or a whole log
+  with a [copy](@/docs/copies.md) of it.
 - **Developers** of programs that sign or check: the [library](@/docs/library.md)
   and the [HTTP interface](@/docs/http-api.md).

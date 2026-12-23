@@ -1,7 +1,7 @@
 +++
 title = "Cryptography"
 description = "The standards in use, AWS-LC or OpenSSL, and what the project does not claim."
-weight = 33
+weight = 43
 
 [extra]
 group = "concepts"
@@ -18,6 +18,7 @@ for signatures, hashes or key exchange.
 | Digest of a file | SHA-256, SHA-384 or SHA-512 | FIPS 180-4, [RFC 9995](https://www.rfc-editor.org/rfc/rfc9995.html) |
 | Receipts | ML-DSA-65, or ML-DSA-87, and ES256 beside it if the operator wants | [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final), [RFC 9942](https://www.rfc-editor.org/rfc/rfc9942.html) |
 | Checkpoints, cosignatures of the witness | ML-DSA-44, and Ed25519 beside it if the operator wants | FIPS 204, [FIPS 186-5](https://csrc.nist.gov/pubs/fips/186-5/final), [C2SP](https://c2sp.org/tlog-checkpoint) |
+| Certificates of issuers | ML-DSA-65 or ML-DSA-87, unless the policy says otherwise for an issuer | FIPS 204, [RFC 5280](https://www.rfc-editor.org/rfc/rfc5280.html), [RFC 9360](https://www.rfc-editor.org/rfc/rfc9360.html) |
 | Key exchange in TLS 1.3 | X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024 | [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final), [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html) |
 
 [Post-quantum](@/docs/post-quantum.md) says what they protect, and how to allow
@@ -32,7 +33,7 @@ weaker ones.
 | ES256, ESP256 | -7, -9 | P-256 | No |
 | ES384, ESP384 | -35, -51 | P-384 | No |
 | Ed25519, EdDSA | -19, -8 | Ed25519 | No |
-| PS256 | -37 | RSA, 2048 to 8192 bits | No |
+| PS256, PS384, PS512 | -37, -38, -39 | RSA, 2048 to 8192 bits | No |
 | RS256 | -257 | RSA, 2048 to 8192 bits | No |
 
 The library reads all of them. A service takes ML-DSA from every issuer in its
@@ -57,12 +58,12 @@ give the same answer to the same input.
 - **Nothing is validated under FIPS 140-3**, or anything else. AWS-LC and OpenSSL
   exist in validated forms too, and using a library does not make a program
   validated.
-- **Private keys are not encrypted** in their files, and keys in hardware are not
-  supported.
+- **Private keys are not encrypted** in their files. The keys of operators and issuers can
+  be [in a device](@/docs/signers.md) instead.
 
 ## How the code is held to it
 
-- `unsafe` is forbidden in all three crates.
+- `unsafe` is forbidden in all crates.
 - Everything from outside is read in one strict form and within limits, and each
   parser is fuzzed every night.
 - The [test vectors](https://github.com/NormB/scitt-server/tree/main/docs/vectors)

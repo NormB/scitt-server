@@ -1,7 +1,7 @@
 +++
 title = "Threat model and limits"
 description = "What a service protects against, what it does not, and what you have to trust its operator for."
-weight = 34
+weight = 44
 
 [extra]
 group = "concepts"
@@ -26,12 +26,14 @@ planned.
 |---|---|---|---|
 | Somebody on the network | Reads or changes traffic | TLS; statements and receipts are signed | They see who talks to whom |
 | Somebody who records traffic | Reads it years later with a quantum computer | TLS only with ML-KEM | A classical connection, if the operator allows it with `--allow-classical-tls` |
-| Any client | Sends many requests | Limits on size, time, connections and waiting requests | **No rate limits.** A flood needs help from the network |
+| Any client | Sends many requests | Limits on size, time and waiting requests, and [limits for each client](@/docs/limits.md) | A flood from many addresses needs help from the network |
 | Any client | Sends malformed input | Strict parsing, limits, fuzzing, no `unsafe` | Faults in libraries |
 | A listed issuer | Registers false statements, or text dressed as a digest | It is signed in its name, for ever; the policy can remove it | What is registered stays |
 | Somebody with the database | Changes, removes or reorders entries | Each start and `verify` find it | **A changed time is not found**: it is not in the tree |
-| A careless operator | Restores an old backup | The [anchor file](@/docs/backup.md) | A copy elsewhere, with an anchor file of its own |
-| A dishonest operator | Shows two versions of the log, or backdates | Kept checkpoints prove it, if somebody compares them | **The log does not send its checkpoints to witnesses yet**, so nobody has to notice |
+| A careless operator | Restores an old backup | The [anchor file](@/docs/backup.md), and the witnesses | A copy elsewhere, with an anchor file of its own |
+| A dishonest operator | Shows two versions of the log, or backdates | [Witnesses](@/docs/witnesses.md) sign only one version. A [copy](@/docs/copies.md) notices a second one | **A log whose policy names no witnesses.** Too many dishonest witnesses. The time is still the word of the operator |
+| A thief of the key of an issuer | Registers in its name | [`follow --watch-issuer`](@/docs/copies.md#watch-your-name) shows it to the issuer | What is registered stays |
+| Somebody who controls an authority that the policy names | Registers in the name of an issuer | The policy shows the [certificate](@/docs/issuer-certificates.md) | **Revocation is not checked** |
 | A thief of the receipt key | Forges receipts | The operator [withdraws the key](@/docs/change-keys.md#if-a-receipt-key-was-stolen), and `scitt-client` refuses its receipts | Whoever does not fetch the statement about the keys |
 | A thief of the operator key | Admits issuers, names other keys | Each change is an entry that everybody can read, and has to be applied on the server | A thief who has the server too |
 | An operator who runs a [witness](@/docs/witness.md) for a log | Helps that log to show two versions | | A quorum of one: whoever needs more asks several witnesses that know nothing of each other |

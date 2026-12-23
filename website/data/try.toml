@@ -16,12 +16,9 @@ cargo install --locked scitt-server@{scitt-server}
 
 [[steps]]
 title = "Make a certificate for TLS"
-note = "It signs itself, which is enough for a first try. It is classical. The key exchange is post-quantum all the same (ML-KEM, FIPS 203)."
+note = "cert.pem and key.pem are for the service, ca.pem is for its clients. That is enough for a first try. The certificate is classical. The key exchange is post-quantum all the same (ML-KEM, FIPS 203)."
 code = '''
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 \
-  -subj /CN=localhost -addext subjectAltName=DNS:localhost \
-  -addext basicConstraints=critical,CA:FALSE -keyout key.pem -out cert.pem
-chmod 600 key.pem
+scitt-server cert create --name localhost --dir ./tls
 '''
 
 [[steps]]
@@ -38,8 +35,8 @@ title = "Start the service, and leave it running"
 serves = true
 note = "If port 8443 is taken, use another one in all commands."
 code = '''
-scitt-server serve --data ./log --listen 127.0.0.1:8443 \
-  --tls-cert cert.pem --tls-key key.pem
+scitt-server serve --data ./log \
+  --tls-cert tls/cert.pem --tls-key tls/key.pem
 '''
 
 [[steps]]
@@ -48,7 +45,7 @@ note = "The file, here release.tar.gz, can be any file of yours. Of the file its
 code = '''
 scitt-client sign --key issuer.pem --issuer https://issuer.example \
   --subject urn:example:release:2.1 --out release.statement release.tar.gz
-scitt-client register --url https://localhost:8443 --ca cert.pem \
+scitt-client register --url https://localhost:8443 --ca tls/ca.pem \
   --service-key log/receipt-public-key.pem \
   --out release.receipt release.statement
 '''
