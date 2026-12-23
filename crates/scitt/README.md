@@ -114,8 +114,8 @@ tree::verify_inclusion(&tree::leaf_hash(b"second"), 1, 3, &path, &root)?;
 | ES256, ESP256 | -7, -9 | P-256 |
 | ES384, ESP384 | -35, -51 | P-384 |
 | Ed25519, `EdDSA` | -19, -8 | Ed25519 |
-| ML-DSA-65 | -49 | ML-DSA-65, against quantum computers |
-| ML-DSA-87 | -50 | ML-DSA-87, against quantum computers |
+| ML-DSA-65 | -49 | ML-DSA-65, post-quantum ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)) |
+| ML-DSA-87 | -50 | ML-DSA-87, post-quantum ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)) |
 | PS256, RS256 | -37, -257 | RSA from 2048 bits, for statements only. PS256 is the better one |
 
 Checkpoints are signed with Ed25519 or ML-DSA-44, as C2SP specifies.

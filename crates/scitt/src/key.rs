@@ -4,11 +4,11 @@
 //!
 //! Every algorithm is one of the
 //! [Digital Signature Standard](https://csrc.nist.gov/pubs/fips/186-5/final)
-//! or of [ML-DSA](https://csrc.nist.gov/pubs/fips/204/final), which is meant
-//! to resist quantum computers. A new user takes [`Algorithm::Es256`] today,
-//! [`Algorithm::MlDsa65`] for signatures that have to hold for decades, or
-//! both, on two statements or two receipts. RSA is for issuers who have such a
-//! key already.
+//! or of [ML-DSA](https://csrc.nist.gov/pubs/fips/204/final) (FIPS 204), the
+//! post-quantum one. A new user takes [`Algorithm::MlDsa65`], because the
+//! signatures of a log have to hold for as long as the log lives. The others
+//! are for exchange with programs that do not know ML-DSA, and RSA for issuers
+//! who have such a key already.
 //!
 //! What this crate writes is signed by the caller, over bytes that it hands
 //! out. It holds a private key only with the feature `signer`.
@@ -45,6 +45,16 @@ pub enum KeyType {
 }
 
 impl KeyType {
+    /// Whether signatures by this key are post-quantum: true for ML-DSA
+    /// ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)) only.
+    #[must_use]
+    pub const fn is_post_quantum(self) -> bool {
+        match self {
+            Self::MlDsa44 | Self::MlDsa65 | Self::MlDsa87 => true,
+            Self::P256 | Self::P384 | Self::Ed25519 | Self::Rsa => false,
+        }
+    }
+
     /// The length of the raw key in bytes. `None` for RSA, where keys differ.
     const fn key_len(self) -> Option<usize> {
         Some(match self {
@@ -212,6 +222,13 @@ impl Algorithm {
             Self::MlDsa87 => KeyType::MlDsa87,
             Self::Ps256 | Self::Rs256 => KeyType::Rsa,
         }
+    }
+
+    /// Whether signatures by this algorithm are post-quantum: true for ML-DSA
+    /// ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)) only.
+    #[must_use]
+    pub const fn is_post_quantum(self) -> bool {
+        self.key_type().is_post_quantum()
     }
 
     const fn scheme(self) -> Scheme {

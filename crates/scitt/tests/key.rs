@@ -439,3 +439,18 @@ fn a_key_is_shown_by_its_thumbprint() {
     let expected = format!("PublicKey(Ed25519 {})", hex::encode(key.thumbprint()));
     assert_eq!(format!("{key:?}"), expected, "the debug text");
 }
+
+#[test]
+fn only_ml_dsa_is_post_quantum() {
+    let types = [KeyType::MlDsa44, KeyType::MlDsa65, KeyType::MlDsa87];
+    assert!(types.into_iter().all(KeyType::is_post_quantum), "ML-DSA");
+    let types = [KeyType::P256, KeyType::P384, KeyType::Ed25519, KeyType::Rsa];
+    assert!(!types.into_iter().any(KeyType::is_post_quantum), "the others");
+    let numbers: Vec<i64> = STATEMENT_ALGORITHMS
+        .into_iter()
+        .chain([Algorithm::EdDsa])
+        .filter(|algorithm| algorithm.is_post_quantum())
+        .map(Algorithm::number)
+        .collect();
+    assert_eq!(numbers, [-49, -50], "the algorithms");
+}
