@@ -624,3 +624,11 @@ proptest! {
         let _ = line.parse::<KeyLine>();
     }
 }
+
+#[test]
+fn only_the_ml_dsa_signature_is_post_quantum() {
+    assert!(SignatureType::MlDsa44Cosignature.is_post_quantum(), "type 6");
+    for classical in [SignatureType::Ed25519, SignatureType::Ed25519Cosignature] {
+        assert!(!classical.is_post_quantum(), "{classical:?}");
+    }
+}

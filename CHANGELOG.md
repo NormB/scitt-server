@@ -8,7 +8,14 @@ where to read more; sections up to 23 December 2026 have an older, shorter form.
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- **`scitt`: `is_post_quantum` says whether a signature is ML-DSA (FIPS 204).**
+  - Effect: key types, algorithms and the signature types of checkpoints have
+    it, so a program needs no list of its own.
+  - Do: Nothing.
+  - Limit: The library still reads and checks classical signatures.
+  - Docs: [Library](crates/scitt/README.md)
 
 ## [scitt-server 0.1.0-alpha.2] - 2026-12-23
 

@@ -118,6 +118,13 @@ impl SignatureType {
         }
     }
 
+    /// Whether the signature is post-quantum: true for ML-DSA
+    /// ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)) only.
+    #[must_use]
+    pub const fn is_post_quantum(self) -> bool {
+        self.key_type().is_post_quantum()
+    }
+
     /// Refuses the time 0 of ML-DSA. It marks a signature over a part of the
     /// tree, which does not say that this is the newest state of the log.
     const fn check_time(self, time: u64) -> Result<(), Error> {
@@ -512,8 +519,8 @@ impl SignedCheckpoint {
     /// Checks that the log signed the checkpoint, and which witnesses did.
     ///
     /// `log` has the keys of the log. One that signed is enough, and the
-    /// result says which did. A caller who wants a signature against quantum
-    /// computers gives the ML-DSA key alone. Keys with another name than the
+    /// result says which did. A caller who wants a post-quantum signature
+    /// (ML-DSA, FIPS 204) gives the ML-DSA key alone. Keys with another name than the
     /// checkpoint's origin do not count.
     ///
     /// Signatures by keys that are not given are ignored. Two of the
