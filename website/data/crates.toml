@@ -23,8 +23,8 @@ text = "Makes and checks statements, receipts, checkpoints and proofs. Opens no 
 name = "scitt-server"
 what = "Server"
 state = "alpha"
-version = "0.1.0-alpha.1"
-text = "The transparency service: one program and one SQLite file. It has no TLS, no witnesses and no protection against an old backup yet, and its users have to trust its operator."
+version = "0.1.0-alpha.2"
+text = "The transparency service: one program and one SQLite file, with TLS. It notices that it was started from an old copy, as long as its anchor file is kept. It has no witnesses yet, so its users have to trust its operator."
 
 [[crates]]
 name = "scitt-client"
