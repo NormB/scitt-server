@@ -28,6 +28,9 @@
   --fg: #0f172a;
   --muted: #475569;
   --line: #e2e8f0;
+  --warn-bg: #fef3c7;
+  --warn-edge: #b45309;
+  --warn-label: #7c2d12;
   // The edge of a control (the search box, a button): 3:1 or more against
   // the page, which --line, a divider, is not (WCAG 1.4.11).
   --edge: #64748b;
@@ -52,6 +55,9 @@
     --fg: #e6e8eb;
     --muted: #a3adbb;
     --line: #232b37;
+    --warn-bg: #2b2111;
+    --warn-edge: #f59e0b;
+    --warn-label: #fcd34d;
     --edge: #8a95a5;
     --panel: #10161f;
     --raised: #151c27;
@@ -118,6 +124,12 @@ pre:focus-visible, table:focus-visible { outline-offset: 0; }
 
 // The page's content.
 .page { max-width: 80rem; margin: 0 auto; padding: 1rem; }
+
+.legal-notice { padding: 0.9rem 1.25rem 1rem; border: 1px solid var(--warn-edge); border-left-width: 6px; border-radius: var(--radius); background: var(--warn-bg); color: var(--fg); }
+.legal-notice a { color: inherit; font-weight: 600; }
+.legal-notice > h2 { font-size: clamp(1.15rem, 3vw, 1.4rem); margin: 0 0 0.35rem; }
+.legal-notice p { margin: 0; }
+.legal-notice .legal-label { margin-bottom: 0.3rem; font-size: 0.78rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--warn-label); }
 
 .foot { border-top: 1px solid var(--line); background: var(--panel); color: var(--muted); font-size: 0.94rem; padding: 3rem 1rem 1.5rem; margin-top: 5rem; }
 .foot-inner { max-width: 80rem; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr)); gap: 2rem; }

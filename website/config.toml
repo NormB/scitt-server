@@ -22,6 +22,8 @@ internal_level = "error"
 [extra]
 repo = "https://github.com/NormB/scitt-server"
 sponsors_url = "https://github.com/sponsors/NormB"
+author = "Norm Brandinger"
+linkedin_url = "https://www.linkedin.com/in/nbrandinger"
 # Where "Get started" leads: the first page of the first visit.
 start_link = "@/docs/install.md"
 # The groups of the documentation's sidebar and index, in the order shown: the

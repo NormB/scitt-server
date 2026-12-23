@@ -8,6 +8,14 @@
 {# What each crate is today; website/data/crates.toml explains the states. #}
 {% set today = load_data(path="data/crates.toml") %}
 {% set labels = {"planned": "Not started", "building": "Being built", "released": "Released"} %}
+{# What nobody can take back, before anything else. The label is text, so that the
+   warning does not rest on color. #}
+<aside class="legal-notice" role="note" aria-labelledby="legal-notice-title">
+  <p class="legal-label">Important</p>
+  <h2 id="legal-notice-title">{{ x.public_title }}</h2>
+  <p>{{ x.public_notice | markdown(inline=true) | safe }}</p>
+</aside>
+
 <section class="hero">
   <img class="hero-mark" src="{{ get_url(path='favicon.svg') }}" alt="" width="88" height="88">
   <p class="eyebrow">{{ x.eyebrow }}</p>

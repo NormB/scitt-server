@@ -38,6 +38,8 @@ peers.
 > **What is registered is public and stays.** Issuer, subject and digest of a
 > statement cannot be taken back. Never put personal data in them, and never the
 > bare digest of something that can be guessed.
+> [Personal data and the law](https://scitt-server.com/docs/personal-data/) has the reasons
+> and the sources.
 
 Three crates are on crates.io:
 
