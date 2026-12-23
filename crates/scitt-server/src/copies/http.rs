@@ -16,7 +16,7 @@ use tokio::task::JoinHandle;
 
 use super::Network;
 use crate::Error;
-use crate::outgoing::{Address, Caller};
+use crate::outgoing::{self, Address, Caller};
 
 /// The time for one answer. A bundle of statements is long, and a line can be
 /// slow.
@@ -72,8 +72,11 @@ impl Service {
         let caller = Caller::new(
             std::iter::once(&address),
             network.authorities.as_deref(),
-            network.allow_classical_tls,
-            "--allow-classical-tls-to-log",
+            network.demands,
+            outgoing::Options {
+                allow: "--allow-classical-tls-to-log",
+                require: "--require-post-quantum-certificate-of-log",
+            },
         )?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)

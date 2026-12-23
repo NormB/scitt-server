@@ -611,7 +611,9 @@ fn a_log_of_scitt_server_is_asked_and_signed_for() {
 fn a_stolen_key_makes_no_other_log() {
     let log = Log::new(Algorithm::MlDsa65);
     let made = log.beside("tls");
-    scitt_server::make_certificate(&made, &["127.0.0.1".to_owned()], 90).expect("a certificate");
+    let both = scitt_server::MadeCertificates::Both;
+    scitt_server::make_certificate(&made, &["127.0.0.1".to_owned()], 90, both)
+        .expect("a certificate");
     let forged = Directory::new();
     forged_certificate(forged.path(), &made);
     let keys = std::fs::read_to_string(log.path().join("checkpoint-public-keys.txt"));

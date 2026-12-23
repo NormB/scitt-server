@@ -75,7 +75,9 @@ Out of scope, because they are known and documented:
 | OpenSSL 3.5 or later | X25519MLKEM768 |
 
 `--allow-classical-tls` adds secp256r1, secp384r1 and TLS 1.2, which has no
-post-quantum group. Certificates are classical. Using these libraries
+post-quantum group. A service can have a certificate with ML-DSA (FIPS 204) beside a
+classical one, and clients can demand it; the
+[server's README](crates/scitt-server/README.md#certificates) says how. Using these libraries
 does not make a program validated: nothing here is, under FIPS 140-3 or anything
 else.
 

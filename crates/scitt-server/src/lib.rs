@@ -69,7 +69,7 @@ mod tls;
 mod verify;
 pub mod witness;
 
-pub use certificate::make_certificate;
+pub use certificate::{MadeCertificates, make_certificate};
 pub use copies::{
     Filter, Followed, Found, PublicLog, Restored, SearchedCopy, Watch, export, follow, restore,
     search, verify_public,

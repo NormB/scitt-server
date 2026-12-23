@@ -26,6 +26,7 @@ pub use restore::{Restored, restore};
 pub use search::{Filter, Found, SearchedCopy, search};
 
 use crate::tiles::{HASHES, root_of};
+use crate::tls::Demands;
 use crate::verify::{NewestCheckpoint, Verified};
 use crate::{Error, ErrorKind};
 use replay::{Checked, CheckedNote, Known, Replay, fork};
@@ -55,7 +56,7 @@ fn part(len: usize) -> usize {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Network {
     authorities: Option<PathBuf>,
-    allow_classical_tls: bool,
+    demands: Demands,
     allow_http: bool,
 }
 
@@ -114,7 +115,18 @@ impl PublicLog {
     /// Allows a connection without the post-quantum key exchange ML-KEM of FIPS 203.
     #[must_use]
     pub const fn allow_classical_tls(mut self) -> Self {
-        self.network.allow_classical_tls = true;
+        self.network.demands.allow_classical = true;
+        self
+    }
+
+    /// Demands that the service and all who vouch for its certificate sign with ML-DSA
+    /// ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)). A classical signature
+    /// is then refused, before anything is sent. As far as we know no public
+    /// authority issues such certificates, so this goes together with
+    /// [`authorities`](Self::authorities).
+    #[must_use]
+    pub const fn require_post_quantum_certificate(mut self) -> Self {
+        self.network.demands.post_quantum_certificate = true;
         self
     }
 

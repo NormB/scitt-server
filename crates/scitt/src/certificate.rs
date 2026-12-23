@@ -669,6 +669,25 @@ const ALGORITHMS: &[Algorithm] = {
     ]
 };
 
+static ML_DSA: [Algorithm; 3] = {
+    use KeyType::{MlDsa44, MlDsa65, MlDsa87};
+    use Scheme::Usual;
+    [
+        algorithm(MlDsa44, Usual, alg_id::ML_DSA_44, alg_id::ML_DSA_44),
+        algorithm(MlDsa65, Usual, alg_id::ML_DSA_65, alg_id::ML_DSA_65),
+        algorithm(MlDsa87, Usual, alg_id::ML_DSA_87, alg_id::ML_DSA_87),
+    ]
+};
+
+/// ML-DSA-44, ML-DSA-65 and ML-DSA-87
+/// ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)) in the form that rustls
+/// takes, checked by the library that this build has. They are for TLS: paths of
+/// issuers do not take ML-DSA-44.
+#[must_use]
+pub fn ml_dsa() -> [&'static dyn SignatureVerificationAlgorithm; 3] {
+    ML_DSA.each_ref().map(|one| one as &dyn SignatureVerificationAlgorithm)
+}
+
 impl SignatureVerificationAlgorithm for Algorithm {
     fn verify_signature(
         &self,

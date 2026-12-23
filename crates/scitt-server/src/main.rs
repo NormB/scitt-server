@@ -23,8 +23,8 @@ use scitt::checkpoint::KeyLine;
 use scitt::key::{Algorithm, KeyType, PublicKey};
 use scitt_server::witness::{self, EvidenceKind, Witness, WitnessOptions};
 use scitt_server::{
-    Change, ClientLimits, ErrorKind, Filter, Found, KeyChanges, KeyState, Network, PolicyChanges,
-    PublicLog, ReceiptKey, Service, Setup, Tls, Watch, WitnessAccess,
+    Change, ClientLimits, ErrorKind, Filter, Found, KeyChanges, KeyState, MadeCertificates,
+    Network, PolicyChanges, PublicLog, ReceiptKey, Service, Setup, Tls, Watch, WitnessAccess,
 };
 use signer_command::KeyOptions;
 use tokio::signal::unix::{SignalKind, signal};
@@ -204,25 +204,52 @@ enum Command {
 
 #[derive(Debug, Subcommand)]
 enum CertCommand {
-    /// Write cert.pem and key.pem for --tls-cert and --tls-key, and ca.pem, which
-    /// clients take with --ca. Nobody else trusts the certificate: a public
-    /// service needs one of a public certificate authority. The key that signed
-    /// it is not kept. It is classical (ECDSA with P-256). The key exchange of
-    /// TLS is post-quantum all the same (ML-KEM, FIPS 203).
+    /// Write two certificates for --tls-cert and --tls-key, and ca.pem, which
+    /// clients take with --ca. One is post-quantum, with ML-DSA-65 of FIPS 204
+    /// (ml-dsa-cert.pem, ml-dsa-key.pem), and one is classical, with ECDSA and
+    /// P-256 (cert.pem, key.pem), for clients that have no ML-DSA in TLS. Nobody
+    /// else trusts them: a public service needs one of a public certificate
+    /// authority. The keys that signed them are not kept.
     Create {
         /// The name or the IP address of the host in the URL of the service.
         /// Can be repeated. With localhost the certificate is for the loopback
         /// addresses too, of IPv4 and IPv6.
         #[arg(long, required = true)]
         name: Vec<String>,
-        /// The directory for the two files. It is made if it is not there. A
+        /// The directory for the files. It is made if it is not there. If it is,
+        /// nobody else may write in it. A
         /// file in it is never written over.
         #[arg(long)]
         dir: PathBuf,
         /// For how many days the certificate is good, at most 397.
         #[arg(long, default_value_t = 90)]
         days: u16,
+        /// Which certificates to make. A client that has no ML-DSA in TLS cannot
+        /// connect to a service that has only the one with it.
+        #[arg(long, value_enum, default_value_t = CertificateAlgorithm::Both)]
+        algorithm: CertificateAlgorithm,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum CertificateAlgorithm {
+    /// One of each.
+    Both,
+    /// Post-quantum: FIPS 204.
+    #[value(name = "ml-dsa-65")]
+    MlDsa65,
+    /// Classical: ECDSA with P-256.
+    Es256,
+}
+
+impl From<CertificateAlgorithm> for MadeCertificates {
+    fn from(algorithm: CertificateAlgorithm) -> Self {
+        match algorithm {
+            CertificateAlgorithm::Both => Self::Both,
+            CertificateAlgorithm::MlDsa65 => Self::MlDsa,
+            CertificateAlgorithm::Es256 => Self::Classical,
+        }
+    }
 }
 
 const RESTORE_LIMITS: &str = "\
@@ -265,6 +292,12 @@ struct Trust {
     /// Ask the log over TLS without ML-KEM too, and over TLS 1.2.
     #[arg(long)]
     allow_classical_tls_to_log: bool,
+    /// Take only certificates with ML-DSA (FIPS 204) from the log: the server's own
+    /// and those that vouch for it. The connection fails before anything is sent
+    /// if there is a classical signature. As far as we know no public authority
+    /// issues such certificates, so this goes with --ca.
+    #[arg(long)]
+    require_post_quantum_certificate_of_log: bool,
     /// Ask a log with an http URL too, on a loopback address only.
     #[arg(long)]
     allow_http_to_log: bool,
@@ -396,6 +429,12 @@ struct WitnessConnection {
     /// Ask witnesses over TLS without ML-KEM too, and over TLS 1.2.
     #[arg(long)]
     allow_classical_tls_to_witnesses: bool,
+    /// Take only certificates with ML-DSA (FIPS 204) from witnesses: the server's own
+    /// and those that vouch for it. The connection fails before anything is sent
+    /// if there is a classical signature. As far as we know no public authority
+    /// issues such certificates, so this goes with --witness-ca.
+    #[arg(long)]
+    require_post_quantum_certificate_of_witnesses: bool,
     /// Ask witnesses that have an http URL with a loopback address too.
     #[arg(long)]
     allow_http_to_witnesses: bool,
@@ -413,6 +452,9 @@ impl WitnessConnection {
         }
         if self.allow_classical_tls_to_witnesses {
             access = access.allow_classical_tls();
+        }
+        if self.require_post_quantum_certificate_of_witnesses {
+            access = access.require_post_quantum_certificate();
         }
         if self.allow_http_to_witnesses {
             access = access.allow_http();
@@ -511,11 +553,16 @@ struct Doors {
     /// and the root. `scitt-server cert create` makes one for a first try. The
     /// service does not start without one, unless --plain-http or
     /// --insecure-plain-http-on-network is there. It is read again at a SIGHUP.
+    /// With a second one, one of them has a key for ML-DSA (FIPS 204) and one a
+    /// classical key. Every client that offers ML-DSA gets that one, and any other
+    /// the classical one. So give the clients the authority of the one with ML-DSA
+    /// (their --ca) before the service gets it: without that they cannot connect.
     #[arg(long, value_name = "FILE", requires = "tls_key")]
-    tls_cert: Option<PathBuf>,
-    /// A PEM file with the private key of the certificate.
+    tls_cert: Vec<PathBuf>,
+    /// A PEM file with the private key of the certificate. With two certificates,
+    /// the keys are in the same order.
     #[arg(long, value_name = "FILE", requires = "tls_cert")]
-    tls_key: Option<PathBuf>,
+    tls_key: Vec<PathBuf>,
     /// Let TLS clients in that have no post-quantum key exchange (ML-KEM), and
     /// TLS 1.2. Whoever records such a connection now can read it once a
     /// quantum computer can break elliptic curves.
@@ -593,6 +640,17 @@ struct WitnessServeOptions {
     network: Doors,
     #[command(flatten)]
     connections: Connections,
+    #[command(flatten)]
+    asked: LogConnection,
+    /// Take the clock of this machine for right, after you have looked at it.
+    /// Needed once if a log was silent for more than 366 days.
+    #[arg(long)]
+    confirm_clock: bool,
+}
+
+/// How the logs are asked for their checkpoints.
+#[derive(Debug, Args)]
+struct LogConnection {
     /// Trust only the certificate authorities in this PEM file when a log is
     /// asked, and not those of the system.
     #[arg(long, value_name = "PEM")]
@@ -600,13 +658,15 @@ struct WitnessServeOptions {
     /// Ask logs over TLS without ML-KEM too, and over TLS 1.2.
     #[arg(long)]
     allow_classical_tls_to_logs: bool,
+    /// Take only certificates with ML-DSA (FIPS 204) from logs: the server's own
+    /// and those that vouch for it. The connection fails before anything is sent
+    /// if there is a classical signature. As far as we know no public authority
+    /// issues such certificates, so this goes with --ca.
+    #[arg(long)]
+    require_post_quantum_certificate_of_logs: bool,
     /// Ask logs with an http URL too, on a loopback address only.
     #[arg(long)]
     allow_http_to_logs: bool,
-    /// Take the clock of this machine for right, after you have looked at it.
-    /// Needed once if a log was silent for more than 366 days.
-    #[arg(long)]
-    confirm_clock: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -911,8 +971,8 @@ fn main() -> ExitCode {
         Command::Search(options) => search(&options),
         Command::Export { data, out } => export(&data, &out),
         Command::Restore(options) => restore(&options),
-        Command::Cert(CertCommand::Create { name, dir, days }) => {
-            create_certificate(&dir, &name, days)
+        Command::Cert(CertCommand::Create { name, dir, days, algorithm }) => {
+            create_certificate(&dir, &name, days, algorithm)
         }
         Command::Backup { data, out } => backup(&data, &out),
         Command::Policy(PolicyCommand::Next { data, issuers, remove_issuer, witnesses }) => {
@@ -1059,25 +1119,48 @@ fn is_http(service: &Service) -> bool {
     service.url().starts_with("http://")
 }
 
-fn create_certificate(directory: &Path, names: &[String], days: u16) -> Outcome {
-    let end = scitt_server::make_certificate(directory, names, days)?;
+fn create_certificate(
+    directory: &Path,
+    names: &[String],
+    days: u16,
+    algorithm: CertificateAlgorithm,
+) -> Outcome {
+    let end = scitt_server::make_certificate(directory, names, days, algorithm.into())?;
     let directory = directory.display();
     let is_ipv6 = names[0].parse::<Ipv6Addr>().is_ok();
     let host = if is_ipv6 { format!("[{}]", names[0]) } else { names[0].clone() };
-    say!("The certificate for {} is good until {end}.", names.join(", "));
-    say!(
-        "Start:  scitt-server serve --tls-cert {directory}/cert.pem --tls-key {directory}/key.pem ..."
-    );
+    let classical = format!(" --tls-cert {directory}/cert.pem --tls-key {directory}/key.pem");
+    let ml_dsa =
+        format!(" --tls-cert {directory}/ml-dsa-cert.pem --tls-key {directory}/ml-dsa-key.pem");
+    let (start, keys) = match algorithm {
+        CertificateAlgorithm::Es256 => (classical, "key.pem"),
+        CertificateAlgorithm::MlDsa65 => (ml_dsa, "ml-dsa-key.pem"),
+        CertificateAlgorithm::Both => (ml_dsa + &classical, "key.pem and ml-dsa-key.pem"),
+    };
+    say!("Good until {end}, for {}.", names.join(", "));
+    say!("Start:  scitt-server serve{start} ...");
     say!("Client: scitt-client ... --url https://{host}:8443 --ca {directory}/ca.pem");
-    say!("Give ca.pem to the clients, and key.pem to nobody.");
+    say!("Give ca.pem to the clients, and {keys} to nobody.");
     say!(
-        "Renew:  before {end}, make a new one in a new directory. Add its ca.pem to the file of\n\
-         --ca of each client. Then copy its cert.pem and key.pem over the old ones, and send the\n\
+        "Renew:  before {end}, run this again with a new directory. Add its ca.pem to the file of\n\
+         --ca of each client. Then copy the other new files over the old ones, and send the\n\
          service a SIGHUP."
     );
     say!(
-        "It is a classical certificate (ECDSA with P-256). The key exchange is post-quantum all \
-         the same (ML-KEM, FIPS 203)."
+        "{}",
+        match algorithm {
+            CertificateAlgorithm::Es256 =>
+                "It is a classical certificate (ECDSA with P-256). The key exchange is post-quantum \
+                 all the same (ML-KEM, FIPS 203).",
+            CertificateAlgorithm::MlDsa65 =>
+                "It is a post-quantum certificate (ML-DSA-65, FIPS 204). A client that has no \
+                 ML-DSA in TLS cannot connect.",
+            CertificateAlgorithm::Both =>
+                "A client gets the post-quantum certificate (ML-DSA-65, FIPS 204) if it can check \
+                 it, and the classical one (ECDSA with P-256) if not. ca.pem trusts both: only a \
+                 client with --require-post-quantum-certificate keeps out somebody who can break \
+                 ECDSA.",
+        }
     );
     Ok(())
 }
@@ -1337,8 +1420,12 @@ fn listen(address: SocketAddr) -> Result<TcpListener, String> {
 /// one that somebody did ask for. Returns the files for TLS.
 fn check_network(network: &Doors) -> Result<Option<Tls>, String> {
     let address = network.listen;
-    let tls = network.tls_cert.as_ref().zip(network.tls_key.as_ref());
-    let tls = tls.map(|(cert, key)| Tls::new(cert, key));
+    if network.tls_cert.len() != network.tls_key.len() {
+        return Err("each --tls-cert needs its --tls-key, in the same order".to_owned());
+    }
+    let mut pairs = network.tls_cert.iter().zip(&network.tls_key);
+    let tls = pairs.next().map(|(cert, key)| Tls::new(cert, key));
+    let tls = tls.map(|tls| pairs.fold(tls, |tls, (cert, key)| tls.and(cert, key)));
     let tls = if network.allow_classical_tls { tls.map(Tls::allow_classical) } else { tls };
     if tls.is_none() {
         let is_loopback = address.ip().is_loopback();
@@ -1562,13 +1649,16 @@ fn serve_witness(options: &WitnessServeOptions) -> Outcome {
     if options.confirm_clock {
         more = more.confirm_clock();
     }
-    if let Some(file) = &options.ca {
+    if let Some(file) = &options.asked.ca {
         more = more.authorities(file);
     }
-    if options.allow_classical_tls_to_logs {
+    if options.asked.allow_classical_tls_to_logs {
         more = more.allow_classical_tls();
     }
-    if options.allow_http_to_logs {
+    if options.asked.require_post_quantum_certificate_of_logs {
+        more = more.require_post_quantum_certificate();
+    }
+    if options.asked.allow_http_to_logs {
         more = more.allow_http();
     }
     let witness = Witness::open(&options.data, &options.logs, &more)?;
@@ -1640,11 +1730,17 @@ fn public_log(from: &str, trust: &Trust) -> Result<PublicLog, Box<dyn std::error
     if trust.allow_classical_tls_to_log {
         log = log.allow_classical_tls();
     }
+    if trust.require_post_quantum_certificate_of_log {
+        log = log.require_post_quantum_certificate();
+    }
     if trust.allow_http_to_log {
-        eprintln!(
-            "PLAIN HTTP TO A LOG: while the log is down, any program on this machine can take \
-             its port and answer in its place (--allow-http-to-log)."
-        );
+        // With https and with a directory the option changes nothing.
+        if from.get(..5).is_some_and(|start| start.eq_ignore_ascii_case("http:")) {
+            eprintln!(
+                "PLAIN HTTP TO A LOG: while the log is down, any program on this machine can take \
+                 its port and answer in its place (--allow-http-to-log)."
+            );
+        }
         log = log.allow_http();
     }
     Ok(log)

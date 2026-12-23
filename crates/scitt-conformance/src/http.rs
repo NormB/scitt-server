@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use rustls::crypto::CryptoProvider;
 use rustls::crypto::aws_lc_rs::{default_provider, kx_group};
-use rustls::{NamedGroup, ProtocolVersion};
+use rustls::{NamedGroup, ProtocolVersion, SignatureScheme};
 use ureq::config::Config;
 use ureq::http::{HeaderMap, Uri};
 use ureq::tls::{Certificate, PemItem, RootCerts, TlsConfig, parse_pem};
@@ -111,6 +111,8 @@ pub(crate) struct Settings {
     pub(crate) query: Option<String>,
     pub(crate) token: Option<String>,
     pub(crate) classical_tls: bool,
+    /// Whether the service has to sign with ML-DSA.
+    pub(crate) only_ml_dsa: bool,
 }
 
 #[derive(Debug)]
@@ -191,7 +193,7 @@ impl Site {
             .user_agent(concat!("scitt-conformance/", env!("CARGO_PKG_VERSION")));
         if settings.base.is_https() {
             let roots = RootCerts::new_with_certs(&roots(authorities)?);
-            let provider = Arc::new(provider(settings.classical_tls));
+            let provider = Arc::new(provider(settings.classical_tls, settings.only_ml_dsa));
             let tls = TlsConfig::builder().root_certs(roots);
             config = config.tls_config(tls.unversioned_rustls_crypto_provider(provider).build());
         }
@@ -326,9 +328,24 @@ pub(crate) fn certificates(path: &Path) -> Result<Vec<Certificate<'static>>, Str
 
 /// TLS 1.3 with a key exchange that has ML-KEM
 /// ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)); with `classical` also
-/// everything else that rustls has.
-fn provider(classical: bool) -> CryptoProvider {
+/// everything else that rustls has. A signature with ML-DSA
+/// ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)) is asked for first, and
+/// with `only_ml_dsa` nothing else.
+fn provider(classical: bool, only_ml_dsa: bool) -> CryptoProvider {
     let mut provider = default_provider();
+    let signatures = &mut provider.signature_verification_algorithms;
+    let is_ml_dsa = |scheme: SignatureScheme| {
+        use SignatureScheme as S;
+        matches!(scheme, S::ML_DSA_44 | S::ML_DSA_65 | S::ML_DSA_87)
+    };
+    let mut mapping = signatures.mapping.to_vec();
+    mapping.sort_by_key(|(scheme, _)| !is_ml_dsa(*scheme));
+    if only_ml_dsa {
+        mapping.retain(|(scheme, _)| is_ml_dsa(*scheme));
+        signatures.all = Vec::leak(mapping.iter().flat_map(|(_, all)| *all).copied().collect());
+    }
+    // rustls wants them for as long as the program runs. This is asked for once.
+    signatures.mapping = Vec::leak(mapping);
     let post_quantum =
         vec![kx_group::X25519MLKEM768, kx_group::SECP256R1MLKEM768, kx_group::SECP384R1MLKEM1024];
     if classical {
@@ -355,6 +372,7 @@ mod tests {
             query: query.map(str::to_owned),
             token: None,
             classical_tls: false,
+            only_ml_dsa: false,
         };
         Site::new(settings, None).expect("a client")
     }
@@ -370,6 +388,7 @@ mod tests {
             query: None,
             token: Some("secret".to_owned()),
             classical_tls: false,
+            only_ml_dsa: false,
         };
         let site = Site::new(settings, None).expect("a client");
         let error = site.get(Target::Service("/"), "*/*").expect_err("nothing is sent");

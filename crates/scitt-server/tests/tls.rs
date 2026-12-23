@@ -50,8 +50,7 @@ fn a_made_certificate_serves_and_stays() {
     let made = create(&["--name", "localhost", "--name", "log.example"]);
     let shown = String::from_utf8(made.stdout).expect("a text");
     assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
-    for text in ["good until 2", "/ca.pem", "Renew: ", "classical certificate", "ML-KEM, FIPS 203"]
-    {
+    for text in ["Good until 2", "/ca.pem", "Renew: ", "ML-DSA-65, FIPS 204", "classical one"] {
         assert!(shown.contains(text), "{text}: {shown}");
     }
     let key = files.join("key.pem");
@@ -350,7 +349,12 @@ fn the_operator_hears_that_the_certificate_ends() {
     let files = log.beside("tls");
     let create = |days| {
         let _ = std::fs::remove_dir_all(&files);
-        let made = scitt_server::make_certificate(&files, &["127.0.0.1".to_owned()], days);
+        let made = scitt_server::make_certificate(
+            &files,
+            &["127.0.0.1".to_owned()],
+            days,
+            scitt_server::MadeCertificates::Classical,
+        );
         made.expect("a certificate");
     };
     create(13);
@@ -360,7 +364,12 @@ fn the_operator_hears_that_the_certificate_ends() {
     command.args(["--metrics", "127.0.0.1:0"]);
     let server = Server::run_with(command, file.into()).expect("it starts");
     let said = || std::fs::read_to_string(&errors).expect("the output");
-    let end = || common::witness::metric(&server, "scitt_tls_certificate_end_seconds");
+    let end = || {
+        common::witness::metric(
+            &server,
+            "scitt_tls_certificate_end_seconds{certificate=\"classical\"}",
+        )
+    };
     let now = std::time::SystemTime::UNIX_EPOCH.elapsed().expect("a time").as_secs_f64();
     assert!((end() - now - 13.0 * 86_400.0).abs() < 60.0, "{}", end());
     assert!(said().contains("CERTIFICATE ENDS: "), "{}", said());
