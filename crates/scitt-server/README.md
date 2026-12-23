@@ -508,6 +508,10 @@ checks the signature that comes back, and stores it.
 - `/tlog/1/checkpoint` is the newest checkpoint with enough signatures, and 404 before
   there is one. `/tlog/1/checkpoint/newest` is the newest of all, with the signatures
   so far.
+- `/entries/{id}/tlog-proof` is a file that shows, without a network, that the statement
+  is in the log at that checkpoint. `scitt-client fetch-proof` gets and checks it. The
+  status is 204 with `Retry-After` until the witnesses have signed, and 404 if there is
+  no such entry.
 - **At a start the witnesses are asked first what they know of the log**, for ten
   seconds at most. Nothing is registered before. A witness that does not answer in that
   time is reported, and asked again.
@@ -613,7 +617,6 @@ the start is refused. A log that is taken out of the file and put back keeps its
 ## What it does not do yet
 
 - No receipt waits for witnesses: the policy member `receipt_after_quorum` is refused.
-- `scitt-client` does not check the signatures of witnesses. The library does.
 - A log from which entries are lost for good can only be read: there is no way yet to
   start a successor.
 - **A changed time of registration is not found.** The time is in the signed

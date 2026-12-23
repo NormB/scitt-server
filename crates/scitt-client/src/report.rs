@@ -41,6 +41,7 @@ pub(crate) enum Exit {
     Classical = 11,
     ClassicalReceipt = 12,
     WithdrawnKey = 13,
+    Quorum = 14,
 }
 
 pub(crate) struct Failure {
@@ -130,6 +131,9 @@ impl From<Error> for Failure {
             Error::KeysStatus(_) | Error::Keys(_) => (Exit::Protocol, "no-keys", None),
             Error::KeysStatementStatus(_) => (Exit::Protocol, "no-keys-statement", None),
             Error::KeysStatement(_) => (Exit::Protocol, "keys-statement", None),
+            Error::PolicyStatementStatus(_) => (Exit::Protocol, "no-policy", None),
+            Error::PolicyStatement(_) => (Exit::Protocol, "policy", None),
+            Error::LogProofStatus(_) => (Exit::Protocol, "no-proof", None),
             Error::Ended { outcome, .. } => match outcome {
                 Outcome::Pending { location, .. } => (Exit::Pending, "pending", Some(location)),
                 Outcome::Refused { .. } => (Exit::Refused, "refused", None),

@@ -81,5 +81,6 @@ pub use service::{
     Applied, DraftKeys, KeyChanges, PolicyChanges, Registered, Service, Setup, Signed, apply,
     backup, classical_issuers, init, next_keys, next_policy, operator_keys, sign_change,
 };
+pub use store::EntryProof;
 pub use tls::Tls;
 pub use verify::{NewestCheckpoint, Verified, verify};

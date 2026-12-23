@@ -14,6 +14,8 @@ mod digest;
 mod files;
 mod issuer;
 mod keys;
+mod log_policy;
+mod proof;
 mod receipts;
 mod report;
 mod signer_command;

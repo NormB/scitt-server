@@ -11,6 +11,20 @@ an older, shorter form.
 
 ### Added
 
+- **`scitt-client fetch-proof`: one file shows that a statement is in a log that witnesses signed.**
+  - Effect: `verify --proof` checks it without a network, by a `--witness-policy` of yours. Status 14 is a quorum that is not reached.
+  - Do: Choose the witnesses yourself. `fetch-witness-policy` shows those that the log proposes, and refuses an older policy than yours.
+  - Limit: A witness says nothing about entries, policy or times. `witnesses_for_a_second_log` tells how many dishonest ones hide a second log.
+  - Docs: [Proofs with witnesses](crates/scitt-client/README.md#proofs-with-witnesses)
+- **`scitt-client`: a proof from before the doubt settles a receipt under a withdrawn key.**
+  - Effect: `verify` ends with status 0 and not 13, if enough witnesses signed before that time.
+- **`scitt-server`: `/entries/{id}/tlog-proof` answers with a proof file.**
+  - Effect: It is for the checkpoint that the witnesses signed. Before that the status is 204, for an unknown entry 404.
+  - Docs: [Witnesses of the log](crates/scitt-server/README.md#witnesses-of-the-log)
+- **`scitt`: a policy says how many dishonest witnesses a second log needs.**
+  - Effect: `Policy::witnesses_for_a_second_log` gives the number, also for groups of groups.
+- **`scitt-client`: the library fetches proofs and the signed policy.**
+  - Effect: `Client::fetch_log_proof` and `fetch_policy_statement` are new, and `Error` has three more variants.
 - **`scitt-server` and `scitt-client`: each release has programs that need no compiler.**
   - Effect: Static ones for Linux on x86_64 and aarch64, with checksums, an attestation and an SBOM.
   - Limit: On other systems, such as macOS, `cargo install` stays the way.
@@ -42,7 +56,7 @@ an older, shorter form.
   - Docs: [Get lost entries back](crates/scitt-server/README.md#get-lost-entries-back)
 - **`scitt-server`: witnesses sign the checkpoints of a log.**
   - Effect: `--witnesses` of `init` and `policy next` names them. `serve` sends them each new checkpoint and stores the signatures it has checked.
-  - Limit: No receipt waits for them. `scitt-client` does not check their signatures.
+  - Limit: No receipt waits for them.
   - Docs: [Witnesses of the log](crates/scitt-server/README.md#witnesses-of-the-log)
 - **`scitt-server`: a witness that knows a newer state stops an older copy.**
   - Effect: Each start asks the witnesses, for ten seconds at most. If one shows what the log signed and does not have, nothing is registered.
@@ -51,6 +65,10 @@ an older, shorter form.
   - Docs: [Witnesses of the log](crates/scitt-server/README.md#witnesses-of-the-log)
 - **`scitt-server`: metrics for each witness, and a warning if signatures are missing.**
   - Effect: `scitt_cosignature_size`, `scitt_cosignature_seconds` and `scitt_quorum_missing_seconds` are there if the policy names witnesses.
+- **`scitt`: a policy with a name in two groups is refused.**
+  - Was: One witness could count in two ways, against the text of tlog-policy.
+  - Effect: `Policy::read` gives `Category::Note` for a name that is a member of a group more than once.
+  - Do: Give each witness and each group one place.
 - **`scitt`: a policy with two keys of one name and one key id is refused.**
   - Effect: A signature line could not say which of the two made it.
 - **`scitt`: `Policy::is_enough` says whether some of the witnesses satisfy the quorum.**
