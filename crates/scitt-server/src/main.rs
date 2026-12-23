@@ -251,6 +251,14 @@ enum PolicyCommand {
     /// Log a signed policy. It is in force from the next statement on. The
     /// service must be stopped.
     Apply(ApplyOptions),
+    /// Print the public keys of the operators in force, in PEM. Give them to
+    /// those who check which keys of the service were withdrawn. The service
+    /// can run meanwhile.
+    OperatorKeys {
+        /// The directory of the log.
+        #[arg(long)]
+        data: PathBuf,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -450,6 +458,7 @@ fn main() -> ExitCode {
         }
         Command::Policy(PolicyCommand::Sign(options)) => sign(Change::Policy, &options),
         Command::Policy(PolicyCommand::Apply(options)) => apply(Change::Policy, &options),
+        Command::Policy(PolicyCommand::OperatorKeys { data }) => print_operator_keys(&data),
         Command::Keys(KeysCommand::Make { algorithm, out }) => make_key(algorithm, &out),
         Command::Keys(KeysCommand::Next(options)) => next_keys(&options),
         Command::Keys(KeysCommand::Sign(options)) => sign(Change::Keys, &options),
@@ -519,7 +528,8 @@ fn init(data: &Path, mut setup: Setup, operators: &[PathBuf], issuers: &Issuers)
     }
     say!("log:         {}", service.name());
     say!("receipt key: {}", hex(&service.receipt_key().thumbprint()));
-    say!("Give {data}/receipt-public-key.pem to those who check receipts, and");
+    say!("Give {data}/receipt-public-key.pem to those who check receipts,");
+    say!("{data}/operator-public-key.pem too, to check which keys were withdrawn, and");
     say!("{data}/checkpoint-public-keys.txt to those who follow the log.");
     if service.receipt_keys().iter().any(ReceiptKey::is_classical) {
         say!(
@@ -565,6 +575,13 @@ fn next_policy(data: &Path, issuers: &Issuers, remove: &[String]) -> Outcome {
     let classical = scitt_server::classical_issuers(json.as_bytes())?;
     warn_about_classical(classical.iter().map(String::as_str));
     say!("{json}");
+    Ok(())
+}
+
+fn print_operator_keys(data: &Path) -> Outcome {
+    let keys = scitt_server::operator_keys(data)?;
+    let pem: String = keys.iter().map(PublicKey::to_pem).collect();
+    say!("{}", pem.trim_end());
     Ok(())
 }
 

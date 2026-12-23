@@ -66,7 +66,8 @@ fn the_client_follows_a_rotation_and_a_withdrawal() {
         let key = scitt_server::read_private_key(&data.join(name)).expect("a private key");
         key.public_key().clone()
     };
-    place.write("operator.pem", public("operator-key.pem").to_pem().as_bytes());
+    // As the operator hands it out.
+    place.write("operator.pem", &place.read("log/operator-public-key.pem"));
     let old = public("receipt-key.pem");
 
     let fetch = |out: &str, known: &[&str]| -> Ended {

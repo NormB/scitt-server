@@ -474,6 +474,11 @@ impl Policy {
         lines.join("\n")
     }
 
+    /// Who may sign the next policy and the next keys.
+    pub(crate) fn operator_keys(&self) -> &[PublicKey] {
+        &self.operator_keys
+    }
+
     /// The name of the log: `iss` in its receipts.
     pub(crate) fn name(&self) -> &str {
         &self.text.name
