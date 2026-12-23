@@ -322,7 +322,7 @@ impl Text {
         if !ends.is_empty() {
             let help = "When a certificate of the service ends, in seconds since 1970, by the \
                         kind of its key.";
-            self.metric("tls_certificate_end_seconds", "gauge", help, &ends);
+            self.metric("tls_certificate_end_timestamp_seconds", "gauge", help, &ends);
         }
         if !chosen.is_empty() {
             let help =
@@ -380,7 +380,7 @@ impl Text {
         self.metric("cosignature_size", "gauge", help, &lines);
         let help = "Time of its last signature, in seconds since 1970, or 0.";
         let lines = of_each(|key, _| key.time.load(Relaxed));
-        self.metric("cosignature_seconds", "gauge", help, &lines);
+        self.metric("cosignature_timestamp_seconds", "gauge", help, &lines);
         let help = "Attempts that gave no signature of the witness that can be used.";
         self.metric("cosignature_failures_total", "counter", help, &of_each(|_, count| count));
         let help = "Entries of the newest checkpoint that enough witnesses signed.";
@@ -466,7 +466,7 @@ pub(crate) fn text(
     out.metric("unchecked_entries", "gauge", help, &one(&unchecked));
     let complete = log.complete_check.load(Relaxed);
     let help = "Time when every entry had been compared last, in seconds since 1970, or 0.";
-    out.metric("last_complete_check_seconds", "gauge", help, &one(&complete));
+    out.metric("last_complete_check_timestamp_seconds", "gauge", help, &one(&complete));
     let classical = log.classical.load(Relaxed);
     let kinds = [("post-quantum", entries.saturating_sub(classical)), ("classical", classical)];
     let line =
@@ -515,6 +515,6 @@ pub(crate) fn text(
         out.cosigners(log, state, now.time);
     }
     let help = "Numbers that are missing here because the log could not be read.";
-    out.metric("errors_total", "counter", help, &one(&log.errors.load(Relaxed)));
+    out.metric("metrics_read_errors_total", "counter", help, &one(&log.errors.load(Relaxed)));
     out.0
 }

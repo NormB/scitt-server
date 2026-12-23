@@ -108,7 +108,7 @@ It is meant for any project that signs statements.
 | Old copies | An anchor file outside the log shows a start from an old backup; the service then registers nothing |
 | Network | TLS 1.3, only with a post-quantum key exchange (ML-KEM) |
 | Operation | Backup while it runs, a check of the whole log offline, numbers for Prometheus |
-| Other services | [`scitt-conformance`](crates/scitt-conformance/README.md) tests any service against RFC 10103, the final text of SCRAPI |
+| Other services | [`scitt-conformance`](crates/scitt-conformance/README.md) tests any service against RFC 10103, the final text of SCRAPI, which waits for its publication |
 | Cryptography | AWS-LC, or OpenSSL 3.5 or later, chosen when building. Nothing is validated under FIPS 140-3 |
 
 ## Install

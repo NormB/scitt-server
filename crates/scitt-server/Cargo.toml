@@ -47,7 +47,8 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = ["tls1
 zeroize = "1.9.2"
 
 # Only for the program: with the allocator of musl some requests take more than
-# twice the processor time. `override` is for the C code, SQLite and AWS-LC.
+# twice the processor time. `override` is for the C code, SQLite and AWS-LC. The
+# library does not name the crate, so a program that uses the library does not link it.
 [target.'cfg(target_env = "musl")'.dependencies]
 mimalloc = { version = "3.7.3", features = ["override"] }
 

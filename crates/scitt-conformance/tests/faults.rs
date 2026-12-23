@@ -463,6 +463,6 @@ fn http_over_a_network_is_a_fault_and_needs_an_option() {
     // `run` gives --allow-http, which is for a loopback address only.
     let ended = common::run(&["--url", &url]);
     assert_eq!((ended.status, service.requests().len()), (3, 0), "{ended:?}");
-    let ended = common::run(&["--url", &url, "--insecure-plain-http-on-network"]);
+    let ended = common::run(&["--url", &url, "--allow-http-on-network"]);
     assert_eq!((ended.status, ended.checks("fail")), (1, vec!["transport"]), "{ended:?}");
 }

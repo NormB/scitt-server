@@ -523,6 +523,32 @@ mod tests {
         assert_eq!(reason(&log), "", "it is right again");
     }
 
+    /// SRV-705: a backup does not say what was compared in the log that it is of.
+    #[test]
+    fn the_first_start_of_a_backup_compares_every_entry() {
+        let log = Log::new("backup");
+        drop(log.open().expect("a log"));
+        let copy = Log(log.0.with_added_extension("copy"));
+        crate::backup(&log.0, &copy.0).expect("a backup");
+        for file in log.0.read_dir().expect("the files") {
+            let file = file.expect("a file").path();
+            if file.extension() == Some("pem".as_ref()) {
+                let name = file.file_name().expect("a name");
+                std::fs::copy(&file, copy.0.join(name)).expect("a key");
+            }
+        }
+        let start = || Service::start(&copy.0, None, HASHES);
+        copy.change("UPDATE entry SET statement = x'00' WHERE number = 300");
+        let error = start().map(|_| ()).expect_err("an old entry is wrong").to_string();
+        assert!(error.contains("entry 300"), "{error}");
+        copy.change("UPDATE entry SET statement = x'000000000000012c' WHERE number = 300");
+        let service = start().expect("it is right");
+        assert_eq!((service.failure(), service.unchecked()), (None, 0));
+        drop(service);
+        assert_eq!(store_of(&copy).2, Known::Record, "from now on it has its own");
+        assert_eq!(store_of(&log).2, Known::Record, "and the log kept its own");
+    }
+
     /// Old files with their record and their checkpoint are a rollback. The anchor
     /// file finds that, and not the record.
     #[test]

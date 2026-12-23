@@ -27,7 +27,7 @@ an older, shorter form.
 - **`scitt`: a policy says how many dishonest witnesses a second log needs.**
   - Effect: `Policy::witnesses_for_a_second_log` gives the number, also for groups of groups.
 - **`scitt-client`: the library fetches proofs and the signed policy.**
-  - Effect: `Client::fetch_log_proof` and `fetch_policy_statement` are new, and `Error` has three more variants.
+  - Effect: `Client::fetch_log_proof` and `fetch_policy_statement` are new, and `Error` has three more variants for them.
 - **`scitt-server`: witnesses sign the checkpoints of a log.**
   - Effect: `--witnesses` of `init` and `policy next` names them. `serve` sends them each new checkpoint and stores the signatures it has checked.
   - Limit: Receipts wait for them only if the policy says so.
@@ -42,7 +42,7 @@ an older, shorter form.
   - Limit: An entry is for ever. A search shows the newest part of a log, unchecked.
   - Docs: [Tools for an AI agent](docs/mcp/README.md)
 - **`scitt-client`: `Client::get` fetches a statement, a receipt or a checkpoint.**
-  - Effect: `Resource` names what to fetch. Nothing in the answer is checked.
+  - Effect: `Resource` names what to fetch. Nothing in the answer is checked. `Error` has `Status`, `TooLong` and `EntryId` for it.
 - **`scitt-server` and `scitt-client`: each release has programs that need no compiler.**
   - Effect: Static ones for Linux on x86_64 and aarch64, with checksums, an attestation and an SBOM.
   - Limit: On other systems, such as macOS, `cargo install` stays the way.
@@ -65,6 +65,7 @@ an older, shorter form.
   - Effect: It needs no network, and says how new the copy is.
 - **`scitt-server export` writes a log as files that any web server can serve.**
   - Effect: The paths are those of the service. A second run writes only what is new.
+  - Limit: If the policy names witnesses, entries that too few of them have signed are not in it yet.
 - **`scitt-server verify --from` checks a log from public data only.**
   - Effect: It takes the address of a service, an export or a copy.
   - Do: Give `--checkpoint-key`. Without it the result shows only that the log agrees with itself.
@@ -72,7 +73,7 @@ an older, shorter form.
   - Effect: They come from a copy, an export or a service, and each is checked. It can also make a lost database again.
   - Limit: The log goes on only if its anchor file or a witness knows no newer state.
   - Docs: [Get lost entries back](crates/scitt-server/README.md#get-lost-entries-back)
-- **`scitt-server`: `scitt_errors_total` counts numbers of the metrics that could not be read.**
+- **`scitt-server`: `scitt_metrics_read_errors_total` counts numbers of the metrics that could not be read.**
   - Effect: It is 0 in a healthy log. Such a number is missing from the metrics.
 - **`scitt-server`: a policy can let receipts wait for the witnesses.**
   - Effect: With `--receipt-after-quorum true`, `POST /entries` answers 202, and the receipt comes once enough witnesses have signed a checkpoint with the entry.
@@ -85,7 +86,7 @@ an older, shorter form.
   - Limit: If that file is lost, a quorum of witnesses has to confirm the log, or an operator signs an override.
   - Docs: [Witnesses of the log](crates/scitt-server/README.md#witnesses-of-the-log)
 - **`scitt-server`: metrics for each witness, and a warning if signatures are missing.**
-  - Effect: `scitt_cosignature_size`, `scitt_cosignature_seconds` and `scitt_quorum_missing_seconds` are there if the policy names witnesses.
+  - Effect: `scitt_cosignature_size`, `scitt_cosignature_timestamp_seconds` and `scitt_quorum_missing_seconds` are there if the policy names witnesses.
 - **`scitt`: a policy with two keys of one name and one key id is refused.**
   - Effect: A signature line could not say which of the two made it.
 - **`scitt`: `Policy::is_enough` says whether some of the witnesses satisfy the quorum.**
@@ -93,7 +94,7 @@ an older, shorter form.
 - **`scitt-conformance`: a new program tests any transparency service against RFC 10103.**
   - Effect: 39 checks, each with its section and MUST or SHOULD, as text and JSON, with an exit status for CI.
   - Do: Give it a statement or an issuer key that the service accepts. It makes one entry, or two after a 202.
-  - Limit: It is not on crates.io yet. `cargo install --git` takes it from the repository. An `http` URL needs `--allow-http`.
+  - Limit: That RFC waits for its publication. The program is not on crates.io: `cargo install --git` takes it. An `http` URL needs `--allow-http`.
   - Docs: [Conformance](crates/scitt-conformance/README.md)
 - **`scitt-server`: the public keys of the operators are in a file to hand out.**
   - Effect: `init` and each start write `operator-public-key.pem`, for `scitt-client verify --operator-key`. `policy operator-keys` prints the same.
@@ -120,7 +121,7 @@ an older, shorter form.
 - **`scitt`: `certificate::ml_dsa` gives rustls the ML-DSA of FIPS 204.**
   - Effect: ML-DSA-44, ML-DSA-65 and ML-DSA-87, checked by the library that the build has.
 - **`scitt-server`: a warning before a certificate of the service ends.**
-  - Effect: From 14 days before, each start, each SIGHUP and each day say so. `scitt_tls_certificate_end_seconds` in the metrics is the end of each.
+  - Effect: From 14 days before, each start, each SIGHUP and each day say so. `scitt_tls_certificate_end_timestamp_seconds` in the metrics is the end of each.
 - **`scitt`: the trait `signer::Signer` is for a key that is somewhere else.**
   - Effect: `sign_with` of a statement or a receipt takes one, and checks the signature first. `ecdsa_from_der` converts what most devices give.
 - **`scitt-client attach`: a statement and its receipts in one file.**
@@ -169,9 +170,9 @@ an older, shorter form.
 - **`scitt-server`: signals work while a service starts, which can take long.**
   - Was: A SIGHUP during the check of the log ended the program. As the first process of a container it ignored SIGTERM.
   - Effect: A SIGHUP no longer ends it, and SIGTERM and SIGINT end it with status 0. The library has `Options::ready`.
-- **`scitt-server`: the database has a new format, and 0.1.0 cannot open it.**
+- **`scitt-server`: breaking: the first start converts the log, and 0.1.0 cannot open it any more.**
   - Effect: The first `serve`, or the first command that changes the log, converts a log of 0.1.0 at once. Commands that read take both formats.
-  - Do: Run `scitt-server backup` before, if you may want to go back to 0.1.0.
+  - Do: Run `scitt-server backup` before. Only that copy opens in 0.1.0 again, and only until the log has a new entry.
   - Limit: A log that is read-only because nothing confirms it is not converted.
   - Docs: [Versions](crates/scitt-server/README.md#versions)
 - **`scitt-server`: `/tlog/1/checkpoint` waits for the witnesses that the policy names.**
@@ -192,9 +193,15 @@ an older, shorter form.
 - **`scitt-server serve`: a start no longer reads the whole log.**
   - Was: Every entry was compared first, which took minutes for a long log.
   - Effect: The newest 65,536 are. The others follow while it runs, and damage stops the service.
-  - Limit: The first start after 0.1.0 or `restore` still compares everything first.
+  - Limit: The first start after 0.1.0, after `restore` or from a `backup` compares everything first: seconds for a million entries, minutes for ten.
   - Do: `--check-all` compares all of them first, as before. Watch `scitt_unchecked_entries`.
   - Docs: [How much it handles](crates/scitt-server/README.md#how-much-it-handles)
+- **`scitt-client`: `mcp` is a new default feature, and `cli` turns on `scitt/ccf`.**
+  - Effect: The command reads receipts of scitt-ccf-ledger, and has `rustix` as a new dependency. The library alone needs neither.
+  - Do: Build without `mcp` with `--no-default-features --features aws-lc,cli`.
+- **`scitt-server`: a program built for musl has the allocator mimalloc.**
+  - Effect: With that of musl some requests took more than twice the processor time.
+  - Limit: A program that only uses the library keeps its own allocator.
 - **`scitt-server verify`: it uses all processors.**
   - Effect: One million entries took 19 to 22 seconds in place of 85 to 102.
   - Docs: [Capacity](docs/capacity.md)

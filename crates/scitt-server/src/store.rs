@@ -843,15 +843,6 @@ impl Store {
         if keys.is_empty() {
             return Ok(());
         }
-        // The checkpoint that a row names, if these keys signed it. The rows only
-        // say where to look: a wrong one counts as absent, and the next signature
-        // writes it again.
-        let signed = |size: u64, keys: &[KeyLine]| -> Result<_, Error> {
-            let Some(note) = checkpoint_of(&self.db, Some(size))? else { return Ok(None) };
-            let signed = SignedCheckpoint::read(&note)
-                .and_then(|note| note.verify(std::slice::from_ref(log), keys));
-            Ok(signed.ok().filter(|signed| !signed.cosignatures().is_empty()))
-        };
         let warn = |size: u64, whom: &str| {
             eprintln!(
                 "WITNESS TABLE: checkpoint {size} is not signed by {whom}, as the table says. That \
@@ -863,8 +854,9 @@ impl Store {
         for key in &keys {
             let line = key.to_string();
             let Some(size) = last.get(&line).copied() else { continue };
-            let found = signed(size, std::slice::from_ref(key))?;
-            if let Some(found) = found.as_ref().and_then(|found| found.cosignatures().first()) {
+            let found = signed_by(&self.db, size, log, std::slice::from_ref(key))?;
+            let found = found.as_ref().and_then(|(_, found)| found.cosignatures().first());
+            if let Some(found) = found {
                 each(found, size);
                 valid.insert(line, size);
             } else {
@@ -873,19 +865,14 @@ impl Store {
         }
         // The quorum can be that of another policy than the one that was in force
         // when the last one was reached.
-        let mut sizes: Vec<u64> = valid.values().copied().chain(quorum).collect();
-        sizes.sort_unstable_by(|a, b| b.cmp(a));
-        sizes.dedup();
+        let sizes = valid.values().copied().chain(quorum).collect();
         let policy = policy.witnesses();
         let is_needed = !policy.is_enough(|_| false);
-        let mut newest = None;
-        for size in sizes.into_iter().filter(|_| is_needed) {
-            let found = signed(size, &keys)?;
-            if let Some(found) = found.filter(|found| policy.witnessed(found).is_some()) {
-                newest = Some(state_of(&found));
-                break;
-            }
-        }
+        let newest = if is_needed {
+            witnessed(&self.db, sizes, policy, &keys, log)?.map(|(_, found)| state_of(&found))
+        } else {
+            None
+        };
         if let Some(kept) = &mut self.kept {
             kept.saw_quorum(newest.map(|state| state.size));
         }
@@ -1233,10 +1220,15 @@ pub(crate) fn open_to_read(path: &Path) -> Result<Connection, Error> {
     Ok(db)
 }
 
-/// Writes a copy of the whole database, as it is at one moment, to a new file.
+/// Writes a copy of the whole database, as it is at one moment, to a new file. Without
+/// the record of the service: that says which entries were compared here, on this
+/// disk. So the first start of the copy compares all of them.
 pub(crate) fn copy(db: &Connection, to: &Path) -> Result<(), Error> {
     let name = to.to_str().ok_or_else(|| Error::new("the path of the copy is no text"))?;
     db.execute("VACUUM INTO ?1", [name])?;
+    if has_format_7(db)? {
+        Connection::open(to)?.execute("DELETE FROM state", [])?;
+    }
     File::open(to).and_then(|file| file.sync_all()).map_err(Error::file(to))
 }
 
@@ -1251,6 +1243,55 @@ pub(crate) fn cosigned(db: &Connection) -> Result<(BTreeMap<String, u64>, Option
     let last = last.collect::<Result<_, _>>()?;
     let quorum = db.query_row("SELECT size FROM quorum", [], |row| row.get(0)).optional()?;
     Ok((last, quorum))
+}
+
+/// The checkpoint that a row of these tables names, if one of `keys` signed it. The
+/// rows only say where to look: a wrong one counts as absent, and the next signature
+/// writes it again.
+fn signed_by(
+    db: &Connection,
+    size: u64,
+    log: &KeyLine,
+    keys: &[KeyLine],
+) -> Result<Option<(Vec<u8>, VerifiedCheckpoint)>, Error> {
+    let Some(note) = checkpoint_of(db, Some(size))? else { return Ok(None) };
+    let signed =
+        SignedCheckpoint::read(&note).and_then(|note| note.verify(std::slice::from_ref(log), keys));
+    let signed = signed.ok().filter(|signed| !signed.cosignatures().is_empty());
+    Ok(signed.map(|signed| (note, signed)))
+}
+
+/// The newest checkpoint of these `sizes` that enough witnesses have signed.
+fn witnessed(
+    db: &Connection,
+    mut sizes: Vec<u64>,
+    policy: &WitnessPolicy,
+    keys: &[KeyLine],
+    log: &KeyLine,
+) -> Result<Option<(Vec<u8>, VerifiedCheckpoint)>, Error> {
+    sizes.sort_unstable_by(|a, b| b.cmp(a));
+    sizes.dedup();
+    for size in sizes {
+        let found = signed_by(db, size, log, keys)?;
+        if let Some(found) = found.filter(|(_, found)| policy.witnessed(found).is_some()) {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
+/// The checkpoint that the service gives at `/tlog/1/checkpoint`: the newest that
+/// enough witnesses have signed, or the newest of all if `rules` ask for none.
+pub(crate) fn shown_checkpoint(db: &Connection, rules: &Rules) -> Result<Option<Vec<u8>>, Error> {
+    let policy = rules.policy.witnesses();
+    if policy.is_enough(|_| false) {
+        return checkpoint_of(db, None);
+    }
+    let (last, quorum) = cosigned(db)?;
+    let sizes = last.into_values().chain(quorum).collect();
+    let log = &rules.keys.checkpoint[0];
+    let found = witnessed(db, sizes, policy, rules.policy.witness_keys(), log)?;
+    Ok(found.map(|(note, _)| note))
 }
 
 /// Checks that each checkpoint that these tables name is there, and has a

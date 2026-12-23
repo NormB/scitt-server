@@ -66,7 +66,7 @@ impl ClientLimits {
     pub const REQUESTS_PER_MINUTE: NonZeroU32 = NonZeroU32::new(12_000).unwrap();
     /// New entries a minute of one issuer, if nothing else is said: 100 a second.
     ///
-    /// This is about the disk, because entries stay for ever. One takes about 4.8 KB
+    /// This is about the disk, because entries stay for ever. One takes 4 to 5 KB
     /// with ML-DSA-65, so an issuer that uses all of this for a whole day adds about
     /// 40 GB.
     pub const ENTRIES_PER_MINUTE: NonZeroU32 = NonZeroU32::new(6000).unwrap();

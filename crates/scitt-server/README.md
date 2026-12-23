@@ -153,7 +153,7 @@ we know, no public authority issues such certificates.
 
 The certificates are good for 90 days, or what `--days` says. The service warns from 14
 days before the end, at each start, at each SIGHUP and once a day.
-`scitt_tls_certificate_end_seconds` in the metrics is the end of each, and
+`scitt_tls_certificate_end_timestamp_seconds` in the metrics is the end of each, and
 `scitt_tls_certificate_chosen_total` says how often each was chosen. To renew:
 
 1. `scitt-server cert create --name localhost --dir ./tls-new`
@@ -241,7 +241,8 @@ Not the anchor file: it shows that a restored log is an older one. Never the sta
 and
 [scitt-witness.service](https://github.com/NormB/scitt-server/blob/main/packaging/systemd/scitt-witness.service)
 let the program write to its own directories only, and open port 443. systemd takes a log
-for started when it answers, after the check of the whole log. If the disk of the anchor
+for started when it answers. [A start](#how-much-it-handles) reads the newest entries, and
+the first one after 0.1.0, `restore` or `backup` reads all. If the disk of the anchor
 file is not mounted, the service gives receipts and registers nothing. The user, the
 directories and the certificate that the first one needs are in
 [Run it under systemd](https://scitt-server.com/docs/systemd/). For a witness:
@@ -313,15 +314,17 @@ measurements, the machine, the commands and what limits each number.
 size. It says how many older entries are left. Those are compared while the service runs:
 
 - The metric `scitt_unchecked_entries` counts down to 0, and
-  `scitt_last_complete_check_seconds` is the time when everything was compared last. After
+  `scitt_last_complete_check_timestamp_seconds` is the time when everything was compared last. After
   a restart the check goes on where it was. It warns if it has no end after a week or
   three starts.
 - If an entry is wrong, the service stops and writes why into `damage.txt` in the directory
   of the log. Then each start compares everything first, until the log is right again.
 - No receipt is ever signed over a wrong entry: each proof is checked against the
   published root before.
-- The first start after 0.1.0 or after `restore` compares everything first, which takes
-  minutes for a long log. So does a start after somebody else changed the database.
+- The first start after 0.1.0, after `restore` or from a copy that `backup` made compares
+  everything before it answers. So does a start after somebody else changed the database.
+  0.1.0 did that at each start: it took 8 to 14 seconds for one million entries, and 21
+  minutes for ten million that were not all in memory.
 - **To move a log,** stop the service and move the whole directory. Move the anchor file
   too, and name its new place with `--anchor` at each start. Do not change the database:
   the service sees that, and does not start if the path of the anchor file, the address of
@@ -477,7 +480,7 @@ The number for a network is for each address in it. Why the defaults are what th
 - A registration or a receipt takes about 0.5 ms of a processor core, measured with
   ML-DSA-65 on arm64 at 2.6 GHz. An address that uses its whole rate keeps a tenth of one
   core busy.
-- An entry takes about 4.8 KB on the disk, for ever. An issuer that uses its whole rate adds
+- An entry takes 4 to 5 KB on the disk, for ever. An issuer that uses its whole rate adds
   about 40 GB a day.
 
 **Behind a proxy**, give the address of the proxy, as the service sees it, or the network
@@ -547,7 +550,10 @@ entry that you watch it prints one line of JSON:
 - **`export`** writes a log or a copy as files: `scitt-server export --data ./log --out
   ./export`. The paths are those of the service, so any web server that serves the
   directory serves the log. A second run writes only what is new, and one that was cut off
-  goes on where it was. The last file in `statements/` and `checkpoint` change with the log:
+  goes on where it was. If the policy of the log names witnesses, the export ends with the
+  newest checkpoint that enough of them have signed, as the service shows it: newer entries
+  are not in it yet, and before the first such checkpoint there is nothing to export. An
+  export of a copy ends with the newest checkpoint of the copy. The last file in `statements/` and `checkpoint` change with the log:
   tell caches not to keep them.
 - **`verify --from`** checks a whole log without keeping it, from the address of a service,
   an export or a copy. It also says of what time the newest checkpoint is, and whether the
@@ -644,7 +650,7 @@ checks the signature that comes back, and stores it.
 | `serve --quorum-warning` | When a missing quorum is a warning: after 600 seconds |
 
 The metrics have the size and the time of the last signature of each witness
-(`scitt_cosignature_size`, `scitt_cosignature_seconds`), its failures
+(`scitt_cosignature_size`, `scitt_cosignature_timestamp_seconds`), its failures
 (`scitt_cosignature_failures_total`), and `scitt_quorum_size` and
 `scitt_quorum_missing_seconds` for all together.
 
@@ -799,7 +805,7 @@ says what the finished service will do.
   good. Its signed policy names the rule, as `entry_rule`, and `receipt_profile`.
 - How a log is stored is not a promise. This version has it in one SQLite file.
 - The library, the options and the exit statuses follow Cargo's rules for 0.x: a change
-  that breaks a caller needs 0.2.0. Text for people can change.
+  that breaks a caller needs the next 0.x version. Text for people can change.
 
 A log made with 0.1.0-alpha.3 opens as it is. Once its keys or its policy were changed,
 0.1.0-alpha.3 refuses it. There is one exception: that version took any text for `runs_until` in a

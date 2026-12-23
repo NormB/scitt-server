@@ -16,7 +16,7 @@ USER 65532:65532
 WORKDIR /var/lib/scitt-server
 VOLUME /var/lib/scitt-server
 EXPOSE 8443
-# Needs `--metrics 127.0.0.1:9090`. A start checks the whole log, which takes its
-# time if the log is long.
+# Needs `--metrics 127.0.0.1:9090`. The first start after 0.1.0, from a backup or after
+# `restore` checks the whole log, which takes its time if the log is long.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10m --start-interval=2s CMD ["/usr/local/bin/scitt-health"]
 ENTRYPOINT ["/usr/local/bin/scitt-server"]

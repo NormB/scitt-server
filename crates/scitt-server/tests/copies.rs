@@ -573,19 +573,25 @@ fn the_quorum_of_the_newest_checkpoint_is_checked() {
     let policy = format!("witness w {line}\nquorum w\n");
     let log = Log::with(|setup| setup.witnesses(&policy));
     let (files, copy) = (log.beside("export"), log.beside("copy"));
-    export(log.path(), &files).expect("an export");
+    export(log.path(), &files).expect_err("no witness has signed yet");
+    let old = newest(&log);
+    let mut note = SignedCheckpoint::read(&old).expect("a checkpoint");
+    let signature = key.sign(&note.checkpoint().to_be_signed(&line, 1_800_000_000));
+    note.add_signature(&line, 1_800_000_000, &signature.expect("a signature")).expect("its own");
+    let db = Connection::open(log.database()).expect("the database");
+    let sql = "UPDATE checkpoint SET note = ?1";
+    db.execute(sql, [note.to_string().as_bytes()]).expect("a change");
+    let sql = "INSERT INTO cosigned (key, size) VALUES (?1, 2)";
+    db.execute(sql, [line.to_string()]).expect("a row");
+    assert_eq!(export(log.path(), &files), Ok(2));
     let shown = |place: &Path| {
         let output = run(&["verify"], &[("--from", place)]);
         assert_eq!(output.status.code(), Some(0), "{output:?}");
         text(&output.stdout)
     };
+    std::fs::write(files.join("tlog/1/checkpoint"), &old).expect("a file");
     let before = shown(&files);
     assert!(before.contains("NO QUORUM") && before.contains("newest checkpoint: "), "{before}");
-
-    let mut note = SignedCheckpoint::read(&newest(&log)).expect("a checkpoint");
-    let signature = key.sign(&note.checkpoint().to_be_signed(&line, 1_800_000_000));
-    note.add_signature(&line, 1_800_000_000, &signature.expect("a signature")).expect("its own");
-    let old = std::fs::read(files.join("tlog/1/checkpoint")).expect("a file");
     std::fs::write(files.join("tlog/1/checkpoint"), note.to_string()).expect("a file");
     follow_on(&from(&files), &copy).expect("a copy");
     let after = shown(&copy);

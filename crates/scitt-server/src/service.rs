@@ -615,7 +615,9 @@ impl Signed {
 }
 
 /// Copies the log in `directory` into the new directory `to`, as it is at one
-/// moment. The service can run meanwhile. The private keys are not copied.
+/// moment. The service can run meanwhile. The private keys are not copied, and nor is
+/// the note of the service of what it compared: the first start of the copy compares
+/// every entry before it answers.
 ///
 /// # Errors
 ///

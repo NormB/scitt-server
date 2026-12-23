@@ -1,6 +1,6 @@
 [package]
 name = "scitt-conformance"
-description = "Tests any SCITT transparency service against RFC 10103 (SCRAPI) from outside, one check for each requirement."
+description = "Tests any SCITT transparency service against RFC 10103 (SCRAPI, not published yet) from outside, one check for each requirement."
 version = "0.0.0"
 edition.workspace = true
 rust-version = "1.85"

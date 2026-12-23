@@ -133,8 +133,11 @@ pub enum Resource<'a> {
     /// The statement of the entry with this name, in the form that is
     /// registered.
     Statement(&'a str),
-    /// The newest checkpoint of the log.
+    /// The newest checkpoint of the log that enough witnesses have signed, if its
+    /// policy names some.
     Checkpoint,
+    /// The newest checkpoint of all. A service without witnesses need not have it.
+    NewestCheckpoint,
     /// 256 statements with their times, from the index 256 times this number.
     Statements(u64),
 }
@@ -623,6 +626,9 @@ impl Client {
                 (format!("entries/{}/statement", entry_id(id)?), COSE, statement::MAX_LEN)
             }
             Resource::Checkpoint => ("tlog/1/checkpoint".to_owned(), ANY, checkpoint::MAX_LEN),
+            Resource::NewestCheckpoint => {
+                ("tlog/1/checkpoint/newest".to_owned(), ANY, checkpoint::MAX_LEN)
+            }
             Resource::Statements(number) => {
                 (format!("tlog/1/statements/{number}"), ANY, MAX_STATEMENTS_LEN)
             }

@@ -17,6 +17,7 @@ use common::{
     withdrawn,
 };
 use scitt::certificate::{self, TrustAnchor};
+use scitt::checkpoint::{KeyLine, SignatureType};
 use scitt::key::{Algorithm, KeyType, PublicKey};
 use scitt::signer::SigningKey;
 use scitt::statement::{CoseStatement, Draft};
@@ -467,6 +468,27 @@ fn no_argument_leads_out_of_the_directories_or_to_a_key() {
     assert_eq!(none.error(tool, json!({ "statement": "statement" })), "path");
 }
 
+/// MCP-153: a log that no witness has signed yet is a log all the same.
+#[test]
+fn a_search_says_that_the_witnesses_have_not_signed_yet() {
+    let place = Place::with_statement();
+    let key = SigningKey::generate(KeyType::MlDsa44).expect("a key");
+    let line = KeyLine::new(
+        "witness.example",
+        SignatureType::MlDsa44Cosignature,
+        key.public_key().clone(),
+    );
+    let witnesses =
+        format!("witness w {} https://127.0.0.1:1\nquorum w\n", line.expect("a key line"));
+    let url = real_service_with(&place, |setup| {
+        setup.issuer(ISSUER, key_of(&place)).witnesses(&witnesses)
+    });
+    let options = ["--service-key", "log.pem", "--url", &url];
+    let mut session = Session::start(&place, &options);
+    let found = session.error("scitt_find_entries", json!({ "issuer": ISSUER }));
+    assert_eq!(found, "no-witnessed-checkpoint");
+}
+
 /// The options of a server that may register.
 fn writer<'a>(url: &'a str, more: &[&'a str]) -> Vec<&'a str> {
     let usual = [
@@ -488,10 +510,13 @@ fn writer<'a>(url: &'a str, more: &[&'a str]) -> Vec<&'a str> {
     [&usual[..], key, more].concat()
 }
 
-fn real_service(place: &Place) -> String {
+fn key_of(place: &Place) -> PublicKey {
     let issuer = String::from_utf8(place.read("key.pub")).expect("a text");
-    let issuer = PublicKey::from_pem(&issuer).expect("a public key");
-    real_service_with(place, |setup| setup.issuer(ISSUER, issuer))
+    PublicKey::from_pem(&issuer).expect("a public key")
+}
+
+fn real_service(place: &Place) -> String {
+    real_service_with(place, |setup| setup.issuer(ISSUER, key_of(place)))
 }
 
 fn real_service_with(place: &Place, issuers: impl FnOnce(Setup) -> Setup) -> String {

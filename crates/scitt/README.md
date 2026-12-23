@@ -147,7 +147,8 @@ No type of either library is in the interface of this one.
 scitt = "0.1.0"
 ```
 
-The interface follows Cargo's rules for 0.x: a change that breaks a caller needs 0.2.0.
+The interface follows Cargo's rules for 0.x: a change that breaks a caller needs the next 0.x
+version.
 The feature `ccf` is the exception.
 
 No independent audit has been made. The library is tested against its own vectors

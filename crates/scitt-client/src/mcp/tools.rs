@@ -651,6 +651,13 @@ impl Server {
             ToolError::new("not-offered", text)
         };
         let checkpoint = client.get(Resource::Checkpoint).map_err(no_answer)?;
+        if checkpoint.is_none()
+            && client.get(Resource::NewestCheckpoint).map_err(no_answer)?.is_some()
+        {
+            let text = "The service has a log, but too few of its witnesses have signed a \
+                        checkpoint of it yet. Search again later.";
+            return Err(ToolError::new("no-witnessed-checkpoint", text));
+        }
         let checkpoint = checkpoint.and_then(|text| SignedCheckpoint::read(&text).ok());
         let size = checkpoint.ok_or_else(not_offered)?.checkpoint().size();
         let end = before.unwrap_or(size).min(size);

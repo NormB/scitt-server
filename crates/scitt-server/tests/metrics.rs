@@ -62,7 +62,7 @@ fn the_numbers_are_right_and_name_nobody() {
     assert!(value("scitt_disk_free_bytes{disk=\"log\"}").is_some_and(|free| free > 0.0), "{text}");
     assert!(value("scitt_disk_free_bytes{disk=\"anchor\"}").is_some(), "{text}");
     // It has no certificate.
-    for name in ["alice", ISSUER, "127.0.0.1", "scitt_tls_certificate_end_seconds"] {
+    for name in ["alice", ISSUER, "127.0.0.1", "scitt_tls_certificate_end_timestamp_seconds"] {
         assert!(!text.contains(name), "{name} in\n{text}");
     }
     // One line of help and one of type before the lines of each metric.
