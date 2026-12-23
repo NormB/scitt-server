@@ -99,6 +99,7 @@ def main():
     addresses += ["/.well-known/scitt-keys", "/.well-known/scitt-keys/N", "/tlog/1/checkpoint"]
     addresses += ["/tlog/1/checkpoint/N", "/tlog/1/statements/N", "/tlog/1/tile/0/000.p/N"]
     addresses += ["/tlog/1/tile/N/000", "/tlog/1/tile/entries/000.p/3", "/tlog/1/tile/7/x001/234"]
+    addresses += ["/policy", "/keys", "/tlog/N/policy", "/tlog/1/keys"]
     numbers = ["0", "3", "-7", str(2**53), str(2**63 - 1), str(2**63), str(2**64 - 1), str(2**64)]
     targets = {address.replace("N", number) for address in addresses for number in numbers}
     seed("request", [target.encode() for target in sorted(targets)])

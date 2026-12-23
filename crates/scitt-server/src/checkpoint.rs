@@ -9,6 +9,7 @@ use scitt::key::KeyType;
 use scitt::signer::SigningKey;
 use scitt::tree::Hash;
 
+use crate::files::PrivateKeys;
 use crate::{Error, files};
 
 /// Signs each state of the log with ML-DSA-44, the ML-DSA that the C2SP formats
@@ -58,26 +59,27 @@ impl Signer {
         Ok(signed.to_string())
     }
 
-    /// Writes the keys into the directory of a new log.
+    /// Writes the private keys into the directory of a new log.
     pub(crate) fn write(&self, directory: &Path) -> Result<(), Error> {
         for ((_, key), name) in self.keys.iter().zip(files::CHECKPOINT_KEYS) {
             files::write_new(&directory.join(name), key.to_pkcs8_pem()?.as_str())?;
         }
-        let mut lines: Vec<String> = self.lines().iter().map(ToString::to_string).collect();
-        // For a line feed after the last line too.
-        lines.push(String::new());
-        files::write_new(&directory.join(files::CHECKPOINT_PUBLIC_KEYS), &lines.join("\n"))
+        Ok(())
     }
 
-    /// Reads the keys that belong to `lines`, which are those of the log.
-    pub(crate) fn read(directory: &Path, origin: &str, lines: &[KeyLine]) -> Result<Self, Error> {
-        let names = files::CHECKPOINT_KEYS.iter().take(lines.len());
-        let keys = names.map(|name| files::read_private_key(&directory.join(name)));
-        let signer = Self::new(origin, keys.collect::<Result<_, _>>()?)?;
-        if signer.lines() != lines {
-            return Err(Error::new("the log names other checkpoint keys than those in the files"));
-        }
-        Ok(signer)
+    /// Reads the private keys that belong to `lines`, which are those of the
+    /// log, and that of a line which is `leaving`, if it is still there.
+    pub(crate) fn read(
+        directory: &Path,
+        origin: &str,
+        lines: &[KeyLine],
+        leaving: Option<&KeyLine>,
+    ) -> Result<Self, Error> {
+        let mut found = PrivateKeys::read(directory, files::CHECKPOINT_KEY_NAMES)?;
+        let mut key = |line: &KeyLine| Ok((line.clone(), found.take(line.key())?));
+        let mut keys = lines.iter().map(&mut key).collect::<Result<Vec<_>, Error>>()?;
+        keys.extend(leaving.and_then(|line| key(line).ok()));
+        Ok(Self { origin: origin.to_owned(), keys })
     }
 }
 
@@ -89,4 +91,28 @@ pub(crate) fn verify(note: &[u8], keys: &[KeyLine]) -> Result<(u64, Hash), Error
         return Err(Error::new("a key of the log did not sign the checkpoint"));
     }
     Ok((verified.checkpoint().size(), *verified.checkpoint().root()))
+}
+
+/// Whether this key signed the checkpoint.
+pub(crate) fn is_signed_by(note: &[u8], key: &KeyLine) -> Result<bool, Error> {
+    Ok(SignedCheckpoint::read(note)?.verify(std::slice::from_ref(key), &[]).is_ok())
+}
+
+/// [`verify`] for a checkpoint that the log stores. In the name of the log only
+/// `keys` may have signed it, and the key that is `leaving` with the statement
+/// that this checkpoint is the first to cover.
+pub(crate) fn verify_stored(
+    note: &[u8],
+    keys: &[KeyLine],
+    leaving: Option<&KeyLine>,
+) -> Result<(u64, Hash), Error> {
+    let stated = verify(note, keys)?;
+    let by_leaving = leaving.map_or(Ok(false), |key| is_signed_by(note, key))?;
+    let start = format!("\u{2014} {} ", keys.first().map_or("", KeyLine::name));
+    let lines = note.split(|byte| *byte == b'\n');
+    let own = lines.filter(|line| line.starts_with(start.as_bytes())).count();
+    if own != keys.len() + usize::from(by_leaving) {
+        return Err(Error::new("a key that the log does not have at this size signed it too"));
+    }
+    Ok(stated)
 }

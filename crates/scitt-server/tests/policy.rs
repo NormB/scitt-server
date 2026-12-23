@@ -38,7 +38,8 @@ fn change(
 ) -> Result<u64, scitt_server::Error> {
     let json = edit(next_policy(log.path(), changes)?);
     let signed = sign_change(Change::Policy, json.as_bytes(), key)?;
-    Service::open(log.path())?.apply(Change::Policy, signed.statement())
+    let applied = scitt_server::apply(log.path(), None, Change::Policy, signed.statement())?;
+    Ok(applied.entry())
 }
 
 /// The first word of a refusal.
@@ -136,7 +137,8 @@ fn an_older_policy_does_not_come_back() {
         sign_change(Change::Policy, json.as_bytes(), &key).expect("a signature")
     };
     let apply = |signed: &scitt_server::Signed| {
-        Service::open(log.path())?.apply(Change::Policy, signed.statement())
+        let applied = scitt_server::apply(log.path(), None, Change::Policy, signed.statement());
+        applied.map(|applied| applied.entry())
     };
     let second = policy();
     assert_eq!(apply(&second), Ok(2), "logged");
@@ -144,7 +146,7 @@ fn an_older_policy_does_not_come_back() {
     let third = policy();
     assert_eq!(apply(&third), Ok(3), "the next one");
     let error = apply(&second).expect_err("an older one").to_string();
-    assert!(error.contains("a newer policy is in force"), "{error}");
+    assert!(error.contains("a newer one is in force"), "{error}");
     assert_eq!(apply(&third), Ok(3), "the one in force");
     assert_eq!(verify(log.path(), &[]).expect("a good log").size(), 4, "each once");
 }

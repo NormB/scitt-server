@@ -109,21 +109,27 @@ pub fn verify(directory: &Path, known: &[Vec<u8>]) -> Result<Verified, Error> {
         }
         roots.check.push(&leaf_hash(&id))?;
         match (&rules, &first) {
-            (Some(rules), _) => roots.compare(&db, &rules.keys.checkpoint),
+            (Some(rules), _) => {
+                let leaving = rules.leaving.as_ref().filter(|_| own.last() == Some(&index));
+                roots.compare(&db, &rules.keys.checkpoint, leaving)
+            }
             (None, None) => {
                 first = Some(entry.statement);
                 Ok(())
             }
             (None, Some(first)) => {
                 let found = Rules::first(first, &entry.statement)?;
+                // The key with ML-DSA-44 signed every checkpoint. A classical one
+                // can have come or gone since.
+                let key = &found.keys.checkpoint[..1];
                 for note in known {
-                    let (size, root) = checkpoint::verify(note, &found.keys.checkpoint)
+                    let (size, root) = checkpoint::verify(note, key)
                         .map_err(|error| error.within("a checkpoint that was given"))?;
                     if roots.known.insert(size, root).is_some_and(|other| other != root) {
                         return Err(fork(size));
                     }
                 }
-                roots.compare(&db, &found.keys.checkpoint)?;
+                roots.compare(&db, &found.keys.checkpoint, None)?;
                 rules = Some(found);
                 Ok(())
             }
@@ -176,11 +182,17 @@ fn fork(size: u64) -> Error {
 }
 
 impl Roots<'_> {
-    fn compare(&mut self, db: &rusqlite::Connection, keys: &[KeyLine]) -> Result<(), Error> {
+    fn compare(
+        &mut self,
+        db: &rusqlite::Connection,
+        keys: &[KeyLine],
+        leaving: Option<&KeyLine>,
+    ) -> Result<(), Error> {
         let now = (self.check.size(), self.check.root());
         if let Some(note) = store::checkpoint_of(db, Some(now.0))? {
             let place = format!("checkpoint {}", now.0);
-            let stated = checkpoint::verify(&note, keys).map_err(|error| error.within(&place))?;
+            let stated = checkpoint::verify_stored(&note, keys, leaving);
+            let stated = stated.map_err(|error| error.within(&place))?;
             if stated != now {
                 return Err(Error::new("the entries give another root").within(&place));
             }

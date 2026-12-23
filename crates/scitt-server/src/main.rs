@@ -10,15 +10,18 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use scitt::key::{Algorithm, PublicKey};
-use scitt_server::{Change, ErrorKind, PolicyChanges, Service, Setup, Tls};
+use scitt::checkpoint::KeyLine;
+use scitt::key::{Algorithm, KeyType, PublicKey};
+use scitt_server::{
+    Change, ErrorKind, KeyChanges, KeyState, PolicyChanges, ReceiptKey, Service, Setup, Tls,
+};
 
 const WARNING: &str = "EXPERIMENTAL: do not rely on it. Nobody independent has reviewed this \
     program, its log format will change, and users have to trust the operator.";
 
 const MISSING: &str = "\
 This version has no witnesses for its checkpoints, no certificates \
-of issuers, no rate limits, and no way to change the keys of a log.";
+of issuers, and no rate limits.";
 
 /// A SCITT transparency service: records signed statements in a log that can
 /// only grow, and answers with receipts that can be checked offline.
@@ -52,6 +55,17 @@ enum Command {
         /// of the operator.
         #[arg(long, value_enum, default_value = "ml-dsa-65")]
         algorithm: SigningAlgorithm,
+        /// A file with the public key of one more operator, for ML-DSA in PEM.
+        /// Each operator can sign changes of the policy and of the keys. With
+        /// only one key nobody can change them any more if it is lost. Can be
+        /// repeated.
+        #[arg(long, value_name = "KEY_FILE")]
+        operator_key: Vec<PathBuf>,
+        /// Make a receipt key for ES256 too, for clients that do not know
+        /// ML-DSA. It signs only for those that ask for it. Whoever trusts that
+        /// key trusts a classical signature.
+        #[arg(long)]
+        classical_receipt_key: bool,
         /// Sign checkpoints with Ed25519 too, for readers and witnesses that do
         /// not know ML-DSA-44. Whoever trusts that key trusts a classical
         /// signature.
@@ -90,6 +104,10 @@ enum Command {
     /// Change who may register, in three steps: next, sign, apply.
     #[command(before_help = WARNING, subcommand)]
     Policy(PolicyCommand),
+    /// Change the keys that sign receipts and checkpoints, in the steps make,
+    /// next, sign, apply.
+    #[command(before_help = WARNING, subcommand)]
+    Keys(KeysCommand),
     /// Let a log go on although no anchor file confirms that it is the newest
     /// state, in three steps: next, sign, apply. If the log ever had more
     /// entries, it then contradicts receipts that are out.
@@ -155,6 +173,65 @@ enum PolicyCommand {
     /// Log a signed policy. It is in force from the next statement on. The
     /// service must be stopped.
     Apply(ApplyOptions),
+}
+
+#[derive(Debug, Subcommand)]
+enum KeysCommand {
+    /// Make a private key, and beside it a file with the public one, with .pub
+    /// added to its name.
+    Make {
+        /// What the key signs with.
+        #[arg(long, value_enum, default_value = "ml-dsa-65")]
+        algorithm: NewKeyAlgorithm,
+        /// Where to write the private key. The service finds it in the directory
+        /// of the log, under a name such as receipt-key-2.pem: it begins with
+        /// receipt-key, or with checkpoint-key for one of checkpoints, and ends
+        /// with .pem. An existing file is not written over.
+        #[arg(long, value_name = "FILE")]
+        out: PathBuf,
+    },
+    /// Print the keys in force as JSON, with the number of the next statement,
+    /// to be edited.
+    Next(NextKeys),
+    /// Sign the JSON of the keys, and show what it says. This needs neither the
+    /// log nor a network: do it where the operator key is.
+    Sign(SignOptions),
+    /// Log the signed keys. The service must be stopped, and signs with them
+    /// from its next start on. Nothing is written if a private key is missing.
+    Apply(ApplyOptions),
+}
+
+#[derive(Debug, Args)]
+struct NextKeys {
+    /// The directory of the log.
+    #[arg(long)]
+    data: PathBuf,
+    /// A file with a new public key for ML-DSA in PEM. It signs the receipts
+    /// from then on. Can be repeated.
+    #[arg(long, value_name = "KEY_FILE")]
+    add: Vec<PathBuf>,
+    /// The same for a classical key, for clients that do not know ML-DSA. It
+    /// signs only for those that ask for its algorithm. Whoever trusts that key
+    /// trusts a classical signature.
+    #[arg(long, value_name = "KEY_FILE")]
+    classical_receipt_key: Vec<PathBuf>,
+    /// Sign no more receipts with the key that has this thumbprint, which `init`
+    /// and `serve` print. Its receipts stay good. Can be repeated.
+    #[arg(long, value_name = "THUMBPRINT")]
+    retire: Vec<String>,
+    /// Say that a key was stolen or may have been: its thumbprint, since when in
+    /// seconds since 1970, and why. Its receipts prove nothing by themselves any
+    /// more, and this cannot be taken back. Can be repeated.
+    #[arg(long, num_args = 3, value_names = ["THUMBPRINT", "SECONDS", "REASON"])]
+    withdraw: Vec<String>,
+    /// A file with a public Ed25519 key in PEM that signs checkpoints too, in
+    /// place of the one that the log has. For readers and witnesses that do not
+    /// know ML-DSA-44.
+    #[arg(long, value_name = "KEY_FILE")]
+    classical_checkpoint_key: Option<PathBuf>,
+    /// Sign checkpoints with ML-DSA-44 only.
+    #[arg(long, conflicts_with = "classical_checkpoint_key")]
+    no_classical_checkpoint_key: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -235,6 +312,22 @@ impl From<SigningAlgorithm> for Algorithm {
     }
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum NewKeyAlgorithm {
+    /// For receipts and for an operator: security category 3 of NIST.
+    #[value(name = "ml-dsa-65")]
+    MlDsa65,
+    /// The same with security category 5 of NIST.
+    #[value(name = "ml-dsa-87")]
+    MlDsa87,
+    /// For receipts, a classical one: for clients that do not know ML-DSA.
+    #[value(name = "es256")]
+    Es256,
+    /// For checkpoints, a classical one: for readers that do not know ML-DSA-44.
+    #[value(name = "ed25519")]
+    Ed25519,
+}
+
 /// Exit codes besides 0, 1 for an error, and 2 for wrong options.
 const ENTRIES_LOST: u8 = 3;
 const FORK: u8 = 4;
@@ -242,8 +335,21 @@ const FORK: u8 = 4;
 fn main() -> ExitCode {
     let arguments = Arguments::parse();
     let done = match arguments.command {
-        Command::Init { data, url, name, anchor, algorithm, classical_checkpoint_key, issuers } => {
+        Command::Init {
+            data,
+            url,
+            name,
+            anchor,
+            algorithm,
+            operator_key,
+            classical_receipt_key,
+            classical_checkpoint_key,
+            issuers,
+        } => {
             let mut setup = Setup::new(&url).algorithm(algorithm.into());
+            if classical_receipt_key {
+                setup = setup.classical_receipt_key();
+            }
             if classical_checkpoint_key {
                 setup = setup.classical_checkpoint_key();
             }
@@ -253,7 +359,7 @@ fn main() -> ExitCode {
             if let Some(anchor) = anchor {
                 setup = setup.anchor(&anchor);
             }
-            init(&data, setup, &issuers)
+            init(&data, setup, &operator_key, &issuers)
         }
         Command::Serve(options) => serve(options),
         Command::Verify { data, checkpoint } => verify(&data, &checkpoint),
@@ -263,6 +369,10 @@ fn main() -> ExitCode {
         }
         Command::Policy(PolicyCommand::Sign(options)) => sign(Change::Policy, &options),
         Command::Policy(PolicyCommand::Apply(options)) => apply(Change::Policy, &options),
+        Command::Keys(KeysCommand::Make { algorithm, out }) => make_key(algorithm, &out),
+        Command::Keys(KeysCommand::Next(options)) => next_keys(&options),
+        Command::Keys(KeysCommand::Sign(options)) => sign(Change::Keys, &options),
+        Command::Keys(KeysCommand::Apply(options)) => apply(Change::Keys, &options),
         Command::Override(OverrideCommand::Next { data, anchor }) => {
             next_override(&data, anchor.as_deref())
         }
@@ -298,7 +408,10 @@ fn print_line(line: std::fmt::Arguments<'_>) -> std::io::Result<()> {
     }
 }
 
-fn init(data: &Path, mut setup: Setup, issuers: &Issuers) -> Outcome {
+fn init(data: &Path, mut setup: Setup, operators: &[PathBuf], issuers: &Issuers) -> Outcome {
+    for file in operators {
+        setup = setup.operator(read_public_key(file)?);
+    }
     for (name, key) in read_issuers(&issuers.issuer)? {
         setup = setup.issuer(&name, key);
     }
@@ -310,10 +423,23 @@ fn init(data: &Path, mut setup: Setup, issuers: &Issuers) -> Outcome {
     let data = data.display();
     eprintln!("{WARNING}");
     warn(&service);
+    if operators.is_empty() {
+        eprintln!(
+            "ONE OPERATOR KEY: if it is lost, nobody can change the policy or the keys of this log \
+             any more. Keep a copy of it, or make the log with the key of one more operator \
+             (--operator-key)."
+        );
+    }
     say!("log:         {}", service.name());
     say!("receipt key: {}", hex(&service.receipt_key().thumbprint()));
     say!("Give {data}/receipt-public-key.pem to those who check receipts, and");
     say!("{data}/checkpoint-public-keys.txt to those who follow the log.");
+    if service.receipt_keys().iter().any(ReceiptKey::is_classical) {
+        say!(
+            "Give {data}/receipt-public-key-classical.pem only to those whose programs do not know \
+             ML-DSA."
+        );
+    }
     say!(
         "Move {data}/operator-key.pem off this machine and keep it. The service does not need it;\n\
          whoever has it can speak for the log."
@@ -324,12 +450,13 @@ fn init(data: &Path, mut setup: Setup, issuers: &Issuers) -> Outcome {
 
 /// Reads pairs of a name and a file with a public key.
 fn read_issuers(pairs: &[String]) -> Result<Vec<(String, PublicKey)>, String> {
-    let read = |[name, file]: &[String; 2]| {
-        let pem = std::fs::read_to_string(file).map_err(|error| format!("{file}: {error}"))?;
-        let key = PublicKey::from_pem(&pem).map_err(|error| format!("{file}: {error}"))?;
-        Ok((name.clone(), key))
-    };
+    let read = |[name, file]: &[String; 2]| Ok((name.clone(), read_public_key(Path::new(file))?));
     pairs.as_chunks::<2>().0.iter().map(read).collect()
+}
+
+fn read_public_key(file: &Path) -> Result<PublicKey, String> {
+    let pem = std::fs::read_to_string(file).map_err(|error| format!("{}: {error}", file.display()));
+    PublicKey::from_pem(&pem?).map_err(|error| format!("{}: {error}", file.display()))
 }
 
 fn read(path: &Path) -> Result<Vec<u8>, String> {
@@ -351,6 +478,54 @@ fn next_policy(data: &Path, issuers: &Issuers, remove: &[String]) -> Outcome {
     let classical = scitt_server::classical_issuers(json.as_bytes())?;
     warn_about_classical(classical.iter().map(String::as_str));
     say!("{json}");
+    Ok(())
+}
+
+fn make_key(algorithm: NewKeyAlgorithm, out: &Path) -> Outcome {
+    let (key_type, what) = match algorithm {
+        NewKeyAlgorithm::MlDsa65 => (KeyType::MlDsa65, "post-quantum, ML-DSA (FIPS 204)"),
+        NewKeyAlgorithm::MlDsa87 => (KeyType::MlDsa87, "post-quantum, ML-DSA (FIPS 204)"),
+        NewKeyAlgorithm::Es256 => {
+            (KeyType::P256, "CLASSICAL: for receipts for clients that do not know ML-DSA")
+        }
+        NewKeyAlgorithm::Ed25519 => {
+            (KeyType::Ed25519, "CLASSICAL: for checkpoints for readers that do not know ML-DSA-44")
+        }
+    };
+    let key = scitt_server::make_key(out, key_type)?;
+    say!("key:     {}, {what}", hex(&key.thumbprint()));
+    say!("private: {}", out.display());
+    say!("public:  {}.pub", out.display());
+    Ok(())
+}
+
+fn next_keys(options: &NextKeys) -> Outcome {
+    let mut changes = KeyChanges::default();
+    for file in &options.add {
+        changes = changes.receipt_key(read_public_key(file)?);
+    }
+    for file in &options.classical_receipt_key {
+        changes = changes.classical_receipt_key(read_public_key(file)?);
+    }
+    for id in &options.retire {
+        changes = changes.retire(id);
+    }
+    for [id, at, reason] in options.withdraw.as_chunks::<3>().0 {
+        let at = at.parse().map_err(|_| format!("{at}: not a number of seconds since 1970"))?;
+        changes = changes.withdraw(id, at, reason);
+    }
+    if let Some(file) = &options.classical_checkpoint_key {
+        changes = changes.classical_checkpoint_key(read_public_key(file)?);
+    }
+    if options.no_classical_checkpoint_key {
+        changes = changes.without_classical_checkpoint_key();
+    }
+    let draft = scitt_server::next_keys(&options.data, &changes)?;
+    warn_about_keys(draft.receipt_keys());
+    if let Some(key) = draft.dropped_checkpoint_key() {
+        warn_about_dropped(key);
+    }
+    say!("{}", draft.json());
     Ok(())
 }
 
@@ -390,10 +565,25 @@ fn sign(change: Change, options: &SignOptions) -> Outcome {
 
 fn apply(change: Change, options: &ApplyOptions) -> Outcome {
     let statement = read(&options.statement)?;
-    let mut service = Service::open_with_anchor(&options.data, options.anchor.as_deref())?;
-    let number = service.apply(change, &statement)?;
-    warn_about_classical(service.classical_issuers());
-    say!("in the log as entry {number}, and in force from the next one on");
+    let anchor = options.anchor.as_deref();
+    let applied = scitt_server::apply(&options.data, anchor, change, &statement)?;
+    warn_about_classical(applied.classical_issuers());
+    say!("in the log as entry {}, and in force from the next one on", applied.entry());
+    if change == Change::Keys {
+        warn_about_keys(applied.receipt_keys());
+        if let Some((key, signed)) = applied.dropped_checkpoint_key() {
+            warn_about_dropped(key);
+            if !signed {
+                eprintln!(
+                    "Its private key is not there, so it did not sign the checkpoint of this \
+                     change: readers who know the log only by that key see no checkpoint of the \
+                     change."
+                );
+            }
+        }
+        say!("The service signs with these keys from its next start on.");
+        say!("When it runs, delete the private keys that are no longer active.");
+    }
     Ok(())
 }
 
@@ -412,8 +602,35 @@ fn warn_about_classical<'a>(issuers: impl Iterator<Item = &'a str>) {
     }
 }
 
+fn warn_about_keys(keys: &[ReceiptKey]) {
+    for key in keys {
+        let id = hex(&key.key().thumbprint());
+        match key.state() {
+            KeyState::Active if key.is_classical() => eprintln!(
+                "CLASSICAL RECEIPT KEY: {id} signs without ML-DSA. It is for clients that do not \
+                 know ML-DSA, and signs only if one asks for it (?alg={}).",
+                key.algorithm().number()
+            ),
+            KeyState::Withdrawn { at, reason } => eprintln!(
+                "WITHDRAWN RECEIPT KEY: {id}, in doubt since {at} (seconds since 1970): {}",
+                printable(&format!("{reason:?}"))
+            ),
+            _ => {}
+        }
+    }
+}
+
+fn warn_about_dropped(key: &KeyLine) {
+    eprintln!(
+        "CHECKPOINT KEY DROPPED: {}, Ed25519, signs no checkpoint after that of this change. \
+         Whoever knows the log by that key alone, such as a witness, sees another log.",
+        hex(&key.key().thumbprint())
+    );
+}
+
 fn warn(service: &Service) {
     warn_about_classical(service.classical_issuers());
+    warn_about_keys(service.receipt_keys());
     if service.anchor_is_beside_log() {
         eprintln!(
             "The anchor file is on the same file system as the log. If a snapshot of it is \

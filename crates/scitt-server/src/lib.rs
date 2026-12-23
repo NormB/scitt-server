@@ -61,14 +61,14 @@ mod tls;
 mod verify;
 
 pub use error::{Error, ErrorKind, Refusal, RegisterError};
-pub use files::read_private_key;
+pub use files::{make_key, read_private_key};
 #[doc(hidden)]
 pub use http::status_of_get;
 pub use http::{Options, serve};
-pub use policy::Change;
+pub use policy::{Change, KeyState, ReceiptKey};
 pub use service::{
-    PolicyChanges, Registered, Service, Setup, Signed, backup, classical_issuers, init,
-    next_policy, sign_change,
+    Applied, DraftKeys, KeyChanges, PolicyChanges, Registered, Service, Setup, Signed, apply,
+    backup, classical_issuers, init, next_keys, next_policy, sign_change,
 };
 pub use tls::Tls;
 pub use verify::{Verified, verify};

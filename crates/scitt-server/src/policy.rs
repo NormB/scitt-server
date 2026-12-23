@@ -14,7 +14,7 @@ use scitt::key::{Algorithm, KeyType, PublicKey};
 use scitt::signer::SigningKey;
 use scitt::statement::{self, ContentType, Draft, HashAlgorithm, HashOnlyProfile, Statement};
 use scitt::tree::Hash;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::store::read_stored;
 use crate::{Error, Refusal};
@@ -27,6 +27,8 @@ const VERSION: u32 = 1;
 const JSON: &str = "application/json";
 /// The policy of a log without witnesses, in the format of C2SP.
 const NO_WITNESSES: &str = "quorum none\n";
+/// The longest reason for the withdrawal of a key.
+const MAX_REASON_CHARS: usize = 256;
 
 /// COSE header labels.
 const CONTENT_TYPE: i64 = 3;
@@ -119,6 +121,8 @@ struct OverrideText {
 pub enum Change {
     /// Who may register, and with which rules.
     Policy,
+    /// Which keys sign the receipts and the checkpoints.
+    Keys,
     /// The log goes on although no anchor file confirms its state.
     Override,
 }
@@ -132,6 +136,7 @@ impl Change {
         }
         match from_json::<Any>(json)?.r#type.as_str() {
             "policy" => Ok(Self::Policy),
+            "keys" => Ok(Self::Keys),
             "override" => Ok(Self::Override),
             _ => Err(Error::new("this version does not support a statement of this type")),
         }
@@ -200,6 +205,14 @@ fn check_policy_version(json: &[u8]) -> Result<(), Error> {
     )))
 }
 
+/// Only the first statement of a kind has none before it.
+fn check_number(kind: &str, number: u64, previous: Option<&String>) -> Result<(), Error> {
+    if (number == 1) == previous.is_none() && number != 0 {
+        return Ok(());
+    }
+    Err(Error::new(format!("{kind}: only number 1 has no {kind} before it")))
+}
+
 fn from_json<'a, T: Deserialize<'a>>(json: &'a [u8]) -> Result<T, Error> {
     serde_json::from_slice(json).map_err(|error| Error::new(format!("JSON: {error}")))
 }
@@ -213,7 +226,7 @@ impl Policy {
     pub(crate) fn first(
         name: &str,
         origin: &str,
-        operator: &PublicKey,
+        operators: &[PublicKey],
         issuers: &[NewIssuer],
     ) -> Result<Vec<u8>, Error> {
         let default = HashOnlyProfile::default();
@@ -224,7 +237,7 @@ impl Policy {
             previous: None,
             name: name.to_owned(),
             origin: origin.to_owned(),
-            operator_keys: vec![write_key(operator)],
+            operator_keys: operators.iter().map(write_key).collect(),
             hash_algorithms: HASH_ALGORITHMS.map(HashAlgorithm::number).to_vec(),
             extra_headers: Vec::new(),
             limits: Limits {
@@ -274,9 +287,7 @@ impl Policy {
         if text.operator_keys.is_empty() {
             return Err(Error::new("policy: there is no operator key"));
         }
-        if (text.number == 1) != text.previous.is_none() || text.number == 0 {
-            return Err(Error::new("policy: only number 1 has no policy before it"));
-        }
+        check_number("policy", text.number, text.previous.as_ref())?;
         for (index, row) in text.issuers.iter().enumerate() {
             if row.iss.is_empty() || row.keys.is_empty() {
                 return Err(Error::new("policy: an issuer has no name or no key"));
@@ -542,10 +553,10 @@ pub(crate) fn write_own(
 struct KeysText {
     r#type: KeysType,
     version: u32,
-    name: String,
-    origin: String,
     number: u64,
     previous: Option<String>,
+    name: String,
+    origin: String,
     receipt_keys: Vec<ReceiptKeyText>,
     checkpoint_keys: Vec<String>,
 }
@@ -555,60 +566,220 @@ struct KeysText {
 struct ReceiptKeyText {
     alg: i64,
     key: String,
-    state: KeyState,
+    state: StateText,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum KeyState {
+enum StateText {
     Active,
+    Retired,
+    Withdrawn,
 }
 
-/// The keys with which the log signs, as entry 1 says it.
+/// A member that can be left out, and cannot be `null`.
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(from: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(from).map(Some)
+}
+
+/// What a receipt key of the log is good for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum KeyState {
+    /// It signs receipts.
+    Active,
+    /// It signs no more, and its receipts stay good.
+    Retired,
+    /// It was stolen, or nobody can be sure that it was not. **Its receipts
+    /// prove nothing by themselves.**
+    Withdrawn {
+        /// Since when the operator doubts it, in seconds since 1970.
+        at: u64,
+        /// Why, in the words of the operator.
+        reason: String,
+    },
+}
+
+impl KeyState {
+    /// Whether a key can go from this state to `next`. None comes back.
+    fn can_become(&self, next: &Self) -> bool {
+        match self {
+            Self::Active => true,
+            Self::Retired => *next != Self::Active,
+            Self::Withdrawn { .. } => self == next,
+        }
+    }
+}
+
+/// A key that signs receipts, or did, as the log names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReceiptKey {
+    key: PublicKey,
+    algorithm: Algorithm,
+    state: KeyState,
+}
+
+impl ReceiptKey {
+    /// A key that signs with this algorithm from now on.
+    pub(crate) const fn active(key: PublicKey, algorithm: Algorithm) -> Self {
+        Self { key, algorithm, state: KeyState::Active }
+    }
+
+    fn read(text: ReceiptKeyText) -> Result<Self, Error> {
+        let ReceiptKeyText { alg, key, state, at, reason } = text;
+        let key = read_key(&key)?;
+        // The library signs no receipt with RSA or with the old number of EdDSA.
+        let signs = |known: &Algorithm| {
+            known.key_type() == key.key_type()
+                && !matches!(known, Algorithm::EdDsa | Algorithm::Ps256 | Algorithm::Rs256)
+        };
+        let algorithm = Algorithm::from_number(alg).filter(signs).ok_or_else(|| {
+            Error::new("keys: a receipt key cannot sign receipts with its algorithm")
+        })?;
+        let state = match (state, at, reason) {
+            (StateText::Active, None, None) => KeyState::Active,
+            (StateText::Retired, None, None) => KeyState::Retired,
+            (StateText::Withdrawn, Some(at), Some(reason)) => {
+                if reason.chars().count() > MAX_REASON_CHARS {
+                    let text =
+                        format!("keys: a reason has more than {MAX_REASON_CHARS} characters");
+                    return Err(Error::new(text));
+                }
+                KeyState::Withdrawn { at, reason }
+            }
+            (StateText::Withdrawn, ..) => {
+                return Err(Error::new("keys: a withdrawn key has no `at` or no `reason`"));
+            }
+            _ => {
+                let text = "keys: a key that is not withdrawn has `at` or `reason`";
+                return Err(Error::new(text));
+            }
+        };
+        Ok(Self { key, algorithm, state })
+    }
+
+    fn to_text(&self) -> ReceiptKeyText {
+        let (state, at, reason) = match &self.state {
+            KeyState::Active => (StateText::Active, None, None),
+            KeyState::Retired => (StateText::Retired, None, None),
+            KeyState::Withdrawn { at, reason } => {
+                (StateText::Withdrawn, Some(*at), Some(reason.clone()))
+            }
+        };
+        ReceiptKeyText {
+            alg: self.algorithm.number(),
+            key: write_key(&self.key),
+            state,
+            at,
+            reason,
+        }
+    }
+
+    /// The public key.
+    #[must_use]
+    pub const fn key(&self) -> &PublicKey {
+        &self.key
+    }
+
+    /// The algorithm that the key signs with.
+    #[must_use]
+    pub const fn algorithm(&self) -> Algorithm {
+        self.algorithm
+    }
+
+    /// Whether it signs, and whether its receipts are good.
+    #[must_use]
+    pub const fn state(&self) -> &KeyState {
+        &self.state
+    }
+
+    /// Whether it signs without ML-DSA, for clients that know nothing else.
+    #[must_use]
+    pub fn is_classical(&self) -> bool {
+        !is_ml_dsa(&self.key)
+    }
+
+    pub(crate) fn is_active(&self) -> bool {
+        self.state == KeyState::Active
+    }
+}
+
+/// The keys with which the log signs, as a `keys` statement says it.
 #[derive(Debug, Clone)]
 pub(crate) struct Keys {
-    /// The key for receipts, and its algorithm.
-    pub(crate) receipt: PublicKey,
-    pub(crate) algorithm: Algorithm,
+    name: String,
+    origin: String,
+    number: u64,
+    previous: Option<String>,
+    /// Every key that the log ever had, in the order of preference. One is
+    /// active, and the first that is has ML-DSA-65 or ML-DSA-87.
+    pub(crate) receipt: Vec<ReceiptKey>,
+    /// The one with ML-DSA-44 is the first, and is there.
     pub(crate) checkpoint: Vec<KeyLine>,
 }
 
 impl Keys {
-    /// The first `keys` statement of the log `name`, as JSON.
-    pub(crate) fn first(&self, name: &str, origin: &str) -> Result<Vec<u8>, Error> {
-        to_json(&KeysText {
-            r#type: KeysType::Keys,
-            version: VERSION,
-            name: name.to_owned(),
-            origin: origin.to_owned(),
-            number: 1,
-            previous: None,
-            receipt_keys: vec![ReceiptKeyText {
-                alg: self.algorithm.number(),
-                key: write_key(&self.receipt),
-                state: KeyState::Active,
-            }],
-            checkpoint_keys: self.checkpoint.iter().map(ToString::to_string).collect(),
-        })
+    /// The first keys of the log `name`.
+    pub(crate) fn first(
+        name: &str,
+        origin: &str,
+        receipt: Vec<ReceiptKey>,
+        checkpoint: Vec<KeyLine>,
+    ) -> Self {
+        let (name, origin) = (name.to_owned(), origin.to_owned());
+        Self { name, origin, number: 1, previous: None, receipt, checkpoint }
     }
 
-    /// The keys in entry 1, a statement that `policy` lets in.
-    pub(crate) fn from_statement(statement: &Statement, policy: &Policy) -> Result<Self, Error> {
-        policy.check_own(statement)?;
-        let text: KeysText = from_json(statement.cose().payload().unwrap_or_default())?;
-        policy.check_name(&text.name, &text.origin)?;
-        let [key] = text.receipt_keys.as_slice() else {
-            return Err(Error::new("keys: this version supports exactly one receipt key"));
-        };
-        let first = text.version == VERSION && text.number == 1 && text.previous.is_none();
-        if !first {
-            return Err(Error::new("keys: this version does not support the statement"));
+    fn to_text(&self) -> KeysText {
+        KeysText {
+            r#type: KeysType::Keys,
+            version: VERSION,
+            number: self.number,
+            previous: self.previous.clone(),
+            name: self.name.clone(),
+            origin: self.origin.clone(),
+            receipt_keys: self.receipt.iter().map(ReceiptKey::to_text).collect(),
+            checkpoint_keys: self.checkpoint.iter().map(ToString::to_string).collect(),
         }
-        let algorithm = Algorithm::from_number(key.alg)
-            .ok_or_else(|| Error::new("keys: the algorithm is not supported"))?;
-        let receipt = read_key(&key.key)?;
-        if !is_ml_dsa(&receipt) || algorithm.key_type() != receipt.key_type() {
-            return Err(Error::new("keys: the receipt key is not one for ML-DSA-65 or ML-DSA-87"));
+    }
+
+    pub(crate) fn to_json(&self) -> Result<Vec<u8>, Error> {
+        to_json(&self.to_text())
+    }
+
+    /// The JSON, in lines that a person can edit.
+    pub(crate) fn to_pretty_json(&self) -> Result<String, Error> {
+        pretty(&self.to_text())
+    }
+
+    /// Checks all that can be checked without the log.
+    pub(crate) fn read(json: &[u8]) -> Result<Self, Error> {
+        let text: KeysText = from_json(json)?;
+        if text.version != VERSION {
+            return Err(Error::new(format!(
+                "keys: this version does not support a statement of version {}",
+                text.version
+            )));
+        }
+        check_number("keys", text.number, text.previous.as_ref())?;
+        let mut receipt: Vec<ReceiptKey> = Vec::with_capacity(text.receipt_keys.len());
+        for key in text.receipt_keys {
+            let key = ReceiptKey::read(key)?;
+            if receipt.iter().any(|other| other.key == key.key) {
+                return Err(Error::new("keys: a receipt key is there twice"));
+            }
+            receipt.push(key);
+        }
+        let first = receipt.iter().find(|key| key.is_active());
+        let first = first.ok_or_else(|| Error::new("keys: no receipt key is active"))?;
+        if first.is_classical() {
+            return Err(Error::new(
+                "keys: the first active receipt key is not one for ML-DSA-65 or ML-DSA-87",
+            ));
         }
         let lines = text.checkpoint_keys.iter().map(|line| line.parse());
         let checkpoint: Vec<KeyLine> = lines.collect::<Result<_, _>>()?;
@@ -618,22 +789,168 @@ impl Keys {
             [SignatureType::MlDsa44Cosignature]
                 | [SignatureType::MlDsa44Cosignature, SignatureType::Ed25519]
         );
-        if !kinds_ok || checkpoint.iter().any(|line| line.name() != policy.origin()) {
+        if !kinds_ok || checkpoint.iter().any(|line| line.name() != text.origin) {
             return Err(Error::new("keys: the checkpoint keys are not those of this log"));
         }
-        let keys = Self { receipt, algorithm, checkpoint };
-        keys.check_operator_keys(policy)?;
+        if receipt.iter().any(|key| checkpoint.iter().any(|line| *line.key() == key.key)) {
+            return Err(Error::new("keys: a receipt key signs checkpoints too"));
+        }
+        let KeysText { name, origin, number, previous, .. } = text;
+        Ok(Self { name, origin, number, previous, receipt, checkpoint })
+    }
+
+    /// The keys in a statement that `policy` lets in.
+    fn from_statement(statement: &Statement, policy: &Policy) -> Result<Self, Error> {
+        policy.check_own(statement)?;
+        let keys = Self::read(statement.cose().payload().unwrap_or_default())?;
+        keys.check_policy(policy)?;
         Ok(keys)
+    }
+
+    /// Refuses keys of another log, and a key that the operator has too.
+    fn check_policy(&self, policy: &Policy) -> Result<(), Error> {
+        policy.check_name(&self.name, &self.origin)?;
+        self.check_operator_keys(policy)
     }
 
     /// Refuses a policy that gives a key of the service to the operator.
     fn check_operator_keys(&self, policy: &Policy) -> Result<(), Error> {
-        let mut all = self.checkpoint.iter().map(KeyLine::key).chain([&self.receipt]);
+        let receipt = self.receipt.iter().map(ReceiptKey::key);
+        let mut all = self.checkpoint.iter().map(KeyLine::key).chain(receipt);
         if all.any(|key| policy.operator_keys.contains(key)) {
             return Err(Error::new("a key of the service is an operator key"));
         }
         Ok(())
     }
+
+    /// Refuses `next` if it does not follow these keys, which are entry `id`.
+    fn check_next(&self, id: &Hash, next: &Self) -> Result<(), Error> {
+        if next.number != self.number + 1 || next.previous != Some(hex(id)) {
+            return Err(Error::new(format!(
+                "keys: the next ones have number {} and previous {}",
+                self.number + 1,
+                hex(id)
+            )));
+        }
+        for old in &self.receipt {
+            let id = hex(&old.key.thumbprint());
+            let new = next.receipt.iter().find(|new| new.key == old.key);
+            let new =
+                new.ok_or_else(|| Error::new(format!("keys: the receipt key {id} is left out")))?;
+            if new.algorithm != old.algorithm {
+                return Err(Error::new(format!("keys: the receipt key {id} has another `alg`")));
+            }
+            if !old.state.can_become(&new.state) {
+                return Err(Error::new(format!(
+                    "keys: the receipt key {id} is retired or withdrawn, and stays that"
+                )));
+            }
+        }
+        if next.checkpoint.first() != self.checkpoint.first() {
+            return Err(Error::new(
+                "keys: the ML-DSA-44 key for checkpoints is another one. Others know the log by \
+                 that key, so it never changes",
+            ));
+        }
+        Ok(())
+    }
+
+    /// The classical checkpoint key of these keys that `next` does not have.
+    pub(crate) fn leaving(&self, next: &Self) -> Option<&KeyLine> {
+        self.checkpoint.iter().find(|line| !next.checkpoint.contains(line))
+    }
+
+    fn summary(&self) -> String {
+        let mut lines = vec![format!("keys {} of {:?}", self.number, self.name)];
+        for ReceiptKey { key, algorithm, state } in &self.receipt {
+            let state = match state {
+                KeyState::Active => "active".to_owned(),
+                KeyState::Retired => "retired, signs no more".to_owned(),
+                KeyState::Withdrawn { at, reason } => {
+                    format!("WITHDRAWN, in doubt since {at}: {reason:?}")
+                }
+            };
+            let id = hex(&key.thumbprint());
+            lines.push(format!("  receipt key {id}, {algorithm:?}: {state}"));
+            if !is_ml_dsa(key) {
+                lines.push("    CLASSICAL: signs without ML-DSA".to_owned());
+            }
+        }
+        for line in &self.checkpoint {
+            let (id, kind) = (hex(&line.key().thumbprint()), line.key().key_type());
+            lines.push(format!("  checkpoint key {id}, {kind:?}"));
+            if line.signature_type() == SignatureType::Ed25519 {
+                lines.push("    CLASSICAL: signs without ML-DSA".to_owned());
+            }
+        }
+        if self.number > 1 {
+            // The JSON does not say which one the log has now.
+            lines.push(
+                "  If the log has an Ed25519 checkpoint key that is not listed here, whoever knows \
+                 the log\n  by that key alone sees another log after this change"
+                    .to_owned(),
+            );
+        }
+        lines.join("\n")
+    }
+
+    /// Adds a receipt key before the others, or a classical one after the first
+    /// that is active. A classical key is taken only if the operator calls it
+    /// that.
+    pub(crate) fn add_receipt_key(
+        &mut self,
+        key: &PublicKey,
+        classical: bool,
+    ) -> Result<(), Error> {
+        if is_ml_dsa(key) == classical {
+            return Err(Error::new(if classical {
+                "the key is one for ML-DSA, not a classical one"
+            } else {
+                "the key is not one for ML-DSA-65 or ML-DSA-87. For clients that do not know \
+                 ML-DSA, add it as a classical receipt key"
+            }));
+        }
+        let algorithm = algorithms_of(key).first();
+        let algorithm = algorithm.ok_or_else(|| Error::new("the key is not one for receipts"))?;
+        let first = self.receipt.iter().position(ReceiptKey::is_active);
+        let at = if classical { first.map_or(0, |first| first + 1) } else { 0 };
+        self.receipt.insert(at, ReceiptKey::active(key.clone(), *algorithm));
+        Ok(())
+    }
+
+    /// Changes the state of the receipt key with this thumbprint, given in
+    /// hexadecimal.
+    pub(crate) fn set_state(&mut self, id: &str, state: KeyState) -> Result<(), Error> {
+        let key = self.receipt.iter_mut().find(|key| hex(&key.key.thumbprint()) == id);
+        let key =
+            key.ok_or_else(|| Error::new(format!("{id}: the log has no such receipt key")))?;
+        key.state = state;
+        Ok(())
+    }
+
+    /// Lets this key sign checkpoints beside the one with ML-DSA-44, or none.
+    pub(crate) fn set_classical_checkpoint_key(
+        &mut self,
+        key: Option<&PublicKey>,
+    ) -> Result<(), Error> {
+        if key.is_none() && self.checkpoint.len() == 1 {
+            return Err(Error::new("the log has no classical checkpoint key"));
+        }
+        self.checkpoint.truncate(1);
+        if let Some(key) = key {
+            self.checkpoint.push(KeyLine::new(&self.origin, SignatureType::Ed25519, key.clone())?);
+        }
+        Ok(())
+    }
+}
+
+/// What a statement of the service changes.
+#[derive(Debug)]
+pub(crate) enum Next {
+    Policy(Box<Policy>),
+    Keys(Keys),
+    /// The log goes on with the rules that it has.
+    Same,
 }
 
 /// What is in force after an entry: the newest policy and the newest keys.
@@ -643,6 +960,11 @@ pub(crate) struct Rules {
     pub(crate) keys: Keys,
     /// The entry of the policy.
     policy_id: Hash,
+    /// The entry of the keys.
+    keys_id: Hash,
+    /// The checkpoint key that the newest statement of the service took away. It
+    /// can still sign the first checkpoint that covers this statement.
+    pub(crate) leaving: Option<KeyLine>,
 }
 
 impl Rules {
@@ -650,40 +972,99 @@ impl Rules {
     pub(crate) fn first(first: &[u8], second: &[u8]) -> Result<Self, Error> {
         let first = read_stored(first)?;
         let policy = Policy::from_statement(&first).map_err(|error| error.within("entry 0"))?;
-        let keys = read_stored(second);
-        let keys = keys.and_then(|statement| Keys::from_statement(&statement, &policy));
-        let keys = keys.map_err(|error| error.within("entry 1"))?;
-        Ok(Self { policy, keys, policy_id: first.cose().entry() })
+        let read = || -> Result<_, Error> {
+            let second = read_stored(second)?;
+            let keys = Keys::from_statement(&second, &policy)?;
+            if keys.number != 1 {
+                return Err(Error::new("keys: the first ones have the number 1"));
+            }
+            Ok((keys, second.cose().entry()))
+        };
+        let (keys, keys_id) = read().map_err(|error| error.within("entry 1"))?;
+        Ok(Self { policy, keys, policy_id: first.cose().entry(), keys_id, leaving: None })
     }
 
-    /// The rules after `statement`, one of the service itself. `state` gives
-    /// the size and the root of the log before it.
+    /// What `statement`, one of the service itself, changes, if it can be the
+    /// next one. `state` gives the size and the root of the log before it.
+    pub(crate) fn check(
+        &self,
+        statement: &Statement,
+        state: impl FnOnce() -> Result<(u64, Hash), Error>,
+    ) -> Result<Next, Error> {
+        let payload = statement.cose().payload().unwrap_or_default();
+        match Change::of(payload)? {
+            Change::Policy => {
+                let policy = self.policy.next(&self.policy_id, statement)?;
+                self.keys.check_operator_keys(&policy)?;
+                Ok(Next::Policy(Box::new(policy)))
+            }
+            Change::Keys => {
+                let keys = Keys::from_statement(statement, &self.policy)?;
+                self.keys.check_next(&self.keys_id, &keys)?;
+                Ok(Next::Keys(keys))
+            }
+            Change::Override => {
+                self.policy.check_own(statement)?;
+                let text: OverrideText = from_json(payload)?;
+                self.policy.check_name(&text.name, &text.origin)?;
+                let (size, root) = state()?;
+                if text.version != VERSION || (text.size, text.root) != (size, hex(&root)) {
+                    return Err(Error::new("override: it is for another state of the log"));
+                }
+                Ok(Next::Same)
+            }
+        }
+    }
+
+    /// Puts the change in force that entry `id` makes.
+    pub(crate) fn take(&mut self, id: Hash, next: Next) {
+        self.leaving = None;
+        match next {
+            Next::Policy(policy) => (self.policy, self.policy_id) = (*policy, id),
+            Next::Keys(keys) => {
+                self.leaving = self.keys.leaving(&keys).cloned();
+                (self.keys, self.keys_id) = (keys, id);
+            }
+            Next::Same => {}
+        }
+    }
+
+    /// [`check`](Self::check) and [`take`](Self::take), for an entry of the log.
     pub(crate) fn next(
         &mut self,
         statement: &Statement,
         state: impl FnOnce() -> Result<(u64, Hash), Error>,
     ) -> Result<(), Error> {
-        let payload = statement.cose().payload().unwrap_or_default();
-        if Change::of(payload)? == Change::Override {
-            self.policy.check_own(statement)?;
-            let text: OverrideText = from_json(payload)?;
-            self.policy.check_name(&text.name, &text.origin)?;
-            let (size, root) = state()?;
-            if text.version != VERSION || (text.size, text.root) != (size, hex(&root)) {
-                return Err(Error::new("override: it is for another state of the log"));
-            }
-            return Ok(());
-        }
-        let policy = self.policy.next(&self.policy_id, statement)?;
-        self.keys.check_operator_keys(&policy)?;
-        self.policy = policy;
-        self.policy_id = statement.cose().entry();
+        let next = self.check(statement, state)?;
+        self.take(statement.cose().entry(), next);
         Ok(())
     }
 
-    /// Whether `id` is the entry of the policy in force.
-    pub(crate) fn is_in_force(&self, id: &Hash) -> bool {
-        self.policy_id == *id
+    /// The entry of the statement in force of this kind. An override is not
+    /// one that stays in force.
+    pub(crate) const fn in_force(&self, change: Change) -> Option<&Hash> {
+        match change {
+            Change::Policy => Some(&self.policy_id),
+            Change::Keys => Some(&self.keys_id),
+            Change::Override => None,
+        }
+    }
+
+    /// The keys in force with the number and the previous entry of the next
+    /// ones.
+    pub(crate) fn draft_keys(&self) -> Keys {
+        let mut keys = self.keys.clone();
+        keys.number += 1;
+        keys.previous = Some(hex(&self.keys_id));
+        keys
+    }
+
+    /// Refuses the JSON of keys that cannot be the next ones, whoever signs
+    /// them.
+    pub(crate) fn check_draft_keys(&self, json: &[u8]) -> Result<(), Error> {
+        let keys = Keys::read(json)?;
+        keys.check_policy(&self.policy)?;
+        self.keys.check_next(&self.keys_id, &keys)
     }
 
     /// The JSON with which the operator lets the log go on from this state.
@@ -790,6 +1171,11 @@ pub(crate) fn sign(
             let summary = policy.summary();
             (policy.text.name, policy.text.origin, summary)
         }
+        Change::Keys => {
+            let keys = Keys::read(json)?;
+            let summary = keys.summary();
+            (keys.name, keys.origin, summary)
+        }
         Change::Override => {
             let OverrideText { name, origin, size, root, .. } = from_json(json)?;
             let summary = format!(
@@ -832,7 +1218,8 @@ mod tests {
     fn policy() -> String {
         let key = key(KeyType::MlDsa65);
         let issuers = [issuer(key.clone(), false)];
-        let json = Policy::first("https://log.example", "log.example/tlog/1", &key, &issuers);
+        let operators = std::slice::from_ref(&key);
+        let json = Policy::first("https://log.example", "log.example/tlog/1", operators, &issuers);
         String::from_utf8(json.expect("a policy")).expect("a text")
     }
 
@@ -842,7 +1229,7 @@ mod tests {
         let (name, origin) = ("https://log.example", "log.example/tlog/1");
         let (new, old) = (key(KeyType::MlDsa87), key(KeyType::P256));
         let first = |operator: &PublicKey, issuers: &[NewIssuer]| {
-            Policy::first(name, origin, operator, issuers)
+            Policy::first(name, origin, std::slice::from_ref(operator), issuers)
         };
         assert!(first(&old, &[issuer(new.clone(), false)]).is_err(), "a classical operator key");
         for (key, classical) in [(&old, false), (&new, true)] {
@@ -910,8 +1297,6 @@ mod tests {
     /// The cases of docs/vectors/service.json.
     #[test]
     fn the_vectors_have_the_same_verdicts() {
-        // More than one receipt key comes with the rotation of keys.
-        const NOT_YET: [&str; 1] = ["keys-classical-second"];
         let load = |name: &str| -> serde_json::Value {
             let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/vectors/");
             let text = std::fs::read_to_string(format!("{path}{name}")).expect("the vectors");
@@ -928,37 +1313,103 @@ mod tests {
                 (format!("<{name}>"), URL_SAFE_NO_PAD.encode(bytes.expect("a key")))
             })
             .collect();
-        let operator = SigningKey::generate(KeyType::MlDsa65).expect("a key");
-        let (name, origin) = ("https://log.example", "log.example/tlog/1");
-        let issuers = [issuer(operator.public_key().clone(), false)];
-        let policy = Policy::first(name, origin, operator.public_key(), &issuers);
-        let policy = Policy::read(&policy.expect("a policy")).expect("a policy");
+        let filled = |json: &serde_json::Value| {
+            let json = json.as_str().expect("a text").to_owned();
+            let json = keys.iter().fold(json, |json, (mark, key)| json.replace(mark, key));
+            json.into_bytes()
+        };
         let file = load("service.json");
         let cases = file["cases"].as_array().expect("the cases");
         assert!(cases.len() >= 30, "{} cases", cases.len());
         for case in cases {
-            let text = |member: &str| case[member].as_str().expect("a text");
-            let json = keys.iter().fold(text("json").to_owned(), |json, (mark, key)| {
-                json.replace(mark.as_str(), key)
-            });
-            let verdict = if json.starts_with("{\"type\": \"policy\"") {
-                Policy::read(json.as_bytes()).map(|_| ())
+            let json = filled(&case["json"]);
+            let verdict = if json.starts_with(b"{\"type\": \"policy\"") {
+                Policy::read(&json).map(|_| ())
             } else {
-                let time = 1;
-                let json = json.into_bytes();
-                let bytes = write_own(name, origin, time, json, &operator, Algorithm::MlDsa65);
-                let statement = read_stored(&bytes.expect("a statement")).expect("a statement");
-                Keys::from_statement(&statement, &policy).map(|_| ())
+                Keys::read(&json).map(|_| ())
             };
-            let expected = case["accept"] == true && !NOT_YET.contains(&text("name"));
-            assert_eq!(
-                verdict.is_ok(),
-                expected,
-                "{}: {}: {verdict:?}",
-                text("name"),
-                text("note")
-            );
+            let (name, note) = (&case["name"], &case["note"]);
+            assert_eq!(verdict.is_ok(), case["accept"] == true, "{name}: {note}: {verdict:?}");
         }
+
+        // SRV-230, SRV-236, SRV-237: from one `keys` statement to the next.
+        let transitions = file["transitions"].as_array().expect("the transitions");
+        assert!(transitions.len() >= 17, "{} transitions", transitions.len());
+        for case in transitions {
+            let before = Keys::read(&filled(&case["before"])).expect("the keys before");
+            let id = hex::decode(case["before_entry"].as_str().expect("a text")).expect("a hash");
+            let id = Hash::try_from(id).expect("an entry");
+            let verdict = Keys::read(&filled(&case["after"]))
+                .and_then(|after| before.check_next(&id, &after));
+            let (name, note) = (&case["name"], &case["note"]);
+            assert_eq!(verdict.is_ok(), case["accept"] == true, "{name}: {note}: {verdict:?}");
+        }
+    }
+
+    /// What the vectors do not have.
+    #[test]
+    fn keys_that_are_not_understood_are_refused() {
+        let signer = crate::checkpoint::Signer::generate("log.example/tlog/1", true).expect("keys");
+        let checkpoint = signer.lines();
+        let keys = |receipt| {
+            let (name, origin) = ("https://log.example", "log.example/tlog/1");
+            Keys::first(name, origin, receipt, checkpoint.clone())
+        };
+        let new = ReceiptKey::active(key(KeyType::MlDsa65), Algorithm::MlDsa65);
+        let mut old = ReceiptKey::active(key(KeyType::P256), Algorithm::Es256);
+        old.state = KeyState::Withdrawn { at: 1, reason: "\u{e9}".repeat(256) };
+        let good = keys(vec![new.clone(), old.clone()]).to_json().expect("JSON");
+        let good = String::from_utf8(good).expect("a text");
+        Keys::read(good.as_bytes()).expect("the good one");
+        for (what, from, to) in [
+            ("an unknown member", "{", "{\"new\":1,"),
+            ("another version", "\"version\":1", "\"version\":2"),
+            ("number 0", "\"number\":1", "\"number\":0"),
+            ("number 2 without a previous one", "\"number\":1", "\"number\":2"),
+            ("a longer reason", "\"reason\":\"", "\"reason\":\"1"),
+            ("no time", "\"at\":1,", ""),
+            ("a time that is null", "\"active\"", "\"active\",\"at\":null"),
+            ("a time in quotes", "\"at\":1", "\"at\":\"1\""),
+            ("an unknown state", "\"withdrawn\"", "\"gone\""),
+            ("ES256 for ML-DSA", "\"alg\":-49", "\"alg\":-7"),
+        ] {
+            let changed = good.replacen(from, to, 1);
+            assert_ne!(changed, good, "{what} is a change");
+            assert!(Keys::read(changed.as_bytes()).is_err(), "{what}");
+        }
+        let both = ReceiptKey::active(checkpoint[1].key().clone(), Algorithm::Ed25519);
+        let json = keys(vec![new.clone(), both]).to_json().expect("JSON");
+        let error = Keys::read(&json).expect_err("one key with two uses").to_string();
+        assert!(error.contains("signs checkpoints too"), "{error}");
+
+        // The algorithm of a key that stays.
+        let active = ReceiptKey::active(old.key.clone(), Algorithm::Es256);
+        let before = keys(vec![new.clone(), active]);
+        let mut after = before.clone();
+        (after.number, after.previous) = (2, Some(hex(&[7; 32])));
+        before.check_next(&[7; 32], &after).expect("the same keys");
+        after.receipt[1].algorithm = Algorithm::Esp256;
+        let error = before.check_next(&[7; 32], &after).expect_err("another alg").to_string();
+        assert!(error.contains("another `alg`"), "{error}");
+    }
+
+    /// SRV-233: a plain request gets a post-quantum receipt after each change.
+    #[test]
+    fn a_new_key_comes_first_and_a_classical_one_does_not() {
+        let signer = crate::checkpoint::Signer::generate("log.example/tlog/1", false);
+        let first = ReceiptKey::active(key(KeyType::MlDsa65), Algorithm::MlDsa65);
+        let lines = signer.expect("keys").lines();
+        let mut keys = Keys::first("https://log.example", "log.example/tlog/1", vec![first], lines);
+        let (new, old) = (key(KeyType::MlDsa87), key(KeyType::P256));
+        assert!(keys.add_receipt_key(&old, false).is_err(), "a classical one without its name");
+        assert!(keys.add_receipt_key(&new, true).is_err(), "ML-DSA as a classical one");
+        let of_checkpoints = key(KeyType::MlDsa44);
+        assert!(keys.add_receipt_key(&of_checkpoints, false).is_err(), "ML-DSA-44");
+        assert!(keys.add_receipt_key(&of_checkpoints, true).is_err(), "ML-DSA-44");
+        keys.add_receipt_key(&old, true).expect("a classical key");
+        keys.add_receipt_key(&new, false).expect("a new key");
+        let order: Vec<i64> = keys.receipt.iter().map(|key| key.algorithm.number()).collect();
+        assert_eq!(order, [-50, -49, -7], "the order");
     }
 
     /// SRV-209.
@@ -967,31 +1418,25 @@ mod tests {
         let operator = SigningKey::generate(KeyType::MlDsa65).expect("a key");
         let (name, origin) = ("https://log.example", "log.example/tlog/1");
         let issuers = [issuer(operator.public_key().clone(), false)];
-        let policy = Policy::first(name, origin, operator.public_key(), &issuers);
+        let operators = std::slice::from_ref(operator.public_key());
+        let policy = Policy::first(name, origin, operators, &issuers);
         let policy = Policy::read(&policy.expect("a policy")).expect("a policy");
-        let signer = crate::checkpoint::Signer::generate(origin, false).expect("keys");
-        let keys = |key_type, algorithm| Keys {
-            receipt: key(key_type),
-            algorithm,
-            checkpoint: signer.lines(),
-        };
-        let read = |keys: &Keys, stated_name, stated_origin| {
-            let json = keys.first(stated_name, stated_origin).expect("JSON");
+        let receipt = key(KeyType::MlDsa87);
+        let read = |receipt: &PublicKey, stated_name: &str, stated_origin: &str| {
+            let signer = crate::checkpoint::Signer::generate(stated_origin, false).expect("keys");
+            let receipt = vec![ReceiptKey::active(receipt.clone(), Algorithm::MlDsa87)];
+            let keys = Keys::first(stated_name, stated_origin, receipt, signer.lines());
+            let json = keys.to_json().expect("JSON");
             let bytes = write_own(name, origin, 1, json, &operator, Algorithm::MlDsa65);
             let statement = Statement::read(&bytes.expect("a statement")).expect("a statement");
             Keys::from_statement(&statement, &policy)
         };
-        let classical = keys(KeyType::P256, Algorithm::Es256);
-        assert!(read(&classical, name, origin).is_err(), "a classical receipt key");
-        let mixed = keys(KeyType::MlDsa65, Algorithm::MlDsa87);
-        assert!(read(&mixed, name, origin).is_err(), "a key of another algorithm");
-        let keys = keys(KeyType::MlDsa87, Algorithm::MlDsa87);
         for (stated_name, stated_origin, good) in [
             (name, origin, true),
             ("https://other.example", origin, false),
             (name, "log.example/tlog/2", false),
         ] {
-            let read = read(&keys, stated_name, stated_origin);
+            let read = read(&receipt, stated_name, stated_origin);
             assert_eq!(read.is_ok(), good, "{stated_name} {stated_origin}: {read:?}");
         }
     }

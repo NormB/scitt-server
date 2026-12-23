@@ -8,17 +8,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use scitt::checkpoint::KeyLine;
 use scitt::client::ServiceUrl;
-use scitt::key::{Algorithm, PublicKey};
+use scitt::key::{Algorithm, KeyType, PublicKey};
 use scitt::receipt::{LogClaims, UnsignedReceipt};
 use scitt::signer::SigningKey;
 use scitt::statement::Statement;
 use scitt::tree::Hash;
 
 use crate::batch::{self, Place, Queue};
-use crate::checkpoint::Signer;
-use crate::files::{self, WriteLock};
+use crate::checkpoint::{self, Signer};
+use crate::files::{self, PrivateKeys, WriteLock};
+use crate::http::KeySet;
 use crate::metrics::{self, Counts, Disks, LogNumbers, Now};
-use crate::policy::{self, Change, Keys, NewIssuer, Policy, Rules};
+use crate::policy::{self, Change, KeyState, Keys, NewIssuer, Next, Policy, ReceiptKey, Rules};
 use crate::store::{self, Entry, Maker, New, Standing, Store};
 use crate::tiles::Request;
 use crate::{Error, Refusal, RegisterError};
@@ -39,6 +40,9 @@ pub struct Setup {
     algorithm: Algorithm,
     issuers: Vec<NewIssuer>,
     anchor: Option<PathBuf>,
+    /// Beside the one that is made with the log.
+    operators: Vec<PublicKey>,
+    classical_receipt_key: bool,
     classical_checkpoint_key: bool,
 }
 
@@ -54,6 +58,8 @@ impl Setup {
             algorithm: Algorithm::MlDsa65,
             issuers: Vec::new(),
             anchor: None,
+            operators: Vec::new(),
+            classical_receipt_key: false,
             classical_checkpoint_key: false,
         }
     }
@@ -103,6 +109,25 @@ impl Setup {
         self
     }
 
+    /// Lets the holder of `key`, one for ML-DSA-65 or ML-DSA-87, sign changes of
+    /// the policy and of the keys too. **Without one, nobody can change them any
+    /// more if the operator's key that is made with the log is lost.**
+    #[must_use]
+    pub fn operator(mut self, key: PublicKey) -> Self {
+        self.operators.push(key);
+        self
+    }
+
+    /// Adds a receipt key for ES256, for clients that do not know ML-DSA. It
+    /// signs only if a client asks for it, see
+    /// [`Service::receipt_with_algorithm`]. **Whoever trusts that key trusts a
+    /// classical signature.**
+    #[must_use]
+    pub const fn classical_receipt_key(mut self) -> Self {
+        self.classical_receipt_key = true;
+        self
+    }
+
     /// Signs checkpoints with Ed25519 too, for readers that do not know
     /// ML-DSA-44. **Whoever trusts that key trusts a classical signature.**
     #[must_use]
@@ -114,8 +139,8 @@ impl Setup {
 
 /// Makes a log in `directory`, which must be empty or not there, and its anchor
 /// file, which must not be there: the database,
-/// the key that signs receipts with its public key, the keys that sign
-/// checkpoints with their public keys, and the operator's key.
+/// the keys that sign receipts with their public keys, the keys that sign
+/// checkpoints with their public keys, and an operator's key.
 ///
 /// The first entry is the policy and the second names the keys of the service, both
 /// signed by the operator. The service does not need the operator's key.
@@ -139,17 +164,29 @@ pub fn init(directory: &Path, setup: &Setup) -> Result<(), Error> {
     let algorithm = setup.algorithm;
     let operator = SigningKey::generate(algorithm.key_type())?;
     let receipt = SigningKey::generate(algorithm.key_type())?;
+    let classical = setup.classical_receipt_key.then(|| SigningKey::generate(KeyType::P256));
+    let classical = classical.transpose()?;
     let signer = Signer::generate(&origin, setup.classical_checkpoint_key)?;
+    let mut operators = vec![operator.public_key().clone()];
+    for key in &setup.operators {
+        if operators.contains(key) {
+            return Err(Error::new("an operator key is there twice"));
+        }
+        operators.push(key.clone());
+    }
     let time = now()?;
     let own = |json| -> Result<Entry, Error> {
         let bytes = policy::write_own(name, &origin, time, json, &operator, algorithm)?;
         let (id, statement) = policy::registered(&store::read_stored(&bytes)?);
         Ok(Entry { index: 0, id, time, statement, classical: false })
     };
-    let first = own(Policy::first(name, &origin, operator.public_key(), &setup.issuers)?)?;
-    let keys =
-        Keys { receipt: receipt.public_key().clone(), algorithm, checkpoint: signer.lines() };
-    let second = Entry { index: 1, ..own(keys.first(name, &origin)?)? };
+    let first = own(Policy::first(name, &origin, &operators, &setup.issuers)?)?;
+    let mut keys = vec![ReceiptKey::active(receipt.public_key().clone(), algorithm)];
+    if let Some(classical) = &classical {
+        keys.push(ReceiptKey::active(classical.public_key().clone(), Algorithm::Es256));
+    }
+    let keys = Keys::first(name, &origin, keys, signer.lines());
+    let second = Entry { index: 1, ..own(keys.to_json()?)? };
     Rules::first(&first.statement, &second.statement)?;
 
     let absolute = |path: &Path| std::path::absolute(path).map_err(Error::file(path));
@@ -164,10 +201,35 @@ pub fn init(directory: &Path, setup: &Setup) -> Result<(), Error> {
     let write = |name, text: &str| files::write_new(&directory.join(name), text);
     write(files::OPERATOR_KEY, operator.to_pkcs8_pem()?.as_str())?;
     write(files::RECEIPT_KEY, receipt.to_pkcs8_pem()?.as_str())?;
-    write(files::RECEIPT_PUBLIC_KEY, &receipt.public_key().to_pem())?;
+    if let Some(classical) = &classical {
+        write(files::CLASSICAL_RECEIPT_KEY, classical.to_pkcs8_pem()?.as_str())?;
+    }
     signer.write(directory)?;
+    write_public_keys(directory, &keys)?;
     Store::create(&directory.join(files::DATABASE), &url, &anchor, &[first, second], &signer)?;
     files::sync_directory(directory)
+}
+
+/// Writes the files with public keys that the operator hands out: those whose
+/// receipts are good, the classical ones apart, and those of the checkpoints.
+/// They say again what the log says, so they are written after it.
+fn write_public_keys(directory: &Path, keys: &Keys) -> Result<(), Error> {
+    let pem_of = |classical: bool| {
+        let good = |key: &&ReceiptKey| !matches!(key.state(), KeyState::Withdrawn { .. });
+        let keys = keys.receipt.iter().filter(good).filter(|key| key.is_classical() == classical);
+        keys.map(|key| key.key().to_pem()).collect::<String>()
+    };
+    let mut lines: Vec<String> = keys.checkpoint.iter().map(ToString::to_string).collect();
+    // For a line feed after the last line too.
+    lines.push(String::new());
+    for (name, text) in [
+        (files::RECEIPT_PUBLIC_KEYS, pem_of(false)),
+        (files::CLASSICAL_RECEIPT_PUBLIC_KEYS, pem_of(true)),
+        (files::CHECKPOINT_PUBLIC_KEYS, lines.join("\n")),
+    ] {
+        files::replace(&directory.join(name), &text)?;
+    }
+    Ok(())
 }
 
 fn now() -> Result<u64, Error> {
@@ -236,9 +298,129 @@ impl PolicyChanges {
     }
 }
 
-/// Signs the JSON of [`next_policy`], with the operator's changes, or of
-/// [`Service::next_override`]. This needs no log, so the operator's key can be on
-/// another machine.
+/// The keys in force in the log in `directory`, with `changes`, and with the
+/// number and the previous entry that the next ones must have. The service can
+/// run meanwhile.
+///
+/// # Errors
+///
+/// [`Error`] if the changes do not fit the keys, or if the log cannot be read.
+pub fn next_keys(directory: &Path, changes: &KeyChanges) -> Result<DraftKeys, Error> {
+    let db = store::open_to_read(&directory.join(files::DATABASE))?;
+    let rules = store::rules(&db)?;
+    let mut draft = rules.draft_keys();
+    for (id, state) in &changes.states {
+        draft.set_state(id, state.clone())?;
+    }
+    // Each goes before those that are there, so the last comes first.
+    for (key, classical) in changes.added.iter().rev() {
+        draft.add_receipt_key(key, *classical)?;
+    }
+    if changes.no_classical_checkpoint_key {
+        draft.set_classical_checkpoint_key(None)?;
+    }
+    if let Some(key) = &changes.classical_checkpoint_key {
+        draft.set_classical_checkpoint_key(Some(key))?;
+    }
+    let json = draft.to_pretty_json()?;
+    rules.check_draft_keys(json.as_bytes())?;
+    let dropped = rules.keys.leaving(&draft).cloned();
+    Ok(DraftKeys { json, receipt: draft.receipt, dropped })
+}
+
+/// The next keys of a log, for the operator to edit and sign.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftKeys {
+    json: String,
+    receipt: Vec<ReceiptKey>,
+    dropped: Option<KeyLine>,
+}
+
+impl DraftKeys {
+    /// The JSON, for [`sign_change`].
+    #[must_use]
+    pub fn json(&self) -> &str {
+        &self.json
+    }
+
+    /// The receipt keys, as [`Service::receipt_keys`].
+    #[must_use]
+    pub fn receipt_keys(&self) -> &[ReceiptKey] {
+        &self.receipt
+    }
+
+    /// The classical checkpoint key that the log would have no more. **Whoever
+    /// knows the log by it alone then sees another log.**
+    #[must_use]
+    pub const fn dropped_checkpoint_key(&self) -> Option<&KeyLine> {
+        self.dropped.as_ref()
+    }
+}
+
+/// Changes that [`next_keys`] makes to the keys in force.
+#[derive(Debug, Clone, Default)]
+pub struct KeyChanges {
+    /// Each with whether the operator calls it a classical one.
+    added: Vec<(PublicKey, bool)>,
+    states: Vec<(String, KeyState)>,
+    classical_checkpoint_key: Option<PublicKey>,
+    no_classical_checkpoint_key: bool,
+}
+
+impl KeyChanges {
+    /// Signs receipts with `key`, one for ML-DSA-65 or ML-DSA-87, before all
+    /// others.
+    #[must_use]
+    pub fn receipt_key(mut self, key: PublicKey) -> Self {
+        self.added.push((key, false));
+        self
+    }
+
+    /// Adds a classical receipt key, as [`Setup::classical_receipt_key`] does.
+    #[must_use]
+    pub fn classical_receipt_key(mut self, key: PublicKey) -> Self {
+        self.added.push((key, true));
+        self
+    }
+
+    /// Signs no more receipts with the key that has this thumbprint, in
+    /// hexadecimal. Those that it signed stay good.
+    #[must_use]
+    pub fn retire(mut self, id: &str) -> Self {
+        self.states.push((id.to_owned(), KeyState::Retired));
+        self
+    }
+
+    /// Says that the key with this thumbprint, in hexadecimal, was stolen or may
+    /// have been since `at`, in seconds since 1970. **Its receipts prove nothing
+    /// by themselves any more, and nobody can take that back.**
+    #[must_use]
+    pub fn withdraw(mut self, id: &str, at: u64, reason: &str) -> Self {
+        let state = KeyState::Withdrawn { at, reason: reason.to_owned() };
+        self.states.push((id.to_owned(), state));
+        self
+    }
+
+    /// Signs checkpoints with this Ed25519 key too, as
+    /// [`Setup::classical_checkpoint_key`] says. It takes the place of the one
+    /// that the log has.
+    #[must_use]
+    pub fn classical_checkpoint_key(mut self, key: PublicKey) -> Self {
+        self.classical_checkpoint_key = Some(key);
+        self
+    }
+
+    /// Signs checkpoints with ML-DSA-44 only. That key never changes.
+    #[must_use]
+    pub fn without_classical_checkpoint_key(mut self) -> Self {
+        self.no_classical_checkpoint_key = true;
+        self
+    }
+}
+
+/// Signs the JSON of [`next_policy`] or [`next_keys`], with the operator's
+/// changes, or of [`Service::next_override`]. This needs no log, so the operator's
+/// key can be on another machine.
 ///
 /// # Errors
 ///
@@ -256,7 +438,7 @@ pub struct Signed {
 }
 
 impl Signed {
-    /// The statement, for [`Service::apply`].
+    /// The statement, for [`apply`].
     #[must_use]
     pub fn statement(&self) -> &[u8] {
         &self.statement
@@ -284,6 +466,190 @@ pub fn backup(directory: &Path, to: &Path) -> Result<(), Error> {
     files::sync_directory(to)
 }
 
+/// Logs a change that [`sign_change`] made. It is in force from the next
+/// statement on. One that is in the log already is not logged again.
+///
+/// No [`Service`] can have the log open meanwhile. New keys count from its next
+/// start on, and it needs their private keys: this looks for them first. The
+/// private key of a receipt key that is no longer active is not needed.
+///
+/// `anchor` is as in [`Service::open_with_anchor`].
+///
+/// # Errors
+///
+/// [`Error`] if the change was logged before and is no longer in force. [`Error`]
+/// too if it does not follow the state of the log, if no operator key of the
+/// policy in force signed it, if a private key is missing, or if the log cannot
+/// be written. While the log is [`read_only`](Service::read_only) only
+/// [`Change::Override`] is taken, and not even that if the anchor file knows a
+/// state that this log does not have.
+pub fn apply(
+    directory: &Path,
+    anchor: Option<&Path>,
+    change: Change,
+    statement: &[u8],
+) -> Result<Applied, Error> {
+    let mut log = OpenLog::open(directory, anchor)?;
+    let statement = store::read_stored(statement)?;
+    if Change::of(statement.cose().payload().unwrap_or_default())? != change {
+        return Err(Error::new("the statement is of another type"));
+    }
+    let (id, form) = policy::registered(&statement);
+    if log.rules.policy.is_own(&statement)
+        && let Some(Entry { index, .. }) = log.store.find(&id)?
+    {
+        let what = match change {
+            Change::Policy => "policy",
+            Change::Keys => "keys statement",
+            Change::Override if index + 1 != log.store.size() => {
+                return Err(Error::new(format!("this override is entry {index} already")));
+            }
+            Change::Override => return log.applied(index, change),
+        };
+        if log.rules.in_force(change) != Some(&id) {
+            return Err(Error::new(format!(
+                "this {what} is entry {index} already, and a newer one is in force. To go back to \
+                 what it says, sign that again as the next {what}"
+            )));
+        }
+        // A crash can have come between the entry and the files.
+        log.write_public_keys(directory)?;
+        return log.applied(index, change);
+    }
+    match (&log.standing, change) {
+        (Standing::Confirmed, Change::Override) => return Err(Error::new(CONFIRMED)),
+        (Standing::Confirmed, _) | (Standing::Unconfirmed(_), Change::Override) => {}
+        (Standing::Unconfirmed(why) | Standing::Contradicted(why), _) => {
+            return Err(Error::new(format!("the log is read-only: {why}")));
+        }
+    }
+    let next = log.rules.check(&statement, || log.store.state())?;
+    let (keys, leaving) = if let Next::Keys(keys) = &next {
+        read_receipt_keys(directory, keys)?;
+        (keys, log.rules.keys.leaving(keys))
+    } else {
+        (&log.rules.keys, None)
+    };
+    // The first checkpoint that covers new keys is signed as they say, and by a
+    // key that leaves with them: whoever knows the log by that one sees why.
+    let origin = log.rules.policy.origin();
+    let signer = Signer::read(directory, origin, &keys.checkpoint, leaving)?;
+    if change == Change::Override {
+        log.store.override_anchor(&log.anchor)?;
+        log.standing = Standing::Confirmed;
+    }
+    let index = log.store.size();
+    let time = log.store.not_before(now()?);
+    let entry = Entry { index, id, time, statement: form, classical: false };
+    log.store.append(&[entry], Maker::Own, &signer)?;
+    log.rules.take(id, next);
+    log.write_public_keys(directory).map_err(|error| {
+        let place = format!("the change is in the log as entry {index}, do the same again");
+        error.within(&place)
+    })?;
+    log.applied(index, change)
+}
+
+/// A change that is in the log.
+#[derive(Debug)]
+pub struct Applied {
+    entry: u64,
+    rules: Rules,
+    /// The checkpoint key that the change took away, and whether it signed the
+    /// first checkpoint that covers the change.
+    dropped: Option<(KeyLine, bool)>,
+}
+
+impl Applied {
+    /// The number of its entry.
+    #[must_use]
+    pub const fn entry(&self) -> u64 {
+        self.entry
+    }
+
+    /// As [`Service::classical_issuers`].
+    pub fn classical_issuers(&self) -> impl Iterator<Item = &str> {
+        self.rules.policy.classical_issuers()
+    }
+
+    /// As [`Service::receipt_keys`].
+    #[must_use]
+    pub fn receipt_keys(&self) -> &[ReceiptKey] {
+        &self.rules.keys.receipt
+    }
+
+    /// The classical checkpoint key that the log has no more after this change,
+    /// and whether it signed the first checkpoint that covers the change. It did
+    /// not if its private key was gone. **Whoever knows the log by it alone then
+    /// sees no checkpoint of the change.**
+    #[must_use]
+    pub fn dropped_checkpoint_key(&self) -> Option<(&KeyLine, bool)> {
+        self.dropped.as_ref().map(|(key, signed)| (key, *signed))
+    }
+}
+
+/// The private key of an active receipt key.
+type ActiveKey = (Algorithm, SigningKey);
+
+/// The private keys of all active receipt keys of `keys`, in their order.
+fn read_receipt_keys(directory: &Path, keys: &Keys) -> Result<Vec<ActiveKey>, Error> {
+    let mut found = PrivateKeys::read(directory, files::RECEIPT_KEY_NAMES)?;
+    let active = keys.receipt.iter().filter(|key| key.is_active());
+    active.map(|key| Ok((key.algorithm(), found.take(key.key())?))).collect()
+}
+
+/// A log that no other process has open, compared with its anchor file.
+#[derive(Debug)]
+struct OpenLog {
+    store: Store,
+    rules: Rules,
+    anchor: PathBuf,
+    standing: Standing,
+    /// The last field, so that it is given back after the database is closed.
+    lock: WriteLock,
+}
+
+impl OpenLog {
+    fn open(directory: &Path, anchor: Option<&Path>) -> Result<Self, Error> {
+        let database = directory.join(files::DATABASE);
+        if !database.is_file() {
+            let text = format!("{}: there is no log here", directory.display());
+            return Err(Error::new(text));
+        }
+        let lock = WriteLock::take(directory)?;
+        let mut store = Store::open(&database)?;
+        let rules = store.rules()?;
+        store.check(&rules)?;
+        let anchor = anchor.map_or_else(|| store.anchor_path(), |path| Ok(path.to_owned()))?;
+        let standing = store.confirm(&anchor)?;
+        Ok(Self { store, rules, anchor, standing, lock })
+    }
+
+    /// What to say of a change that is entry `entry`, the newest of its kind.
+    fn applied(self, entry: u64, change: Change) -> Result<Applied, Error> {
+        let Self { store, mut rules, .. } = self;
+        let dropped = match rules.leaving.take().filter(|_| change == Change::Keys) {
+            Some(key) => {
+                let note = store.checkpoint(Some(entry + 1))?;
+                let note = note.ok_or_else(|| Error::new("the change has no checkpoint"))?;
+                let signed = checkpoint::is_signed_by(&note, &key)?;
+                Some((key, signed))
+            }
+            None => None,
+        };
+        Ok(Applied { entry, rules, dropped })
+    }
+
+    /// Lets the files with public keys say what the log says, if this is its
+    /// newest state.
+    fn write_public_keys(&self, directory: &Path) -> Result<(), Error> {
+        match self.standing {
+            Standing::Confirmed => write_public_keys(directory, &self.rules.keys),
+            Standing::Unconfirmed(_) | Standing::Contradicted(_) => Ok(()),
+        }
+    }
+}
+
 /// A log that takes statements and gives receipts. One process has it open at
 /// a time.
 #[derive(Debug)]
@@ -291,7 +657,11 @@ pub struct Service {
     store: Mutex<Store>,
     queue: Queue,
     rules: Rules,
-    key: SigningKey,
+    /// The key that signs receipts, one for ML-DSA.
+    key: ActiveKey,
+    /// Those that sign if a client asks for their algorithm.
+    other_keys: Vec<ActiveKey>,
+    key_set: KeySet,
     signer: Signer,
     url: String,
     numbers: Arc<LogNumbers>,
@@ -342,7 +712,9 @@ impl Service {
     /// # Errors
     ///
     /// [`Error`] if another process has the log open, if others than the owner
-    /// can read the key file, or if anything in the log does not fit.
+    /// can use a file with a private key, if the private key of an active receipt
+    /// key or of a checkpoint key is missing, or if anything in the log does not
+    /// fit.
     pub fn open(directory: &Path) -> Result<Self, Error> {
         Self::open_with_anchor(directory, None)
     }
@@ -355,25 +727,15 @@ impl Service {
     ///
     /// Those of [`open`](Self::open).
     pub fn open_with_anchor(directory: &Path, anchor: Option<&Path>) -> Result<Self, Error> {
-        let database = directory.join(files::DATABASE);
-        if !database.is_file() {
-            let text = format!("{}: there is no log here", directory.display());
-            return Err(Error::new(text));
-        }
-        let lock = WriteLock::take(directory)?;
-        let path = directory.join(files::RECEIPT_KEY);
-        let key = files::read_private_key(&path)?;
-        let mut store = Store::open(&database)?;
-        let rules = store.rules()?;
-        let keys = &rules.keys;
-        store.check(&rules)?;
-        let signer = Signer::read(directory, rules.policy.origin(), &keys.checkpoint)?;
-        if keys.receipt != *key.public_key() {
-            let text = format!("{}: the log names another receipt key", path.display());
-            return Err(Error::new(text));
-        }
-        let anchor = anchor.map_or_else(|| store.anchor_path(), |path| Ok(path.to_owned()))?;
-        let standing = store.confirm(&anchor)?;
+        let log = OpenLog::open(directory, anchor)?;
+        let keys = &log.rules.keys;
+        let mut active = read_receipt_keys(directory, keys)?.into_iter();
+        let key = active.next().ok_or_else(|| Error::new("no receipt key is active"))?;
+        let signer = Signer::read(directory, log.rules.policy.origin(), &keys.checkpoint, None)?;
+        let key_set = KeySet::new(&keys.receipt)?;
+        // A crash can have come between new keys and the files.
+        log.write_public_keys(directory)?;
+        let OpenLog { store, rules, anchor, standing, lock } = log;
         Ok(Self {
             anchor,
             standing,
@@ -383,6 +745,8 @@ impl Service {
             queue: Queue::default(),
             rules,
             key,
+            other_keys: active.collect(),
+            key_set,
             signer,
             directory: directory.to_owned(),
             min_free_disk: MIN_FREE_DISK,
@@ -508,15 +872,38 @@ impl Service {
             let new = New { id, statement: form, classical: policy::is_classical(&statement) };
             self.queue.register(&self.store, &self.signer, now, new)?
         };
-        Ok(Registered { id, receipt: self.sign(&id, statement.subject(), &place)? })
+        Ok(Registered { id, receipt: self.sign(&id, statement.subject(), &place, &self.key)? })
     }
 
-    /// A new receipt for the entry `id`; `None` if there is no such entry.
+    /// A new receipt for the entry `id`, under the first active receipt key;
+    /// `None` if there is no such entry.
     ///
     /// # Errors
     ///
     /// [`Error`] if the log cannot be read.
     pub fn receipt(&self, id: &Hash) -> Result<Option<Vec<u8>>, Error> {
+        self.receipt_under(id, &self.key)
+    }
+
+    /// [`receipt`](Self::receipt) under the first active key with this
+    /// algorithm; `None` also if there is no such key.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] if the log cannot be read.
+    pub fn receipt_with_algorithm(
+        &self,
+        id: &Hash,
+        algorithm: Algorithm,
+    ) -> Result<Option<Vec<u8>>, Error> {
+        let mut keys = std::iter::once(&self.key).chain(&self.other_keys);
+        match keys.find(|(known, _)| *known == algorithm) {
+            Some(key) => self.receipt_under(id, key),
+            None => Ok(None),
+        }
+    }
+
+    fn receipt_under(&self, id: &Hash, key: &ActiveKey) -> Result<Option<Vec<u8>>, Error> {
         let store = self.store()?;
         let Some(entry) = store.find(id)? else {
             return Ok(None);
@@ -524,62 +911,17 @@ impl Service {
         let place = Place { time: entry.time, proof: store.proof(entry.index)? };
         drop(store);
         let statement = store::read_stored(&entry.statement)?;
-        self.sign(id, statement.subject(), &place).map(Some)
+        self.sign(id, statement.subject(), &place, key).map(Some)
     }
 
-    /// Logs a change that [`sign_change`] made. It is in force from the next
-    /// statement on. Returns the number of its entry. One that is in the log
-    /// already is not logged again.
+    /// The signed statement with the policy or the keys in force. There is none
+    /// for [`Change::Override`].
     ///
     /// # Errors
     ///
-    /// [`Error`] if it was logged before and is no longer in force. [`Error`]
-    /// too if it does not follow the state of the log, if no operator key
-    /// of the policy in force signed it, or if the log cannot be written. While
-    /// the log is [`read_only`](Self::read_only) only [`Change::Override`] is
-    /// taken, and not even that if the anchor file knows a state that this log
-    /// does not have.
-    pub fn apply(&mut self, change: Change, statement: &[u8]) -> Result<u64, Error> {
-        let statement = store::read_stored(statement)?;
-        if Change::of(statement.cose().payload().unwrap_or_default())? != change {
-            return Err(Error::new("the statement is of another type"));
-        }
-        let (id, form) = policy::registered(&statement);
-        let mut store = batch::lock(&self.store)?;
-        if self.rules.policy.is_own(&statement)
-            && let Some(entry) = store.find(&id)?
-        {
-            let index = entry.index;
-            if change == Change::Policy && !self.rules.is_in_force(&id) {
-                return Err(Error::new(format!(
-                    "this policy is entry {index} already, and a newer policy is in force. To go \
-                     back to it, sign its rules again as the next policy"
-                )));
-            }
-            if change == Change::Override && index + 1 != store.size() {
-                return Err(Error::new(format!("this override is entry {index} already")));
-            }
-            return Ok(index);
-        }
-        match (&self.standing, change) {
-            (Standing::Confirmed, Change::Override) => {
-                return Err(Error::new(CONFIRMED));
-            }
-            (Standing::Confirmed, _) | (Standing::Unconfirmed(_), Change::Override) => {}
-            (Standing::Unconfirmed(why) | Standing::Contradicted(why), _) => {
-                return Err(Error::new(format!("the log is read-only: {why}")));
-            }
-        }
-        self.rules.next(&statement, || store.state())?;
-        if change == Change::Override {
-            store.override_anchor(&self.anchor)?;
-            self.standing = Standing::Confirmed;
-        }
-        let index = store.size();
-        let time = store.not_before(now()?);
-        let entry = Entry { index, id, time, statement: form, classical: false };
-        store.append(&[entry], Maker::Own, &self.signer)?;
-        Ok(index)
+    /// [`Error`] if the log cannot be read.
+    pub fn in_force(&self, change: Change) -> Result<Option<Vec<u8>>, Error> {
+        self.rules.in_force(change).map_or(Ok(None), |id| self.statement(id))
     }
 
     /// The statement of the entry `id`, as it is registered.
@@ -616,11 +958,17 @@ impl Service {
         self.store()?.range(first, count)
     }
 
-    fn sign(&self, id: &Hash, subject: &str, place: &Place) -> Result<Vec<u8>, Error> {
+    fn sign(
+        &self,
+        id: &Hash,
+        subject: &str,
+        place: &Place,
+        (algorithm, key): &ActiveKey,
+    ) -> Result<Vec<u8>, Error> {
         let claims = LogClaims::new(self.rules.policy.name(), subject, place.time);
-        let (key, algorithm) = (self.key.public_key(), self.rules.keys.algorithm);
-        let unsigned = UnsignedReceipt::new(id, &place.proof, &claims, key, algorithm)?;
-        Ok(unsigned.sign(&self.key)?)
+        let public = key.public_key();
+        let unsigned = UnsignedReceipt::new(id, &place.proof, &claims, public, *algorithm)?;
+        Ok(unsigned.sign(key)?)
     }
 
     fn store(&self) -> Result<MutexGuard<'_, Store>, Error> {
@@ -639,16 +987,22 @@ impl Service {
         &self.url
     }
 
-    /// The algorithm that signs the receipts.
+    /// The key that verifies the receipts, one for ML-DSA. A client can ask for
+    /// those of another one, see [`receipt_keys`](Self::receipt_keys).
     #[must_use]
-    pub const fn algorithm(&self) -> Algorithm {
-        self.rules.keys.algorithm
+    pub const fn receipt_key(&self) -> &PublicKey {
+        self.key.1.public_key()
     }
 
-    /// The key that verifies the receipts.
+    /// The receipt keys as clients fetch them.
+    pub(crate) const fn key_set(&self) -> &KeySet {
+        &self.key_set
+    }
+
+    /// Every receipt key that the log ever had, in the order of preference.
     #[must_use]
-    pub fn receipt_key(&self) -> &PublicKey {
-        self.key.public_key()
+    pub fn receipt_keys(&self) -> &[ReceiptKey] {
+        &self.rules.keys.receipt
     }
 
     /// The number of entries, with the two of the service itself.
