@@ -317,6 +317,15 @@ fn plain_http_is_for_a_loopback_address_only() {
     }
 }
 
+/// The answer of a service that has a key set and no `keys` statement, as
+/// scitt-server before 0.1.0-alpha.3.
+fn only_keys(request: &Request, status: &str, set: &[u8]) -> Vec<u8> {
+    match request.path.as_str() {
+        "/.well-known/scitt-keys" => answer(status, &[], set),
+        _ => answer("404 Not Found", &[], b"path"),
+    }
+}
+
 #[test]
 fn fetched_keys_are_said_to_be_unchecked() {
     let log = Log::new(KeyType::MlDsa65);
@@ -325,13 +334,14 @@ fn fetched_keys_are_said_to_be_unchecked() {
     let set = log.key_set();
     let server = Server::start(move |request, _| match request.path.as_str() {
         "/.well-known/scitt-keys" => answer("200 OK", &["Content-Type: application/cbor"], &set),
+        "/keys" => answer("404 Not Found", &[], b""),
         _ => log.created(&request.body),
     });
     let ended = place.run(&["fetch-keys", "--url", &server.url(), "--out", "service.pem"]);
     assert_eq!(ended.status, 0, "{ended:?}");
     assert_eq!(ended.json["checked"], false);
     assert!(ended.stderr.contains("NOT checked"), "{}", ended.stderr);
-    assert_eq!(ended.json["warnings"].as_array().map(Vec::len), Some(1));
+    assert_eq!(ended.json["warnings"].as_array().map(Vec::len), Some(2));
     assert_eq!(place.read("service.pem"), public);
     let shown = place.ok(&["inspect", "service.pem"]);
     assert_eq!(shown["keys"], ended.json["keys"], "the thumbprint to compare");
@@ -342,7 +352,7 @@ fn fetched_keys_are_said_to_be_unchecked() {
         [KeyType::P256, KeyType::MlDsa44].map(|kind| Log::new(kind).key_set());
     let both = [&[0x82], &classical[1..], &checkpoints[1..]].concat();
     for (name, set, kinds) in [("one.pem", classical, 1), ("two.pem", both, 2)] {
-        let server = Server::start(move |_, _| answer("200 OK", &[], &set));
+        let server = Server::start(move |request, _| only_keys(request, "200 OK", &set));
         let ended = place.run(&["fetch-keys", "--url", &server.url(), "--out", name]);
         assert_eq!(ended.json["keys"].as_array().map(Vec::len), Some(kinds), "{ended:?}");
         assert!(ended.stderr.contains("has no ML-DSA-65 or ML-DSA-87 key"), "{}", ended.stderr);
@@ -604,7 +614,8 @@ fn fetch_keys_warns_of_classical_tls_if_it_fails_too() {
     for (status, body, exit) in
         [("200 OK", set, 0), ("200 OK", vec![0x80], 9), ("404 Not Found", Vec::new(), 9)]
     {
-        let server = Server::start_tls(config.clone(), move |_, _| answer(status, &[], &body));
+        let server =
+            Server::start_tls(config.clone(), move |request, _| only_keys(request, status, &body));
         let url = format!("https://{}", server.address);
         let usual = ["fetch-keys", "--url", &url, "--ca", "ca.pem", "--out", "keys"];
         let ended = place.run(&[&usual[..], &["--allow-classical-tls"]].concat());

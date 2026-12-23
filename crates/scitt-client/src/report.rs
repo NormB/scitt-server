@@ -38,6 +38,7 @@ pub(crate) enum Exit {
     NotAvailable = 10,
     Classical = 11,
     ClassicalReceipt = 12,
+    WithdrawnKey = 13,
 }
 
 pub(crate) struct Failure {
@@ -65,6 +66,18 @@ impl Failure {
         Self::new(Exit::Check, error.category().as_str(), format!("{what}: {error}"))
     }
 
+    /// The same with one more sentence.
+    pub(crate) fn and(mut self, sentence: &str) -> Self {
+        self.message.push_str(". ");
+        self.message.push_str(sentence);
+        self
+    }
+
+    /// The same, of a command that ended before its first request.
+    pub(crate) fn nothing_sent(self) -> Self {
+        self.and("Nothing was sent")
+    }
+
     pub(crate) fn with(mut self, name: &str, value: impl Into<Value>) -> Self {
         self.members.insert(name.to_owned(), value.into());
         self
@@ -86,6 +99,8 @@ impl From<Error> for Failure {
             }
             Error::Unanswered { location, .. } => (Exit::Unknown, "no-answer", Some(location)),
             Error::NoPostQuantumKey => (Exit::Input, "no-post-quantum-key", None),
+            Error::OnlyWithdrawnKeys => (Exit::Input, "only-withdrawn-keys", None),
+            Error::WithdrawnKey { location, .. } => (Exit::WithdrawnKey, "withdrawn-key", location),
             Error::ClassicalReceipt { registered, .. } => (
                 Exit::ClassicalReceipt,
                 "classical-receipt",
@@ -98,6 +113,8 @@ impl From<Error> for Failure {
                 (Exit::Check, error.category().as_str(), location)
             }
             Error::KeysStatus(_) | Error::Keys(_) => (Exit::Protocol, "no-keys", None),
+            Error::KeysStatementStatus(_) => (Exit::Protocol, "no-keys-statement", None),
+            Error::KeysStatement(_) => (Exit::Protocol, "keys-statement", None),
             Error::Ended { outcome, .. } => match outcome {
                 Outcome::Pending { location, .. } => (Exit::Pending, "pending", Some(location)),
                 Outcome::Refused { .. } => (Exit::Refused, "refused", None),

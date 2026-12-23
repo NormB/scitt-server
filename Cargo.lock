@@ -843,6 +843,7 @@ dependencies = [
  "rustls-openssl",
  "scitt",
  "scitt-server",
+ "serde",
  "serde_json",
  "tempfile",
  "ureq",

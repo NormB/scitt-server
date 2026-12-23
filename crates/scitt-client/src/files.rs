@@ -146,15 +146,28 @@ impl NewFile {
 
     /// Leaves the file where it is, and its name on the disk.
     pub(crate) fn keep(mut self) -> Result<(), Failure> {
+        self.sync_name()?;
+        self.done = true;
+        Ok(())
+    }
+
+    /// [`keep`](Self::keep) for two files. If it fails, neither stays.
+    pub(crate) fn keep_both(mut self, mut other: Self) -> Result<(), Failure> {
+        self.sync_name()?;
+        other.sync_name()?;
+        self.done = true;
+        other.done = true;
+        Ok(())
+    }
+
+    fn sync_name(&self) -> Result<(), Failure> {
         let directory = match self.path.parent() {
             Some(parent) if parent != Path::new("") => parent,
             _ => Path::new("."),
         };
         File::open(directory)
             .and_then(|directory| directory.sync_all())
-            .map_err(|error| failure(directory, &error))?;
-        self.done = true;
-        Ok(())
+            .map_err(|error| failure(directory, &error))
     }
 }
 

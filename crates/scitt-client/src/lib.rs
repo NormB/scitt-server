@@ -42,8 +42,8 @@
 //!
 //! - It connects with `https` and TLS 1.3. With `http` it talks to an address
 //!   of this machine only.
-//! - It follows no redirect, reads no more of an answer than a receipt can
-//!   have, and stops at a deadline.
+//! - It follows no redirect, reads no more of an answer than a receipt or a
+//!   `keys` statement can have, and stops at a deadline.
 //! - It takes no proxy from the environment and uses none.
 
 mod error;
@@ -56,19 +56,27 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub use error::Error;
 use scitt::Category;
 use scitt::client::{
-    Action, Event, FetchedKeys, Method, Now, Options, Outcome, Registration, Response, ServiceUrl,
-    UncheckedReceipt,
+    Action, Event, FetchedKeys, Method, Now, Options, Outcome, Registration, Request, Response,
+    ServiceUrl, UncheckedReceipt,
 };
 use scitt::key::{Algorithm, PublicKey};
 use scitt::receipt::TrustedLog;
-use scitt::statement::CoseStatement;
+use scitt::statement::{CoseStatement, Statement};
 
-/// The longest wait for the public keys of a service.
+/// The longest `keys` statement that is read, in bytes. Every other statement
+/// has the limit [`scitt::statement::MAX_LEN`].
+pub const MAX_KEYS_STATEMENT_LEN: usize = 4_194_304;
+
+/// The longest wait for the public keys of a service, and for its `keys`
+/// statement.
 const KEYS_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The algorithms of a post-quantum receipt, in the order in which they are
 /// asked for.
 const POST_QUANTUM: [Algorithm; 2] = [Algorithm::MlDsa65, Algorithm::MlDsa87];
+
+/// The algorithms of a classical receipt, in the same order.
+const CLASSICAL: [Algorithm; 3] = [Algorithm::Es256, Algorithm::Es384, Algorithm::Ed25519];
 
 /// Whether `key` can sign a post-quantum receipt: true for ML-DSA-65 and
 /// ML-DSA-87 ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)). An
@@ -100,11 +108,21 @@ pub struct Settings {
     pub allow_classical_tls: bool,
     /// Whether a receipt with a classical signature is enough. Off.
     pub allow_classical_receipts: bool,
+    /// The keys of the service that are withdrawn: stolen, or in doubt. **A
+    /// receipt under one of them proves nothing by itself**, whatever time it
+    /// has in it, so another is asked for. That is so whether the [`TrustedLog`]
+    /// has the key or not. Empty.
+    pub withdrawn_keys: Vec<PublicKey>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { roots: Roots::Platform, allow_classical_tls: false, allow_classical_receipts: false }
+        Self {
+            roots: Roots::Platform,
+            allow_classical_tls: false,
+            allow_classical_receipts: false,
+            withdrawn_keys: Vec::new(),
+        }
     }
 }
 
@@ -114,6 +132,8 @@ pub struct Client {
     service: ServiceUrl,
     http: http::Http,
     allow_classical_receipts: bool,
+    /// Chosen by the `kid` of a receipt, to say under which it is.
+    withdrawn: TrustedLog,
 }
 
 impl Client {
@@ -138,6 +158,7 @@ impl Client {
             service,
             http: http::Http::new(roots, settings.allow_classical_tls)?,
             allow_classical_receipts: settings.allow_classical_receipts,
+            withdrawn: TrustedLog::with_keys(settings.withdrawn_keys.clone()),
         })
     }
 
@@ -150,14 +171,16 @@ impl Client {
     ///
     /// The receipt is a post-quantum one. If the first that comes is classical,
     /// another is asked for under each algorithm of the ML-DSA keys of `log`.
-    /// [`Settings::allow_classical_receipts`] takes the first.
+    /// [`Settings::allow_classical_receipts`] takes the first. Another is asked
+    /// for, too, if the first is under one of [`Settings::withdrawn_keys`].
     ///
     /// # Errors
     ///
-    /// [`Error::NoPostQuantumKey`] before anything is sent, and every other
-    /// [`Error`] but those of [`new`](Self::new) and
-    /// [`fetch_keys`](Self::fetch_keys). With [`Error::ClassicalReceipt`] the
-    /// statement **is** registered.
+    /// [`Error::NoPostQuantumKey`] and [`Error::OnlyWithdrawnKeys`] before
+    /// anything is sent, and every other [`Error`] but those of
+    /// [`new`](Self::new), [`fetch_keys`](Self::fetch_keys) and
+    /// [`fetch_keys_statement`](Self::fetch_keys_statement). With
+    /// [`Error::ClassicalReceipt`] the statement **is** registered.
     pub fn register(
         &self,
         statement: Vec<u8>,
@@ -203,8 +226,10 @@ impl Client {
     /// # Errors
     ///
     /// [`Error::NoPostQuantumKey`] for a classical algorithm that is not
-    /// allowed. Those of [`resume`](Self::resume), and [`Error::Url`] with the
-    /// category `unsupported` for RSA, which signs no receipts.
+    /// allowed, and [`Error::OnlyWithdrawnKeys`] if every key of `log` for this
+    /// algorithm is withdrawn. Those of [`resume`](Self::resume), and
+    /// [`Error::Url`] with the category `unsupported` for RSA, which signs no
+    /// receipts.
     pub fn resume_with_algorithm(
         &self,
         statement: &[u8],
@@ -216,7 +241,15 @@ impl Client {
         if !(self.allow_classical_receipts || algorithm.is_post_quantum()) {
             return Err(Error::NoPostQuantumKey);
         }
-        self.fetch(&entry(statement)?, location, algorithm, log, options)
+        let of_algorithm = |key: &PublicKey| key.key_type() == algorithm.key_type();
+        self.check_withdrawn(log, of_algorithm)?;
+        let entry = entry(statement)?;
+        let start = Instant::now();
+        let first = self.fetch(&entry, location, algorithm, log, options);
+        if !matches!(first, Err(Error::WithdrawnKey { .. })) {
+            return first;
+        }
+        self.another(first, Some(location), &[algorithm], (start, options), &entry, log)
     }
 
     fn fetch(
@@ -235,15 +268,65 @@ impl Client {
         )
         .map_err(Error::Url)?;
         let (receipt, location) = self.run(registration, false)?;
-        check(&receipt, location, entry, log)
+        self.check(&receipt, location, entry, log)
     }
 
-    /// Refuses a log that can give no post-quantum receipt.
+    /// Refuses a log that can give no receipt that is good enough.
     fn check_keys(&self, log: &TrustedLog) -> Result<(), Error> {
-        if self.allow_classical_receipts || log.keys().iter().any(signs_post_quantum_receipts) {
-            Ok(())
-        } else {
-            Err(Error::NoPostQuantumKey)
+        let good_enough =
+            |key: &PublicKey| self.allow_classical_receipts || signs_post_quantum_receipts(key);
+        if !log.keys().iter().any(good_enough) && !self.allow_classical_receipts {
+            return Err(Error::NoPostQuantumKey);
+        }
+        self.check_withdrawn(log, good_enough)
+    }
+
+    /// Refuses a log if it has keys that are `fit`, and all are withdrawn.
+    fn check_withdrawn(
+        &self,
+        log: &TrustedLog,
+        fit: impl Fn(&PublicKey) -> bool,
+    ) -> Result<(), Error> {
+        let mut fit = log.keys().iter().filter(|key| fit(key)).peekable();
+        if fit.peek().is_some() && fit.all(|key| self.is_withdrawn(key)) {
+            return Err(Error::OnlyWithdrawnKeys);
+        }
+        Ok(())
+    }
+
+    fn is_withdrawn(&self, key: &PublicKey) -> bool {
+        self.withdrawn.keys().contains(key)
+    }
+
+    /// Checks that `log` registered `entry`, and not under a withdrawn key.
+    fn check(
+        &self,
+        receipt: &UncheckedReceipt,
+        location: Option<String>,
+        entry: &[u8],
+        log: &TrustedLog,
+    ) -> Result<Registered, Error> {
+        let read = match receipt.read() {
+            Ok(read) => read,
+            Err(error) => return Err(Error::Receipt { error, location }),
+        };
+        let found = match read.verify(entry, log) {
+            Ok(found) if !self.is_withdrawn(found.key()) => {
+                let (receipt, algorithm) = (receipt.as_bytes().to_vec(), found.algorithm());
+                return Ok(Registered { receipt, location, algorithm });
+            }
+            // It names another log, whatever key it is under.
+            Err(error) if error.category() == Category::Issuer => Err(error),
+            // The caller need not have the key to hear that it is withdrawn.
+            Err(error) => read.verify(entry, &self.withdrawn).map_err(|_| error),
+            found => found,
+        };
+        match found {
+            Ok(found) => {
+                let cause = "no other receipt was asked for".to_owned();
+                Err(Error::WithdrawnKey { key: found.key().thumbprint(), location, cause })
+            }
+            Err(error) => Err(Error::Receipt { error, location }),
         }
     }
 
@@ -256,7 +339,7 @@ impl Client {
     ) -> Result<Registered, Error> {
         let start = Instant::now();
         let (receipt, location) = self.run(registration, options.repeatable)?;
-        let first = check(&receipt, location.clone(), entry, log);
+        let first = self.check(&receipt, location.clone(), entry, log);
         // It can be under a key that the caller does not have, or under an
         // algorithm that is not known here. Then it is no failure yet.
         let no_key = matches!(
@@ -266,13 +349,32 @@ impl Client {
         let other_algorithm = receipt.read().is_ok_and(|read| {
             POST_QUANTUM.iter().all(|algorithm| algorithm.number() != read.algorithm_number())
         });
-        if self.allow_classical_receipts || !(no_key || other_algorithm) {
+        let too_weak = !self.allow_classical_receipts && (no_key || other_algorithm);
+        if !(too_weak || matches!(first, Err(Error::WithdrawnKey { .. }))) {
             return first;
         }
+        let classical: &[Algorithm] = if self.allow_classical_receipts { &CLASSICAL } else { &[] };
+        let algorithms = [&POST_QUANTUM[..], classical].concat();
+        self.another(first, location.as_deref(), &algorithms, (start, options), entry, log)
+    }
+
+    /// Asks for a receipt under each of `algorithms` for which `log` has a key
+    /// that is not withdrawn, because `first` is not good enough. The time runs
+    /// since `start`.
+    fn another(
+        &self,
+        mut first: Result<Registered, Error>,
+        location: Option<&str>,
+        algorithms: &[Algorithm],
+        (start, options): (Instant, &Options),
+        entry: &[u8],
+        log: &TrustedLog,
+    ) -> Result<Registered, Error> {
         let mut cause = "it did not say where to ask for another".to_owned();
-        for algorithm in POST_QUANTUM {
-            let of_log = log.keys().iter().any(|key| key.key_type() == algorithm.key_type());
-            let (true, Some(location)) = (of_log, &location) else { continue };
+        for &algorithm in algorithms {
+            let mut keys = log.keys().iter().filter(|key| key.key_type() == algorithm.key_type());
+            let has_key = keys.any(|key| !self.is_withdrawn(key));
+            let (true, Some(location)) = (has_key, location) else { continue };
             let mut options = options.clone();
             options.deadline = options.deadline.saturating_sub(start.elapsed());
             match self.fetch(entry, location, algorithm, log, &options) {
@@ -284,10 +386,23 @@ impl Client {
                 Err(Error::NoPostQuantumTls { cause: reason, .. }) => {
                     cause = Error::NoPostQuantumTls { cause: reason, location: None }.to_string();
                 }
+                Err(error @ Error::WithdrawnKey { .. }) => {
+                    cause = String::from("the other one is under a withdrawn key, too");
+                    // A receipt that nothing was known about says less.
+                    if matches!(first, Err(Error::Receipt { .. })) {
+                        first = Err(error);
+                    }
+                }
                 Err(error) => cause = error.to_string(),
             }
         }
-        first.and_then(|registered| Err(Error::ClassicalReceipt { registered, cause }))
+        match first {
+            Ok(registered) => Err(Error::ClassicalReceipt { registered, cause }),
+            Err(Error::WithdrawnKey { key, location, .. }) => {
+                Err(Error::WithdrawnKey { key, location, cause })
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Does what `registration` says until it ends.
@@ -370,16 +485,52 @@ impl Client {
     ///
     /// [`Error::NoAnswer`], [`Error::KeysStatus`] or [`Error::Keys`].
     pub fn fetch_keys(&self) -> Result<FetchedKeys, Error> {
-        let mut request = self.service.keys_request();
-        request.time_left = Some(KEYS_TIMEOUT);
-        let answer = self.http.send(&request).map_err(|failure| match failure.into_error() {
-            Error::NoConnection { cause } => Error::NoAnswer { cause },
-            error => error,
-        })?;
+        let answer = self.get_once(self.service.keys_request())?;
         if answer.status != 200 {
             return Err(Error::KeysStatus(answer.status));
         }
         FetchedKeys::read(&answer.body).map_err(Error::Keys)
+    }
+
+    /// Fetches the signed statement in which the operator of a scitt-server says
+    /// which keys sign receipts, and which are retired or withdrawn, once. It
+    /// comes byte for byte as the service sent it. `None` is a service that
+    /// gives none: the status is 404, or another 4xx but for 408 and 429, or it
+    /// is 200 and the content type is not `application/cose`.
+    ///
+    /// **Nothing but its form as a statement is checked**: not who signed it, not
+    /// what it says, and not whether there is a newer one.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoAnswer`], [`Error::KeysStatementStatus`], or
+    /// [`Error::KeysStatement`] if the answer is no statement or has over
+    /// [`MAX_KEYS_STATEMENT_LEN`] bytes.
+    pub fn fetch_keys_statement(&self) -> Result<Option<Vec<u8>>, Error> {
+        let mut request = self.service.keys_request();
+        request.url = format!("{}/keys", self.service);
+        request.headers = &[("Accept", "application/cose")];
+        request.max_answer_len = MAX_KEYS_STATEMENT_LEN + 1;
+        let answer = self.get_once(request)?;
+        match answer.status {
+            200 if answer.content_type.as_deref().is_some_and(is_cose) => {}
+            status @ (408 | 429) => return Err(Error::KeysStatementStatus(status)),
+            // With 200, another service has something else at this path.
+            200 | 400..=499 => return Ok(None),
+            status => return Err(Error::KeysStatementStatus(status)),
+        }
+        Statement::read_within(&answer.body, MAX_KEYS_STATEMENT_LEN)
+            .map_err(Error::KeysStatement)?;
+        Ok(Some(answer.body))
+    }
+
+    /// Sends a request that is outside a registration.
+    fn get_once(&self, mut request: Request<'_>) -> Result<http::Answer, Error> {
+        request.time_left = Some(KEYS_TIMEOUT);
+        self.http.send(&request).map_err(|failure| match failure.into_error() {
+            Error::NoConnection { cause } => Error::NoAnswer { cause },
+            error => error,
+        })
     }
 }
 
@@ -411,27 +562,16 @@ impl Registered {
     }
 }
 
-/// Checks that `log` registered `entry`.
-fn check(
-    receipt: &UncheckedReceipt,
-    location: Option<String>,
-    entry: &[u8],
-    log: &TrustedLog,
-) -> Result<Registered, Error> {
-    let algorithm =
-        receipt.read().and_then(|read| read.verify(entry, log).map(|found| found.algorithm()));
-    match algorithm {
-        Ok(algorithm) => {
-            Ok(Registered { receipt: receipt.as_bytes().to_vec(), location, algorithm })
-        }
-        Err(error) => Err(Error::Receipt { error, location }),
-    }
-}
-
 fn entry(statement: &[u8]) -> Result<[u8; 32], Error> {
     let statement = CoseStatement::read(statement)
         .map_err(|error| Error::Statement(scitt::client::StatementError::Invalid(error)))?;
     Ok(statement.entry())
+}
+
+/// True for `application/cose`, with or without parameters.
+fn is_cose(content_type: &str) -> bool {
+    let media_type = content_type.split(';').next().unwrap_or_default();
+    media_type.trim().eq_ignore_ascii_case("application/cose")
 }
 
 /// True if the text after `http://` starts with a loopback address.

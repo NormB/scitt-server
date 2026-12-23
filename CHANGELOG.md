@@ -24,6 +24,20 @@ an older, shorter form.
   - Effect: `/policy` and `/keys` answer with them as COSE, and so do `/tlog/1/policy` and `/tlog/1/keys`.
 - **`scitt-server init --operator-key`: a log can have several operators.**
   - Effect: Each can sign the next policy and the next keys. With one key only, `init` warns.
+- **`scitt-client fetch-keys`: the signed statement about the keys is saved, too.**
+  - Effect: `service.pem.keys-statement` has it byte for byte. Withdrawn keys are left out of `service.pem`, with a warning.
+  - Do: Give it to `verify` and `register` as `--keys-statement`, with the operator's key as `--operator-key`.
+  - Limit: Without the operator's key, "active" is only the word of the service. A service without such a statement gets a warning.
+  - Docs: [Withdrawn keys](crates/scitt-client/README.md#withdrawn-keys)
+- **`scitt-client`: a receipt under a withdrawn key no longer proves a registration.**
+  - Effect: With `--keys-statement`, `verify` ends with status 13, and so does `register` if no better receipt comes. Nothing is sent if every usable key is withdrawn.
+  - Limit: A checkpoint with cosignatures from before the withdrawal is not read yet. A fresh receipt settles it.
+  - Docs: [Withdrawn keys](crates/scitt-client/README.md#withdrawn-keys)
+- **`scitt-client`: an old or contradicting statement about the keys is refused.**
+  - Effect: `--known-statement` compares it with one that you have. An old one would hide a withdrawal. The same one again gives a warning.
+  - Docs: [Withdrawn keys](crates/scitt-client/README.md#withdrawn-keys)
+- **`scitt-client`: the library fetches the keys statement and knows withdrawn keys.**
+  - Effect: `Client::fetch_keys_statement` gives the bytes. `Settings::withdrawn_keys` takes the withdrawn keys, and `Error` has four more variants.
 
 ### Changed
 

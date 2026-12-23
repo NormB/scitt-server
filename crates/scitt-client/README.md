@@ -65,7 +65,8 @@ The last command says what is proven and what is not:
 {
   "proven": ["issuer-signature", "file", "registered"],
   "not_proven": [
-    "issuer-identity", "truth", "service-identity", "time", "position", "one-log", "newest"
+    "issuer-identity", "truth", "service-identity", "time", "position", "one-log", "newest",
+    "key-state"
   ]
 }
 ```
@@ -80,7 +81,7 @@ the receipt says.
 |---|---|
 | `keygen` | Makes a key pair for ML-DSA-65, or with `--algorithm` for ML-DSA-87 or the classical ES256. The private key is in a file with the mode 0600, not encrypted |
 | `sign` | Writes a statement: issuer, subject, time and the digest of the file |
-| `fetch-keys` | Fetches the public keys of a service, unchecked |
+| `fetch-keys` | Fetches the public keys of a service, unchecked, and its signed [statement about them](#withdrawn-keys) |
 | `register` | Sends a statement, waits for the receipt, checks it against the key you give, and only then saves it. `--resume` goes on after a wait that was too long |
 | `verify` | Checks the issuer's signature, and the file and the receipt if they are given. It says of each signature whether it is post-quantum (ML-DSA, FIPS 204). It needs no network |
 | `inspect` | Shows what is in a statement, a receipt or a public key, and checks nothing |
@@ -117,6 +118,53 @@ none comes, there are two ends:
 
 The certificate of the service, and so the proof of who it is, stays classical.
 
+## Withdrawn keys
+
+A service can replace a key, and can withdraw one that was stolen. A
+scitt-server says so in a statement that its operator signed: each key is
+`active`, `retired` or `withdrawn`. Retired means that the key signs no more;
+its receipts are as good as before.
+
+`fetch-keys --out service.pem` also saves that statement, byte for byte, as
+`service.pem.keys-statement`. A key that the statement calls withdrawn, or does
+not name, is not put into `service.pem`. A service that has no such statement
+gets a warning and no second file. The same is true if the answer is not
+`application/cose`.
+
+Fetch the statement again from time to time, and check an old receipt against
+it. `verify` needs no network:
+
+```sh
+scitt-client fetch-keys --url "$SERVICE" --out service-2.pem \
+  --known-statement service.pem.keys-statement
+scitt-client verify --statement release.statement --issuer-key issuer.pem.pub \
+  --receipt release.receipt --service-key service-2.pem \
+  --keys-statement service-2.pem.keys-statement --operator-key operator.pem
+```
+
+If the key of the receipt was withdrawn since, the second command ends with
+status 13, and says since when the key is in doubt.
+
+| Option | What it does |
+|---|---|
+| `--keys-statement FILE` | A receipt under a withdrawn key proves no registration: the status is 13, whether you still have the key in the file of `--service-key` or not |
+| `--operator-key PEM` | Checks that the operator signed the statement (ML-DSA, FIPS 204). The operator has to give you this key another way. **Without it, "active" and "retired" are only the word of the service, and prove nothing.** A withdrawal counts all the same |
+| `--known-statement FILE` | A statement that you have from before, also for `fetch-keys`. One with a lower number is refused, and so is one that contradicts yours: an old one would hide a withdrawal. Without this option, or if the statement is the one that you have, the program says that it does not know whether it is the newest. If the number is higher, it says only that the statement is newer than yours |
+
+- The operator says since when a key is in doubt. The time in the receipt is no
+  evidence against that, because whoever has the key writes it, too.
+- A fresh receipt settles it: `register --resume /entries/<entry>`, with a
+  service key that is not withdrawn. The specification also takes a checkpoint
+  with cosignatures from before that time. This version reads none.
+- A statement that does not name the key of the receipt gives a warning: either
+  the key is newer than the statement, or it is not a key of this log.
+- If the receipt that comes is under a withdrawn key, `register` asks once more
+  under each algorithm for which you gave another key: ML-DSA, and with
+  `--allow-classical-receipt` the classical ones too. If none is good, nothing is
+  saved and the status is 13. There may be an entry.
+- If all your service keys that could sign the receipt are withdrawn, `register`
+  sends nothing, and the status is 3.
+
 ## Output and exit status
 
 Every command prints one JSON object on standard output, with `result`: `ok`
@@ -130,7 +178,7 @@ No private key is ever printed. A wrong command line gives a text and no JSON.
 | 1 | A file could not be read or written, or is there already |
 | 2 | The command line is wrong |
 | 3 | An input is malformed or breaks a rule |
-| 4 | A check failed: signature, receipt or file |
+| 4 | A check failed: signature, receipt, file or keys statement. If the keys statement is the reason, `register` sent nothing |
 | 5 | The service refused the statement, or a receipt for it |
 | 6 | The service accepted the statement, and no receipt came in time. `location` is for `--resume` |
 | 7 | Nothing was registered now: no connection, none with ML-KEM, or the service is too busy |
@@ -139,12 +187,28 @@ No private key is ever printed. A wrong command line gives a text and no JSON.
 | 10 | No receipt under the algorithm of `--algorithm`. This says nothing about whether the statement is registered |
 | 11 | Only with `verify --require-post-quantum`: every check passed, and a signature is classical |
 | 12 | The statement **is** registered, and only a classical receipt came. It is checked and saved |
+| 13 | Every signature that was checked verifies, and the receipt rests on a withdrawn key alone. That proves no registration, though there may be an entry |
+
+The members about the keys of the service:
+
+| Member | In | Content |
+|---|---|---|
+| `keys_statement` | `fetch-keys`, `verify`, `register`, and `inspect` of such a statement | `null`, or what the statement says: `name` and `origin` of the log, `number`, `newness` (`unknown`, `same` as the one of `--known-statement`, or `newer`), `entry`, `algorithm`, `post_quantum`, `operator_key` (the thumbprint that it names), `operator_signature` (`verified` or `not-checked`), `receipt_keys`, and `skipped`, the number of keys with an algorithm that this version does not know |
+| `receipt_keys` | `keys_statement` | For each key `type`, `thumbprint`, `post_quantum`, `algorithm`, `state`, and for a withdrawn one `in_doubt_since` (seconds since 1970) and `reason` |
+| `service.key_state` | `verify`, `register` | `state`, `in_doubt_since` and `reason` of the key that signed the receipt. `null` if the statement does not name it, or if none was given |
+| `withdrawn_key`, `key_state` | `register` with status 13 | The thumbprint of the key, and the same three members |
+| `left_out`, `keys_statement_file` | `fetch-keys` | The keys that are not in the file, and the name of the second file or `null` |
+
+`reason` is free text of whoever signed the statement. In a message it is in
+quotation marks, with every control character written out. In `proven` and
+`not_proven` the word `key-state` is about the state of the service's key, and
+`newest-keys-statement` about how new the statement is.
 
 A service can have several keys for receipts, for example one of ML-DSA-65 and
 one of ES256 for others who know no ML-DSA. `--resume <location> --algorithm
 es256 --allow-classical-receipt` asks for the receipt under the second. The file
-of `--service-key` needs that key. scitt-server does not do this yet: it has one
-key for receipts, and the answer for any other algorithm is status 10.
+of `--service-key` needs that key. A scitt-server has a second one only if its
+operator made it; the end for any other algorithm is status 10.
 
 After 8, a service that names its entries by the hash of the statement, as
 scitt-server does, can be asked with `--resume /entries/<entry>`. The word
@@ -157,8 +221,9 @@ scitt-server does, can be asked with `--resume /entries/<entry>`. The word
   on the same machine, at an address such as `http://127.0.0.1:8080`.
 - The certificate of the service is checked against the authorities of the
   system, or against those in the file of `--ca` only.
-- No redirect is followed. An answer is read up to 65,537 bytes, and all
-  requests together take 60 seconds at most, or what `--timeout` says.
+- No redirect is followed. An answer is read up to 65,537 bytes, and a keys
+  statement up to 4,194,305. All requests of `register` together take 60 seconds
+  at most, or what `--timeout` says; `fetch-keys` sends two, of at most 30 each.
 - One request at a time; at most 4 that send the statement and 16 that ask for
   the receipt.
 
@@ -174,7 +239,9 @@ some of these.
 
 `Client` sends the requests that `scitt::client` asks for, and gives back a
 receipt only after it was checked. It blocks the calling thread. Its `Settings`
-have the same defaults as the command.
+have the same defaults as the command. `Client::fetch_keys_statement` gives back
+the signed statement as bytes, and `Settings::withdrawn_keys` takes the withdrawn
+keys. Only the command reads what the statement says.
 
 ```toml
 [dependencies]
