@@ -11,6 +11,10 @@ an older, shorter form.
 
 ### Added
 
+- **`scitt-server`: the public keys of the operators are in a file to hand out.**
+  - Effect: `init` and each start write `operator-public-key.pem`, for `scitt-client verify --operator-key`. `policy operator-keys` prints the same.
+  - Do: Start an older log once with this version, or use the command.
+  - Docs: [Keys](crates/scitt-server/README.md#keys)
 - **`scitt-client` and `scitt-server`: sign with a key in a KMS, HSM or smart card.**
   - Effect: `--signer-command` starts a program that gets the bytes and gives the signature. It works for `sign`, `policy sign`, `keys sign` and `override sign`.
   - Do: Write such a program, or take an example. Give its public key as `--public-key`: every signature is checked with it.

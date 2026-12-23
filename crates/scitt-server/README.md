@@ -147,6 +147,12 @@ Then start the service, and delete the old private key.
 - **Operators.** `init --operator-key` takes the public key of one more operator.
   Any one of them can sign the next policy and the next keys. With a single key
   nobody can change them any more if it is lost.
+- **The public keys of the operators** are in `operator-public-key.pem`, which `init`
+  writes and each start brings up to date. Give it to those who check receipts:
+  `scitt-client verify --operator-key` then checks who signed the statement about the
+  keys. `scitt-server policy operator-keys --data log` prints the same. If you take an
+  operator out of the policy who had signed the keys in force, sign them again: `keys
+  next` without an option prints them.
 - **An operator key in a KMS, an HSM or a smart card.** `policy sign`, `keys sign`
   and `override sign` take `--signer-command PROGRAM --public-key PEM` in place of
   `--key`. [Signers](https://github.com/NormB/scitt-server/tree/main/docs/signers)

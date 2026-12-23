@@ -886,6 +886,39 @@ fn an_operator_changes_the_keys_with_four_commands() {
     assert_eq!(size(&log), 22, "each once");
 }
 
+/// SRV-238: whoever checks the statement about the keys needs the operators'.
+#[test]
+fn the_public_keys_of_the_operators_are_handed_out() {
+    let second = SigningKey::generate(KeyType::MlDsa87).expect("a key");
+    let log = Log::with(|setup| setup.operator(second.public_key().clone()));
+    let first = operator(&log);
+    let file = log.path().join("operator-public-key.pem");
+    let handed_out = || std::fs::read_to_string(&file).expect("the file");
+    let both = first.public_key().to_pem() + &second.public_key().to_pem();
+    assert_eq!(handed_out(), both, "from init on");
+
+    // A log of 0.1.0 has no such file.
+    std::fs::remove_file(&file).expect("the file");
+    let server = log.start();
+    assert_eq!(handed_out(), both, "a start writes it");
+    let output = run(&mut command(&["policy", "operator-keys"], log.path()));
+    assert_eq!(text(&output.stdout), both, "the command, while the service runs");
+    drop(server);
+
+    // The second operator takes the first out, who had signed the keys.
+    let json = scitt_server::next_policy(log.path(), &PolicyChanges::default()).expect("a policy");
+    let mut policy: serde_json::Value = serde_json::from_str(&json).expect("JSON");
+    policy["operator_keys"].as_array_mut().expect("the keys").remove(0);
+    let signed = scitt_server::sign_change(Change::Policy, policy.to_string().as_bytes(), &second);
+    let signed = signed.expect("a signature");
+    scitt_server::apply(log.path(), None, Change::Policy, signed.statement()).expect("applied");
+    assert_eq!(handed_out(), second.public_key().to_pem(), "a change writes it");
+    let keys = next_keys(log.path(), &KeyChanges::default()).expect("the same keys");
+    let signed = sign_keys(&keys, &second);
+    let applied = scitt_server::apply(log.path(), None, Change::Keys, signed.statement());
+    assert_eq!(applied.expect("applied").entry(), 3, "the same keys, signed again");
+}
+
 /// A crash after the commit, before the line in the anchor file and the files
 /// with public keys.
 #[test]

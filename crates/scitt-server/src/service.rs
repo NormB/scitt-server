@@ -218,15 +218,15 @@ pub fn init(directory: &Path, setup: &Setup) -> Result<(), Error> {
         write(files::CLASSICAL_RECEIPT_KEY, classical.to_pkcs8_pem()?.as_str())?;
     }
     signer.write(directory)?;
-    write_public_keys(directory, &keys)?;
+    write_public_keys(directory, &operators, &keys)?;
     Store::create(&directory.join(files::DATABASE), &url, &anchor, &[first, second], &signer)?;
     files::sync_directory(directory)
 }
 
 /// Writes the files with public keys that the operator hands out: those whose
-/// receipts are good, the classical ones apart, and those of the checkpoints.
-/// They say again what the log says, so they are written after it.
-fn write_public_keys(directory: &Path, keys: &Keys) -> Result<(), Error> {
+/// receipts are good, the classical ones apart, those of the checkpoints, and
+/// those of the operators. They say again what the log says, so they are written after it.
+fn write_public_keys(directory: &Path, operators: &[PublicKey], keys: &Keys) -> Result<(), Error> {
     let pem_of = |classical: bool| {
         let good = |key: &&ReceiptKey| !matches!(key.state(), KeyState::Withdrawn { .. });
         let keys = keys.receipt.iter().filter(good).filter(|key| key.is_classical() == classical);
@@ -239,6 +239,7 @@ fn write_public_keys(directory: &Path, keys: &Keys) -> Result<(), Error> {
         (files::RECEIPT_PUBLIC_KEYS, pem_of(false)),
         (files::CLASSICAL_RECEIPT_PUBLIC_KEYS, pem_of(true)),
         (files::CHECKPOINT_PUBLIC_KEYS, lines.join("\n")),
+        (files::OPERATOR_PUBLIC_KEYS, operators.iter().map(PublicKey::to_pem).collect()),
     ] {
         files::replace(&directory.join(name), &text)?;
     }
@@ -248,6 +249,18 @@ fn write_public_keys(directory: &Path, keys: &Keys) -> Result<(), Error> {
 pub(crate) fn now() -> Result<u64, Error> {
     let time = SystemTime::now().duration_since(UNIX_EPOCH);
     Ok(time.map_err(|_| Error::new("the clock is before 1970"))?.as_secs())
+}
+
+/// The public keys of the operators in the policy in force. Whoever checks
+/// which keys of the service were withdrawn needs them. The service can run
+/// meanwhile.
+///
+/// # Errors
+///
+/// [`Error`] if the log cannot be read.
+pub fn operator_keys(directory: &Path) -> Result<Vec<PublicKey>, Error> {
+    let db = store::open_to_read(&directory.join(files::DATABASE))?;
+    Ok(store::rules(&db)?.policy.operator_keys().to_vec())
 }
 
 /// The policy in force in the log in `directory` as JSON, with the number and
@@ -663,7 +676,9 @@ impl OpenLog {
     /// newest state.
     fn write_public_keys(&self, directory: &Path) -> Result<(), Error> {
         match self.standing {
-            Standing::Confirmed => write_public_keys(directory, &self.rules.keys),
+            Standing::Confirmed => {
+                write_public_keys(directory, self.rules.policy.operator_keys(), &self.rules.keys)
+            }
             Standing::Unconfirmed(_) | Standing::Contradicted(_) => Ok(()),
         }
     }

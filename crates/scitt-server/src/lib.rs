@@ -66,7 +66,7 @@ pub use http::{Options, serve, serve_witness};
 pub use policy::{Change, KeyState, ReceiptKey};
 pub use service::{
     Applied, DraftKeys, KeyChanges, PolicyChanges, Registered, Service, Setup, Signed, apply,
-    backup, classical_issuers, init, next_keys, next_policy, sign_change,
+    backup, classical_issuers, init, next_keys, next_policy, operator_keys, sign_change,
 };
 pub use tls::Tls;
 pub use verify::{Verified, verify};

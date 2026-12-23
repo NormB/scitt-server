@@ -23,6 +23,8 @@ pub(crate) const RECEIPT_PUBLIC_KEYS: &str = "receipt-public-key.pem";
 /// The others whose receipts are good.
 pub(crate) const CLASSICAL_RECEIPT_PUBLIC_KEYS: &str = "receipt-public-key-classical.pem";
 pub(crate) const OPERATOR_KEY: &str = "operator-key.pem";
+/// Those of all operators in force.
+pub(crate) const OPERATOR_PUBLIC_KEYS: &str = "operator-public-key.pem";
 /// With ML-DSA-44, and with Ed25519 if the log has such a key.
 pub(crate) const CHECKPOINT_KEYS: [&str; 2] = ["checkpoint-key.pem", "checkpoint-key-ed25519.pem"];
 /// How the names of all files with private keys of one use begin. They end with
