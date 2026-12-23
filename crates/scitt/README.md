@@ -147,7 +147,7 @@ Before 0.1.0 every version can change the interface, so depend on one exactly:
 
 ```toml
 [dependencies]
-scitt = "=0.1.0-alpha.3"
+scitt = "=0.1.0-alpha.4"
 ```
 
 No outside audit has been made. The library is tested against its own vectors

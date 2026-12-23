@@ -38,7 +38,7 @@ rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"
 rustix = { version = "1.1.7", features = ["fs"] }
 rustls = { version = "0.23.49", default-features = false, features = ["std", "tls12"] }
 rustls-openssl = { version = "0.4.2", default-features = false, features = ["tls12"], optional = true }
-scitt = { path = "../scitt", version = "=0.1.0-alpha.3", default-features = false, features = ["signer"] }
+scitt = { path = "../scitt", version = "=0.1.0-alpha.4", default-features = false, features = ["signer"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tokio = { version = "1.54.2", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }

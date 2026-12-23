@@ -58,6 +58,8 @@ fn a_statement_and_its_receipt_are_named_if_they_are_classical() {
     for (of_statement, of_receipt, expected) in [
         (post_quantum, Algorithm::MlDsa87, &[][..]),
         (classical, post_quantum, &[Part::Statement]),
+        // The same kind of key as ES256: the header says which one it was.
+        (Algorithm::Esp256, post_quantum, &[Part::Statement]),
         (post_quantum, Algorithm::Ed25519, &[Part::Receipt]),
         (classical, Algorithm::Esp384, &[Part::Statement, Part::Receipt]),
     ] {

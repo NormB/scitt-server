@@ -170,6 +170,7 @@ fn a_receipt_verifies_with_every_algorithm() {
         assert_eq!(verified.root(), &proof.root(), "{algorithm:?}: the root");
         assert_eq!(verified.entry(), &ENTRY, "{algorithm:?}: the entry");
         assert_eq!(verified.key(), &key, "{algorithm:?}: the key");
+        assert_eq!(verified.algorithm(), algorithm, "{algorithm:?}: the algorithm");
         let claims = (verified.log_name(), verified.subject(), verified.registered_at());
         assert_eq!(claims, (Some("ccf"), Some("s"), Some(7)), "{algorithm:?}: the claims");
 

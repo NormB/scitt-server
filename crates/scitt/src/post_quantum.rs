@@ -109,6 +109,10 @@ impl SignatureCheck {
     /// Adds the witnesses of a checkpoint. Those with a post-quantum signature
     /// have to be enough for the quorum of `policy` without the others. If the
     /// policy asks for no witness, they always are.
+    ///
+    /// This does not take the place of [`Policy::witnessed`], which also asks
+    /// whether the policy knows the log. Give it the checkpoint that
+    /// [`checkpoint`](Self::checkpoint) got.
     pub fn witnesses(self, checkpoint: &VerifiedCheckpoint, policy: &Policy) -> Self {
         let enough = policy.has_quorum(checkpoint, SignatureType::is_post_quantum);
         self.with(Part::Witnesses, enough)
