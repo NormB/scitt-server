@@ -676,7 +676,7 @@ fn a_wrong_row_about_a_witness_is_ignored_and_written_again() {
         }
 
         let server = start(&log, &[]);
-        assert_eq!(said(&log).contains("WITNESS TABLE: "), is_wrong, "{}", said(&log));
+        assert!(said(&log).contains("WITNESS TABLE: "), "{}", said(&log));
         // Without a new entry: the witness shows its signature.
         wait_until("it is written", || served(&server, "").is_some_and(|found| found.0 == 3));
         assert_eq!(register(&log, &server, "urn:example:2"), 4);

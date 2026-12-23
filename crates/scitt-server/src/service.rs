@@ -1190,15 +1190,14 @@ impl Service {
         }
         // After the signature, because everybody can send a statement in the name
         // of an issuer. One that is in the log takes nothing from the issuer.
-        let reserved = match self.rates().map(|rates| (rates, rates.reserve(statement.issuer()))) {
-            None => None,
-            Some((_, Ok(reserved))) => Some(reserved),
-            Some((rates, Err(over))) => {
-                return match self.receipt(&id)? {
-                    Some(receipt) => Ok(Admitted::Known(Registered { id, receipt })),
-                    None => Err(rates.refuse_issuer(over).into()),
-                };
+        let reserved = if let Some(rates) = self.rates() {
+            if let Some(receipt) = self.receipt(&id)? {
+                return Ok(Admitted::Known(Registered { id, receipt }));
             }
+            let reserved = rates.reserve(statement.issuer(), &id);
+            Some(reserved.map_err(|over| rates.refuse_issuer(over))?)
+        } else {
+            None
         };
         let classical = policy::is_classical(&statement, certificates.as_ref());
         self.writer.add(New { id, statement: form, classical, certificates }, done)?;
