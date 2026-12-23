@@ -11,6 +11,13 @@ an older, shorter form.
 
 ### Added
 
+- **`scitt-client mcp`: an AI agent can check and register statements.**
+  - Effect: A server for the Model Context Protocol with five tools that read. Trusted keys come from you, at the start.
+  - Do: Give `--allow-register` only if the agent may sign in your name. It has limits for subjects and entries.
+  - Limit: An entry is for ever. A search shows the newest part of a log, unchecked.
+  - Docs: [Tools for an AI agent](docs/mcp/README.md)
+- **`scitt-client`: `Client::get` fetches a statement, a receipt or a checkpoint.**
+  - Effect: `Resource` names what to fetch. Nothing in the answer is checked.
 - **`scitt-server` and `scitt-client`: each release has programs that need no compiler.**
   - Effect: Static ones for Linux on x86_64 and aarch64, with checksums, an attestation and an SBOM.
   - Limit: On other systems, such as macOS, `cargo install` stays the way.

@@ -918,3 +918,11 @@ fn a_file_without_an_authority_is_refused() {
         assert_eq!((ended.status, ended.json["error"].as_str()), expected, "{ca}");
     }
 }
+
+#[test]
+fn fetch_keys_says_that_no_keys_came() {
+    let server = Server::start(|_, _| Vec::new());
+    let ended = Place::new().run(&["fetch-keys", "--url", &server.url(), "--out", "keys"]);
+    let message = ended.json["message"].as_str().expect("a message");
+    assert!(message.starts_with("the service did not send its keys: "), "{message}");
+}

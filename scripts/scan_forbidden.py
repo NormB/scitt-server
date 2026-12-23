@@ -58,6 +58,16 @@ PATTERNS = [
     ("access token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36}|github_(p)at_[A-Za-z0-9_]{22,}|cio[A-Za-z0-9]{32}|AKIA[A-Z0-9]{16})\b")),
 ]
 
+# The lines, each whole, in which a page says how to set up a program that users have.
+# That is no credit, and any other line of the page that names it is still refused.
+SET_UP = {
+    "docs/mcp/README.md": re.compile(
+        r"\*\*(C)laude Code:\*\*"
+        r"|\*\*(C)laude Desktop\*\* \(`(c)laude_desktop_config\.json`\), and most other programs:"
+        r"|(c)laude mcp add scitt -- scitt-client mcp --dir [a-z/]+ \\"
+    ),
+}
+
 # The last part of a host name is letters, so "tlog-tiles@v1.0.0" is no address.
 EMAIL = re.compile(r"[A-Za-z0-9._%+\[\]-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})\b")
 RESERVED_DOMAINS = ("example.com", "example.net", "example.org")
@@ -137,9 +147,11 @@ def scan_file(path, data):
         return
     lines = data.decode("utf-8", errors="replace").splitlines()
     for number, line in enumerate(lines, 1):
-        is_published = hashlib.sha256(line.encode()).hexdigest() in PUBLISHED_LINES.get(path, ())
+        published = hashlib.sha256(line.encode()).hexdigest() in PUBLISHED_LINES.get(path, ())
+        set_up = path in SET_UP and SET_UP[path].fullmatch(line)
+        allowed = {"private name": published, "credit to an AI tool": set_up}
         for reason, hit in scan_line(line):
-            if is_published and reason == "private name":
+            if allowed.get(reason):
                 continue
             yield f"line {number}: {reason}", hit
     if (path.endswith(HEADER_SUFFIXES) or path.startswith(".githooks/")) and not any(LICENSE_ID in line for line in lines[:3]):
