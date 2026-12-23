@@ -40,6 +40,8 @@ class ScanLine(unittest.TestCase):
             ("ghp" + "_" + "a" * 36, "access token"),
             ("write to " + MAIL, "email address"),
             ("listen on 10.1" + ".2.3", "IP address"),
+            ("a quantum" + "-proof signature", "a promise beyond post-quantum"),
+            ("Quantum" + " Safe TLS", "a promise beyond post-quantum"),
         ]:
             with self.subTest(text=text):
                 self.assertEqual(reasons(text), [reason])
@@ -53,6 +55,8 @@ class ScanLine(unittest.TestCase):
             "192.0.2.1, 198.51.100.7, 127.0.0.1, 0.0.0.0",
             "RFC 9162 section 2.1.3.1",
             "https://c2sp.org/tlog-tiles@v1.0.0",
+            'no "quantum' + '-proof" and no "quantum' + '-safe"',
+            "post-quantum (FIPS 204)",
         ]:
             with self.subTest(text=text):
                 self.assertEqual(reasons(text), [])
