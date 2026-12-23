@@ -255,6 +255,7 @@ dependencies = [
  "base64",
  "ciborium",
  "openssl",
+ "zeroize",
 ]
 
 [[package]]

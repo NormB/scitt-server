@@ -81,6 +81,7 @@ def main():
         *cases(load("receipt.json"), "receipt"),
         *(bytes.fromhex(case["receipt"]) for case in refusals["receipts"]),
     ])
+    seed("ccf_receipt", cases(load("ccf.json"), "receipt"))
     keys = load("keys.json")
     seed("signing_key", [made for made in map(pkcs8, keys["keys"]) if made])
     keys = keys["keys"] + keys["rsa_keys"] + keys["reject"]

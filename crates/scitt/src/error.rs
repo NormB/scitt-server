@@ -22,7 +22,8 @@ pub enum Category {
     Unsupported,
     /// No trusted key fits, or a key is not one for the algorithm.
     Key,
-    /// A proof is malformed, or it cannot belong to the tree it names.
+    /// A proof is malformed, cannot belong to the tree it names, or is for
+    /// another entry.
     Proof,
     /// A signature does not verify.
     Signature,

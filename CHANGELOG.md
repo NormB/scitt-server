@@ -33,6 +33,8 @@ follow [Semantic Versioning](https://semver.org/).
   signatures and for TLS.
 - `scitt`: `Registration::resume_with_algorithm` asks a service for a receipt
   under one algorithm, for example ML-DSA-65.
+- `scitt`: the feature `experimental-ccf` checks the receipts of Microsoft's
+  scitt-ccf-ledger.
 
 ### Changed
 

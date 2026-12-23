@@ -5,6 +5,8 @@
 #![doc = include_str!("../README.md")]
 
 pub mod cbor;
+#[cfg(feature = "experimental-ccf")]
+pub mod ccf;
 pub mod checkpoint;
 pub mod client;
 mod cose;
