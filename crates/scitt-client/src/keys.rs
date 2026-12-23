@@ -264,7 +264,7 @@ pub(crate) enum Newness {
 }
 
 impl Newness {
-    const fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Unknown => "unknown",
             Self::Same => "same",
@@ -363,18 +363,17 @@ impl KeysStatement {
 
     /// Checks that one of `operators` signed it. It came from the file `path`.
     fn check_operator(&self, path: &Path, operators: &[PublicKey]) -> Result<(), Failure> {
-        let id = self.statement.key_id();
-        let named = |key: &&PublicKey| id.is_some_and(|id| id == key.thumbprint());
-        let Some(operator) = operators.iter().find(named) else {
-            let message = format!(
-                "{} names an operator key that you did not give. If the operator changed the key, \
-                 give both in one file",
-                path.display()
-            );
-            return Err(Failure::new(Exit::Check, "key", message));
-        };
-        let failed = |error| Failure::check(&path.display().to_string(), error);
-        self.statement.verify(operator).map(|_| ()).map_err(failed)
+        check_operator(&self.statement, &path.display().to_string(), operators)
+    }
+
+    /// The name of the log in its checkpoints.
+    pub(crate) fn origin(&self) -> &str {
+        &self.content.origin
+    }
+
+    /// The ML-DSA-44 key by which the log signs its checkpoints.
+    pub(crate) const fn checkpoint_key(&self) -> &KeyLine {
+        &self.content.checkpoint_key
     }
 
     /// What it says, in JSON.
@@ -460,7 +459,25 @@ impl StatesOptions {
     }
 }
 
-fn read_operator_keys(path: &Path) -> Result<Vec<PublicKey>, Failure> {
+/// Checks that one of `operators` signed `statement`, which is `name` for people.
+pub(crate) fn check_operator(
+    statement: &Statement,
+    name: &str,
+    operators: &[PublicKey],
+) -> Result<(), Failure> {
+    let id = statement.key_id();
+    let named = |key: &&PublicKey| id.is_some_and(|id| id == key.thumbprint());
+    let Some(operator) = operators.iter().find(named) else {
+        let message = format!(
+            "{name} names an operator key that you did not give. If the operator changed the key, \
+             give both in one file"
+        );
+        return Err(Failure::new(Exit::Check, "key", message));
+    };
+    statement.verify(operator).map(|_| ()).map_err(|error| Failure::check(name, error))
+}
+
+pub(crate) fn read_operator_keys(path: &Path) -> Result<Vec<PublicKey>, Failure> {
     let keys = files::read_public_keys(path)?;
     // An operator key has the types of the post-quantum receipt keys.
     if keys.iter().all(signs_post_quantum_receipts) {
@@ -523,6 +540,14 @@ impl KeyStates {
         let keys = self.statement.content.keys.iter();
         let withdrawn = keys.filter(|key| matches!(key.state, State::Withdrawn { .. }));
         withdrawn.map(|key| key.key.clone()).collect()
+    }
+
+    /// Since when the key with this thumbprint is in doubt, if it is withdrawn.
+    pub(crate) fn in_doubt_since(&self, thumbprint: &[u8; 32]) -> Option<u64> {
+        match self.statement.state(thumbprint)? {
+            State::Withdrawn { at, .. } => Some(*at),
+            _ => None,
+        }
     }
 
     /// Since when and why the key with this thumbprint is in doubt, for people,

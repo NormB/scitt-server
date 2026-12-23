@@ -118,6 +118,11 @@ Every result has a `verdict`:
 `keys` says whether the verdict rests on keys that you gave. Keys that a service sends
 about itself never lead to `verified`.
 
+The tools check no [proof files](../../crates/scitt-client/README.md#proofs-with-witnesses)
+and no signatures of witnesses. For a proof file the answer is `could-not-check` with the
+reason `proof-file`: check it yourself with `scitt-client verify --proof`. Such a proof
+can also settle a receipt under a withdrawn key, which is `not-verified` here.
+
 `scitt_find_entries` needs the public files of a scitt-server; another service may not
 have them. It reads up to 2048 entries in one call, and `searched` says which. **No match
 does not mean that there is no entry.** For a whole search keep a copy of the log with

@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use crate::commands::{key_to_json, trusted_log};
 use crate::files;
 use crate::keys::{KeyStates, StatesOptions};
+use crate::proof::Proven;
 use crate::report::{Exit, Failure, hex};
 
 /// The labels of a receipt: the kind of its tree, and its proofs.
@@ -461,6 +462,17 @@ impl Checked<'_> {
     pub(crate) fn registered_at(&self) -> Option<u64> {
         let found = self.found.as_ref().filter(|_| matches!(self.outcome, Outcome::Registered));
         found.and_then(|found| found.registration.registered_at)
+    }
+
+    /// Whether the receipt rests on a withdrawn key, and `proof` shows that the
+    /// statement was in the log before that key was in doubt.
+    pub(crate) fn is_settled_by(&self, proof: Option<&Proven<'_>>) -> bool {
+        let (Outcome::Withdrawn, Some(found), Some(proof)) = (&self.outcome, &self.found, proof)
+        else {
+            return false;
+        };
+        let key = found.registration.key.thumbprint();
+        found.service.states.as_ref().is_some_and(|states| proof.settles(states, &key))
     }
 }
 

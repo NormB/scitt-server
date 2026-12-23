@@ -18,12 +18,18 @@
 //! needs witnesses that sign both. 2k - n dishonest ones are enough, and if 2k
 //! is not more than n, none is needed: two halves can each see another log.
 //! With 2 of 3, one is enough. With 3 of 4, two are needed.
+//! [`Policy::witnesses_for_a_second_log`] says the number for any quorum.
+
+use std::collections::HashSet;
 
 use crate::checkpoint::{KeyLine, SignatureType, SignedCheckpoint, VerifiedCheckpoint, note};
 use crate::{Category, Error};
 
 /// The most logs, witnesses and groups, each.
 const MAX_ENTRIES: usize = 32;
+
+/// The most names of witnesses for which every pair of sets is tried.
+const MAX_TRIED: usize = 10;
 
 /// The longest file read, in bytes.
 const MAX_LEN: usize = 262_144;
@@ -194,6 +200,64 @@ impl Policy {
             Quorum::Of(member) => satisfied[member],
         }
     }
+
+    /// How many dishonest witnesses are enough to hide a second log: the
+    /// smallest number that two sets of witnesses have in common if each of them
+    /// satisfies the quorum. `Some(0)` means that **the quorum does not show
+    /// that there is one log only**, and that needs no dishonest witness.
+    ///
+    /// Witnesses with the same name count as one: one operator has their keys.
+    /// Whether two names belong to one operator, or a witness to the operator of
+    /// the log, nobody can see here.
+    ///
+    /// `None` is a number that is not known. It is so only if two witnesses have
+    /// the same name, and there are more than 10 names.
+    #[must_use]
+    pub fn witnesses_for_a_second_log(&self) -> Option<usize> {
+        let Quorum::Of(quorum) = self.quorum else { return Some(0) };
+        let mut names = HashSet::new();
+        self.shared_by_groups(quorum, &mut names).or_else(|| self.shared_by_trying())
+    }
+
+    /// The number for one member, from those of its own members, of which each is
+    /// a member only here. `None` if two witnesses have the same name.
+    fn shared_by_groups<'a>(
+        &'a self,
+        member: usize,
+        names: &mut HashSet<&'a str>,
+    ) -> Option<usize> {
+        match &self.members[member] {
+            Member::Witness(number) => {
+                names.insert(self.witnesses[*number].key.name()).then_some(1)
+            }
+            Member::Group { needed, members } => {
+                let shared = members.iter().map(|one| self.shared_by_groups(*one, names));
+                let mut shared = shared.collect::<Option<Vec<_>>>()?;
+                // Two sets with `needed` members each have this many in common
+                // at least, and choose the cheapest ones.
+                shared.sort_unstable();
+                Some(shared.iter().take((2 * needed).saturating_sub(members.len())).sum())
+            }
+        }
+    }
+
+    /// The number, by trying every pair of sets that satisfy the quorum.
+    fn shared_by_trying(&self) -> Option<usize> {
+        let mut names: Vec<&str> = self.witnesses.iter().map(|one| one.key.name()).collect();
+        names.sort_unstable();
+        names.dedup();
+        if names.len() > MAX_TRIED {
+            return None;
+        }
+        // A bit for each name.
+        let bit = |witness: &Witness| {
+            names.iter().position(|name| *name == witness.key.name()).map_or(0, |at| 1_u32 << at)
+        };
+        let enough = |set: &u32| self.is_enough(|witness| set & bit(witness) != 0);
+        let sets: Vec<u32> = (0..1 << names.len()).filter(enough).collect();
+        let pairs = sets.iter().flat_map(|first| sets.iter().map(move |second| first & second));
+        pairs.map(|both| both.count_ones() as usize).min()
+    }
 }
 
 /// The part of a policy file that is read.
@@ -204,6 +268,8 @@ struct Reader<'a> {
     members: Vec<Member>,
     /// The names of `members`, in the same order.
     names: Vec<&'a [u8]>,
+    /// Which of `members` are in a group.
+    grouped: HashSet<usize>,
     quorum: Option<Quorum>,
 }
 
@@ -230,8 +296,9 @@ impl<'a> Reader<'a> {
                 let mut indexes = Vec::with_capacity(members.len());
                 for member in members {
                     let index = self.find(member)?;
-                    if indexes.contains(&index) {
-                        return Err(note("a group has a member twice"));
+                    // Else one witness would count in two ways.
+                    if !self.grouped.insert(index) {
+                        return Err(note("a name of the policy is a member of a group twice"));
                     }
                     indexes.push(index);
                 }

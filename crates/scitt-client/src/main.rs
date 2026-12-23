@@ -14,8 +14,10 @@ mod digest;
 mod files;
 mod issuer;
 mod keys;
+mod log_policy;
 #[cfg(feature = "mcp")]
 mod mcp;
+mod proof;
 mod receipts;
 mod report;
 mod signer_command;

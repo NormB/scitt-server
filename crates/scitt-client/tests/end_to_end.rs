@@ -6,10 +6,12 @@
 mod common;
 
 use std::net::TcpListener;
+use std::time::{Duration, Instant};
 
-use common::{Place, Server, answer, forged_tls, words};
-use scitt::key::{Algorithm, PublicKey};
-use scitt_server::{Service, Setup};
+use common::{Log, Place, Server, answer, forged_tls, words};
+use scitt::checkpoint::{KeyLine, SignatureType, SignedCheckpoint};
+use scitt::key::{Algorithm, KeyType, PublicKey};
+use scitt_server::{Service, Setup, WitnessAccess};
 
 const ISSUER: &str = "https://issuer.example";
 const NAME: &str = "https://log.example";
@@ -128,4 +130,103 @@ fn a_statement_goes_to_the_service_and_its_receipt_comes_back() {
         assert_eq!((refused.status, refused.json["error"].as_str()), (5, Some("refused")));
         assert!(!place.has("none"));
     }
+}
+
+/// CLI-111 to CLI-113 and SRV-431: from the registration to the check without a
+/// network, with a witness that signs whatever the log sends.
+#[test]
+fn a_registered_statement_gets_a_proof_that_a_witness_signed() {
+    let place = Place::with_statement();
+    let key = Log::new(KeyType::MlDsa44);
+    let line =
+        KeyLine::new("w.example", SignatureType::MlDsa44Cosignature, key.0.public_key().clone())
+            .expect("a key line");
+    let own_line = line.clone();
+    let witness = Server::start(move |request, _| {
+        if request.method != "POST" {
+            return answer("404 Not Found", &[], b"");
+        }
+        let body = std::str::from_utf8(&request.body).expect("a text");
+        let (_, note) = body.split_once("\n\n").expect("a checkpoint");
+        let mut note = SignedCheckpoint::read(note.as_bytes()).expect("a checkpoint");
+        let since = std::time::SystemTime::UNIX_EPOCH.elapsed().expect("a clock").as_secs();
+        let message = note.checkpoint().to_be_signed(&own_line, since);
+        let signature = key.0.sign(&message).expect("a signature");
+        note.add_signature(&own_line, since, &signature).expect("a line");
+        let text = note.to_string();
+        let last = text.lines().last().expect("a line");
+        answer("200 OK", &[], format!("{last}\n").as_bytes())
+    });
+
+    let issuer = String::from_utf8(place.read("key.pub")).expect("a text");
+    let issuer = PublicKey::from_pem(&issuer).expect("a public key");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let url = format!("http://{}", listener.local_addr().expect("an address"));
+    let quorum = format!("witness w {line} {}\nquorum w\n", witness.url());
+    let setup = Setup::new(&url).allow_http().name(NAME).issuer(ISSUER, issuer).witnesses(&quorum);
+    scitt_server::init(&place.path("log"), &setup).expect("a log");
+    let service = Service::open(&place.path("log")).expect("a service");
+    let service = service.witness_access(&WitnessAccess::default().allow_http());
+    let service = service.expect("a service");
+    std::thread::spawn(move || {
+        scitt_server::serve(service, listener, scitt_server::Options::default().plain_http())
+    });
+
+    place.ok(&["fetch-keys", "--url", &url, "--out", "service.pem"]);
+    let json = place.ok(&["fetch-witness-policy", "--url", &url, "--out", "policy"]);
+    assert_eq!(json["witnesses_for_a_second_log"], 1);
+    place.ok(&[
+        "register",
+        "--url",
+        &url,
+        "--service-key",
+        "service.pem",
+        "--out",
+        "receipt",
+        "statement",
+    ]);
+    place.ok(&[
+        "attach",
+        "--statement",
+        "statement",
+        "--receipt",
+        "receipt",
+        "--out",
+        "transparent",
+    ]);
+    let begin = Instant::now();
+    loop {
+        let fetched = place.run(&[
+            "fetch-proof",
+            "--url",
+            &url,
+            "--statement",
+            "transparent",
+            "--witness-policy",
+            "policy",
+            "--out",
+            "proof",
+        ]);
+        if fetched.status == 0 {
+            break;
+        }
+        assert_eq!(fetched.status, 6, "no signature yet: {fetched:?}");
+        assert!(begin.elapsed() < Duration::from_secs(60), "{fetched:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let json = place.ok(&[
+        "verify",
+        "--proof",
+        "proof",
+        "--witness-policy",
+        "policy",
+        "--issuer-key",
+        "key.pub",
+        "--service-key",
+        "service.pem",
+        "--file",
+        "file",
+    ]);
+    assert_eq!(words(&json, "proven"), ["issuer-signature", "file", "registered", "in-log"]);
+    assert_eq!(json["proof"]["checkpoint"]["witnesses"][0]["name"], "w.example");
 }

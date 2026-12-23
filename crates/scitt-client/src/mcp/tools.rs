@@ -30,6 +30,7 @@ use crate::digest::{GivenDigest, hash_name};
 use crate::files::{self, NewFile};
 use crate::issuer::Issuer;
 use crate::keys::KeysStatement;
+use crate::proof;
 use crate::receipts::{Checked, Outcome, Service, Source, check_count};
 use crate::report::{Exit, Failure, ascii, hex, members};
 use crate::signer_command::Key;
@@ -243,6 +244,11 @@ impl Server {
         let mut bytes = Vec::new();
         let read = self.places.file(name)?.take(max_len as u64 + 1).read_to_end(&mut bytes);
         read.map_err(|_| ToolError::new("path", "The file could not be read."))?;
+        if proof::is_proof_file(&bytes) {
+            let text = "This is a proof file (tlog-proof), and these tools check none: nothing is \
+                        known about it. The user can check it with scitt-client verify --proof.";
+            return Err(ToolError::new("proof-file", text));
+        }
         Ok(bytes)
     }
 
@@ -313,6 +319,7 @@ impl Server {
             compared,
             services: &self.services,
             sources: &sources,
+            proof: None,
             required: self.required,
             allow_classical: self.allow_classical,
         };

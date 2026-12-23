@@ -197,6 +197,31 @@ fn the_tools_are_those_of_the_contract() {
     assert_eq!(without.ask("tools/call", call)["error"]["code"], -32602);
 }
 
+/// MCP-135: a good proof file is no statement, and nothing says that it is wrong.
+#[test]
+fn a_proof_file_is_not_judged() {
+    let (place, _) = checked_place();
+    let proof = "c2sp.org/tlog-proof@v1\nindex 0\n\nlog.example\n1\n";
+    place.write("proof", proof.as_bytes());
+    // Longer than a statement can be, as with receipts inside.
+    place.write("long", (proof.to_owned() + &"A".repeat(100_000)).as_bytes());
+    let mut session = trusting(&place, &LOG);
+    for name in ["proof", "long"] {
+        for (tool, arguments) in [
+            ("scitt_verify_statement", json!({ "statement": name, "receipts": ["receipt"] })),
+            ("scitt_verify_statement", json!({ "statement": "statement", "receipts": [name] })),
+            ("scitt_inspect_statement", json!({ "statement": name })),
+        ] {
+            let found = session.call(tool, arguments);
+            let found = &found["structuredContent"];
+            is(&words(found), "could-not-check", "proof-file");
+            assert_eq!(found["keys"], "none");
+            let text = found["explanation"].as_str().expect("a text");
+            assert!(text.contains("scitt-client verify --proof"), "{text}");
+        }
+    }
+}
+
 /// MCP-130, MCP-131.
 #[test]
 fn verified_needs_the_issuer_and_the_service() {

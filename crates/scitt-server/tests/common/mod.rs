@@ -262,7 +262,8 @@ fn parse(answer: &[u8], method: &str) -> Option<Reply> {
     let head = String::from_utf8(answer[..end].to_vec()).ok()?;
     let status = head.split(' ').nth(1)?.parse().ok()?;
     let reply = Reply { status, head, body: answer[end + 4..].to_vec() };
-    let len: usize = reply.header("content-length")?.parse().ok()?;
+    // An answer without content has no length.
+    let len = if status == 204 { 0 } else { reply.header("content-length")?.parse().ok()? };
     (reply.body.len() == len || method == "HEAD").then_some(reply)
 }
 

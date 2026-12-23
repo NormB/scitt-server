@@ -21,7 +21,10 @@ use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use scitt::checkpoint::{Checkpoint, KeyLine, SignatureType, SignedCheckpoint};
 use scitt::key::KeyType;
+use scitt::log_proof::LogProof;
+use scitt::policy::Policy;
 use scitt::signer::SigningKey;
+use scitt::statement::CoseStatement;
 use scitt::tree;
 use scitt_server::{
     Change, PolicyChanges, Service, WitnessAccess, next_policy, read_private_key, sign_change,
@@ -468,6 +471,79 @@ fn a_quorum_is_reached_lost_and_reached_again() {
     wait_until("both sign", || served(&server, "") == Some((4, both.clone())));
     drop((server, first));
     assert_eq!(scitt_server::verify(log.path(), &[]).expect("a good log").size(), 4);
+}
+
+/// SRV-431.
+#[test]
+fn a_proof_is_for_the_checkpoint_that_enough_witnesses_signed() {
+    let stub = Stub::new(Mode::Sign);
+    let log = stub.log();
+    let server = start(&log, &[]);
+    let trusted = format!("log {}\n{}", keys_of(&log)[0], stub.policy());
+    let trusted = Policy::read(trusted.as_bytes()).expect("a policy");
+    let proof = |number: u64| server.get(&format!("/entries/{}/tlog-proof", log.entry(number)));
+    assert_eq!(register(&log, &server, "urn:example:1"), 3);
+    let check = |number: u64, size: u64| {
+        let reply = proof(number);
+        assert_eq!(reply.status, 200, "{}", reply.head);
+        assert_eq!(reply.header("content-type"), Some("text/plain; charset=utf-8"));
+        let read = LogProof::read(&reply.body).expect("a proof");
+        assert_eq!(read.unverified_extra(), None);
+        let statement = server.get(&format!("/entries/{}/statement", log.entry(number))).body;
+        let entry = CoseStatement::read(&statement).expect("a statement").entry();
+        let proven = read.verify(&entry, &trusted).expect("it verifies");
+        assert_eq!(proven.leaf_index, Some(number));
+        assert_eq!(proven.checkpoint.verified().checkpoint().size(), size);
+    };
+    wait_until("the witness signs", || served(&server, "").is_some_and(|(size, _)| size == 3));
+    // Those of the service itself, too.
+    (0..3).for_each(|number| check(number, 3));
+
+    stub.state().mode = Mode::Silent;
+    assert_eq!(register(&log, &server, "urn:example:2"), 4);
+    let reply = proof(3);
+    assert_eq!((reply.status, reply.body.len()), (204, 0), "{}", reply.head);
+    assert_eq!(reply.header("retry-after"), Some("10"));
+    assert_eq!(reply.header("cache-control"), Some("no-store"));
+    check(2, 3);
+    stub.state().mode = Mode::Sign;
+    wait_until("the witness signs", || served(&server, "").is_some_and(|(size, _)| size == 4));
+    (0..4).for_each(|number| check(number, 4));
+
+    for (path, status, word) in [
+        (format!("/entries/{}/tlog-proof", "0".repeat(64)), 404, "entry"),
+        ("/entries/0/tlog-proof".to_owned(), 400, "locator"),
+        (format!("/entries/{}/tlog-proof/", log.entry(2)), 400, "locator"),
+        (format!("/entries/{}/tlog-proof/statement", log.entry(2)), 400, "locator"),
+    ] {
+        let reply = server.get(&path);
+        assert_eq!((reply.status, reply.word().as_str()), (status, word), "{path}");
+    }
+}
+
+/// SRV-431: a checkpoint that is gone does not end the service.
+#[test]
+fn a_missing_checkpoint_costs_the_proofs_only() {
+    for (damage, what) in [
+        ("DELETE FROM checkpoint", "is missing"),
+        ("UPDATE checkpoint SET note = x'78'", "the checkpoint of size"),
+    ] {
+        let log = Log::with(|setup| setup);
+        let server = start(&log, &[]);
+        let database = rusqlite::Connection::open(log.database()).expect("the database");
+        database.execute(damage, []).expect("the damage");
+        drop(database);
+        for _ in 0..3 {
+            let reply = server.get(&format!("/entries/{}/tlog-proof", log.entry(1)));
+            assert_eq!((reply.status, reply.word().as_str()), (500, "damaged"), "{}", reply.head);
+        }
+        let entry = server.get(&format!("/entries/{}/statement", log.entry(1)));
+        assert_eq!(entry.status, 200, "the service goes on");
+        assert!(is(metric(&server, "scitt_refusals_total{reason=\"damaged\"}"), 3.0));
+        let said = said(&log);
+        assert_eq!(said.matches("DAMAGED DATABASE").count(), 1, "{said}");
+        assert!(said.contains(what), "{said}");
+    }
 }
 
 /// SRV-603, SRV-605, SRV-606: what a witness cannot do.
