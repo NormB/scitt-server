@@ -23,6 +23,7 @@ cargo clippy --workspace --all-targets "${features[@]}" --locked -- -D warnings
 # The libraries as most programs build them, without their optional features.
 cargo clippy -p scitt --lib --locked -- -D warnings
 cargo clippy -p scitt-client --lib --no-default-features --features aws-lc --locked -- -D warnings
+cargo clippy -p scitt-client --all-targets --no-default-features --features "aws-lc cli" --locked -- -D warnings
 # The fuzz package is a workspace of its own. So is interop/, which
 # scripts/interop.sh checks.
 cargo fmt --manifest-path fuzz/Cargo.toml --check

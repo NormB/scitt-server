@@ -582,3 +582,55 @@ fn a_digest_takes_the_place_of_the_file_and_is_said_to_be_given() {
     let json = sign(&empty, "empty");
     assert!(json["warnings"].to_string().contains("no bytes"), "{json}");
 }
+
+#[test]
+fn a_file_that_is_missing_counts_only_after_the_signature() {
+    let two = Two::new();
+    let place = &two.place;
+    let ended = place.run(&[
+        "verify",
+        "--issuer-key",
+        "key.pub",
+        "--statement",
+        "statement",
+        "--file",
+        "none",
+    ]);
+    assert_eq!(end(&ended), (1, Some("file")));
+    assert_eq!(words(&ended.json, "proven"), ["issuer-signature"]);
+    assert_eq!(ended.json["conforming"], true);
+    // A signature of somebody else is the first failure.
+    place.ok(&["keygen", "--out", "other"]);
+    let ended = place.run(&[
+        "verify",
+        "--issuer-key",
+        "other.pub",
+        "--statement",
+        "statement",
+        "--file",
+        "none",
+    ]);
+    assert_eq!(ended.status, 4, "{ended:?}");
+}
+
+#[test]
+fn a_key_that_signs_no_statements_is_refused_before_the_file_is_read() {
+    let place = Place::new();
+    let key = Log::new(KeyType::MlDsa44);
+    place.write("key.pub", key.0.public_key().to_pem().as_bytes());
+    let ended = place.run(&[
+        "sign",
+        "--signer-command",
+        "./none",
+        "--public-key",
+        "key.pub",
+        "--issuer",
+        "i",
+        "--subject",
+        "s",
+        "--out",
+        "out",
+        "missing",
+    ]);
+    assert_eq!(end(&ended), (3, Some("unsupported")));
+}

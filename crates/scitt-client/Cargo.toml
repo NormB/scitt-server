@@ -14,12 +14,14 @@ categories = ["command-line-utilities", "cryptography", "authentication"]
 include = ["/src/**/*.rs", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
 
 [features]
-default = ["aws-lc", "cli"]
+default = ["aws-lc", "cli", "mcp"]
 # The command. Without it the crate is the library alone.
 cli = [
     "dep:base64", "dep:clap", "dep:rustix", "dep:serde", "dep:serde_json", "dep:zeroize",
     "scitt/ccf", "scitt/signer",
 ]
+# The command `mcp`, a server for AI agents. It has no dependency of its own.
+mcp = ["cli", "rustix/fs"]
 
 # The cryptographic library, for the signatures and for TLS. A build has
 # exactly one: `scitt` stops one with none or both.
