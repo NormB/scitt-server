@@ -19,7 +19,6 @@ pub mod policy;
 pub mod post_quantum;
 pub mod receipt;
 mod rsa;
-#[cfg(feature = "signer")]
 pub mod signer;
 pub mod statement;
 pub mod tile;

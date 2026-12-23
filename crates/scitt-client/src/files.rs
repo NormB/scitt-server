@@ -68,6 +68,12 @@ pub(crate) fn read_public_keys(path: &Path) -> Result<Vec<PublicKey>, Failure> {
     Ok(keys)
 }
 
+/// The one public key of a file.
+pub(crate) fn read_public_key(path: &Path) -> Result<PublicKey, Failure> {
+    PublicKey::from_pem(&read_text(path)?)
+        .map_err(|error| Failure::input(&path.display().to_string(), error))
+}
+
 /// The private key in a file that only its owner can use.
 pub(crate) fn read_private_key(path: &Path) -> Result<SigningKey, Failure> {
     let mut file = File::open(path).map_err(|error| failure(path, &error))?;

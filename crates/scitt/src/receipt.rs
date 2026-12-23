@@ -51,6 +51,7 @@ use crate::cbor::{self, Map, Value};
 use crate::checkpoint::VerifiedCheckpoint;
 use crate::cose::{self, Sign1, VDP, VDS, header};
 use crate::key::{Algorithm, PublicKey};
+use crate::signer::{Signer, sign_checked};
 use crate::statement::VerifiedStatement;
 use crate::tree::{self, Hash};
 use crate::{Category, Error};
@@ -163,6 +164,8 @@ pub struct UnsignedReceipt {
     unprotected: Value,
     root: Hash,
     algorithm: Algorithm,
+    /// The thumbprint of the key that has to sign.
+    key: Hash,
 }
 
 impl UnsignedReceipt {
@@ -205,16 +208,17 @@ impl UnsignedReceipt {
             (SUB, Value::Text(claims.subject.to_owned())),
             (IAT, Value::Int(iat)),
         ]);
+        let key = key.thumbprint();
         let protected = Map::sorted(vec![
             (cose::ALG, Value::Int(algorithm.number())),
-            (cose::KID, Value::Bytes(key.thumbprint().to_vec())),
+            (cose::KID, Value::Bytes(key.to_vec())),
             (cose::CWT_CLAIMS, Value::Map(claims)),
             (VDS, Value::Int(RFC9162_SHA256)),
         ]);
         let proofs = Value::Array(vec![Value::Bytes(proof.encode()?)]);
         let proofs = Value::Map(Map::sorted(vec![(INCLUSION, proofs)]));
         let unprotected = Value::Map(Map::sorted(vec![(VDP, proofs)]));
-        Ok(Self { protected: Value::Map(protected).encode(), unprotected, root, algorithm })
+        Ok(Self { protected: Value::Map(protected).encode(), unprotected, root, algorithm, key })
     }
 
     /// The bytes to sign.
@@ -238,12 +242,27 @@ impl UnsignedReceipt {
     ///
     /// # Errors
     ///
-    /// [`Category::Key`] if the key is not one for the algorithm given to
-    /// [`new`](Self::new), and those of
+    /// [`Category::Key`] if the key is not the one given to [`new`](Self::new), and
+    /// those of
     /// [`SigningKey::sign`](crate::signer::SigningKey::sign).
     #[cfg(feature = "signer")]
     pub fn sign(&self, key: &crate::signer::SigningKey) -> Result<Vec<u8>, Error> {
+        crate::signer::check_named(Some(&self.key), key.public_key())?;
         self.finish(&key.sign_as(self.algorithm, &self.to_be_signed())?)
+    }
+
+    /// The receipt, signed by `signer`, whose key can be anywhere. The
+    /// signature is checked with its public key.
+    ///
+    /// # Errors
+    ///
+    /// Those of the signer. From this crate: [`Category::Key`], before the signer
+    /// is asked, if its key is not the one given to [`new`](Self::new), and
+    /// [`Category::Signature`] if the signature does not verify.
+    pub fn sign_with<S: Signer + ?Sized>(&self, signer: &S) -> Result<Vec<u8>, S::Error> {
+        let signature =
+            sign_checked(signer, Some(&self.key), self.algorithm, &self.to_be_signed())?;
+        Ok(self.finish(&signature)?)
     }
 }
 

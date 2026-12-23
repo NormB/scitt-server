@@ -114,6 +114,25 @@ none comes, there are two ends:
 
 The certificate of the service, and so the proof of who it is, stays classical.
 
+## Keys in a KMS, an HSM or a smart card
+
+`sign` can get the signature from another program, so that the private key never is
+in a file:
+
+```text
+scitt-client sign --signer-command ./sign-with-kms --public-key issuer.pub \
+  --issuer https://you.example --subject urn:example:release:2.1 \
+  --out release.statement release.tar.gz
+```
+
+- The program gets the bytes to sign on standard input, and writes the signature to
+  standard output. It is started without a shell and without arguments.
+- The signature is checked with `--public-key` before the statement is written.
+- After 60 seconds it is ended; `--signer-timeout` changes that.
+
+[Signers](https://github.com/NormB/scitt-server/tree/main/docs/signers) says how to write one, with examples for PKCS #11, AWS KMS and Google
+Cloud KMS.
+
 ## Withdrawn keys
 
 A service can replace a key, and can withdraw one that was stolen. A
@@ -171,7 +190,7 @@ No private key is ever printed. A wrong command line gives a text and no JSON.
 | Status | Meaning |
 |---|---|
 | 0 | Done. For `register` and `verify`: everything that was asked for is proven |
-| 1 | A file could not be read or written, or is there already |
+| 1 | A file could not be read or written, or is there already, or the program of `--signer-command` gave no signature (`signer-command`) |
 | 2 | The command line is wrong |
 | 3 | An input is malformed or breaks a rule |
 | 4 | A check failed: signature, receipt, file or keys statement. If the keys statement is the reason, `register` sent nothing |
@@ -227,7 +246,7 @@ scitt-server does, can be asked with `--resume /entries/<entry>`. The word
 
 Certificates in statements, proxies (the variables such as `HTTPS_PROXY` are
 ignored), access tokens, checkpoints and witnesses, receipts inside a
-statement, encrypted private keys, keys in hardware, and the older protocol of
+statement, encrypted private keys, and the older protocol of
 scitt-ccf-ledger. The library [`scitt`](https://crates.io/crates/scitt) has
 some of these.
 

@@ -122,6 +122,37 @@ class ScanRepository(unittest.TestCase):
         self.assertEqual(self.scan("staged").returncode, 1)
         self.assertEqual(self.scan("tree").returncode, 0)
 
+    def test_a_link_is_read_as_the_file_it_leads_to(self):
+        (self.root / "dir").mkdir()
+        (self.root / "good.rs").write_bytes(HEADER)
+        (self.root / "dir/good.rs").symlink_to("../good.rs")
+        self.git("add", ".")
+        for mode in ["staged", "tree"]:
+            result = self.scan(mode)
+            self.assertEqual((result.returncode, result.stdout), (0, ""))
+        self.git("commit", "-q", "-m", "first")
+        (self.root / "notes.txt").write_text("no header")
+        (self.root / "untracked.rs").write_bytes(HEADER)
+        nowhere = "a link that leads to no file of the repository"
+        for target, reason in [
+            ("notes.txt", "no license header"),
+            ("untracked.rs", nowhere),
+            ("missing.rs", nowhere),
+            ("../outside.rs", nowhere),
+            ("/etc/passwd", nowhere),
+            ("dir/good.rs", nowhere),
+            ("dir", nowhere),
+        ]:
+            with self.subTest(target=target):
+                link = self.root / "link.rs"
+                link.unlink(missing_ok=True)
+                link.symlink_to(target)
+                self.git("add", "notes.txt", "link.rs")
+                for mode in ["staged", "tree"]:
+                    result = self.scan(mode)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(f"link.rs: {reason}", result.stdout)
+
     def test_commits_reads_every_message_in_the_range(self):
         self.git("commit", "-q", "--allow-empty", "-m", "first")
         self.git("commit", "-q", "--allow-empty", "-m", f"second\n\nReported-by: {MAIL}")

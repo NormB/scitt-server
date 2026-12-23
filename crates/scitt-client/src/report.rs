@@ -11,6 +11,8 @@ use scitt::{Category, cbor};
 use scitt_client::Error;
 use serde_json::{Map, Value, json};
 
+use crate::signer_command::SignerError;
+
 /// The members of the JSON object that a command prints. The texts of the
 /// member `warnings` go to standard error, too.
 pub(crate) type Members = Map<String, Value>;
@@ -81,6 +83,16 @@ impl Failure {
     pub(crate) fn with(mut self, name: &str, value: impl Into<Value>) -> Self {
         self.members.insert(name.to_owned(), value.into());
         self
+    }
+}
+
+impl From<SignerError> for Failure {
+    fn from(error: SignerError) -> Self {
+        let message = error.to_string();
+        match error {
+            SignerError::Program(_) => Self::new(Exit::File, "signer-command", message),
+            SignerError::Rule(rule) => Self::new(Exit::Check, rule.category().as_str(), message),
+        }
     }
 }
 

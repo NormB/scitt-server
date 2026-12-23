@@ -12,6 +12,7 @@ mod commands;
 mod files;
 mod keys;
 mod report;
+mod signer_command;
 
 use std::process::ExitCode;
 

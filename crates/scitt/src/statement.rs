@@ -47,6 +47,7 @@ use std::fmt;
 use crate::cbor::{Map, Value};
 use crate::cose::{self, Sign1, header};
 use crate::key::{Algorithm, PublicKey};
+use crate::signer::{Signer, sign_checked};
 use crate::tree::Hash;
 use crate::{Category, Error, crypto};
 
@@ -215,6 +216,8 @@ pub struct Draft {
     certificates: Vec<Vec<u8>>,
     certificate_hash: bool,
     payload: Vec<u8>,
+    /// The thumbprint of the key given to [`key`](Self::key).
+    named: Option<Hash>,
 }
 
 impl Draft {
@@ -230,6 +233,7 @@ impl Draft {
             certificates: Vec::new(),
             certificate_hash: false,
             payload,
+            named: None,
         })
     }
 
@@ -280,16 +284,24 @@ impl Draft {
     }
 
     /// Names the issuer's key by its thumbprint
-    /// ([RFC 9679](https://www.rfc-editor.org/rfc/rfc9679.html)).
+    /// ([RFC 9679](https://www.rfc-editor.org/rfc/rfc9679.html)). Signing with
+    /// another key is then an error.
     #[must_use]
     pub fn key(self, key: &PublicKey) -> Self {
-        self.key_id(&key.thumbprint())
+        let id = key.thumbprint();
+        Self { named: Some(id), ..self.key_id(&id) }
     }
 
-    /// Names the issuer's key by a `kid` of the caller's choice.
+    /// Names the issuer's key by a `kid` of the caller's choice. It takes the
+    /// place of the one of [`key`](Self::key).
+    ///
+    /// **Nothing compares it with the key that signs**, because only the caller
+    /// knows what it stands for. Name that key: otherwise nobody can check the
+    /// statement.
     #[must_use]
     pub fn key_id(mut self, id: &[u8]) -> Self {
         self.set(cose::KID, Value::Bytes(id.to_vec()));
+        self.named = None;
         self
     }
 
@@ -375,7 +387,8 @@ impl Draft {
         headers.push((cose::CWT_CLAIMS, Value::Map(Map::sorted(claims))));
         let protected = Map::sorted(headers);
         check_scitt(&protected, &Map::default())?;
-        Ok(Unsigned { protected: Value::Map(protected).encode(), payload: self.payload, algorithm })
+        let protected = Value::Map(protected).encode();
+        Ok(Unsigned { protected, payload: self.payload, algorithm, named: self.named })
     }
 }
 
@@ -385,6 +398,8 @@ pub struct Unsigned {
     protected: Vec<u8>,
     payload: Vec<u8>,
     algorithm: Algorithm,
+    /// The thumbprint of the key that has to sign, if the caller gave the key.
+    named: Option<Hash>,
 }
 
 impl Unsigned {
@@ -412,11 +427,29 @@ impl Unsigned {
     /// # Errors
     ///
     /// [`Category::Key`] if the key is not one for the algorithm given to
-    /// [`Draft::prepare`], and those of
+    /// [`Draft::prepare`], or not the one given to [`Draft::key`], and those of
     /// [`SigningKey::sign`](crate::signer::SigningKey::sign).
     #[cfg(feature = "signer")]
     pub fn sign(&self, key: &crate::signer::SigningKey) -> Result<Vec<u8>, Error> {
+        crate::signer::check_named(self.named.as_ref(), key.public_key())?;
         self.finish(&key.sign_as(self.algorithm, &self.to_be_signed())?)
+    }
+
+    /// The statement, signed by `signer`, whose key can be anywhere. The
+    /// signature is checked with its public key.
+    ///
+    /// # Errors
+    ///
+    /// Those of the signer. From this crate: [`Category::Key`], before the signer
+    /// is asked, if its key is not one for the algorithm given to
+    /// [`Draft::prepare`], or not the one given to [`Draft::key`], and
+    /// [`Category::Signature`] if the signature does not verify. With
+    /// [`Draft::key_id`] or [`Draft::certificates`] alone, nobody compares what the
+    /// statement names with the key of the signer.
+    pub fn sign_with<S: Signer + ?Sized>(&self, signer: &S) -> Result<Vec<u8>, S::Error> {
+        let signature =
+            sign_checked(signer, self.named.as_ref(), self.algorithm, &self.to_be_signed())?;
+        Ok(self.finish(&signature)?)
     }
 }
 

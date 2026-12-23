@@ -16,7 +16,7 @@ include = ["/src/**/*.rs", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
 [features]
 default = ["aws-lc", "cli"]
 # The command. Without it the crate is the library alone.
-cli = ["dep:base64", "dep:clap", "dep:serde", "dep:serde_json", "dep:zeroize", "scitt/signer"]
+cli = ["dep:base64", "dep:clap", "dep:rustix", "dep:serde", "dep:serde_json", "dep:zeroize", "scitt/signer"]
 
 # The cryptographic library, for the signatures and for TLS. A build has
 # exactly one: `scitt` stops one with none or both.
@@ -31,6 +31,7 @@ required-features = ["cli"]
 [dependencies]
 base64 = { version = "0.23.1", optional = true }
 clap = { version = "4.6.10", default-features = false, features = ["derive", "error-context", "help", "std", "usage"], optional = true }
+rustix = { version = "1.1.7", features = ["process"], optional = true }
 rustls = { version = "0.23.49", default-features = false, features = ["std", "tls12"] }
 rustls-native-certs = "0.8.5"
 rustls-openssl = { version = "0.4.2", default-features = false, features = ["tls12"], optional = true }

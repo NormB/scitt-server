@@ -261,6 +261,24 @@ fn a_key_signs_only_for_its_algorithm() {
     assert_eq!(receipt.sign(&other).expect_err("another algorithm").category(), Category::Key);
 }
 
+/// LIB-276: another key of the same type than the one that is named.
+#[test]
+fn a_key_signs_only_what_names_it() {
+    let [named, other] = [(); 2].map(|()| SigningKey::generate(KeyType::MlDsa65).expect("a key"));
+    let draft = Draft::hash_envelope("i", "s", HashAlgorithm::Sha256, &[7; 32]).expect("a draft");
+    let unsigned = draft.key(named.public_key()).prepare(Algorithm::MlDsa65).expect("a statement");
+    assert!(unsigned.sign(&named).is_ok());
+    assert_eq!(unsigned.sign(&other).expect_err("another key").category(), Category::Key);
+
+    let proof = InclusionProof::new(0, 2, vec![[1; 32]]);
+    let claims = LogClaims::new("log", "s", 1);
+    let key = named.public_key();
+    let receipt = UnsignedReceipt::new(&[7; 32], &proof, &claims, key, Algorithm::MlDsa65);
+    let receipt = receipt.expect("a receipt");
+    assert!(receipt.sign(&named).is_ok());
+    assert_eq!(receipt.sign(&other).expect_err("another key").category(), Category::Key);
+}
+
 #[test]
 fn what_is_not_one_private_key_is_refused() {
     let key = SigningKey::generate(KeyType::P256).expect("a key");
