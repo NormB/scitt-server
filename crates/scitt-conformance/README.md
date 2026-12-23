@@ -52,6 +52,7 @@ scitt-conformance --url https://log.example \
 | needs something in every query | `--query api-version=1` |
 | has a certificate of your own authority, or of `scitt-server cert create` | `--ca ca.pem` |
 | has no ML-KEM (FIPS 203) in TLS | `--allow-classical-tls` |
+| has to show a certificate with ML-DSA (FIPS 204) | `--require-post-quantum-certificate` |
 | has `http` only, on a loopback address | `--allow-http` |
 
 `--list` prints every check and sends nothing.

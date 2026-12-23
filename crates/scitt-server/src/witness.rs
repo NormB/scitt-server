@@ -35,7 +35,8 @@ use crate::checkpoint::{Role, Signer};
 use crate::files::{self, WriteLock};
 use crate::http::{self, Answer, NOTE, Shared, Site, Unread};
 use crate::metrics::{self, Counts, WitnessNumbers};
-use crate::outgoing::{Address, Caller};
+use crate::outgoing::{self, Address, Caller};
+use crate::tls::Demands;
 use crate::{Error, Refusal, service};
 use ask::Shown;
 use store::{MAX_SUSPECTS, Store};
@@ -151,7 +152,7 @@ fn database(directory: &Path) -> Result<PathBuf, Error> {
 pub struct WitnessOptions {
     confirm_clock: bool,
     authorities: Option<PathBuf>,
-    allow_classical_tls: bool,
+    demands: Demands,
     allow_http: bool,
 }
 
@@ -176,7 +177,18 @@ impl WitnessOptions {
     /// Asks logs over TLS without ML-KEM too, and over TLS 1.2.
     #[must_use]
     pub const fn allow_classical_tls(mut self) -> Self {
-        self.allow_classical_tls = true;
+        self.demands.allow_classical = true;
+        self
+    }
+
+    /// Demands that a log and all who vouch for its certificate sign with ML-DSA
+    /// ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)). A classical signature
+    /// is then refused, before anything is sent. As far as we know no public
+    /// authority issues such certificates, so this goes together with
+    /// [`authorities`](Self::authorities).
+    #[must_use]
+    pub const fn require_post_quantum_certificate(mut self) -> Self {
+        self.demands.post_quantum_certificate = true;
         self
     }
 
@@ -405,8 +417,11 @@ impl Witness {
         let caller = Caller::new(
             found.iter().filter_map(|log| log.address.as_ref()),
             options.authorities.as_deref(),
-            options.allow_classical_tls,
-            "--allow-classical-tls-to-logs",
+            options.demands,
+            outgoing::Options {
+                allow: "--allow-classical-tls-to-logs",
+                require: "--require-post-quantum-certificate-of-logs",
+            },
         )?;
         let mut witness = Self {
             start_page: (START_PAGE.to_owned() + &text_of(&signer.lines())).into(),
@@ -470,7 +485,7 @@ impl Witness {
                  or steals its Ed25519 key can lead this witness to another log."
             ));
         }
-        if options.allow_classical_tls {
+        if options.demands.allow_classical {
             found.push(
                 "CLASSICAL TLS TO LOGS ALLOWED: logs are asked for their checkpoints without a \
                  post-quantum key exchange too."

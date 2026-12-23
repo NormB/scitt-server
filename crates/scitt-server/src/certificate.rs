@@ -11,12 +11,14 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use rustls::pki_types::DnsName;
 use scitt::key::KeyType;
-use scitt::signer::SigningKey;
+use scitt::signer::{PrivatePem, SigningKey};
 
 use crate::{Error, files, service};
 
 const CERTIFICATE: &str = "cert.pem";
 const KEY: &str = "key.pem";
+const ML_DSA_CERTIFICATE: &str = "ml-dsa-cert.pem";
+const ML_DSA_KEY: &str = "ml-dsa-key.pem";
 const AUTHORITY: &str = "ca.pem";
 
 /// The longest time for which a certificate is made, in days.
@@ -45,6 +47,8 @@ const IP_ADDRESS: u8 = 0x87;
 const TRUE: &[u8] = &[0x01, 0x01, 0xff];
 
 const ECDSA_WITH_SHA256: &[u8] = b"\x2a\x86\x48\xce\x3d\x04\x03\x02";
+/// ML-DSA-65, RFC 9881 section 2.
+const ML_DSA_65: &[u8] = b"\x60\x86\x48\x01\x65\x03\x04\x03\x12";
 const COMMON_NAME: &[u8] = b"\x55\x04\x03";
 const SERVER_AUTH: &[u8] = b"\x2b\x06\x01\x05\x05\x07\x03\x01";
 /// The last byte of the extensions' identifiers, after 2.5.29.
@@ -55,55 +59,104 @@ const BASIC_CONSTRAINTS: u8 = 19;
 const AUTHORITY_KEY_ID: u8 = 35;
 const EXTENDED_KEY_USAGE: u8 = 37;
 
-/// Makes a certificate for a service that nobody on the internet has to trust:
-/// for a first try, or in a private network. In the directory `directory`,
-/// which it makes if it is not there, it writes three new files:
+/// Which certificates [`make_certificate`] makes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum MadeCertificates {
+    /// One with ECDSA and P-256: `cert.pem` and `key.pem`.
+    Classical,
+    /// One with ML-DSA-65 ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)):
+    /// `ml-dsa-cert.pem` and `ml-dsa-key.pem`.
+    MlDsa,
+    /// Both, for [`Tls::and`](crate::Tls::and).
+    Both,
+}
+
+/// Makes certificates for a service that nobody on the internet has to trust: for a
+/// first try, or in a private network. In the directory `directory`, which it makes
+/// if it is not there, it writes new files:
 ///
-/// - `cert.pem`: the certificate, for these `names`.
-/// - `key.pem`: its private key, which only the owner can read.
-/// - `ca.pem`: the certificate of the authority that signed the first one. The
+/// - `cert.pem` and `ml-dsa-cert.pem`: the certificates, for these `names`.
+/// - `key.pem` and `ml-dsa-key.pem`: their private keys, which only the owner can
+///   read.
+/// - `ca.pem`: the certificates of the authorities that signed the first ones. The
 ///   clients get a copy, and trust it instead of the authorities of their system.
 ///
-/// The authority signs this one certificate, and its private key is not kept.
-/// So nobody can make another one that these clients trust, not even with
-/// `key.pem`.
+/// Each authority signs one certificate, and its private key is not kept. So nobody
+/// can make another one that these clients trust, not even with `key.pem` and
+/// `ml-dsa-key.pem`.
 ///
 /// A name is that of a host or an IP address. With `localhost` the addresses
-/// 127.0.0.1 and `::1` are in the certificate too. It is good for `days` days, at
+/// 127.0.0.1 and `::1` are in the certificates too. They are good for `days` days, at
 /// most 397. Returns the last of them as `YYYY-MM-DD`, in UTC.
 ///
-/// **The certificate is classical**: it is signed with ECDSA and P-256. The key
-/// exchange of [`Tls`](crate::Tls) is post-quantum (ML-KEM, FIPS 203) all the
-/// same.
+/// **With [`Both`](MadeCertificates::Both), `ca.pem` trusts a classical authority
+/// too.** Somebody who can break ECDSA can then still take the place of the service,
+/// unless the client demands a certificate with ML-DSA.
 ///
 /// # Errors
 ///
 /// [`Error`] if a name is wrong, if there is none, if `days` is not 1 to 397, or
 /// if a file is there already or cannot be written.
-pub fn make_certificate(directory: &Path, names: &[String], days: u16) -> Result<String, Error> {
-    let made = Made::new(names, service::now()?, days)?;
-    if !directory.is_dir() {
-        files::create_directory(directory)?;
+pub fn make_certificate(
+    directory: &Path,
+    names: &[String],
+    days: u16,
+    which: MadeCertificates,
+) -> Result<String, Error> {
+    let now = service::now()?;
+    let classical = (KeyType::P256, CERTIFICATE, KEY);
+    let ml_dsa = (KeyType::MlDsa65, ML_DSA_CERTIFICATE, ML_DSA_KEY);
+    let which = match which {
+        MadeCertificates::Classical => vec![classical],
+        MadeCertificates::MlDsa => vec![ml_dsa],
+        MadeCertificates::Both => vec![classical, ml_dsa],
+    };
+    let mut files = Vec::new();
+    let mut authorities = String::new();
+    let mut end = 0;
+    for (key_type, certificate, key) in which {
+        let made = Made::new(names, now, days, key_type)?;
+        let private = made.key.to_pkcs8_pem()?;
+        files.push((certificate, Text::Public(pem(&made.certificate))));
+        files.push((key, Text::Private(private)));
+        authorities += &pem(&made.authority);
+        end = made.end;
     }
-    let paths = [CERTIFICATE, KEY, AUTHORITY].map(|name| directory.join(name));
-    for path in &paths {
+    files.push((AUTHORITY, Text::Public(authorities)));
+    if !directory.is_dir() {
+        // Others can enter it: ca.pem is for them, and each key is a file of its own.
+        std::fs::create_dir(directory).map_err(Error::file(directory))?;
+        files::sync_directory(files::parent(directory))?;
+    }
+    let files: Vec<_> =
+        files.into_iter().map(|(name, text)| (directory.join(name), text)).collect();
+    for (path, _) in &files {
         if path.symlink_metadata().is_ok() {
             return Err(Error::new(format!("{}: the file exists already", path.display())));
         }
     }
-    let private = made.key.to_pkcs8_pem()?;
-    let (certificate, authority) = (pem(&made.certificate), pem(&made.authority));
-    let texts = [certificate.as_str(), private.as_str(), &authority];
-    for (index, (path, text)) in paths.iter().zip(texts).enumerate() {
-        if let Err(error) = files::write_new(path, text) {
-            for written in &paths[..index] {
+    for (index, (path, text)) in files.iter().enumerate() {
+        let written = match text {
+            // Clients can be other users.
+            Text::Public(text) => files::write_new_with(path, text, 0o644),
+            Text::Private(text) => files::write_new(path, text.as_str()),
+        };
+        if let Err(error) = written {
+            for (written, _) in &files[..index] {
                 let _ = std::fs::remove_file(written);
             }
             return Err(error);
         }
     }
     files::sync_directory(directory)?;
-    Ok(day_of(made.end))
+    Ok(day_of(end))
+}
+
+/// What is in a file. A private key is wiped from memory after use.
+enum Text {
+    Public(String),
+    Private(PrivatePem),
 }
 
 /// The last second in which a certificate is good, since 1970. `None` if it
@@ -122,20 +175,22 @@ pub(crate) fn end_of(certificate: &[u8]) -> Option<u64> {
     seconds(kind, end)
 }
 
-/// What the operator has to hear about a certificate that ends at `end`.
-pub(crate) fn warning(end: u64, now: u64) -> Option<String> {
+/// What the operator has to hear about the certificate in `file` that ends at
+/// `end`.
+pub(crate) fn warning(file: &Path, end: u64, now: u64) -> Option<String> {
+    let file = file.display();
     let day = day_of(end);
     if end < now {
         return Some(format!(
-            "CERTIFICATE EXPIRED: the certificate of this service was good until {day}. Clients \
-             refuse it. Put a new one in its place and send a SIGHUP."
+            "CERTIFICATE EXPIRED: the certificate of this service in {file} was good until \
+             {day}. Clients refuse it. Put a new one in its place and send a SIGHUP."
         ));
     }
     let days = (end - now) / DAY;
     (end - now <= NOTICE).then(|| {
         format!(
-            "CERTIFICATE ENDS: the certificate of this service is good until {day}, for {days} \
-             more days. Put a new one in its place before then and send a SIGHUP."
+            "CERTIFICATE ENDS: the certificate of this service in {file} is good until {day}, for \
+             {days} more days. Put a new one in its place before then and send a SIGHUP."
         )
     })
 }
@@ -150,7 +205,8 @@ struct Made {
 }
 
 impl Made {
-    fn new(names: &[String], now: u64, days: u16) -> Result<Self, Error> {
+    /// The keys of the service and of the authority are of the type `key_type`.
+    fn new(names: &[String], now: u64, days: u16, key_type: KeyType) -> Result<Self, Error> {
         if !(1..=MAX_DAYS).contains(&days) {
             return Err(Error::new(format!("a certificate is made for 1 to {MAX_DAYS} days")));
         }
@@ -158,7 +214,7 @@ impl Made {
         let end = now + u64::from(days) * DAY;
         let validity = der(SEQUENCE, &[&time(now.saturating_sub(EARLIER)), &time(end)]);
         // Its key ends with this function. It is in no file.
-        let authority = SigningKey::generate(KeyType::P256)?;
+        let authority = SigningKey::generate(key_type)?;
         let id = authority.public_key().thumbprint();
         let issuer = Party { name: name_of("scitt-server ca", &authority), key: &authority };
         let extensions = [
@@ -170,7 +226,7 @@ impl Made {
         ];
         let own = sign(&issuer, &issuer, &validity, &extensions)?;
 
-        let key = SigningKey::generate(KeyType::P256)?;
+        let key = SigningKey::generate(key_type)?;
         let subject = Party { name: name_of("scitt-server", &key), key: &key };
         let usage = der(SEQUENCE, &[&der(OBJECT_ID, &[SERVER_AUTH])]);
         let extensions = [
@@ -204,7 +260,9 @@ fn sign(
     extensions: &[Vec<u8>],
 ) -> Result<Vec<u8>, Error> {
     let public = subject.key.public_key();
-    let algorithm = der(SEQUENCE, &[&der(OBJECT_ID, &[ECDSA_WITH_SHA256])]);
+    let is_ml_dsa = issuer.key.public_key().key_type() == KeyType::MlDsa65;
+    let algorithm = if is_ml_dsa { ML_DSA_65 } else { ECDSA_WITH_SHA256 };
+    let algorithm = der(SEQUENCE, &[&der(OBJECT_ID, &[algorithm])]);
     let signed = der(
         SEQUENCE,
         &[
@@ -222,8 +280,12 @@ fn sign(
         ],
     );
     let raw = issuer.key.sign(&signed)?;
-    let (r, s) = raw.split_at(raw.len() / 2);
-    let signature = der(SEQUENCE, &[&number(r), &number(s)]);
+    let signature = if is_ml_dsa {
+        raw
+    } else {
+        let (r, s) = raw.split_at(raw.len() / 2);
+        der(SEQUENCE, &[&number(r), &number(s)])
+    };
     Ok(der(SEQUENCE, &[&signed, &algorithm, &der(BITS, &[&[0], &signature])]))
 }
 
@@ -399,9 +461,15 @@ mod tests {
     /// 23 December 2026, 12:00.
     const NOW: u64 = 1_798_027_200;
 
+    const KEY_TYPES: [KeyType; 2] = [KeyType::P256, KeyType::MlDsa65];
+
     fn made(names: &[&str], days: u16) -> Result<Made, Error> {
+        made_with(KeyType::P256, names, days)
+    }
+
+    fn made_with(key_type: KeyType, names: &[&str], days: u16) -> Result<Made, Error> {
         let names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
-        Made::new(&names, NOW, days)
+        Made::new(&names, NOW, days, key_type)
     }
 
     /// What a client says that trusts only `trusted`.
@@ -416,9 +484,19 @@ mod tests {
         name: &str,
         time: u64,
     ) -> Result<(), rustls::Error> {
+        checked(chain, &trusted.authority, name, time, false)
+    }
+
+    fn checked(
+        chain: &[&[u8]],
+        authority: &[u8],
+        name: &str,
+        time: u64,
+        only_ml_dsa: bool,
+    ) -> Result<(), rustls::Error> {
         let mut roots = RootCertStore::empty();
-        roots.add(CertificateDer::from(trusted.authority.clone())).expect("a trust anchor");
-        let provider = Arc::new(tls::provider(false));
+        roots.add(CertificateDer::from(authority)).expect("a trust anchor");
+        let provider = Arc::new(tls::provider(false, only_ml_dsa));
         let verifier = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider);
         let name = ServerName::try_from(name.to_owned()).expect("a name");
         let time = UnixTime::since_unix_epoch(Duration::from_secs(time));
@@ -430,7 +508,14 @@ mod tests {
 
     #[test]
     fn it_is_good_for_its_names_and_its_time_only() {
-        let ours = made(&["localhost", "Log.example", "192.0.2.7", "2001:db8::7"], 90);
+        for key_type in KEY_TYPES {
+            good_for_its_names(key_type);
+        }
+    }
+
+    fn good_for_its_names(key_type: KeyType) {
+        let names = ["localhost", "Log.example", "192.0.2.7", "2001:db8::7"];
+        let ours = made_with(key_type, &names, 90);
         let ours = ours.expect("a certificate");
         for name in ["localhost", "127.0.0.1", "::1", "log.example", "192.0.2.7", "2001:db8::7"] {
             assert_eq!(verdict(&ours, &ours, name, NOW), Ok(()), "{name}");
@@ -476,7 +561,13 @@ mod tests {
     /// for another host or for a later time.
     #[test]
     fn its_key_cannot_vouch_for_another_certificate() {
-        let ours = made(&["log.example"], 90).expect("a certificate");
+        for key_type in KEY_TYPES {
+            stolen_key(key_type);
+        }
+    }
+
+    fn stolen_key(key_type: KeyType) {
+        let ours = made_with(key_type, &["log.example"], 90).expect("a certificate");
         let thief = SigningKey::generate(KeyType::P256).expect("a key");
         let thief = Party { name: name_of("thief", &thief), key: &thief };
         let validity = der(SEQUENCE, &[&time(NOW), &time(NOW + 10_000 * DAY)]);
@@ -502,20 +593,55 @@ mod tests {
         assert_eq!(verdict_on(&chain, &ours, "log.example", NOW), Ok(()));
     }
 
+    /// A key for ML-DSA is not enough: whoever vouches for it has to have one too.
+    #[test]
+    fn a_classical_signature_above_it_is_refused_on_demand() {
+        let ours = made_with(KeyType::MlDsa65, &["log.example"], 90).expect("a certificate");
+        let old = made(&["log.example"], 90).expect("a certificate");
+        let key = SigningKey::generate(KeyType::P256).expect("a key");
+        let validity = der(SEQUENCE, &[&time(NOW - DAY), &time(NOW + DAY)]);
+        let party = Party { name: name_of("scitt-server", &key), key: &key };
+        let root = extension(BASIC_CONSTRAINTS, true, &der(SEQUENCE, &[TRUE]));
+        let authority = sign(&party, &party, &validity, &[root]).expect("a certificate");
+        let names = subject_alt_name(&["log.example".to_owned()]).expect("a name");
+        let names = extension(SUBJECT_ALT_NAME, false, &names);
+        let subject = Party { name: name_of("log", &ours.key), key: &ours.key };
+        let mixed = sign(&party, &subject, &validity, &[names]).expect("a certificate");
+        for (certificate, authority, is_strict_enough) in [
+            (&ours.certificate, &ours.authority, true),
+            (&old.certificate, &old.authority, false),
+            (&mixed, &authority, false),
+        ] {
+            let verdict = |only| checked(&[certificate], authority, "log.example", NOW, only);
+            assert_eq!(verdict(false), Ok(()));
+            assert_eq!(verdict(true).is_ok(), is_strict_enough);
+        }
+    }
+
     #[test]
     fn the_operator_hears_of_the_end_two_weeks_before() {
         for year in [2026, 2051] {
             let now = seconds(GENERALIZED_TIME, format!("{year}1223120000Z").as_bytes());
             let now = now.expect("a time");
             let names = ["localhost".to_owned()];
-            let end = Made::new(&names, now, 30).ok().and_then(|made| end_of(&made.certificate));
+            let end = Made::new(&names, now, 30, KeyType::P256)
+                .ok()
+                .and_then(|made| end_of(&made.certificate));
             let end = end.expect("an end");
             assert_eq!(end, now + 30 * DAY);
-            assert_eq!(warning(end, end - NOTICE - 1), None);
-            let soon = warning(end, end - NOTICE).expect("a warning");
+            assert_eq!(warning(Path::new("a.pem"), end, end - NOTICE - 1), None);
+            let soon = warning(Path::new("a.pem"), end, end - NOTICE).expect("a warning");
             assert!(soon.contains("ENDS") && soon.contains("-01-22, for 14 more days"), "{soon}");
-            assert!(warning(end, end).expect("a warning").contains("for 0 more days"));
-            assert!(warning(end, end + 1).expect("a warning").contains("CERTIFICATE EXPIRED: "));
+            assert!(
+                warning(Path::new("a.pem"), end, end)
+                    .expect("a warning")
+                    .contains("for 0 more days")
+            );
+            assert!(
+                warning(Path::new("a.pem"), end, end + 1)
+                    .expect("a warning")
+                    .contains("CERTIFICATE EXPIRED: ")
+            );
         }
         for bytes in [&b""[..], b"\x30", b"\x30\x84\xff\xff\xff\xff", &[0x30; 40]] {
             assert_eq!(end_of(bytes), None, "{bytes:02x?}");

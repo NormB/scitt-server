@@ -112,6 +112,12 @@ impl From<Error> for Failure {
             Error::NoPostQuantumTls { location, .. } => {
                 (Exit::Unknown, "no-post-quantum-tls", location)
             }
+            Error::NoPostQuantumCertificate { location: None, .. } => {
+                (Exit::NotRegistered, "no-post-quantum-certificate", None)
+            }
+            Error::NoPostQuantumCertificate { location, .. } => {
+                (Exit::Unknown, "no-post-quantum-certificate", location)
+            }
             Error::Unanswered { location, .. } => (Exit::Unknown, "no-answer", Some(location)),
             Error::NoPostQuantumKey => (Exit::Input, "no-post-quantum-key", None),
             Error::OnlyWithdrawnKeys => (Exit::Input, "only-withdrawn-keys", None),

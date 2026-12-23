@@ -97,12 +97,20 @@ pub enum Roots {
 /// How a [`Client`] behaves. The default allows nothing that is weaker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
+#[expect(clippy::struct_excessive_bools, reason = "each is an option of its own")]
 pub struct Settings {
     /// Who may vouch for the service: those that the system trusts.
     pub roots: Roots,
     /// Whether TLS 1.2, and TLS 1.3 with a key exchange without ML-KEM, are
     /// allowed. Off. **Who records such a connection may read it one day.**
     pub allow_classical_tls: bool,
+    /// Whether the certificate of the service, and all who vouch for it, have to sign
+    /// with ML-DSA ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)). Off,
+    /// because as far as we know no public authority issues such certificates: it
+    /// goes with [`Roots::Pem`]. **While it is off, somebody who can break classical
+    /// signatures can take the place of the service**, also where the service has
+    /// a certificate with ML-DSA. With it an `http` URL is refused.
+    pub require_post_quantum_certificate: bool,
     /// Whether an `http` URL is taken for a service on this machine: one with a
     /// loopback address, or with the name `localhost` if every address of it is
     /// a loopback one. Off. **Nothing is encrypted then, and nobody vouches for
@@ -123,6 +131,7 @@ impl Default for Settings {
         Self {
             roots: Roots::Platform,
             allow_classical_tls: false,
+            require_post_quantum_certificate: false,
             allow_http: false,
             allow_classical_receipts: false,
             withdrawn_keys: Vec::new(),
@@ -151,14 +160,15 @@ impl Client {
     pub fn new(url: &str, settings: &Settings) -> Result<Self, Error> {
         let service = ServiceUrl::allowing_http(url).map_err(Error::Url)?;
         let text = service.to_string();
-        let roots = match text.strip_prefix("http://") {
-            None => Some(&settings.roots),
-            Some(rest) if settings.allow_http && is_this_machine(rest) => None,
+        let plain = settings.allow_http && !settings.require_post_quantum_certificate;
+        let is_https = match text.strip_prefix("http://") {
+            None => true,
+            Some(rest) if plain && is_this_machine(rest) => false,
             Some(_) => return Err(Error::PlainHttp),
         };
         Ok(Self {
             service,
-            http: http::Http::new(roots, settings.allow_classical_tls)?,
+            http: http::Http::new(is_https, settings)?,
             allow_classical_receipts: settings.allow_classical_receipts,
             withdrawn: TrustedLog::with_keys(settings.withdrawn_keys.clone()),
         })
@@ -388,6 +398,10 @@ impl Client {
                 Err(Error::NoPostQuantumTls { cause: reason, .. }) => {
                     cause = Error::NoPostQuantumTls { cause: reason, location: None }.to_string();
                 }
+                Err(Error::NoPostQuantumCertificate { cause: reason, .. }) => {
+                    let error = Error::NoPostQuantumCertificate { cause: reason, location: None };
+                    cause = error.to_string();
+                }
                 Err(error @ Error::WithdrawnKey { .. }) => {
                     cause = String::from("the other one is under a withdrawn key, too");
                     // A receipt that nothing was known about says less.
@@ -423,7 +437,8 @@ impl Client {
         let mut sent = false;
         // Whether an answer of this run shows that the service has the entry.
         let mut accepted = false;
-        let mut refused = false;
+        // The TLS of the service is not what the settings demand.
+        let mut refused = None;
         let mut action = registration.handle(Event::Start, now());
         loop {
             action = match action {
@@ -442,17 +457,19 @@ impl Client {
                         // To try again would not change the TLS of the service.
                         // But once a request got through, there may be an
                         // entry, and only the registration knows what to say.
-                        refused = failure.no_post_quantum_tls && !sent;
+                        let is_refused = failure.is_refusal() && !sent;
                         let posted = request.method == Method::Post;
-                        if posted && (refused || !(failure.maybe_sent || repeatable)) {
+                        if posted && (is_refused || !(failure.maybe_sent || repeatable)) {
                             return Err(failure.into_error());
                         }
                         sent |= failure.maybe_sent;
-                        cause = Some(failure.cause);
                         let mut now = now();
-                        if refused {
+                        if is_refused {
+                            refused = Some(failure);
                             // The time is over, so that it ends here.
                             now.elapsed = Duration::MAX;
+                        } else {
+                            cause = Some(failure.cause);
                         }
                         registration.handle(Event::Error, now)
                     }
@@ -466,14 +483,13 @@ impl Client {
                 }
                 // Only a run that began with a location gets here.
                 Action::End(Outcome::Pending { location, last_problem }) if !accepted => {
+                    if let Some(failure) = refused {
+                        return Err(failure.into_refusal(Some(location)));
+                    }
                     let cause = cause
                         .or_else(|| last_problem.map(|problem| problem.to_string()))
                         .unwrap_or_else(|| "there was no time to ask".to_owned());
-                    return Err(if refused {
-                        Error::NoPostQuantumTls { cause, location: Some(location) }
-                    } else {
-                        Error::Unanswered { location, cause }
-                    });
+                    return Err(Error::Unanswered { location, cause });
                 }
                 Action::End(outcome) => return Err(Error::Ended { outcome, cause }),
             };

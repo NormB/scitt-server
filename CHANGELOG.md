@@ -69,12 +69,22 @@ an older, shorter form.
   - Do: Write such a program, or take an example. Give its public key as `--public-key`: every signature is checked with it.
   - Limit: The keys of the service for receipts and checkpoints stay in files. The examples for cloud services were not run against them.
   - Docs: [Signers](docs/signers/README.md)
-- **`scitt-server`: `cert create` makes a certificate for a first try.**
-  - Effect: `cert create --name localhost --dir ./tls` writes `cert.pem` and `key.pem` for `serve`, and `ca.pem` for the `--ca` of clients.
-  - Limit: The certificate is classical (ECDSA with P-256), and nobody else trusts it. A public service needs one of a public authority.
-  - Docs: [Try it](crates/scitt-server/README.md#try-it)
-- **`scitt-server`: a warning before the certificate of the service ends.**
-  - Effect: From 14 days before, each start and each SIGHUP say so. `scitt_tls_certificate_end_seconds` in the metrics is the end.
+- **`scitt-server`: `cert create` makes certificates for a first try.**
+  - Effect: `cert create --name localhost --dir ./tls` writes one with ML-DSA-65 (FIPS 204), a classical one, their keys, and `ca.pem` for the `--ca` of clients.
+  - Limit: Nobody else trusts them. A public service needs a certificate of a public authority.
+  - Docs: [Certificates](crates/scitt-server/README.md#certificates)
+- **`scitt-server`: a certificate with ML-DSA (FIPS 204) beside the classical one.**
+  - Effect: `--tls-cert` and `--tls-key` can be there twice. Clients that offer ML-DSA get that certificate, the others the classical one.
+  - Limit: ML-DSA in TLS has no RFC yet, only draft-ietf-tls-mldsa.
+  - Docs: [Certificates](crates/scitt-server/README.md#certificates)
+- **`scitt-client`, `scitt-server`, `scitt-conformance`: demand a post-quantum certificate.**
+  - Effect: With `--require-post-quantum-certificate`, for the server's own connections `-of-log`, `-of-logs` or `-of-witnesses`, nothing is sent to a server without ML-DSA.
+  - Limit: Off by default. Without it, trusting a classical authority too leaves room for whoever can break its signatures.
+  - Docs: [Certificates](crates/scitt-server/README.md#certificates)
+- **`scitt`: `certificate::ml_dsa` gives rustls the ML-DSA of FIPS 204.**
+  - Effect: ML-DSA-44, ML-DSA-65 and ML-DSA-87, checked by the library that the build has.
+- **`scitt-server`: a warning before a certificate of the service ends.**
+  - Effect: From 14 days before, each start, each SIGHUP and each day say so. `scitt_tls_certificate_end_seconds` in the metrics is the end of each.
 - **`scitt`: the trait `signer::Signer` is for a key that is somewhere else.**
   - Effect: `sign_with` of a statement or a receipt takes one, and checks the signature first. `ecdsa_from_der` converts what most devices give.
 - **`scitt-client attach`: a statement and its receipts in one file.**

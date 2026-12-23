@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::rates::Seats;
+use crate::tls::{CertificateNumbers, Kind};
 
 /// The upper ends of the ranges in which commit times are counted.
 const BUCKETS: [(&str, Duration); 9] = [
@@ -107,6 +108,8 @@ pub(crate) struct TlsNumbers {
     pub(crate) classical: AtomicU64,
     /// Refused, because the client offered no key exchange with ML-KEM.
     pub(crate) without_ml_kem: AtomicU64,
+    /// Refused, because the client can check no certificate of the service.
+    pub(crate) without_signature: AtomicU64,
     pub(crate) failed: AtomicU64,
 }
 
@@ -197,9 +200,7 @@ pub(crate) struct Counts {
     pub(crate) seats: Seats,
     /// The operator allows TLS without ML-KEM.
     pub(crate) classical_tls_allowed: bool,
-    /// When the certificate of the service ends, in seconds since 1970. 0 without
-    /// one.
-    pub(crate) certificate_end: Arc<AtomicU64>,
+    pub(crate) certificates: Arc<CertificateNumbers>,
 }
 
 /// What a witness has done for one log.
@@ -261,6 +262,7 @@ impl Text {
             ("post-quantum", &tls.post_quantum),
             ("classical", &tls.classical),
             ("refused-without-ml-kem", &tls.without_ml_kem),
+            ("refused-without-common-signature", &tls.without_signature),
             ("failed", &tls.failed),
         ];
         let line = |(kind, count): (&str, &AtomicU64)| {
@@ -271,10 +273,22 @@ impl Text {
         let help = "1 if clients without a post-quantum key exchange are let in.";
         let allowed = u8::from(counts.classical_tls_allowed);
         self.metric("classical_tls_allowed", "gauge", help, &one(&allowed));
-        let end = counts.certificate_end.load(Relaxed);
-        if end > 0 {
-            let help = "When the certificate of the service ends, in seconds since 1970.";
-            self.metric("tls_certificate_end_seconds", "gauge", help, &one(&end));
+        let of_kinds = |number: fn(&CertificateNumbers, Kind) -> u64| {
+            let there = Kind::ALL.into_iter().filter(|kind| counts.certificates.end(*kind) > 0);
+            let line = |kind: Kind| {
+                let number = number(&counts.certificates, kind);
+                (format!("{{certificate=\"{}\"}}", kind.as_str()), number.to_string())
+            };
+            there.map(line).collect::<Vec<_>>()
+        };
+        let ends = of_kinds(CertificateNumbers::end);
+        if !ends.is_empty() {
+            let help = "When a certificate of the service ends, in seconds since 1970. \
+                        Post-quantum: its key is one for ML-DSA.";
+            self.metric("tls_certificate_end_seconds", "gauge", help, &ends);
+            let help = "TLS handshakes for which this certificate was chosen.";
+            let chosen = of_kinds(CertificateNumbers::chosen);
+            self.metric("tls_certificate_chosen_total", "counter", help, &chosen);
         }
     }
 

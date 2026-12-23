@@ -41,6 +41,17 @@ pub enum Error {
         /// Where to ask again, after [`resume`](crate::Client::resume).
         location: Option<String>,
     },
+    /// [`Settings::require_post_quantum_certificate`](crate::Settings) is set, and
+    /// there was no TLS with ML-KEM and a certificate with ML-DSA
+    /// ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)). Nothing was sent.
+    /// After [`resume`](crate::Client::resume) this **says nothing about whether the
+    /// statement is registered**.
+    NoPostQuantumCertificate {
+        /// What went wrong.
+        cause: String,
+        /// Where to ask again, after [`resume`](crate::Client::resume).
+        location: Option<String>,
+    },
     /// After [`resume`](crate::Client::resume): the service gave no answer that
     /// says anything about the entry. **Whether the statement is registered is
     /// unknown.**
@@ -119,12 +130,23 @@ impl fmt::Display for Error {
             Self::Url(error) => error.fmt(f),
             Self::PlainHttp => f.write_str(
                 "the URL must be https; http is only for this machine, as http://localhost or \
-                 http://127.0.0.1, and only if allow_http is set",
+                 http://127.0.0.1, and only if allow_http is set and \
+                 require_post_quantum_certificate is not",
             ),
             Self::Roots(cause) => write!(f, "no certificate authority to trust: {cause}"),
             Self::Statement(error) => write!(f, "the statement was not sent: {error}"),
             Self::NoConnection { cause } => {
                 write!(f, "no connection, so the statement was not sent: {cause}")
+            }
+            Self::NoPostQuantumCertificate { cause, location } => {
+                let state =
+                    if location.is_some() { ", and the state of the entry is unknown" } else { "" };
+                write!(
+                    f,
+                    "TLS with ML-KEM (FIPS 203) and a certificate with ML-DSA (FIPS 204) could not \
+                     be agreed on, so nothing was sent on this connection{state}: {cause}. Probably \
+                     the service has no such certificate, but TLS does not say what is missing"
+                )
             }
             Self::NoPostQuantumTls { cause, location } => {
                 let state =

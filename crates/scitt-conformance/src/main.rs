@@ -84,6 +84,10 @@ struct Cli {
     /// Allow TLS without ML-KEM (FIPS 203), and TLS 1.2
     #[arg(long)]
     allow_classical_tls: bool,
+    /// Take only certificates with ML-DSA (FIPS 204) from the service, its own and
+    /// those that vouch for it
+    #[arg(long)]
+    require_post_quantum_certificate: bool,
     /// Allow http, without any protection, to a loopback address only
     #[arg(long)]
     allow_http: bool,
@@ -178,8 +182,14 @@ fn test(cli: &Cli, url: &str) -> Result<Report, Failure> {
         query: cli.query.clone(),
         token: cli.token_file.as_deref().map(read_text).transpose()?.map(|t| t.trim().to_owned()),
         classical_tls: cli.allow_classical_tls,
+        only_ml_dsa: cli.require_post_quantum_certificate,
     };
     if !settings.base.is_https() {
+        if cli.require_post_quantum_certificate {
+            let message = "http has no certificate, and --require-post-quantum-certificate \
+                           demands one";
+            return Err(Failure::File(message.to_owned()));
+        }
         let (allowed, message) = if settings.on_this_machine {
             (cli.allow_http, "http to this machine needs --allow-http")
         } else {
@@ -226,7 +236,13 @@ fn test(cli: &Cli, url: &str) -> Result<Report, Failure> {
     let run = Run::new(site, options, Report::new(cli.allow.clone()));
     run.all(statement.as_ref(), issuer.as_ref()).map_err(|failure| {
         let Failure::Service(error) = failure else { return failure };
-        let hint = if error.contains("HandshakeFailure") && !cli.allow_classical_tls {
+        let is_classical = error.contains("UnsupportedSignatureAlgorithm");
+        let hint = if cli.require_post_quantum_certificate
+            && (error.contains("HandshakeFailure") || is_classical)
+        {
+            ". Perhaps it has no certificate with ML-DSA (FIPS 204), which \
+             --require-post-quantum-certificate demands"
+        } else if error.contains("HandshakeFailure") && !cli.allow_classical_tls {
             ". Perhaps it has no ML-KEM (FIPS 203): --allow-classical-tls allows that"
         } else {
             ""

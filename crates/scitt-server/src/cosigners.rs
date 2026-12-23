@@ -25,9 +25,10 @@ use crate::batch::lock;
 use crate::checkpoint;
 use crate::http::Shared;
 use crate::metrics::{CosignerNumbers, WitnessState};
-use crate::outgoing::{Address, Caller, TIME};
+use crate::outgoing::{self, Address, Caller, TIME};
 use crate::policy::{self, Rules};
 use crate::store::{Standing, Store};
+use crate::tls::Demands;
 use crate::{Error, Service, service};
 
 /// The longest wait before a witness is asked again while the log does not grow.
@@ -43,7 +44,7 @@ const WARNING_TIME: Duration = Duration::from_secs(3600);
 #[derive(Debug, Clone)]
 pub struct WitnessAccess {
     authorities: Option<PathBuf>,
-    allow_classical_tls: bool,
+    demands: Demands,
     allow_http: bool,
     /// Pairs of a URL in the policy and the one where that witness shows
     /// checkpoints.
@@ -56,7 +57,7 @@ impl Default for WitnessAccess {
     fn default() -> Self {
         Self {
             authorities: None,
-            allow_classical_tls: false,
+            demands: Demands::default(),
             allow_http: false,
             monitoring: Vec::new(),
             interval: Duration::from_secs(10),
@@ -77,7 +78,18 @@ impl WitnessAccess {
     /// Connects over TLS without ML-KEM too, and over TLS 1.2.
     #[must_use]
     pub const fn allow_classical_tls(mut self) -> Self {
-        self.allow_classical_tls = true;
+        self.demands.allow_classical = true;
+        self
+    }
+
+    /// Demands that a witness and all who vouch for its certificate sign with ML-DSA
+    /// ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)). A classical signature
+    /// is then refused, before anything is sent. As far as we know no public
+    /// authority issues such certificates, so this goes together with
+    /// [`authorities`](Self::authorities).
+    #[must_use]
+    pub const fn require_post_quantum_certificate(mut self) -> Self {
+        self.demands.post_quantum_certificate = true;
         self
     }
 
@@ -249,7 +261,7 @@ impl Cosigners {
             ));
             peer.monitoring = monitoring;
         }
-        if access.allow_classical_tls {
+        if access.demands.allow_classical {
             self.warnings.push(
                 "CLASSICAL TLS TO WITNESSES ALLOWED: witnesses are asked without a post-quantum \
                  key exchange too."
@@ -284,8 +296,11 @@ impl Cosigners {
         let caller = Caller::new(
             addresses,
             self.access.authorities.as_deref(),
-            self.access.allow_classical_tls,
-            "--allow-classical-tls-to-witnesses",
+            self.access.demands,
+            outgoing::Options {
+                allow: "--allow-classical-tls-to-witnesses",
+                require: "--require-post-quantum-certificate-of-witnesses",
+            },
         );
         caller.map(Arc::new)
     }

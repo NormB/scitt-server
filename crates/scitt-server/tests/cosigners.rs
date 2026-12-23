@@ -1167,6 +1167,47 @@ fn two_logs_witness_each_other() {
     }
 }
 
+/// SRV-429: a witness that shows a classical certificate gets no checkpoint, although
+/// its authority is trusted.
+#[test]
+fn a_witness_with_ml_dsa_in_its_certificate_can_be_demanded() {
+    const REQUIRE: &str = "--require-post-quantum-certificate-of-witnesses";
+    let files = Directory::new();
+    let made = files.path().join("tls");
+    let names = ["127.0.0.1".to_owned()];
+    let both = scitt_server::MadeCertificates::Both;
+    scitt_server::make_certificate(&made, &names, 90, both).expect("certificates");
+    let ca = made.join("ca.pem");
+    let options = ["--witness-ca", ca.to_str().expect("a path"), REQUIRE];
+    for (name, is_good) in [("cert.pem", false), ("ml-dsa-cert.pem", true)] {
+        let certificate = CertificateDer::from_pem_file(made.join(name)).expect("a certificate");
+        let key = made.join(name.replace("cert", "key"));
+        let key = PrivateKeyDer::from_pem_file(key).expect("a key");
+        let provider = Arc::new(aws_lc_rs::default_provider());
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("the versions")
+            .with_no_client_auth()
+            .with_single_cert(vec![certificate], key)
+            .expect("a configuration");
+        let stub = Stub::with(Mode::Sign, KeyType::MlDsa44, Some(Arc::new(config)));
+        let log = stub.log();
+        let server = start(&log, &options);
+        register(&log, &server, "urn:example:1");
+        if is_good {
+            wait_until("it signs", || served(&server, "").is_some());
+        } else {
+            wait_until("the reason", || said(&log).contains(REQUIRE));
+            assert_eq!(stub.state().requests.len(), 0, "nothing is sent");
+        }
+    }
+
+    let stub = Stub::new(Mode::Sign);
+    let output = serving(&stub.log(), &[REQUIRE]).output().expect("it ends");
+    let refusal = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success() && refusal.contains("is http, so nobody"), "{refusal}");
+}
+
 /// SRV-410, SRV-414, SRV-610, D19: each weaker choice needs an option, and is
 /// seen at each start.
 #[test]

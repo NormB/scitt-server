@@ -194,6 +194,11 @@ struct Service {
     /// may read it one day with a quantum computer
     #[arg(long)]
     allow_classical_tls: bool,
+    /// Take only certificates with ML-DSA (FIPS 204): the service's own and those
+    /// that vouch for it. Nothing is sent to a service with a classical one. As
+    /// far as we know no public authority issues them, so this goes with --ca
+    #[arg(long)]
+    require_post_quantum_certificate: bool,
     /// Allow an http URL, for a service on this machine only: localhost or a
     /// loopback address. While the service is down, any local program can take
     /// its port and answer in its place
@@ -212,6 +217,7 @@ impl Service {
             settings.roots = Roots::Pem(files::read_text(path)?);
         }
         settings.allow_classical_tls = self.allow_classical_tls;
+        settings.require_post_quantum_certificate = self.require_post_quantum_certificate;
         settings.allow_http = self.allow_http;
         settings.allow_classical_receipts = allow_classical_receipts;
         settings.withdrawn_keys = withdrawn_keys;

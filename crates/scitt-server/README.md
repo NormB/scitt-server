@@ -54,10 +54,12 @@ The option for an Ed25519 checkpoint key is there because the
 that type on 22 December 2026. Whoever trusts that key trusts a classical signature;
 whoever wants post-quantum checkpoints takes only the first line of
 `checkpoint-public-keys.txt`. A log can also have an ES256 key for receipts, see
-[Keys](#keys). The certificate of the service stays a classical
-one, because no public authority issues ML-DSA certificates yet. Behind a proxy
-it is the proxy that has to require ML-KEM: the service cannot see whether it
+[Keys](#keys). As far as we know no public authority issues certificates with ML-DSA,
+so a public service has a classical one; see [Certificates](#certificates). Behind a
+proxy it is the proxy that has to require ML-KEM: the service cannot see whether it
 does.
+[Decision D23](https://github.com/NormB/scitt-server/blob/main/docs/decisions.md#d23-certificates-with-ml-dsa-in-tls)
+lists everything that stays classical, and why.
 
 **Plain HTTP is off by default, on this machine too:** while the server is down,
 any local program can take its port and answer in its place. A container network
@@ -78,7 +80,9 @@ scitt-client keygen --out issuer.pem
 scitt-server cert create --name localhost --dir ./tls
 scitt-server init --data ./log --url https://localhost:8443 \
   --issuer https://issuer.example issuer.pem.pub
-scitt-server serve --data ./log --tls-cert ./tls/cert.pem --tls-key ./tls/key.pem
+scitt-server serve --data ./log \
+  --tls-cert ./tls/ml-dsa-cert.pem --tls-key ./tls/ml-dsa-key.pem \
+  --tls-cert ./tls/cert.pem --tls-key ./tls/key.pem
 
 # In another terminal, for some file:
 scitt-client sign --key issuer.pem --issuer https://issuer.example \
@@ -87,25 +91,62 @@ scitt-client register --url https://localhost:8443 --ca ./tls/ca.pem \
   --service-key log/receipt-public-key.pem --out receipt.cose statement.cose
 ```
 
-`cert create` is for a first try and for a private network. It writes three files:
-`cert.pem` and `key.pem` for the service, and `ca.pem` for the clients. Only a client
-that has `ca.pem` trusts the certificate. The key that signed it is not kept, so
-nobody can sign another one, not even with `key.pem`. A public service needs a
-certificate of a public authority.
+`cert create` is for a first try and for a private network. A public service needs a
+certificate of a public authority. [Certificates](#certificates) says what is in the
+files, and how to renew them.
 
-It is good for 90 days, or what `--days` says. The service warns from 14 days before
-the end, at each start and each SIGHUP, and `scitt_tls_certificate_end_seconds` in the
-metrics is the time of the end. To renew:
+This is the version of this repository. [Getting started](https://scitt-server.com/docs/getting-started/)
+goes through the published one step by step.
+[Versions](#versions) says which logs open with it.
+
+## Certificates
+
+`cert create` writes two certificates, and `ca.pem` for the clients:
+
+| Files | Algorithm | For |
+|---|---|---|
+| `ml-dsa-cert.pem`, `ml-dsa-key.pem` | ML-DSA-65 (FIPS 204), post-quantum | Clients that can check it: those of this project, and OpenSSL 3.5 or later |
+| `cert.pem`, `key.pem` | ECDSA with P-256, classical | All other clients |
+
+Only a client that has `ca.pem` trusts them. The keys that signed them are not kept, so
+nobody can sign another one, not even with `key.pem` and `ml-dsa-key.pem`.
+`--algorithm ml-dsa-65` or `--algorithm es256` makes one of the two.
+
+`serve` and `witness serve` take `--tls-cert` and `--tls-key` once or twice. With two,
+one is for ML-DSA and one is classical, in any order. A client that offers ML-DSA gets
+that one, and any other the classical one. With one certificate a client that cannot
+check it is refused, and the service says why. Each start names the certificates and
+their kind. ML-DSA in TLS has no RFC yet: the
+numbers are those of
+[draft-ietf-tls-mldsa](https://datatracker.ietf.org/doc/draft-ietf-tls-mldsa/).
+
+**A `ca.pem` with both authorities trusts the classical one too.** Somebody who can
+break ECDSA can then still take the place of the service. Only a client that demands
+ML-DSA keeps that person out:
+
+| Who connects | Option |
+|---|---|
+| `scitt-client`, `scitt-conformance` | `--require-post-quantum-certificate` |
+| `follow`, `restore`, `verify --from` | `--require-post-quantum-certificate-of-log` |
+| `witness serve`, to its logs | `--require-post-quantum-certificate-of-logs` |
+| `serve`, `apply`, `override next`, to the witnesses | `--require-post-quantum-certificate-of-witnesses` |
+
+With it every signature of the certificates and of the connection has to be one with
+ML-DSA, and nothing is sent to a server that has none. It is off by default: as far as
+we know, no public authority issues such certificates.
+
+The certificates are good for 90 days, or what `--days` says. The service warns from 14
+days before the end, at each start, at each SIGHUP and once a day.
+`scitt_tls_certificate_end_seconds` in the metrics is the end of each, and
+`scitt_tls_certificate_chosen_total` says how often each was used. To renew:
 
 1. `scitt-server cert create --name localhost --dir ./tls-new`
 2. Add the new `ca.pem` to the file of `--ca` of each client:
    `cat ./tls-new/ca.pem >> ./tls/ca.pem`
 3. Put the new files in place, and let the service read them with a SIGHUP:
-   `cp ./tls-new/cert.pem ./tls-new/key.pem ./tls/`
+   `cp ./tls-new/*cert.pem ./tls-new/*key.pem ./tls/`
 
-This is the version of this repository. [Getting started](https://scitt-server.com/docs/getting-started/)
-goes through the published one step by step.
-[Versions](#versions) says which logs open with it.
+If one of the files is wrong at the SIGHUP, both old certificates stay.
 
 ## Without a compiler
 
@@ -529,6 +570,7 @@ checks the signature that comes back, and stores it.
 | `--witness-ca` | Trusts only the authorities in this PEM file, and not those of the system |
 | `--witness-monitoring URL MONITORING_URL` | Asks for the checkpoints that a witness signed at another address than in the policy |
 | `--allow-classical-tls-to-witnesses` | Connects without ML-KEM too |
+| `--require-post-quantum-certificate-of-witnesses` | Connects only to witnesses that have a [certificate](#certificates) with ML-DSA |
 | `--allow-http-to-witnesses` | Connects without TLS too, to witnesses with an `http` URL and a loopback address |
 | `serve --witness-interval` | The shortest time between two checkpoints to a witness: 10 seconds |
 | `serve --quorum-warning` | When a missing quorum is a warning: after 600 seconds |

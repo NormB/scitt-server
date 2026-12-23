@@ -3,11 +3,12 @@
 //! The one place that uses the HTTP library and the TLS library.
 
 use std::io::{self, Read as _};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use rustls::RootCertStore;
-use rustls::crypto::CryptoProvider;
+use rustls::crypto::{CryptoProvider, WebPkiSupportedAlgorithms};
+use rustls::pki_types::SignatureVerificationAlgorithm;
+use rustls::{RootCertStore, SignatureScheme};
 use scitt::client::{Method, Request};
 use ureq::config::{Config, ConfigBuilder};
 use ureq::http::Uri;
@@ -18,7 +19,7 @@ use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver
 use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 use ureq::{Agent, Body, Timeout};
 
-use crate::{Error, Roots};
+use crate::{Error, Roots, Settings};
 
 /// The longest wait for a connection, TLS included.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -30,6 +31,8 @@ const MAX_HEAD_LEN: usize = 16_384;
 pub(crate) struct Http {
     agent: Agent,
     classical_tls: bool,
+    /// Whether the service has to sign with ML-DSA.
+    only_ml_dsa: bool,
 }
 
 /// An answer, its body cut at the length that the request allows.
@@ -49,15 +52,33 @@ pub(crate) struct Failure {
     /// True if classical TLS was not allowed, and the two sides found no TLS
     /// that both have.
     pub(crate) no_post_quantum_tls: bool,
+    /// True if a certificate with ML-DSA was demanded, and there was none, or the two
+    /// sides found no TLS that both have.
+    pub(crate) no_post_quantum_certificate: bool,
 }
 
 impl Failure {
     /// As an error of a request of which nothing was sent.
     pub(crate) fn into_error(self) -> Error {
-        if self.no_post_quantum_tls {
-            Error::NoPostQuantumTls { cause: self.cause, location: None }
+        if self.is_refusal() {
+            self.into_refusal(None)
         } else {
             Error::NoConnection { cause: self.cause }
+        }
+    }
+
+    /// Whether the TLS of the service is not what the settings demand.
+    pub(crate) const fn is_refusal(&self) -> bool {
+        self.no_post_quantum_tls || self.no_post_quantum_certificate
+    }
+
+    /// As that error.
+    pub(crate) fn into_refusal(self, location: Option<String>) -> Error {
+        let cause = self.cause;
+        if self.no_post_quantum_certificate {
+            Error::NoPostQuantumCertificate { cause, location }
+        } else {
+            Error::NoPostQuantumTls { cause, location }
         }
     }
 }
@@ -101,22 +122,25 @@ fn config() -> ConfigBuilder<AgentScope> {
 }
 
 impl Http {
-    /// Without `roots` it sends plain `http`, to this machine only, and with
-    /// them `https` only.
-    pub(crate) fn new(roots: Option<&Roots>, classical_tls: bool) -> Result<Self, Error> {
-        let Some(roots) = roots else { return Ok(Self::plain(DefaultResolver::default())) };
+    /// It sends `https` only, or plain `http` to this machine only.
+    pub(crate) fn new(is_https: bool, settings: &Settings) -> Result<Self, Error> {
+        if !is_https {
+            return Ok(Self::plain(DefaultResolver::default()));
+        }
+        let classical_tls = settings.allow_classical_tls;
+        let only_ml_dsa = settings.require_post_quantum_certificate;
         let tls = TlsConfig::builder()
-            .root_certs(certificates(roots)?)
-            .unversioned_rustls_crypto_provider(Arc::new(provider(classical_tls)))
+            .root_certs(certificates(&settings.roots)?)
+            .unversioned_rustls_crypto_provider(Arc::new(provider(classical_tls, only_ml_dsa)))
             .build();
         let config = config().https_only(true).tls_config(tls).build();
-        Ok(Self { agent: config.new_agent(), classical_tls })
+        Ok(Self { agent: config.new_agent(), classical_tls, only_ml_dsa })
     }
 
     fn plain(resolver: impl Resolver) -> Self {
         let connector = DefaultConnector::default();
         let agent = Agent::with_parts(config().build(), connector, ThisMachine(resolver));
-        Self { agent, classical_tls: false }
+        Self { agent, classical_tls: false, only_ml_dsa: false }
     }
 
     pub(crate) fn send(&self, request: &Request<'_>) -> Result<Answer, Failure> {
@@ -138,6 +162,9 @@ impl Http {
         let response = response.map_err(|error| Failure {
             maybe_sent: maybe_sent(&error),
             no_post_quantum_tls: !self.classical_tls && tls_error(&error).is_some_and(no_agreement),
+            no_post_quantum_certificate: self.only_ml_dsa
+                && tls_error(&error)
+                    .is_some_and(|error| no_agreement(error) || is_classical_signature(error)),
             cause: match error {
                 // That of `ThisMachine`, without the words of the library.
                 ureq::Error::Other(error) => error.to_string(),
@@ -147,6 +174,7 @@ impl Http {
         read(response, request.max_answer_len).map_err(|error| Failure {
             maybe_sent: true,
             no_post_quantum_tls: false,
+            no_post_quantum_certificate: false,
             cause: error.to_string(),
         })
     }
@@ -191,6 +219,21 @@ fn tls_error(error: &ureq::Error) -> Option<&rustls::Error> {
         ureq::Error::Io(error) => error.get_ref()?.downcast_ref(),
         _ => None,
     }
+}
+
+/// Whether a certificate of the service, or of an authority, is signed with an
+/// algorithm that was not asked for.
+const fn is_classical_signature(error: &rustls::Error) -> bool {
+    use rustls::CertificateError::{
+        UnsupportedSignatureAlgorithmContext, UnsupportedSignatureAlgorithmForPublicKeyContext,
+    };
+    matches!(
+        error,
+        rustls::Error::InvalidCertificate(
+            UnsupportedSignatureAlgorithmContext { .. }
+                | UnsupportedSignatureAlgorithmForPublicKeyContext { .. }
+        )
+    )
 }
 
 /// True if the two sides have no version or no algorithm in common.
@@ -242,15 +285,49 @@ fn certificates(roots: &Roots) -> Result<RootCerts, Error> {
     Ok(RootCerts::new_with_certs(&found))
 }
 
+/// The signatures that are taken in TLS: those of `usual` and ML-DSA
+/// ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)), which is asked for first,
+/// or with `only_ml_dsa` nothing else. `usual` is the same at each call.
+///
+/// Their numbers in TLS are those of
+/// [draft-ietf-tls-mldsa](https://datatracker.ietf.org/doc/draft-ietf-tls-mldsa/),
+/// which is not an RFC yet.
+fn verified(usual: WebPkiSupportedAlgorithms, only_ml_dsa: bool) -> WebPkiSupportedAlgorithms {
+    const ML_DSA: [SignatureScheme; 3] =
+        [SignatureScheme::ML_DSA_44, SignatureScheme::ML_DSA_65, SignatureScheme::ML_DSA_87];
+    // rustls wants them for as long as the program runs, so they are made once.
+    static SETS: OnceLock<[WebPkiSupportedAlgorithms; 2]> = OnceLock::new();
+    let sets = SETS.get_or_init(|| {
+        let own: &'static [&'static dyn SignatureVerificationAlgorithm] =
+            Box::leak(Box::new(scitt::certificate::ml_dsa()));
+        let own_mapping = || ML_DSA.into_iter().zip(own.chunks(1));
+        let is_other = |one: &&dyn SignatureVerificationAlgorithm| {
+            own.iter().all(|known| known.signature_alg_id() != one.signature_alg_id())
+        };
+        let others = usual.all.iter().copied().filter(is_other);
+        let other_mapping =
+            usual.mapping.iter().copied().filter(|(name, _)| !ML_DSA.contains(name));
+        [
+            WebPkiSupportedAlgorithms {
+                all: Vec::leak(own.iter().copied().chain(others).collect()),
+                mapping: Vec::leak(own_mapping().chain(other_mapping).collect()),
+            },
+            WebPkiSupportedAlgorithms { all: own, mapping: Vec::leak(own_mapping().collect()) },
+        ]
+    });
+    sets[usize::from(only_ml_dsa)]
+}
+
 /// The algorithms for TLS: TLS 1.3 with a key exchange that has ML-KEM
 /// ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)), and with
 /// `classical` also TLS 1.2 and the curves of NIST alone, in the last place.
 ///
 /// Without a cipher suite for TLS 1.2 rustls does not offer that version.
 #[cfg(feature = "aws-lc")]
-fn provider(classical: bool) -> CryptoProvider {
+fn provider(classical: bool, only_ml_dsa: bool) -> CryptoProvider {
     use rustls::crypto::aws_lc_rs::{cipher_suite, default_provider, kx_group};
 
+    let usual = default_provider();
     let mut provider = CryptoProvider {
         cipher_suites: vec![
             cipher_suite::TLS13_AES_256_GCM_SHA384,
@@ -261,7 +338,11 @@ fn provider(classical: bool) -> CryptoProvider {
             kx_group::SECP256R1MLKEM768,
             kx_group::SECP384R1MLKEM1024,
         ],
-        ..default_provider()
+        signature_verification_algorithms: verified(
+            usual.signature_verification_algorithms,
+            only_ml_dsa,
+        ),
+        ..usual
     };
     if classical {
         provider.cipher_suites.extend([
@@ -279,13 +360,15 @@ fn provider(classical: bool) -> CryptoProvider {
 /// the first one only. What this OpenSSL cannot do is offered all the same, so
 /// that a connection fails and does not get weaker in silence.
 #[cfg(all(feature = "openssl", not(feature = "aws-lc")))]
-fn provider(classical: bool) -> CryptoProvider {
+fn provider(classical: bool, only_ml_dsa: bool) -> CryptoProvider {
     use rustls_openssl::{cipher_suite, custom_provider, kx_group};
 
     let mut provider = custom_provider(
         vec![cipher_suite::TLS13_AES_256_GCM_SHA384, cipher_suite::TLS13_AES_128_GCM_SHA256],
         vec![kx_group::X25519MLKEM768],
     );
+    provider.signature_verification_algorithms =
+        verified(provider.signature_verification_algorithms, only_ml_dsa);
     if classical {
         provider.cipher_suites.extend([
             cipher_suite::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
