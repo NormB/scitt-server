@@ -27,6 +27,7 @@ witness, says what `scitt-server witness` does.
 | 8949 | [RFC 8949](https://www.rfc-editor.org/rfc/rfc8949.html), CBOR |
 | 9052, 9053 | [RFC 9052](https://www.rfc-editor.org/rfc/rfc9052.html) and [RFC 9053](https://www.rfc-editor.org/rfc/rfc9053.html), COSE |
 | 9162 | [RFC 9162](https://www.rfc-editor.org/rfc/rfc9162.html), Merkle tree |
+| 5280, 9881 | [RFC 5280](https://www.rfc-editor.org/rfc/rfc5280.html), certificates and their paths, and [RFC 9881](https://www.rfc-editor.org/rfc/rfc9881.html), ML-DSA in them |
 | 9360 | [RFC 9360](https://www.rfc-editor.org/rfc/rfc9360.html), certificates in COSE |
 | 9597 | [RFC 9597](https://www.rfc-editor.org/rfc/rfc9597.html), CWT claims in headers |
 | 9679 | [RFC 9679](https://www.rfc-editor.org/rfc/rfc9679.html), key thumbprint |
@@ -55,6 +56,9 @@ one fault, so the order of checks does not matter for them.
 | `proof` | A proof is malformed or cannot belong to its stated tree |
 | `signature` | The signature does not verify over the bytes rebuilt |
 | `issuer` | The receipt names another log than the caller expects |
+| `chain` | The certificates of an issuer do not lead to a trusted one, or break a rule of section 3.10 |
+| `certificate-time` | A certificate had expired at the time that counts, or was not valid yet |
+| `certificate-name` | The issuer's certificate does not have the name of the issuer |
 | `limit` | A size limit is exceeded |
 | `note` | A checkpoint, proof file or witness policy is malformed |
 | `quorum` | A valid checkpoint has too few witnesses for the policy |
@@ -161,7 +165,7 @@ from scitt-ccf-ledger among the scitt-cose vectors has no `sub`.
 | LIB-228 | A statement with payload `null` MUST be readable. Checking its signature needs the payload from the caller; without it the result is `header`. A payload given for a statement that has one MUST be refused. | 9052 4.1 | `detached`; own test |
 | LIB-229 | Labels and claims the library does not know MUST be kept and shown to the caller, not refused. | 9052 3 | `extra-label`, `extra-claim` |
 | LIB-230 | The signature MUST be checked over the protected bytes as received. | 9052 4.4 | `map-order`, `bad-signature`, `changed-payload` |
-| LIB-231 | Certificates MUST be returned as bytes, and with them whether they are signed (protected header), bound by `x5t`, or not bound at all. The library does not build or check a path, and MUST say so in the documentation of the function. | 9360 2; Own (D14) | `x5t-binds-unprotected-chain`; own test |
+| LIB-231 | Certificates MUST be returned as bytes, and with them whether they are signed (protected header), bound by `x5t`, or not bound at all. This function does not check them, and its documentation MUST say so; section 3.10 does. | 9360 2; Own | `x5t-binds-unprotected-chain`; own test |
 
 | LIB-232 | The two levels MUST be separate functions, and the result type MUST show which was used. | Own | scitt-cose `v1` vectors at the COSE level |
 | LIB-233 | The library MUST attach receipts: label 394, an array of byte strings, those already there first. Protected bytes, payload and signature MUST NOT change. If the result is longer than the limit for reading, the result is `limit`; if 394 is in the protected header, `header`. | 9942 4.3, 9943 7 | Own test: the entry stays the same |
@@ -189,8 +193,8 @@ that a client can check before it sends and the server uses the same code.
 | LIB-246 | `iss` at most 512 characters; `sub` at most 256; neither with a control character (U+0000 to U+001F, U+007F to U+009F). | `claim-length`, `claim-character` | Own test |
 | LIB-247 | Text values of 16 and 259 at most 127 characters; `kid` at most 64 bytes; at most 4 certificates; the statement at most 49,152 bytes in the form of LIB-301. Four certificates with ML-DSA-87 keys and signatures fit. | `header-length`, `certificates`, `statement-length` | Own test |
 
-The content of certificates is not looked at here. The server refuses those that
-are not part of the issuer's path (SRV-217).
+The content of certificates is not looked at here. Section 3.10 refuses those that
+are not part of the issuer's path.
 
 Source of all: Own (D3). The limits are values the caller can change; the
 defaults are these.
@@ -254,7 +258,7 @@ other one is **classical**.
 | No. | Requirement | Source | Test |
 |---|---|---|---|
 | LIB-280 | The library MUST read and check classical signatures as well: it has to understand what others make. It MUST say of every algorithm, key and key line whether it is post-quantum. | Own (D19) | Each algorithm of section 3.5, each type of section 6.1 |
-| LIB-281 | One type MUST answer for everything at once: given a checked statement and, if there are, its checked receipt and checked checkpoint, it says that all their signatures are post-quantum, or names the parts that are not: `statement`, `receipt`, `checkpoint`, `witnesses`. The checkpoint is named unless a line of type `h'06'` by a given key of the log verified. The witnesses are named if cosignatures of type `h'06'` alone do not satisfy the quorum; with `quorum none` they never are. A receipt for another entry than the statement's MUST be an error, `proof`, and not an answer. | Own (D19) | Every mix of statement, receipt and checkpoint; a quorum met only together with type `h'04'`; a receipt of another entry, if the types let one be given at all |
+| LIB-281 | One type MUST answer for everything at once: given a checked statement and, if there are, its checked receipt and checked checkpoint, it says that all their signatures are post-quantum, or names the parts that are not: `statement`, `certificates`, `receipt`, `checkpoint`, `witnesses`. The certificates are named if the statement was checked with them and one below the trusted one has a classical signature. The checkpoint is named unless a line of type `h'06'` by a given key of the log verified. The witnesses are named if cosignatures of type `h'06'` alone do not satisfy the quorum; with `quorum none` they never are. A receipt for another entry than the statement's MUST be an error, `proof`, and not an answer. | Own (D19) | Every mix of statement, receipt and checkpoint; a quorum met only together with type `h'04'`; a receipt of another entry, if the types let one be given at all |
 | LIB-283 | The documentation of LIB-281 MUST say that the answer is about signatures only. It does not say that the checkpoint covers the entry: that takes LIB-431 or a proof file (LIB-532). Nor does it hold for extension lines of a checkpoint, which type `h'06'` does not sign. | Own (D19) | Review |
 | LIB-282 | The documentation MUST use the word "post-quantum" together with FIPS 203 or FIPS 204, and MUST NOT promise more: no "quantum-proof", no "quantum-safe". | Own (D19) | A search in CI |
 
@@ -312,6 +316,32 @@ the key of its first certificate. No path of certificates is checked there.
 The last three kinds of refusal stay. A critical header that is not understood MUST
 stop the reader (9052 3.1), and a second encoding of one statement would give it a
 second entry.
+
+### 3.10 Certificates of issuers
+
+A statement can carry the certificate of its issuer. One function checks the path
+from it to a certificate that the caller trusts, at a time that the caller names,
+and then the signature of the statement with the key of the first certificate. The
+trusted one can be a root, or an issuing certificate below it. The path validation
+is that of 5280 6.1, done by [rustls-webpki](https://crates.io/crates/rustls-webpki);
+each row says where it stops short of what 5280 lets a caller do.
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| LIB-801 | The certificates MUST be in the order of the path, the issuer's first, and each MUST be part of it; else `chain`. The trusted one MAY be the last, and none MAY come after it. At most 8 are looked at, with at most 6 issuing ones below the trusted one. | 9360 2 (order: SHOULD); the rest: Own (D21) | `wrong-order`, `wrong-order-3`, `issuing-first`, `foreign`, `twice`, `above-the-trusted`, `too-many`, `too-deep`, `eight` |
+| LIB-802 | The path MUST lead to a trusted certificate by names and by signatures; else `chain`. If several have that name, any one with which the whole path is good is enough: a root can be renewed with a new key or with the same. | 5280 6.1.3 | `other-root`, `root-of-same-name`, `no-root`, `own-root`, `missing-link`, `changed`, `renewed-root`, `renewed-same-key` |
+| LIB-803 | The time MUST lie within the dates of every certificate, both ends included, and also of the trusted one; else `certificate-time`. | 5280 6.1.3; the trusted one: Own | `expired`, `not-yet-valid`, `issuing-expired`, `root-expired`, `root-expired-same-key`, `root-not-yet-valid`, `first-second`, `last-second` |
+| LIB-804 | Every certificate but the first MUST have basic constraints with `cA` true, and the first MUST NOT. Every path length MUST be kept, that of the trusted one included. | 5280 6.1.4; the trusted one: Own | `no-ca-flag`, `no-basic-constraints`, `leaf-is-ca`, `path-length`, `root-path-length`, `path-length-0` |
+| LIB-805 | A key usage that is present MUST have `keyCertSign` in an issuing certificate, and `digitalSignature` or `nonRepudiation` in the first. | 5280 4.2.1.3, 6.1.4 | `no-cert-sign`, `key-usage`, `no-usage`, `non-repudiation` |
+| LIB-806 | An extended key usage that is present in any certificate of the path MUST name code signing (1.3.6.1.5.5.7.3.3). `anyExtendedKeyUsage` does not count. If the caller names purposes, each that is present MUST name one of those instead, and the first certificate MUST have the extension. | 5280 4.2.1 (extended key usage) for the first; the rest: Own (D21) | `server-purpose`, `any-purpose`, `issuing-purpose`, `root-purpose`, `vendor-purpose`, `other-purpose`, `purpose-missing`, `named-purpose`, `two-purposes` |
+| LIB-807 | A critical extension that is not understood MUST be refused as `chain`. So MUST name constraints of any form, critical or not, in an issuing or the trusted certificate, as long as LIB-809 is on: they are not evaluated for a URI, so the authority that they are to hold could name any issuer. With LIB-809 off, those on URI and directory names MUST still be refused, and the others are evaluated. The documentation MUST say that **every authority under a trusted certificate can name any issuer for which that certificate is trusted**. | 5280 4.2, 6.1.4; the constraints: Own (D21) | `critical`, `issuing-critical`, `not-critical`, `uri-constraint`, `uri-excluded`, `dns-constraint`, `dns-constraint-below`, `directory-constraint`; without LIB-809 `dns-constraint-kept`, `dns-constraint-broken`, `uri-excluded-name-off`, `directory-constraint-name-off` |
+| LIB-808 | Certificates MUST be signed with ML-DSA-65 or ML-DSA-87 (FIPS 204). If the caller allows classical ones, also with ECDSA (P-256 with SHA-256, P-384 with SHA-384), Ed25519, or RSA with PKCS #1 v1.5 and SHA-256, SHA-384 or SHA-512. The signature on the trusted certificate itself is not checked and does not count. | 9881; the choice: Own (D19) | `ml-dsa-87`, `classical`, `classical-root-alone`, `es256`, `es384`, `ed25519`, `rsa-sha256`, `rsa-sha1`, `p256-sha512`, `ml-dsa-44`, `classical-issuing`, `classical-above-trusted` |
+| LIB-809 | The first certificate MUST have `iss` among its alternative names as a URI, byte for byte; else `certificate-name`. The common name does not count. The caller MAY turn this off, and the documentation MUST say that everybody with a certificate under the trusted one can then speak as the issuer. | Own (D21): 9943 leaves it open | `wrong-name`, `name-with-slash`, `common-name`, `dns-name`, `two-names`, `name-not-asked` |
+| LIB-810 | Certificates that nobody signed to be those of the statement MUST be refused as `chain`: they have to be in the protected header, or be bound by `x5t`. | 9360 2 | `unbound`, `hash-binds-unprotected`, `with-hash` |
+| LIB-811 | Revocation is not checked, and the documentation MUST say so. | Own (D11) | Review |
+| LIB-812 | The number and the order of the certificates, the type of the first key, the name of the issuer, the dates, the constraints and the uses of the keys MUST be checked before any signature, because everybody can send certificates. | Own | `name-before-signature`, `dates-before-signature`, `usage-before-signature` |
+
+The cases are in `certificates.json`, which OpenSSL makes.
 
 ## 4. Entries and the tree
 
@@ -666,6 +696,7 @@ n starts again at 0 when polling begins.
 | Proofs in a receipt | 16 |
 | Note read | 262,144 bytes, 64 signatures |
 | Request to a witness read | 131,072 bytes, 63 hashes |
+| Certificates of a path | 8, each at most 65,535 bytes |
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
@@ -720,7 +751,7 @@ says when, over what, and who may ask.
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
-| SRV-101 | The checks MUST be made in this order, and the first that fails gives the answer: length, as far as the head of the request says it; rate limit of the address (SRV-408); media type; SCITT level of section 3.3; profile of section 3.4 with the values of the policy; a policy row for `iss`; its `sub_prefixes`; the certificates; the algorithm; the issuer's key; the signature; rate limit of the issuer. The last one comes after the signature because everybody can send a statement in the name of an issuer. | Own; signature and policy checks: 9943 6.3 | One statement for each check that fails it and, as far as possible, all later ones. The rate limit: with SRV-408 |
+| SRV-101 | The checks MUST be made in this order, and the first that fails gives the answer: length, as far as the head of the request says it; rate limit of the address (SRV-408); media type; SCITT level of section 3.3; profile of section 3.4 with the values of the policy; a policy row for `iss`; its `sub_prefixes`; whether the row takes certificates (SRV-211, SRV-213); the algorithm; the issuer's key; the certificates, in the order of LIB-812; the signature; rate limit of the issuer. The last one comes after the signature because everybody can send a statement in the name of an issuer. | Own; signature and policy checks: 9943 6.3 | One statement for each check that fails it and, as far as possible, all later ones. The rate limit: with SRV-408 |
 | SRV-102 | Accepted media types: `application/cose` and `application/scitt-statement+cose`, with or without parameters. | SCRAPI 2.3, 9943 10.1 | Own test |
 | SRV-103 | What is stored and hashed MUST be the registered form of section 4.1. Attached receipts (394) are dropped. | 9943 6.3 | `transparent-form` gives the entry of `ed25519-kid` |
 | SRV-104 | Nothing outside the statement, the policy and the time MUST decide whether a statement is registered. Addresses and headers may only cause a refusal for that request. Access tokens are not planned (O-10). | SCRAPI 4.4.2.3 | Own test: a good and a refused statement, each with and without headers such as `Authorization` |
@@ -770,6 +801,7 @@ They are signed with an **operator key**, which is not needed on the server.
 | `hash_algorithms` | array of integers | Default -16, -43, -44 |
 | `extra_headers` | array of integers | Always empty, any other value is refused. Labels beyond LIB-243 are not planned: a header can hold content, and an entry stays in the log for ever (D3). The member stays, because the policies of existing logs have it |
 | `limits` | object | `statement`, `iss`, `sub`, `certificates`; defaults of LIB-246 and LIB-247; `statement` at most 65,536 |
+| `trusted_certificates` | array of text | Certificates, roots or issuing ones, in DER and base64, each once. The rows name them, so that many issuers can share one. One that no row names is allowed and has no effect. Left out if there are none |
 | `issuers` | array | Rows, below |
 | `witnesses` | text | A tlog-policy file, `quorum none` if there are none; SRV-611 |
 | `receipt_after_quorum` | boolean | Section 14. Default false |
@@ -783,28 +815,31 @@ An issuer row:
 |---|---|
 | `iss` | Compared byte for byte. One row for each |
 | `algorithms` | Numbers of section 3.5 that this issuer may sign with. Default -49 and -50. A classical number here is the operator's choice, and everybody can see it in the log |
-| `keys` | COSE keys. The statement's `kid` must be the thumbprint of one |
-| `roots` | Root certificates, DER in base64. `x5chain` must lead to one |
+| `keys` | COSE keys. The statement's `kid` must be the thumbprint of one. Can be empty if there are `roots` |
+| `roots` | At most 16 of the `trusted_certificates`, each by its SHA-256 in lowercase hexadecimal. `x5chain` must lead to one |
 | `name_in_certificate` | Default true: the first certificate must have `iss` as a URI name |
+| `purposes` | Object identifiers such as `"1.3.6.1.5.5.7.3.36"`, for LIB-806. Left out: code signing or no extended key usage |
 | `sub_prefixes` | `sub` must start with one of them. Default: any |
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
 | SRV-210 | A statement whose `iss` has no row MUST be refused: reason `issuer`. | Own (D11) | Own test |
-| SRV-211 | With `x5chain`, a path MUST be built and checked to a root of that row, at the time of registration; reasons `chain`, `certificate-time`. | 9943 5.1.1.1 | Own tests: expired, other root, missing link |
-| SRV-212 | With `kid` and no `x5chain`, only the row's keys MUST be tried. A `kid` in a statement with `x5chain` MUST be ignored. | 9943 6 | Own test |
-| SRV-213 | A statement with `x5t` and no `x5chain` MUST be refused: the service does not look for certificates. | Own | Own test: `x5t` alone, with a good `kid` and signature |
+| SRV-211 | With `x5chain`, a path MUST be checked to a root of that row by the rules of section 3.10, at the time of registration; reasons `chain`, `certificate-time`, `certificate-name`. If a certificate expires between the check and the write, the statement MUST be refused. A statement that is in the log already MUST get its receipt, also when a certificate has expired since. Classical signatures in the path are allowed only if `algorithms` has a classical number. | 9943 5.1.1.1 | `certificates.json`, judged by a policy; own test with a time between check and write, and one after the certificates |
+| SRV-212 | With `kid` and no `x5chain`, only the row's keys MUST be tried. With `x5chain`, the key is that of the first certificate. A `kid` beside it that names another key of the row MUST be refused: reason `key`. Any other `kid` there names nothing that the service knows, and is not looked at. | 9943 6, 5.1.1.1 (all identifiers are checked) | Own test |
+| SRV-213 | A statement with `x5t` and no `x5chain` MUST be refused, reason `chain`: the service does not look for certificates. | Own | Own test: `x5t` alone, with a good `kid` and signature |
 | SRV-214 | Revocation lists MUST NOT be read. | Own (D11): an auditor could not repeat the answer | Review |
 | SRV-215 | No network request MUST be made to decide on a statement. | Own (D11) | Own test: statements whose names and headers are addresses of a listener, which nobody visits. It would not see a name that is only looked up: for that, review |
 | SRV-216 | A policy that would refuse its own next service statement, or lists no operator key, MUST be refused. | Own | Own test |
-| SRV-217 | Every certificate in `x5chain` MUST be part of the path that was checked; reason `chain`. Otherwise a certificate could carry any content into the log. | Own (D3) | A foreign certificate added to a good chain |
+| SRV-217 | Every certificate in `x5chain` MUST be part of the path that was checked; reason `chain` (LIB-801). Otherwise a certificate could carry any content into the log. | Own (D3) | `foreign`, `twice` |
 | SRV-218 | A policy with an issuer row for the log's own name MUST be refused, so that no issuer can speak as the service. | Own | Own test |
-| SRV-219 | A version of the program that does not check certificates MUST refuse a policy that has `roots`, and every statement with `x5chain` or `x5t`, reason `chain`. | Own: an operator must not believe that something is checked that is not | Own test |
+| SRV-219 | A version of the program that does not check certificates (0.1.0 and before) MUST refuse a policy that has `roots`, and every statement with `x5chain` or `x5t`, reason `chain`. | Own: an operator must not believe that something is checked that is not | Own test |
 | SRV-223 | All `operator_keys` MUST be ML-DSA-65 or ML-DSA-87. Any one of them can sign the next policy, so the weakest would count. | Own (D19) | `operator-key-classical`, `operator-key-mixed` |
 | SRV-224 | `algorithms` in a row MUST NOT be empty, hold a number twice, or hold -8 or a number outside section 3.5. A row with a key that none of its algorithms can use MUST be refused. | Own (D19) | `algorithms-*`, `key-without-algorithm` in `service.json` |
-| SRV-225 | A classical issuer MUST be named as such by `policy sign`, by `policy next` and `apply`, and at every start. `init` and `policy next` MUST take a classical key only through an option that says so. | Own (D19) | Own test of each command |
-| SRV-226 | Every entry whose statement has a classical signature MUST be marked. `verify` MUST check the marks and give their number; the metrics MUST count new entries by both kinds. | Own (D19) | A mark that was changed |
+| SRV-225 | A classical issuer MUST be named as such by `policy sign`, by `policy next` and `apply`, and at every start. `init` and `policy next` MUST take a classical key or root only through an option that says so. | Own (D19) | Own test of each command |
+| SRV-226 | Every entry whose statement, or a certificate of its path below the trusted one, has a classical signature MUST be marked. The signature on the trusted certificate does not count (LIB-808), whether it comes with the statement or not. `verify` MUST check the marks and give their number; the metrics MUST count new entries by both kinds. | Own (D19) | A mark that was changed; `classical-above-trusted-included` |
 | SRV-227 | A log that begins with a policy of version 1 (0.1.0-alpha.2 and before) MUST be refused, with that reason. | Own: no log was meant to last yet | `version-1` |
+| SRV-228 | The summary that the operator sees before signing a policy MUST show the SHA-256 of each root, the purposes, and that any certificate will do if `name_in_certificate` is false. | Own (D21) | Own test |
+| SRV-229 | A policy MUST be refused if a row has no key and no root, more than 16 roots, one root twice, a root that is not in `trusted_certificates`, or one that could let nobody in: with other purposes than LIB-806 takes, with name constraints while `name_in_certificate` is true (LIB-807), or with a classical key and no classical number in `algorithms`. So it MUST be if a trusted certificate is there twice or may not issue others (LIB-804, LIB-805, LIB-807), or with or `purposes` that are empty, repeated or without a root. | Own (D21) | Own test for each |
 
 ### 11.3 The keys statement
 
@@ -1131,7 +1166,6 @@ on a 14-core arm64 at 2.6 GHz.
 |---|---|---|
 | O-1 | The entry rule (LIB-302) after the working group has been asked. Logs made with 0.1.0 or later keep the rule of LIB-302 for good, whatever the answer is. Another answer would mean new logs, and verifiers that know both rules | Release 1.0 of the library |
 | O-2 | SCRAPI as an RFC: read again and compare with section 7 and 13 | Stage 2 |
-| O-3 | Extended key usage of issuer certificates: ignored, or named in the policy row | SRV-211 |
 | O-5 | Media types of service statements in new logs: `application/json`, or registered ones. A log made with 0.1.0 or later keeps `application/json` for good for the types that 0.1.0 has. It is a registered type and true of the payload, whose `type` and `version` say what it is; other types of statements can have another one | First public log |
 | O-7 | One `GET /entries/{id}` over several logs of one service: the newest log first is assumed | Stage 3 |
 | O-8 | Whether `sub` may be missing from a receipt after a removal (SRV-804): 9943 section 6 requires it | SRV-804 |
@@ -1155,7 +1189,14 @@ on a 14-core arm64 at 2.6 GHz.
 | CLI-110 | A `keys` statement with a lower `number` than one the user already has MUST be refused, and one with the same number and other bytes MUST be refused as a contradiction: somebody could hide a withdrawal by sending an old statement. A higher number is a contradiction too if a key of the known statement is left out (SRV-230), if a state or an `alg` changed in a way that SRV-236 does not allow, if the checkpoint key of SRV-237 is another one, or, if the number is the next one, if `previous` is not the entry of the known statement (SRV-206). A statement with another `name` or `origin` MUST be refused as one of another log. If a statement is known, a service that gives none (CLI-108) MUST be an error, and nothing is stored. Without an earlier one, or if the statement is the known one byte for byte, the program MUST say that it does not know whether this is the newest. If the number is higher, it MUST say no more than that the statement is newer than the known one. | Own | An old statement after a newer one; the same one again; each contradiction; `transitions` in `service.json` |
 | CLI-109 | `verify` MUST NOT call an entry registered on the word of a withdrawn key alone. This holds also if the withdrawal is only the service's word: a doubt needs less proof than trust. The program MUST say since when the key is in doubt according to the operator, and MUST NOT take the `iat` of the receipt as evidence: whoever has the key writes that too. A fresh receipt settles it, or a cosigned checkpoint that covers the entry with witness times before that moment. If all signatures verify and the registration rests on a withdrawn key alone, the exit code is 13; `register` ends the same way after it asked for another receipt, and says that an entry may exist. Both MUST judge a receipt under a withdrawn key with the key as the statement gives it, so that they say this also to a user who no longer has the key among those of the service (CLI-108). If every given key that could sign the receipt is withdrawn, `register` MUST refuse before it sends anything, with exit code 3: an entry cannot be taken back, and no receipt could prove one. That holds for `--resume` too, because no answer could prove anything. The keys that could sign are the ML-DSA keys, with `--allow-classical-receipt` all of them, and with a named algorithm those of that algorithm. If the statement does not name the key of a receipt that verifies, the program MUST warn that the key is newer than the statement or is not a key of this log; the exit code does not change. A retired key is as good as an active one. | 9943 9.4.2; Own | A receipt under a withdrawn key, with and without what settles it |
 
-### 20.1 Proofs with witnesses
+### 20.1 Certificates of the issuer
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| CLI-120 | `sign --certificates FILE` MUST put the certificates of the file into the statement in place of the `kid`. It MUST refuse a first certificate for another key, and MUST warn if that does not name the issuer or if one is classical. | Section 3.10 | Own test |
+| CLI-121 | `verify --issuer-root FILE`, in place of `--issuer-key`, MUST check the certificates by section 3.10 at the time of registration, if there is a receipt that verifies under a key that is not withdrawn, and else at the time of the machine. It MUST say which of the two it was. If several receipts count (CLI-152: `registered`), the time is the earliest of theirs. A classical signature in the path is treated like one of the issuer (CLI-103, CLI-104). It MUST say that revocation was not checked. It is not possible together with `--allow-nonconforming`. | Section 3.10, SRV-221, CLI-109 | A certificate that expired since; the receipt of another key; two receipts; a withdrawn key; a classical certificate |
+
+### 20.2 Proofs with witnesses
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|

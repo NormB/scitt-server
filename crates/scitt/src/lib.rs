@@ -7,10 +7,12 @@
 pub mod cbor;
 #[cfg(feature = "ccf")]
 pub mod ccf;
+pub mod certificate;
 pub mod checkpoint;
 pub mod client;
 mod cose;
 mod crypto;
+mod der;
 mod error;
 mod http_date;
 pub mod key;

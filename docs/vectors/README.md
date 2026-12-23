@@ -18,6 +18,7 @@ Byte strings are hexadecimal. The keys are test keys: never use them.
 | `checkpoint.json` | Checkpoints, cosignatures, a witness policy, a witness request, a proof file |
 | `witness.json` | Requests to a witness and its answers, one after the other |
 | `service.json` | Policy and `keys` statements as JSON text, to accept or to refuse. `<name>` stands for a key of `keys.json` |
+| `certificates.json` | Statements with certificates, each with the certificates that are trusted, the rules, the time and the verdict. `<name>` stands for a certificate of the same file. OpenSSL makes it: `certificates.py`, not `generate.py` |
 | `client.json`, `client-algorithm.json` | Runs of the client: events in, actions out. The second file asks for a receipt of a given algorithm |
 
 ECDSA signatures here use the nonce of RFC 6979. A signer with a random nonce

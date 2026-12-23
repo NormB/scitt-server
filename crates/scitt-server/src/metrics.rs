@@ -74,6 +74,11 @@ impl LogNumbers {
         self.newest_time.store(time, Relaxed);
     }
 
+    /// `now`, or the time of the newest entry if that is later.
+    pub(crate) fn not_before(&self, now: u64) -> u64 {
+        now.max(self.newest_time.load(Relaxed))
+    }
+
     /// How many seconds the newest entry is ahead of `now`.
     pub(crate) fn ahead_of(&self, now: u64) -> u64 {
         self.newest_time.load(Relaxed).saturating_sub(now)

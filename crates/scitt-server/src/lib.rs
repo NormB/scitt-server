@@ -54,6 +54,7 @@ mod metrics;
 mod outgoing;
 mod policy;
 mod rates;
+mod roots;
 mod service;
 mod store;
 mod tiles;

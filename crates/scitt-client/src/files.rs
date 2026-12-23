@@ -7,6 +7,7 @@ use std::io::{self, Read, Write as _};
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
+use scitt::certificate;
 use scitt::key::PublicKey;
 use scitt::signer::SigningKey;
 use scitt::statement::HashAlgorithm;
@@ -71,6 +72,12 @@ pub(crate) fn read_public_keys(path: &Path) -> Result<Vec<PublicKey>, Failure> {
 /// The one public key of a file.
 pub(crate) fn read_public_key(path: &Path) -> Result<PublicKey, Failure> {
     PublicKey::from_pem(&read_text(path)?)
+        .map_err(|error| Failure::input(&path.display().to_string(), error))
+}
+
+/// The certificates in a file, in DER: at least one.
+pub(crate) fn read_certificates(path: &Path) -> Result<Vec<Vec<u8>>, Failure> {
+    certificate::read_pem(&read_text(path)?)
         .map_err(|error| Failure::input(&path.display().to_string(), error))
 }
 

@@ -32,10 +32,13 @@
 
 use std::fmt;
 
+use crate::certificate::CertificatePath;
 use crate::checkpoint::{SignatureType, VerifiedCheckpoint};
 use crate::key::PublicKey;
 use crate::policy::Policy;
 use crate::receipt::{RegisteredStatement, VerifiedReceipt};
+#[cfg(doc)]
+use crate::statement::Statement;
 use crate::statement::VerifiedStatement;
 
 /// A part that somebody signed.
@@ -44,6 +47,9 @@ use crate::statement::VerifiedStatement;
 pub enum Part {
     /// The statement, signed by its issuer.
     Statement,
+    /// The certificates that say whose key signed the statement, each signed by
+    /// the next.
+    Certificates,
     /// The receipt, signed by the log.
     Receipt,
     /// The checkpoint, signed by the log.
@@ -58,6 +64,7 @@ impl Part {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Statement => "statement",
+            Self::Certificates => "certificates",
             Self::Receipt => "receipt",
             Self::Checkpoint => "checkpoint",
             Self::Witnesses => "witnesses",
@@ -81,9 +88,13 @@ pub struct SignatureCheck {
 }
 
 impl SignatureCheck {
-    /// A statement alone.
+    /// A statement alone, with the certificates that it was
+    /// [checked with](Statement::verify_with_certificates).
     pub fn of_statement(statement: &VerifiedStatement<'_>) -> Self {
-        Self { classical: Vec::new() }.with(Part::Statement, is_post_quantum(statement.key()))
+        let path = statement.certificate_path();
+        Self { classical: Vec::new() }
+            .with(Part::Statement, is_post_quantum(statement.key()))
+            .with(Part::Certificates, path.is_none_or(CertificatePath::is_post_quantum))
     }
 
     /// A receipt alone.

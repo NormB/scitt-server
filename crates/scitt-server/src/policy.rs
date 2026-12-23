@@ -7,8 +7,8 @@ use std::fmt::{Display, Write as _};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use scitt::Category;
 use scitt::cbor::Value;
+use scitt::certificate::{CertificatePath, TrustAnchor};
 use scitt::checkpoint::{KeyLine, SignatureType};
 use scitt::key::{Algorithm, KeyType, PublicKey};
 use scitt::policy::Policy as WitnessPolicy;
@@ -18,6 +18,7 @@ use scitt::tree::Hash;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::outgoing::Address;
+use crate::roots::{self, Roots, Table};
 use crate::store::read_stored;
 use crate::{Error, Refusal};
 
@@ -43,6 +44,15 @@ const X5T: i64 = 34;
 /// The algorithms of statements that every issuer may use: ML-DSA. An operator
 /// can add classical ones to a single issuer.
 const ALGORITHMS: [Algorithm; 2] = [Algorithm::MlDsa65, Algorithm::MlDsa87];
+/// Those that a classical root adds.
+const CLASSICAL: &[Algorithm] = &[
+    Algorithm::Es256,
+    Algorithm::Esp256,
+    Algorithm::Es384,
+    Algorithm::Esp384,
+    Algorithm::Ed25519,
+    Algorithm::Ps256,
+];
 const HASH_ALGORITHMS: [HashAlgorithm; 3] =
     [HashAlgorithm::Sha256, HashAlgorithm::Sha384, HashAlgorithm::Sha512];
 
@@ -83,6 +93,9 @@ pub(crate) struct PolicyText {
     hash_algorithms: Vec<i64>,
     extra_headers: Vec<i64>,
     limits: Limits,
+    /// Certificates in DER and base64 that the rows can name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    trusted_certificates: Vec<String>,
     issuers: Vec<IssuerText>,
     witnesses: String,
     receipt_after_quorum: bool,
@@ -104,14 +117,20 @@ struct Limits {
 #[serde(deny_unknown_fields)]
 struct IssuerText {
     iss: String,
+    /// It has a key, or a root, or both.
     keys: Vec<String>,
     /// The signature algorithms of this issuer's statements.
     #[serde(default = "ml_dsa")]
     algorithms: Vec<i64>,
+    /// The SHA-256 of trusted certificates that lead to those of the issuer.
     #[serde(default)]
     roots: Vec<String>,
+    /// The certificate has to have the name `iss`.
     #[serde(default = "yes")]
     name_in_certificate: bool,
+    /// What the certificate has to be for, as object identifiers.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    purposes: Option<Vec<String>>,
     #[serde(default)]
     sub_prefixes: Vec<String>,
 }
@@ -172,6 +191,7 @@ pub(crate) struct Policy {
     operator_keys: Vec<PublicKey>,
     /// The keys of each row of `text.issuers`.
     issuer_keys: Vec<Vec<PublicKey>>,
+    issuer_roots: Vec<Roots>,
     profile: HashOnlyProfile,
     /// What `text.witnesses` says.
     witnesses: WitnessPolicy,
@@ -236,7 +256,7 @@ pub(crate) fn quorum_warnings(policy: &WitnessPolicy) -> Vec<String> {
     found
 }
 
-fn write_key(key: &PublicKey) -> String {
+pub(crate) fn write_key(key: &PublicKey) -> String {
     URL_SAFE_NO_PAD.encode(key.to_cose_key())
 }
 
@@ -350,6 +370,7 @@ impl Policy {
                 sub: default.max_subject_chars,
                 certificates: default.max_certificates,
             },
+            trusted_certificates: Vec::new(),
             issuers: Vec::new(),
             witnesses: witnesses.unwrap_or(NO_WITNESSES).to_owned(),
             receipt_after_quorum: false,
@@ -376,7 +397,6 @@ impl Policy {
             ));
         }
         supported(text.extra_headers.is_empty(), "extra_headers")?;
-        supported(text.issuers.iter().all(|row| row.roots.is_empty()), "roots")?;
         supported(!text.receipt_after_quorum, "receipt_after_quorum")?;
         let known = |number: &i64| {
             Algorithm::from_number(*number).is_some_and(|known| known != Algorithm::EdDsa)
@@ -402,8 +422,8 @@ impl Policy {
         }
         let witnesses = read_witnesses(&text.witnesses, &text.origin)?;
         for (index, row) in text.issuers.iter().enumerate() {
-            if row.iss.is_empty() || row.keys.is_empty() {
-                return Err(Error::new("policy: an issuer has no name or no key"));
+            if row.iss.is_empty() || (row.keys.is_empty() && row.roots.is_empty()) {
+                return Err(Error::new("policy: an issuer has no name, or no key and no root"));
             }
             if row.iss == text.name {
                 return Err(Error::new("policy: an issuer has the name of the log"));
@@ -440,8 +460,15 @@ impl Policy {
                 row.iss
             )))
         });
+        let table = Table::read(&text.trusted_certificates)?;
+        let issuer_roots = text.issuers.iter().map(|row| {
+            let classical = row.classical().next().is_some();
+            let purposes = row.purposes.as_deref();
+            Roots::read(&table, &row.roots, row.name_in_certificate, purposes, classical)
+        });
         Ok(Self {
             issuer_keys: issuer_keys.collect::<Result<_, _>>()?,
+            issuer_roots: issuer_roots.collect::<Result<_, _>>()?,
             operator_keys,
             profile,
             witness_keys: witnesses.witnesses().iter().map(|one| one.key.clone()).collect(),
@@ -497,7 +524,7 @@ impl Policy {
         Ok(())
     }
 
-    fn summary(&self) -> String {
+    pub(crate) fn summary(&self) -> String {
         let text = &self.text;
         let mut lines = vec![format!("policy {} of {}", text.number, text.name)];
         let keys = |what: &str, keys: &[PublicKey]| {
@@ -505,9 +532,16 @@ impl Policy {
             format!("{what}: {}", ids.join(", "))
         };
         lines.push(keys("  operator keys", &self.operator_keys));
-        for (row, issuer_keys) in text.issuers.iter().zip(&self.issuer_keys) {
+        let known = self.issuer_keys.iter().zip(&self.issuer_roots);
+        for (row, (issuer_keys, roots)) in text.issuers.iter().zip(known) {
             // In quotes, with anything that is not plain text written out.
-            lines.push(keys(&format!("  issuer {:?}", row.iss), issuer_keys));
+            let issuer = format!("  issuer {:?}", row.iss);
+            lines.push(if issuer_keys.is_empty() {
+                format!("{issuer}, by certificates alone")
+            } else {
+                keys(&issuer, issuer_keys)
+            });
+            lines.extend(roots.summary());
             let classical: Vec<String> = row.classical().map(|name| format!("{name:?}")).collect();
             if !classical.is_empty() {
                 lines.push(format!(
@@ -617,9 +651,14 @@ impl Policy {
         rows.map(|row| row.iss.as_str())
     }
 
-    /// Decides whether `statement` is registered: its form, its issuer, and
-    /// the issuer's signature.
-    pub(crate) fn check(&self, statement: &Statement) -> Result<(), Refusal> {
+    /// Decides whether `statement` is registered at `time`: its form, its issuer,
+    /// and the issuer's signature. Returns the path of its certificates, if it
+    /// has some: nothing else depends on the time.
+    pub(crate) fn check(
+        &self,
+        statement: &Statement,
+        time: u64,
+    ) -> Result<Option<CertificatePath>, Refusal> {
         self.profile.check(statement)?;
         let hash = statement.hash_envelope()?.map(|(hash, _)| hash.number());
         if !hash.is_some_and(|hash| self.text.hash_algorithms.contains(&hash)) {
@@ -635,8 +674,14 @@ impl Policy {
             return Err(Refusal::rejected(detail));
         }
         let protected = statement.cose().protected();
-        if [X5CHAIN, X5T].iter().any(|label| protected.get(*label).is_some()) {
-            let detail = "chain: this version of the service does not take certificates";
+        let roots = &self.issuer_roots[row];
+        let has_chain = protected.get(X5CHAIN).is_some();
+        if has_chain && roots.is_empty() {
+            let detail = "chain: the policy has no certificates for this issuer";
+            return Err(Refusal::rejected(detail));
+        }
+        if !has_chain && protected.get(X5T).is_some() {
+            let detail = "chain: x5t names a certificate that is not in the statement";
             return Err(Refusal::rejected(detail));
         }
         let algorithms = &self.text.issuers[row].algorithms;
@@ -644,15 +689,14 @@ impl Policy {
             let detail = "algorithm: the policy does not let this issuer sign with this algorithm";
             return Err(Refusal::new(400, "Bad Signature Algorithm", detail));
         }
-        let key = find_key(&self.issuer_keys[row], statement)
-            .ok_or_else(|| Refusal::rejected("key: the issuer has no key with this kid"))?;
-        match statement.verify(key) {
-            Ok(_verified) => Ok(()),
-            Err(error) if error.category() == Category::Signature => {
-                Err(Refusal::rejected("signature: the signature does not verify"))
-            }
-            Err(_) => Err(Refusal::rejected("key: the key is not one for the algorithm")),
+        let key = find_key(&self.issuer_keys[row], statement);
+        if has_chain {
+            return roots.check(statement, key, time).map(Some);
         }
+        let key =
+            key.ok_or_else(|| Refusal::rejected("key: the issuer has no key with this kid"))?;
+        let _verified = statement.verify(key).map_err(|error| roots::refusal(&error))?;
+        Ok(None)
     }
 }
 
@@ -664,11 +708,12 @@ impl IssuerText {
     }
 }
 
-/// Whether a statement is signed with a classical algorithm, and so without
-/// ML-DSA.
-pub(crate) fn is_classical(statement: &Statement) -> bool {
+/// Whether a statement, or a certificate in the path that it was checked with, is
+/// signed with a classical algorithm, and so without ML-DSA.
+pub(crate) fn is_classical(statement: &Statement, path: Option<&CertificatePath>) -> bool {
     let number = statement.cose().algorithm_number();
     !ALGORITHMS.iter().any(|algorithm| algorithm.number() == number)
+        || path.is_some_and(|path| !path.is_post_quantum())
 }
 
 /// Whether the key is one for the ML-DSA of statements and receipts.
@@ -689,11 +734,18 @@ fn algorithms_of(key: &PublicKey) -> &'static [Algorithm] {
     }
 }
 
-/// An issuer with a key, for a new policy.
+/// By what a new policy knows an issuer.
+#[derive(Debug, Clone)]
+pub(crate) enum KnownBy {
+    Key(Box<PublicKey>),
+    Root(TrustAnchor),
+}
+
+/// An issuer with a key or a root, for a new policy.
 #[derive(Debug, Clone)]
 pub(crate) struct NewIssuer {
     pub(crate) name: String,
-    pub(crate) key: PublicKey,
+    pub(crate) known_by: KnownBy,
     /// The operator says that the key is a classical one.
     pub(crate) classical: bool,
 }
@@ -1274,9 +1326,14 @@ impl Rules {
 /// The changes that `scitt-server policy next` can make by itself.
 impl PolicyText {
     /// Lets the holder of the key register, beside the keys that this issuer
-    /// has. A classical key is taken only if the operator calls it that.
+    /// has, or those with a certificate under the root. A classical key is taken
+    /// only if the operator calls it that.
     pub(crate) fn add_issuer(&mut self, new: &NewIssuer) -> Result<(), Error> {
-        let NewIssuer { name, key, classical } = new;
+        let NewIssuer { name, known_by, classical } = new;
+        let key = match known_by {
+            KnownBy::Key(key) => key,
+            KnownBy::Root(root) => root.key(),
+        };
         if is_ml_dsa(key) == *classical {
             let what = if *classical {
                 "the key is one for ML-DSA, not a classical one"
@@ -1293,13 +1350,20 @@ impl PolicyText {
                 algorithms: ml_dsa(),
                 roots: Vec::new(),
                 name_in_certificate: true,
+                purposes: None,
                 sub_prefixes: Vec::new(),
             });
             self.issuers.len() - 1
         });
         let row = &mut self.issuers[at];
         // The others for RSA are only for a policy that is edited by hand.
-        let algorithms = algorithms_of(key).iter().filter(|known| {
+        let algorithms = match known_by {
+            // The keys below a root can be of any type.
+            KnownBy::Root(_) if *classical => CLASSICAL,
+            KnownBy::Root(_) => &[],
+            KnownBy::Key(key) => algorithms_of(key),
+        };
+        let algorithms = algorithms.iter().filter(|known| {
             !matches!(known, Algorithm::Ps384 | Algorithm::Ps512 | Algorithm::Rs256)
         });
         for number in algorithms.map(|algorithm| algorithm.number()) {
@@ -1307,9 +1371,18 @@ impl PolicyText {
                 row.algorithms.push(number);
             }
         }
-        let key = write_key(key);
-        if !row.keys.contains(&key) {
-            row.keys.push(key);
+        let (list, text) = match known_by {
+            KnownBy::Key(key) => (&mut row.keys, write_key(key)),
+            KnownBy::Root(root) => {
+                let certificate = roots::write(root);
+                if !self.trusted_certificates.contains(&certificate) {
+                    self.trusted_certificates.push(certificate);
+                }
+                (&mut row.roots, hex(&root.fingerprint()))
+            }
+        };
+        if !list.contains(&text) {
+            list.push(text);
         }
         Ok(())
     }
@@ -1327,7 +1400,12 @@ impl PolicyText {
         let row = self.issuers.iter().position(|row| row.iss == name);
         let row =
             row.ok_or_else(|| Error::new(format!("{name}: the policy has no such issuer")))?;
-        self.issuers.remove(row);
+        let removed = self.issuers.remove(row);
+        // Those that only this issuer needed. Others that nobody names stay: the
+        // operator put them there.
+        let unused = |root: &&String| !self.issuers.iter().any(|row| row.roots.contains(root));
+        let unused: Vec<&String> = removed.roots.iter().filter(unused).collect();
+        self.trusted_certificates.retain(|text| !unused.iter().any(|id| roots::is(text, id)));
         Ok(())
     }
 
@@ -1407,7 +1485,8 @@ mod tests {
     }
 
     fn issuer(key: PublicKey, classical: bool) -> NewIssuer {
-        NewIssuer { name: "https://issuer.example".to_owned(), key, classical }
+        let (name, known_by) = ("https://issuer.example".to_owned(), KnownBy::Key(Box::new(key)));
+        NewIssuer { name, known_by, classical }
     }
 
     fn policy() -> String {
@@ -1758,7 +1837,7 @@ mod tests {
             let draft = draft.expect("a statement").key(issuer.public_key());
             let unsigned = draft.prepare(Algorithm::MlDsa65).expect("a statement");
             let bytes = unsigned.sign(&issuer).expect("a signature");
-            let refusal = policy.check(&Statement::read(&bytes).expect("a statement"));
+            let refusal = policy.check(&Statement::read(&bytes).expect("a statement"), 0);
             let refusal = refusal.expect_err("a refusal");
             assert!(refusal.detail().starts_with(&format!("{word}: ")), "{refusal}");
         }

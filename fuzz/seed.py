@@ -69,6 +69,21 @@ def pkcs8(key):
     return der(0x30, b"\x02\x01\x00", algorithm, der(4, content))
 
 
+def chains():
+    """Inputs of certificate: a certificate or PEM text alone, and paths with
+    their trusted certificate last, each after its length. The classical ones are
+    small enough for the longest input that is tried."""
+    file = load("certificates.json")
+    found = {name: bytes.fromhex(text) for name, text in file["certificates"].items()}
+    out = [b"-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"]
+    for case in file["cases"]:
+        names = [part.split(">")[0] for part in case["statement"].split("<")[1:]]
+        path = [found[name] for name in [*names, *case["roots"]]]
+        joined = b"".join(len(der).to_bytes(2, "big") + der for der in path)
+        out += [joined] if len(joined) <= 8191 else path[:1]
+    return [bytes([time]) + data for time in (0, 1) for data in out]
+
+
 def main():
     refusals = load("refusals.json")
     statements = refusals["statements_accept"] + refusals["statements"]
@@ -77,6 +92,7 @@ def main():
         *cases(load("rsa.json"), "statement"),
         *(bytes.fromhex(case["statement"]) for case in statements),
     ])
+    seed("certificate", chains())
     seed("receipt", [
         *cases(load("receipt.json"), "receipt"),
         *(bytes.fromhex(case["receipt"]) for case in refusals["receipts"]),

@@ -12,6 +12,7 @@ mod attach;
 mod commands;
 mod digest;
 mod files;
+mod issuer;
 mod keys;
 mod receipts;
 mod report;

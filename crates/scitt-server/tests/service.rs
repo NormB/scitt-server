@@ -210,7 +210,7 @@ fn with_header(log: &Log, label: i64, value: Value) -> Vec<u8> {
     write(&Value::Tag(18, Box::new(Value::Array(message))))
 }
 
-/// SRV-213, SRV-219: with a key that the policy names and a good signature,
+/// SRV-211, SRV-213: with a key that the policy names, no root and a good signature,
 /// only the certificate is the reason.
 #[test]
 fn a_statement_that_names_a_certificate_is_refused() {

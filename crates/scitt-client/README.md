@@ -84,7 +84,7 @@ cosign.
 | `fetch-keys` | Fetches the public keys of a service, unchecked, and its signed [statement about them](#withdrawn-keys) |
 | `register` | Sends a statement, waits for the receipt, checks it against the key you give, and only then saves it. `--resume` goes on after a wait that was too long |
 | `attach` | Puts receipts, also of several services, into a new file with the statement. It checks nothing |
-| `verify` | Checks the issuer's signature, the file or its digest, and [the receipts](#statements-with-receipts) in the statement and in files. Only post-quantum signatures (ML-DSA, FIPS 204) count, unless you say otherwise. It needs no network |
+| `verify` | Checks the issuer's signature by key or by [certificate](#certificates), the file or its digest, and [the receipts](#statements-with-receipts) in the statement and in files. Only post-quantum signatures (ML-DSA, FIPS 204) count, unless you say otherwise. It needs no network |
 | `inspect` | Shows what is in a statement, a receipt or a public key, and checks nothing |
 
 `scitt-client <command> --help` has the options. No command writes over a file.
@@ -195,8 +195,39 @@ RS256). Two options are for what others make today:
   with no subject, or with its time in a CBOR tag, which RFC 8392 leaves out. The
   output names the rule, and `conforming` is `false`. `register` has no such option.
 
-The key of the issuer comes from you, as always. A certificate in the statement is
-not used.
+The key of the issuer comes from you, as always, or a certificate above that in the
+statement: [Certificates](#certificates). `--allow-nonconforming` needs the key.
+
+## Certificates
+
+A service can know you by a certificate, in place of your key. `sign` puts it into
+the statement, with those between it and the root:
+
+```text
+scitt-client sign --key issuer.pem --certificates chain.pem \
+  --issuer https://you.example --subject urn:example:release:2.1 \
+  --out release.statement release.tar.gz
+scitt-client verify --statement release.statement --issuer-root root.pem \
+  --file release.tar.gz --receipt release.receipt --service-key service.pem
+```
+
+- The first certificate in `chain.pem` is that of your key. It should have the issuer
+  as a URI among its alternative names; without that you get a warning, and `verify`
+  refuses the statement. **The certificates are public for ever**, with the names in
+  them.
+- `--issuer-root` takes the certificate that you trust, a root or an issuing one, or
+  several in one file. With `--issuer-purpose OID` the issuer's certificate has to be
+  for that purpose. Without it, an extended key usage has to have code signing if there
+  is one.
+- **The time that counts** is that of the registration, if a receipt that counts shows
+  it: the earliest, if there are several. Without one it is now. The member
+  `certificates` says which it was in `time_from`: `receipt` or `clock`.
+- All certificates below the root have to be signed with ML-DSA (FIPS 204). With
+  `--allow-classical-signatures`, ECDSA, Ed25519 and RSA count, too.
+- Whether a certificate was revoked is not checked.
+
+A wrong certificate ends with status 4 and `chain`, `certificate-time` or
+`certificate-name`.
 
 ## Withdrawn keys
 
@@ -309,7 +340,7 @@ scitt-server does, can be asked with `--resume /entries/<entry>`. The word
 
 ## Not in this version
 
-Certificates in statements, proxies (the variables such as `HTTPS_PROXY` are
+Proxies (the variables such as `HTTPS_PROXY` are
 ignored), access tokens, checkpoints and witnesses, encrypted private keys, and the
 older protocol of scitt-ccf-ledger. The library [`scitt`](https://crates.io/crates/scitt) has
 some of these.

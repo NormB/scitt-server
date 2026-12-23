@@ -12,6 +12,7 @@ checkpoints, beside the classical ones that others use.
 | Module | What it does |
 |---|---|
 | `statement` | Writes, reads and checks signed statements and hash envelopes ([RFC 9995](https://www.rfc-editor.org/rfc/rfc9995.html)), and computes their log entry |
+| `certificate` | Checks the certificates of an issuer ([RFC 5280](https://www.rfc-editor.org/rfc/rfc5280.html), [RFC 9360](https://www.rfc-editor.org/rfc/rfc9360.html)) up to one that the caller trusts, with ML-DSA ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)) by default. It does not check whether one was revoked |
 | `receipt` | Writes, reads and checks receipts ([RFC 9942](https://www.rfc-editor.org/rfc/rfc9942.html)) without a network |
 | `checkpoint` | Signed checkpoints of a log and the cosignatures of its witnesses, in the [C2SP](https://c2sp.org/) formats |
 | `witness` | The decision of a witness on the request of a log ([tlog-witness](https://c2sp.org/tlog-witness@v1.1.0)): it signs a checkpoint only if that extends the last one |

@@ -28,6 +28,7 @@ the sources are in [design.md](design.md); the exact rules in
 | D18 | Two receipts with different algorithms | `GET /entries/{id}?alg=` for the second one | Decided, 2026-12-22 | Low |
 | D19 | Post-quantum required by default | ML-KEM for traffic, ML-DSA for signatures; anything weaker is a named, visible choice | Decided, 2026-12-22 | Loosening: low. Old entries keep their signatures |
 | D20 | A key in a KMS, an HSM or a smart card | A program that gets the message and gives the signature | Working assumption, 2026-12-23 | Low: one more option |
+| D21 | Certificates of issuers | rustls-webpki for the paths; code signing or a purpose that the policy names; nothing in a statement that is not part of the path | Working assumption, 2026-12-23 | Loosening: low. Tightening: high |
 
 ## D1. Build, or join an existing project
 
@@ -410,3 +411,62 @@ only for a change, and whoever has it decides who may register: it is the one th
 most deserves a device.
 
 **Cost later:** low. Other ways to reach a key can be added beside it.
+
+## D21. Certificates of issuers
+
+*Working assumption, 23 December 2026.* The rules are in section 3.10 of the
+specification.
+
+**Every rule starts strict.** A later version can take more: `verify` still agrees
+with every old entry. It cannot take less without calling an entry wrong that an
+earlier version let in.
+
+### Which library checks a path
+
+| Option | For | Against |
+|---|---|---|
+| **a. rustls-webpki, 0.103.17** | Already in the server and the client, for TLS; active; ISC; Rust 1.71; the signatures can be checked by the library that the build has | Made for TLS: it hands out neither the key usage nor the purposes, and does not look at the trusted certificate itself |
+| b. The path validation of AWS-LC or of OpenSSL | Complete | Two implementations with two sets of rules, against LIB-262; not in the interface of aws-lc-rs |
+| c. A parser and a validation of our own | Exactly our rules | A second one to keep right, for hostile input |
+
+**Choice:** a. It parses each certificate, builds the path and checks names,
+signatures, dates, `cA`, path lengths, critical extensions and name constraints.
+What it leaves to its caller are a few lines that find one extension in a
+certificate that it has already read.
+
+### Extended key usage
+
+RFC 9943 says nothing about it. RFC 5280 (section 4.2.1, "Extended Key Usage") says that a certificate with
+the extension must only be used for one of the purposes in it.
+
+| Option | For | Against |
+|---|---|---|
+| a. Ignore it | Every certificate works | The certificate of a web server could sign statements, although its authority says that it is for something else |
+| b. Always require code signing | One rule. [cosign](https://github.com/sigstore/cosign) does this for the certificates that it checks | Refuses certificates without the extension, and authorities with a purpose of their own |
+| **c. If it is there, it has to fit: code signing, or a purpose that the policy names** | Keeps to RFC 5280; a private authority needs no special certificates; an authority's own purpose can be named | Two cases to explain |
+
+**Choice:** c, for every certificate of the path. `anyExtendedKeyUsage` does not
+count, because it says nothing about the use here. If the policy names purposes,
+the issuer's certificate has to have one of them.
+
+### What else was chosen
+
+- **The name.** `iss` has to be a URI name of the certificate, byte for byte. The
+  policy can turn that off for one issuer, and the operator sees a line in capital
+  letters before signing it.
+- **Name constraints.** `webpki` evaluates none for URIs. An authority that is held to
+  some names could still name any issuer, so a path with constraints is refused as
+  long as the name counts. Evaluating them for URIs can come later.
+- **Every authority under a trusted certificate can name any issuer of the rows that
+  share it.** Nothing in a certificate prevents that. An operator who does not want it
+  names an issuing certificate for each issuer, not the root above them.
+- **One table.** The policy has each trusted certificate once, and the rows name it by
+  its SHA-256. One root with ML-DSA-65 takes 7 KB in base64, a row 64 characters.
+- **The time** is that of the registration, and the trusted certificate has to be
+  valid then, too. A statement that is registered stays good when the certificate
+  expires.
+- **ML-DSA** (FIPS 204) in the whole path, unless the row of the issuer has a
+  classical algorithm. Public authorities issue no such certificates yet as far as we
+  know, so the first users are private ones.
+
+**Cost later:** low where a rule is loosened, high where one is tightened.

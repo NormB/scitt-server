@@ -2,7 +2,7 @@
 
 State: 23 December 2026, with 0.1.0. This document gives the reasons. The exact
 rules are in [spec.md](spec.md); where the two differ, the
-specification holds. D1 to D20 are the decisions in
+specification holds. D1 to D21 are the decisions in
 [decisions.md](decisions.md).
 
 How to read the claims: a linked claim was read at that source, in the
@@ -182,13 +182,17 @@ names one issuer (`iss`), how its key is found, and its limits:
 
 | Trust anchor | Stage | Reason |
 |---|---|---|
-| `x5chain` in the protected header, validated to a listed root | First | RFC 9943 section 6 makes `x5t` or `x5chain` support mandatory; sipnab sends it |
+| `x5chain` in the protected header, validated to a listed root or issuing certificate | First | RFC 9943 section 6 makes `x5t` or `x5chain` support mandatory; sipnab sends it |
 | `kid` naming a public key listed in the policy | First | Smallest setup: no certificates |
 | OpenID Connect | Out | RFC 9943 allows it, but keys fetched online cannot be re-checked by an auditor years later |
 
 RFC 9943 does not say how a certificate proves the right to use an `iss`. We
 define it: the row lists `iss` and root together, and by default the leaf
-certificate must carry that `iss` as a URI name. Revocation lists are not
+certificate must carry that `iss` as a URI name. The policy has each certificate
+once, and rows that share it name it by its SHA-256. The certificates are signed with
+ML-DSA (FIPS 204) unless the row allows a classical algorithm, and they are for
+code signing, for a purpose that the row names, or for none in particular (D21).
+Revocation lists are not
 consulted, because an auditor could not repeat the answer; an issuer is
 removed by a new policy.
 
@@ -284,7 +288,8 @@ per million entries (index 46 MB, two sets of 32-byte hashes 64 MB, and
 overhead).
 
 These are classical signatures. With `kid` and ML-DSA-65, the default (D19), a
-statement has 3,464 bytes, with ML-DSA-87 4,815.
+statement has 3,464 bytes, with ML-DSA-87 4,815. Each certificate with ML-DSA-65
+adds about 5.5 KB (measured on the test vectors).
 
 | Per million entries | ML-DSA-65, `kid` | ML-DSA-87, `kid` | ES256, `kid` | ES256, 1 certificate | ES256, 2 certificates |
 |---|---|---|---|---|---|
@@ -493,7 +498,7 @@ its asynchronous client.
 |---|---|---|---|---|
 | [ciborium](https://crates.io/crates/ciborium) | 0.2.2, **January 2024** | Apache-2.0 | 1.58 | Very widely used; no release in almost three years; recent commits are upkeep |
 | [aws-lc-rs](https://crates.io/crates/aws-lc-rs) | 1.20.0, December 2026 | ISC and (Apache-2.0 or ISC) | 1.71 | AWS; active; C code; already in both projects |
-| [rustls-webpki](https://crates.io/crates/rustls-webpki) | 0.103.17, November 2026 | ISC | 1.85 | Active; validates certificate chains |
+| [rustls-webpki](https://crates.io/crates/rustls-webpki) | 0.103.17, November 2026 | ISC | 1.71 | Active; validates certificate chains (D21) |
 | [axum](https://crates.io/crates/axum) | 0.8.9, April 2026 | MIT | 1.80 | Active; already in both projects |
 | [rusqlite](https://crates.io/crates/rusqlite) | 0.44.0, December 2026 | MIT | 1.89 | Active; bundles SQLite, C code |
 

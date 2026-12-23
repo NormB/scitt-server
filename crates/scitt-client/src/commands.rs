@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use scitt::Category;
+use scitt::certificate::{self, KeyPurpose};
 use scitt::client::Options as Limits;
 use scitt::key::{Algorithm, KeyType, PublicKey};
 use scitt::post_quantum::Part;
@@ -14,7 +15,6 @@ use scitt::receipt::{Receipt, TrustedLog};
 use scitt::signer::{Signer as _, SigningKey};
 use scitt::statement::{
     self, CoseStatement, Draft, HashAlgorithm, HashOnlyProfile, ProfileError, Statement,
-    VerifiedCose,
 };
 use scitt_client::{
     Client, Error, MAX_KEYS_STATEMENT_LEN, Roots, Settings, signs_post_quantum_receipts,
@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 use crate::attach::{self, Attach};
 use crate::digest::{self, GivenDigest, hash_name};
 use crate::files::{self, NewFile};
+use crate::issuer::{Issuer, Signed};
 use crate::keys::{self, KeyStates, KeysStatement, Newness, State, StatesOptions};
 use crate::receipts::{self, Checked, MAX_RECEIPTS, Outcome, ReceiptOptions, Registration, Source};
 use crate::report::{Exit, Failure, Members, cbor_to_json, hex, map_to_json, members};
@@ -34,6 +35,12 @@ const CLASSICAL_TLS: &str = "--allow-classical-tls: the connection may be withou
 
 const CLASSICAL_KEY: &str = "This key is classical: its signatures are not post-quantum \
     (ML-DSA, FIPS 204), and a service can refuse them.";
+
+const CLASSICAL_CERTIFICATE: &str = "One of the certificates is signed with a classical \
+    algorithm, so it is not post-quantum (ML-DSA, FIPS 204), and a service can refuse it.";
+
+const NOT_IN_CERTIFICATE: &str = "Your certificate does not have the issuer as a URI among its \
+    alternative names, so a service or a reader refuses the statement unless told otherwise.";
 
 const AFTER_HELP: &str = "\
 Every command prints one JSON object. If it fails, a sentence goes to standard error, too.
@@ -63,8 +70,7 @@ Post-quantum is ML-KEM (FIPS 203) for the connection and ML-DSA (FIPS 204) for
 signatures. Both are needed unless an option that starts with --allow-classical
 says otherwise. Many services and issuers have neither yet.
 
-Not in this version: certificates, proxies, access tokens, checkpoints and
-witnesses.";
+Not in this version: proxies, access tokens, checkpoints and witnesses.";
 
 /// Signs statements about files, registers them with a SCITT transparency
 /// service, and checks the receipts. Post-quantum by default: ML-KEM (FIPS 203)
@@ -140,6 +146,10 @@ pub(crate) struct Sign {
     /// The media type of the file, for example application/json
     #[arg(long, value_name = "TYPE")]
     content_type: Option<String>,
+    /// Your certificate, for a service that knows you by it, and those between
+    /// it and the root, in this order in one file. All are public for ever
+    #[arg(long, value_name = "PEM")]
+    certificates: Option<PathBuf>,
     /// The file for the statement
     #[arg(long, value_name = "STATEMENT")]
     out: PathBuf,
@@ -312,8 +322,22 @@ pub(crate) struct Verify {
     statement: PathBuf,
     /// The public key of the issuer. It must have come to you in a way you
     /// trust
+    #[arg(
+        long,
+        value_name = "PEM",
+        required_unless_present = "issuer_root",
+        conflicts_with = "issuer_root"
+    )]
+    issuer_key: Option<PathBuf>,
+    /// In place of the key: the certificate, or several in one file, under which
+    /// the one in the statement has to be. It must have come to you in a way you
+    /// trust
     #[arg(long, value_name = "PEM")]
-    issuer_key: PathBuf,
+    issuer_root: Option<PathBuf>,
+    /// Require a certificate for this purpose, an object identifier such as
+    /// 1.3.6.1.5.5.7.3.36. Can be repeated: one of them is enough
+    #[arg(long, value_name = "OID", requires = "issuer_root")]
+    issuer_purpose: Vec<KeyPurpose>,
     /// The file that the statement is about
     #[arg(long, value_name = "FILE")]
     file: Option<PathBuf>,
@@ -329,7 +353,7 @@ pub(crate) struct Verify {
     allow_classical_signatures: bool,
     /// Take a statement that breaks a rule of RFC 9943, such as one without a
     /// subject, or with its time in a CBOR tag. The output names the rule
-    #[arg(long)]
+    #[arg(long, conflicts_with = "issuer_root")]
     allow_nonconforming: bool,
     /// Does nothing: this is the default now
     #[arg(long, conflicts_with = "allow_classical_signatures")]
@@ -429,11 +453,30 @@ fn sign(options: &Sign) -> Result<Members, Failure> {
     let mut draft =
         Draft::hash_envelope(&options.issuer, &options.subject, digest.hash, &digest.bytes)
             .map_err(wrong)?
-            .key(key.public_key())
             .issued_at(i64::try_from(now.as_secs()).unwrap_or(i64::MAX));
     if let Some(content_type) = &options.content_type {
         draft = draft.preimage_content_type(content_type.as_str());
     }
+    let mut warnings = key_warnings(key.public_key());
+    draft = match &options.certificates {
+        None => draft.key(key.public_key()),
+        Some(path) => {
+            let certificates = files::read_certificates(path)?;
+            let name = path.display().to_string();
+            let own = certificate::key(&certificates[0]).map_err(|e| Failure::input(&name, e))?;
+            if own != *key.public_key() {
+                let message = format!("the first certificate in {name} is not one for your key");
+                return Err(Failure::new(Exit::Input, "key", message));
+            }
+            if !certificate::names(&certificates[0], &options.issuer) {
+                warnings.push(NOT_IN_CERTIFICATE);
+            }
+            if !certificates.iter().all(|found| certificate::is_post_quantum(found)) {
+                warnings.push(CLASSICAL_CERTIFICATE);
+            }
+            draft.certificates(certificates)
+        }
+    };
     let unsigned = draft.prepare(algorithm).map_err(wrong)?;
     let bytes = unsigned.sign_with(&key)?;
     let statement = Statement::read(&bytes).map_err(wrong)?;
@@ -446,7 +489,6 @@ fn sign(options: &Sign) -> Result<Members, Failure> {
     file.write(&bytes)?;
     file.keep()?;
 
-    let mut warnings = key_warnings(key.public_key());
     warnings.extend(options.digest.iter().flat_map(|digest| digest.warnings(digest::TO_SIGN)));
     let mut out = statement_to_json(statement.cose());
     out.insert("statement".to_owned(), shown(&options.out));
@@ -640,18 +682,20 @@ fn register(options: &Register) -> Result<Members, Failure> {
 
 /// Reads a statement. The second part is the rule of RFC 9943 that it breaks, if
 /// the user allows that.
-fn read_statement(options: &Verify) -> Result<(CoseStatement, Option<scitt::Error>), Failure> {
+fn read_statement(
+    options: &Verify,
+) -> Result<(CoseStatement, Result<Statement, scitt::Error>), Failure> {
     let bytes = files::read(&options.statement, statement::MAX_LEN)?;
     let name = options.statement.display().to_string();
     let error = match Statement::read(&bytes) {
-        Ok(statement) => return Ok((statement.cose().clone(), None)),
+        Ok(statement) => return Ok((statement.cose().clone(), Ok(statement))),
         Err(error) => error,
     };
     match CoseStatement::read(&bytes) {
         // A receipt is signed by a log, and says nothing of an issuer.
         Ok(cose) if !Source::is_receipt(&cose) => {
             if options.allow_nonconforming {
-                return Ok((cose, Some(error)));
+                return Ok((cose, Err(error)));
             }
             let hint = "--allow-nonconforming checks the signature all the same";
             Err(Failure::input(&name, error).and(hint))
@@ -665,12 +709,10 @@ fn verify(options: &Verify) -> Result<Members, Failure> {
         say which service you trust.";
     const DEFAULT: &str = "--require-post-quantum does nothing: it is the default now, and a later \
         version will not have the option.";
-    let (statement, broken) = read_statement(options)?;
-    let mut issuer_keys = files::read_public_keys(&options.issuer_key)?;
-    let (Some(issuer_key), true) = (issuer_keys.pop(), issuer_keys.is_empty()) else {
-        let message = "the file with the issuer's key has several keys";
-        return Err(Failure::new(Exit::Input, "key", message));
-    };
+    let (statement, conforming) = read_statement(options)?;
+    let broken = conforming.as_ref().err().copied();
+    let roots = options.issuer_root.as_deref();
+    let issuer = Issuer::read(options.issuer_key.as_deref(), roots, &options.issuer_purpose)?;
     let services = options.receipts.services()?;
     let sources = options.receipts.sources(&statement)?;
 
@@ -699,13 +741,19 @@ fn verify(options: &Verify) -> Result<Members, Failure> {
     }
 
     let mut claims = Claims::default();
-    let signed = check_statement(options, &statement, &issuer_key, broken, &mut claims);
     let mut out = Members::new();
+    let entry = statement.entry();
+    let allowed = options.allow_classical_signatures;
+    let checked: Vec<Checked<'_>> =
+        sources.iter().map(|source| source.check(&entry, &services, allowed)).collect();
+    // Certificates have to be valid when the statement was registered.
+    let registered = checked.iter().filter_map(Checked::registered_at).min();
+    let signed = match &conforming {
+        Ok(statement) => issuer.check(statement, registered, allowed, &mut claims, &mut out),
+        Err(_) => issuer.check_cose(&statement, allowed, &mut claims),
+    };
+    let signed = signed.and_then(|signed| check_statement(options, &signed, broken, &mut claims));
     let ended = signed.and_then(|()| {
-        let entry = statement.entry();
-        let allowed = options.allow_classical_signatures;
-        let checked: Vec<Checked<'_>> =
-            sources.iter().map(|source| source.check(&entry, &services, allowed)).collect();
         if sources.is_empty() {
             claims.not_proven("registered", "No receipt was given, so none was checked.");
         }
@@ -724,7 +772,7 @@ fn verify(options: &Verify) -> Result<Members, Failure> {
         claims.receipt = None;
         let receipts = sources.iter().zip(&checked).enumerate();
         let receipts = receipts.map(|(at, (source, checked))| source.to_json(at + 1, checked));
-        out = statement_to_json(&statement);
+        out.append(&mut statement_to_json(&statement));
         // `signatures` says it of each. Here it would look like the answer for
         // all of them.
         out.remove("post_quantum");
@@ -826,35 +874,15 @@ fn in_doubt(failure: Failure, states: &KeyStates, key: &[u8; 32]) -> Failure {
     ))
 }
 
-/// Checks the signature of the issuer, and the file or digest if there is one, up
-/// to the first check that fails.
+/// Checks the file or digest if there is one, for a statement whose issuer is
+/// checked.
 fn check_statement(
     options: &Verify,
-    statement: &CoseStatement,
-    issuer_key: &PublicKey,
+    signed: &Signed<'_>,
     broken: Option<scitt::Error>,
     claims: &mut Claims,
 ) -> Result<(), Failure> {
-    let verified = statement
-        .verify(issuer_key)
-        .map_err(|error| Failure::check("the signature of the issuer", error))?;
-    if options.allow_classical_signatures || verified.algorithm().is_post_quantum() {
-        claims.proven(
-            "issuer-signature",
-            "The holder of the issuer key that you gave signed this statement.",
-        );
-    } else {
-        claims.not_proven(
-            "issuer-signature",
-            "That the holder of the issuer key signed this statement. The signature verifies, and \
-             it is classical: it counts only with --allow-classical-signatures.",
-        );
-    }
-    claims.signed(Part::Statement, verified.algorithm());
-    claims.not_proven(
-        "issuer-identity",
-        "That this key belongs to the issuer that the statement names. You say so by giving it.",
-    );
+    claims.signed(Part::Statement, signed.algorithm);
     claims.not_proven("truth", "That what the issuer states is true.");
     if let Some(rule) = broken {
         let text =
@@ -863,7 +891,7 @@ fn check_statement(
     }
 
     if let Some(path) = &options.file {
-        let (hash, digest) = digest_of(&verified)?;
+        let (hash, digest) = digest_of(signed)?;
         if files::digest(path, hash)? != digest {
             let message = format!("{} is not the file of this statement", path.display());
             return Err(Failure::new(Exit::Check, "file-digest", message));
@@ -872,7 +900,7 @@ fn check_statement(
         return Ok(());
     }
     if let Some(given) = &options.digest {
-        let (hash, digest) = digest_of(&verified)?;
+        let (hash, digest) = digest_of(signed)?;
         if hash != given.hash {
             let message = format!(
                 "the statement has a {} digest, and you gave one of {}: they cannot be compared",
@@ -894,10 +922,9 @@ fn check_statement(
 }
 
 /// The digest that a statement is about.
-fn digest_of<'a>(verified: &VerifiedCose<'a>) -> Result<(HashAlgorithm, &'a [u8]), Failure> {
-    let envelope = verified
-        .hash_envelope()
-        .map_err(|error| Failure::check("the digest in the statement", error))?;
+fn digest_of<'a>(signed: &Signed<'a>) -> Result<(HashAlgorithm, &'a [u8]), Failure> {
+    let envelope =
+        signed.envelope.map_err(|error| Failure::check("the digest in the statement", error))?;
     envelope.ok_or_else(|| {
         let message = "the statement holds content of its own, and no digest of a file";
         Failure::new(Exit::Check, "content-payload", message)
@@ -906,22 +933,24 @@ fn digest_of<'a>(verified: &VerifiedCose<'a>) -> Result<(HashAlgorithm, &'a [u8]
 
 /// What is proven and what is not, each with a word for programs.
 #[derive(Default)]
-struct Claims {
+pub(crate) struct Claims {
     proven: Vec<Value>,
     not_proven: Vec<Value>,
     /// The signatures that verify, each with the number of its receipt.
     signatures: Vec<(Part, Algorithm, Option<usize>)>,
+    /// Whether a certificate is signed with a classical algorithm.
+    pub(crate) classical_path: bool,
     /// The number of the receipt that the next claims are about, from 1.
     receipt: Option<usize>,
 }
 
 impl Claims {
-    fn proven(&mut self, what: &str, text: &str) {
+    pub(crate) fn proven(&mut self, what: &str, text: &str) {
         let claim = self.claim(what, text);
         self.proven.push(claim);
     }
 
-    fn not_proven(&mut self, what: &str, text: &str) {
+    pub(crate) fn not_proven(&mut self, what: &str, text: &str) {
         let claim = self.claim(what, text);
         self.not_proven.push(claim);
     }
@@ -956,7 +985,8 @@ impl Claims {
         };
         let named = self.signatures.iter().filter(classical);
         let named = named.map(|(part, found, _)| format!("{part} ({})", algorithm_name(*found)));
-        named.collect::<Vec<_>>().join(", ")
+        let path = self.classical_path.then(|| Part::Certificates.to_string());
+        named.chain(path).collect::<Vec<_>>().join(", ")
     }
 
     /// What a receipt shows and does not show, for a statement with this

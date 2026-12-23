@@ -16,6 +16,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use scitt::certificate::{self, TrustAnchor};
 use scitt::checkpoint::KeyLine;
 use scitt::key::{Algorithm, KeyType, PublicKey};
 use scitt_server::witness::{self, EvidenceKind, Witness, WitnessOptions};
@@ -28,7 +29,7 @@ use signer_command::KeyOptions;
 const MISSING: &str = "\
 A log has no witnesses unless its policy names them (--witnesses): without \
 them nothing shows that everybody sees the same log. This version cannot remove \
-a statement, and has no certificates of issuers.";
+a statement.";
 
 const WITNESS_LIMITS: &str = "\
 A witness that the operator of the log runs adds nothing. A witness does not \
@@ -543,6 +544,17 @@ struct Issuers {
     /// log says so.
     #[arg(long, num_args = 2, value_names = ["NAME", "KEY_FILE"])]
     classical_issuer: Vec<String>,
+    /// Who may register by certificate: the issuer's name (`iss`) and a PEM file
+    /// with the certificate, of a root or of an issuing authority, under which
+    /// the issuer's own certificate is. That has the name as a URI. Can be
+    /// repeated.
+    #[arg(long, num_args = 2, value_names = ["NAME", "CERTIFICATE_FILE"])]
+    issuer_root: Vec<String>,
+    /// The same with a classical root, and with classical keys of the issuer.
+    /// These signatures are not post-quantum, and the signed policy in the log
+    /// says so.
+    #[arg(long, num_args = 2, value_names = ["NAME", "CERTIFICATE_FILE"])]
+    classical_issuer_root: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -686,11 +698,17 @@ fn init(
     for file in operators {
         setup = setup.operator(read_public_key(file)?);
     }
-    for (name, key) in read_issuers(&issuers.issuer)? {
+    for (name, key) in read_pairs(&issuers.issuer, read_public_key)? {
         setup = setup.issuer(&name, key);
     }
-    for (name, key) in read_issuers(&issuers.classical_issuer)? {
+    for (name, key) in read_pairs(&issuers.classical_issuer, read_public_key)? {
         setup = setup.classical_issuer(&name, key);
+    }
+    for (name, root) in read_pairs(&issuers.issuer_root, read_root)? {
+        setup = setup.issuer_root(&name, root);
+    }
+    for (name, root) in read_pairs(&issuers.classical_issuer_root, read_root)? {
+        setup = setup.classical_issuer_root(&name, root);
     }
     scitt_server::init(data, &setup)?;
     let service = Service::open(data)?;
@@ -722,15 +740,29 @@ fn init(
     Ok(())
 }
 
-/// Reads pairs of a name and a file with a public key.
-fn read_issuers(pairs: &[String]) -> Result<Vec<(String, PublicKey)>, String> {
-    let read = |[name, file]: &[String; 2]| Ok((name.clone(), read_public_key(Path::new(file))?));
+/// Reads pairs of a name and a file, and the file with `read`.
+fn read_pairs<T>(
+    pairs: &[String],
+    read: impl Fn(&Path) -> Result<T, String>,
+) -> Result<Vec<(String, T)>, String> {
+    let read = |[name, file]: &[String; 2]| Ok((name.clone(), read(Path::new(file))?));
     pairs.as_chunks::<2>().0.iter().map(read).collect()
 }
 
 fn read_public_key(file: &Path) -> Result<PublicKey, String> {
     let pem = std::fs::read_to_string(file).map_err(|error| format!("{}: {error}", file.display()));
     PublicKey::from_pem(&pem?).map_err(|error| format!("{}: {error}", file.display()))
+}
+
+/// Reads the one certificate in a PEM file.
+fn read_root(file: &Path) -> Result<TrustAnchor, String> {
+    let of_file = |error: String| format!("{}: {error}", file.display());
+    let pem = std::fs::read_to_string(file).map_err(|error| of_file(error.to_string()))?;
+    let found = certificate::read_pem(&pem).map_err(|error| of_file(error.to_string()))?;
+    let [der] = found.as_slice() else {
+        return Err(of_file("there is more than one certificate in it".to_owned()));
+    };
+    TrustAnchor::from_der(der).map_err(|error| of_file(error.to_string()))
 }
 
 fn read(path: &Path) -> Result<Vec<u8>, String> {
@@ -750,11 +782,17 @@ fn next_policy(
     for name in remove {
         changes = changes.without_issuer(name);
     }
-    for (name, key) in read_issuers(&issuers.issuer)? {
+    for (name, key) in read_pairs(&issuers.issuer, read_public_key)? {
         changes = changes.issuer(&name, key);
     }
-    for (name, key) in read_issuers(&issuers.classical_issuer)? {
+    for (name, key) in read_pairs(&issuers.classical_issuer, read_public_key)? {
         changes = changes.classical_issuer(&name, key);
+    }
+    for (name, root) in read_pairs(&issuers.issuer_root, read_root)? {
+        changes = changes.issuer_root(&name, root);
+    }
+    for (name, root) in read_pairs(&issuers.classical_issuer_root, read_root)? {
+        changes = changes.classical_issuer_root(&name, root);
     }
     let json = scitt_server::next_policy(data, &changes)?;
     let classical = scitt_server::classical_issuers(json.as_bytes())?;

@@ -5,8 +5,9 @@
 use aws_lc_rs::digest::{Context, SHA256, SHA384, SHA512};
 use aws_lc_rs::signature::{
     ECDSA_P256_SHA256_FIXED, ECDSA_P384_SHA384_FIXED, ED25519, ML_DSA_44, ML_DSA_65, ML_DSA_87,
-    ParsedPublicKey, RSA_PKCS1_2048_8192_SHA256, RSA_PSS_2048_8192_SHA256,
-    RSA_PSS_2048_8192_SHA384, RSA_PSS_2048_8192_SHA512, VerificationAlgorithm,
+    ParsedPublicKey, RSA_PKCS1_2048_8192_SHA256, RSA_PKCS1_2048_8192_SHA384,
+    RSA_PKCS1_2048_8192_SHA512, RSA_PSS_2048_8192_SHA256, RSA_PSS_2048_8192_SHA384,
+    RSA_PSS_2048_8192_SHA512, UnparsedPublicKey, VerificationAlgorithm,
 };
 
 use super::{KeyError, Scheme};
@@ -88,6 +89,15 @@ impl VerifyingKey {
         let key = match (self, scheme) {
             (Self::Usual(key), Scheme::Usual) => key,
             (Self::Rsa(keys), Scheme::RsaPkcs1) => &keys.pkcs1,
+            // Only in certificates.
+            (Self::Rsa(keys), Scheme::RsaPkcs1Sha384) => {
+                let key = UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA384, &keys.pkcs1);
+                return key.verify(message, signature).is_ok();
+            }
+            (Self::Rsa(keys), Scheme::RsaPkcs1Sha512) => {
+                let key = UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA512, &keys.pkcs1);
+                return key.verify(message, signature).is_ok();
+            }
             (Self::Rsa(keys), Scheme::RsaPss(hash)) => match hash {
                 HashAlgorithm::Sha256 => &keys.pss_sha256,
                 HashAlgorithm::Sha384 => &keys.pss_sha384,
