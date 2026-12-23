@@ -1,0 +1,284 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The scitt-server contributors
+//! Reads of the log beside the one writer.
+//!
+//! A reader sees in the database what is committed, and that can be more than
+//! what may leave the process: the line in the anchor file comes after the
+//! commit (SRV-304). So the writer says here which state is published, and each
+//! read is held to it. Entries and full tiles never change, and a tile that is
+//! not full only gets longer, so a read at an older size stays right while the
+//! log grows.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+
+use rusqlite::Connection;
+use scitt::receipt::InclusionProof;
+use scitt::tree::{Hash, leaf_hash, verify_inclusion};
+
+use crate::Error;
+use crate::store::{self, Entry};
+use crate::tiles::{HASHES, Nodes, Request};
+
+/// The connections that are kept for the next reads.
+const IDLE_CONNECTIONS: usize = 64;
+
+/// The size and the root of a checkpoint that is out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct State {
+    pub(crate) size: u64,
+    pub(crate) root: Hash,
+}
+
+/// What the writer tells the readers.
+#[derive(Debug)]
+pub(crate) struct Published {
+    /// The newest state, and the newest that enough witnesses have signed.
+    states: RwLock<(State, Option<State>)>,
+    failure: OnceLock<Error>,
+}
+
+impl Published {
+    pub(crate) const fn new(state: State) -> Self {
+        Self { states: RwLock::new((state, Some(state))), failure: OnceLock::new() }
+    }
+
+    /// `witnessed` is the newest state that enough witnesses have signed, or
+    /// `newest` if nobody asks for them.
+    pub(crate) fn set(&self, newest: State, witnessed: Option<State>) -> Result<(), Error> {
+        *self.states.write().map_err(|_| store::poisoned())? = (newest, witnessed);
+        Ok(())
+    }
+
+    /// The newest state, or why nobody can rely on the log any more.
+    pub(crate) fn get(&self) -> Result<State, Error> {
+        Ok(self.states()?.0)
+    }
+
+    /// The state for the receipt of the entry at `index`: the newest that enough
+    /// witnesses have signed, if that has the entry, or the newest of all.
+    pub(crate) fn covering(&self, index: u64) -> Result<State, Error> {
+        let (newest, witnessed) = self.states()?;
+        Ok(witnessed.filter(|state| state.size > index).unwrap_or(newest))
+    }
+
+    fn states(&self) -> Result<(State, Option<State>), Error> {
+        if let Some(error) = self.failure.get() {
+            return Err(error.clone());
+        }
+        Ok(*self.states.read().map_err(|_| store::poisoned())?)
+    }
+
+    /// Ends all use of the log. The first reason stays.
+    pub(crate) fn fail(&self, error: Error) {
+        let _ = self.failure.set(error);
+    }
+
+    pub(crate) fn failure(&self) -> Option<&Error> {
+        self.failure.get()
+    }
+}
+
+/// Connections to the database that only read, one for each read at a time.
+#[derive(Debug)]
+pub(crate) struct Readers {
+    database: PathBuf,
+    idle: Mutex<Vec<Connection>>,
+    nodes: Nodes,
+    published: Arc<Published>,
+}
+
+impl Readers {
+    pub(crate) fn new(database: &Path, published: Arc<Published>) -> Self {
+        Self {
+            database: database.to_owned(),
+            idle: Mutex::default(),
+            nodes: Nodes::default(),
+            published,
+        }
+    }
+
+    pub(crate) const fn published(&self) -> &Arc<Published> {
+        &self.published
+    }
+
+    /// Runs `read` with a connection of its own and the newest state.
+    fn with<T>(
+        &self,
+        read: impl FnOnce(&Connection, State) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let state = self.published.get()?;
+        let idle = || store::lock(&self.idle);
+        let kept = idle()?.pop();
+        let db = kept.map_or_else(|| store::open_to_read(&self.database), Ok)?;
+        let found = read(&db, state)?;
+        let mut idle = idle()?;
+        if idle.len() < IDLE_CONNECTIONS {
+            idle.push(db);
+        }
+        Ok(found)
+    }
+
+    /// The entry with this identifier.
+    pub(crate) fn find(&self, id: &Hash) -> Result<Option<Entry>, Error> {
+        self.with(|db, state| Ok(store::find(db, id)?.filter(|entry| entry.index < state.size)))
+    }
+
+    /// The entry with this identifier, and its proof in the tree that
+    /// [`covering`](Published::covering) gives.
+    pub(crate) fn find_with_proof(
+        &self,
+        id: &Hash,
+    ) -> Result<Option<(Entry, InclusionProof)>, Error> {
+        self.with(|db, state| {
+            let found = store::find(db, id)?.filter(|entry| entry.index < state.size);
+            let prove = |entry: Entry| {
+                let proof = proof(
+                    (&self.nodes, db),
+                    self.published.covering(entry.index)?,
+                    entry.index,
+                    id,
+                )?;
+                Ok((entry, proof))
+            };
+            found.map(prove).transpose()
+        })
+    }
+
+    /// The proof of the entry `id` at `index` in the tree of `state`, which is
+    /// published.
+    pub(crate) fn proof(
+        &self,
+        state: State,
+        index: u64,
+        id: &Hash,
+    ) -> Result<InclusionProof, Error> {
+        self.with(|db, _| proof((&self.nodes, db), state, index, id))
+    }
+
+    /// The newest checkpoint that enough witnesses have signed, if there is one.
+    pub(crate) fn witnessed_checkpoint(&self) -> Result<Option<Vec<u8>>, Error> {
+        let Some(state) = self.published.states()?.1 else { return Ok(None) };
+        self.with(|db, _| store::checkpoint_of(db, Some(state.size)))
+    }
+
+    /// The checkpoint of this size, or the newest.
+    pub(crate) fn checkpoint(&self, size: Option<u64>) -> Result<Option<Vec<u8>>, Error> {
+        self.with(|db, state| {
+            let size = size.unwrap_or(state.size);
+            if size > state.size { Ok(None) } else { store::checkpoint_of(db, Some(size)) }
+        })
+    }
+
+    pub(crate) fn tile(&self, request: &Request) -> Result<Option<Vec<u8>>, Error> {
+        self.with(
+            |db, state| {
+                if request.is_within(state.size) { request.load(db) } else { Ok(None) }
+            },
+        )
+    }
+
+    /// The statements from 256 * `number` on, up to 256: an array of CBOR with
+    /// their times. And whether they are so many. They are copied once, from the
+    /// database, because an answer can be long.
+    pub(crate) fn statements(&self, number: u64) -> Result<Option<(Vec<u8>, bool)>, Error> {
+        self.with(|db, state| {
+            let first = number.saturating_mul(HASHES);
+            let count = state.size.saturating_sub(first).min(HASHES);
+            if count == 0 {
+                return Ok(None);
+            }
+            let sql = "SELECT time, statement FROM entry
+                WHERE number >= ?1 AND number < ?2 ORDER BY number";
+            let mut query = db.prepare(sql)?;
+            let mut rows = query.query([first, first + count])?;
+            let (mut found, mut bytes) = (0, Vec::new());
+            cbor_head(&mut bytes, ARRAY, count);
+            while let Some(row) = rows.next()? {
+                let statement = row.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?;
+                if found == 0 {
+                    // The statements of an issuer are about as long as each other.
+                    let expected = (statement.len() as u64 + 32).saturating_mul(count);
+                    bytes.reserve(usize::try_from(expected).unwrap_or(0));
+                }
+                add_statement(&mut bytes, row.get(0)?, statement);
+                found += 1;
+            }
+            if found != count {
+                return Err(Error::new(format!("entries are missing after entry {first}")));
+            }
+            Ok(Some((bytes, count == HASHES)))
+        })
+    }
+}
+
+/// Major types of CBOR.
+const NUMBER: u8 = 0;
+const BYTES: u8 = 2;
+const ARRAY: u8 = 4;
+
+/// A file with up to 256 statements, as [`Readers::statements`] gives it.
+pub(crate) fn statements_file(entries: &[Entry]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    cbor_head(&mut bytes, ARRAY, entries.len() as u64);
+    for entry in entries {
+        add_statement(&mut bytes, entry.time, &entry.statement);
+    }
+    bytes
+}
+
+fn add_statement(bytes: &mut Vec<u8>, time: u64, statement: &[u8]) {
+    cbor_head(bytes, ARRAY, 2);
+    cbor_head(bytes, NUMBER, time);
+    cbor_head(bytes, BYTES, statement.len() as u64);
+    bytes.extend_from_slice(statement);
+}
+
+/// The head of a value in CBOR, in its shortest form (RFC 8949 section 3).
+fn cbor_head(bytes: &mut Vec<u8>, major: u8, number: u64) {
+    let major = major << 5;
+    let all = number.to_be_bytes();
+    let (info, skip) = match number {
+        0..24 => return bytes.push(major | all[7]),
+        24..0x100 => (24, 7),
+        0x100..0x1_0000 => (25, 6),
+        0x1_0000..0x1_0000_0000 => (26, 4),
+        _ => (27, 0),
+    };
+    bytes.push(major | info);
+    bytes.extend_from_slice(&all[skip..]);
+}
+
+/// A proof that leads to the published root. A start does not read all tiles of
+/// a long log, so a tile that a disk changed is found here, before a receipt is
+/// signed.
+fn proof(
+    (nodes, db): (&Nodes, &Connection),
+    state: State,
+    index: u64,
+    id: &Hash,
+) -> Result<InclusionProof, Error> {
+    let path = nodes.path(db, state.size, index)?;
+    verify_inclusion(&leaf_hash(id), index, state.size, &path, &state.root)
+        .map_err(|error| Error::new(format!("the tiles do not prove entry {index}: {error}")))?;
+    Ok(InclusionProof::new(index, state.size, path))
+}
+
+#[cfg(test)]
+mod tests {
+    use ciborium::Value;
+
+    use super::*;
+
+    #[test]
+    fn the_heads_of_cbor_are_those_of_ciborium() {
+        for bits in 0..64 {
+            for number in [(1 << bits) - 1, 1 << bits, 23, 24, 255, 256, 65_535, u64::MAX] {
+                let (mut own, mut other) = (Vec::new(), Vec::new());
+                cbor_head(&mut own, NUMBER, number);
+                ciborium::into_writer(&Value::from(number), &mut other).expect("a vector");
+                assert_eq!(own, other, "{number}");
+            }
+        }
+    }
+}

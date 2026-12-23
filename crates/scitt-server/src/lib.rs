@@ -45,6 +45,8 @@ compile_error!("scitt-server needs Unix: it checks who can read a private key");
 
 mod anchor;
 mod batch;
+#[cfg(test)]
+mod capacity;
 mod checkpoint;
 mod copies;
 mod cosigners;
@@ -55,7 +57,9 @@ mod metrics;
 mod outgoing;
 mod policy;
 mod rates;
+mod reader;
 mod roots;
+mod scan;
 mod service;
 mod store;
 mod tiles;

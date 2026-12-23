@@ -4,7 +4,7 @@
 use std::fmt::Display;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use scitt::Category;
@@ -12,13 +12,13 @@ use scitt::certificate::TrustAnchor;
 use scitt::checkpoint::KeyLine;
 use scitt::client::ServiceUrl;
 use scitt::key::{Algorithm, KeyType, PublicKey};
-use scitt::receipt::{LogClaims, UnsignedReceipt};
+use scitt::receipt::{InclusionProof, LogClaims, UnsignedReceipt};
 use scitt::signer::{self, SigningKey};
 use scitt::statement::Statement;
 use scitt::tree::Hash;
 use tokio::sync::Notify;
 
-use crate::batch::{self, Place, Queue};
+use crate::batch::{Place, Writer};
 use crate::checkpoint::{self, Role, Signer};
 use crate::cosigners::{Cosigners, WitnessAccess};
 use crate::files::{self, PrivateKeys, WriteLock};
@@ -28,8 +28,9 @@ use crate::policy::{
     self, Change, KeyState, Keys, KnownBy, NewIssuer, Next, Policy, ReceiptKey, Rules,
 };
 use crate::rates::{ClientLimits, Rates};
-use crate::roots;
-use crate::store::{self, Entry, Maker, New, Standing, Store};
+use crate::reader::{Readers, State};
+use crate::scan::{self, Background, Rest};
+use crate::store::{self, Entry, Maker, New, SharedStore, Standing, Store};
 use crate::tiles::Request;
 use crate::{Error, Refusal, RegisterError};
 
@@ -600,7 +601,7 @@ pub fn apply(
     change: Change,
     statement: &[u8],
 ) -> Result<Applied, Error> {
-    let mut log = OpenLog::open(directory, anchor)?;
+    let mut log = OpenLog::open(directory, anchor, scan::RECENT)?;
     let statement = store::read_stored(statement)?;
     if Change::of(statement.cose().payload().unwrap_or_default())? != change {
         return Err(Error::new("the statement is of another type"));
@@ -608,7 +609,7 @@ pub fn apply(
     log.ask_witnesses(access)?;
     let (id, form) = policy::registered(&statement);
     if log.rules.policy.is_own(&statement)
-        && let Some(Entry { index, .. }) = log.store.find(&id)?
+        && let Some((index, _)) = log.store.locate(&id)?
     {
         let what = match change {
             Change::Policy => "policy",
@@ -638,7 +639,10 @@ pub fn apply(
             }
         }
     }
-    let next = log.rules.check(&statement, || log.store.state())?;
+    let next = log.rules.check(&statement, || {
+        let State { size, root } = log.store.published().get()?;
+        Ok((size, root))
+    })?;
     let (keys, leaving) = if let Next::Keys(keys) = &next {
         read_receipt_keys(directory, keys)?;
         (keys, log.rules.keys.leaving(keys))
@@ -719,12 +723,16 @@ struct OpenLog {
     rules: Rules,
     anchor: PathBuf,
     cosigners: Cosigners,
+    /// What was not read yet.
+    rest: Rest,
     /// The last field, so that it is given back after the database is closed.
     lock: WriteLock,
 }
 
 impl OpenLog {
-    fn open(directory: &Path, anchor: Option<&Path>) -> Result<Self, Error> {
+    /// Reads the newest entries, about `most`, or all if the check beside an
+    /// earlier service found something.
+    fn open(directory: &Path, anchor: Option<&Path>, most: u64) -> Result<Self, Error> {
         let database = directory.join(files::DATABASE);
         if !database.is_file() {
             let text = format!("{}: there is no log here", directory.display());
@@ -733,11 +741,21 @@ impl OpenLog {
         let lock = WriteLock::take(directory)?;
         let mut store = Store::open(&database)?;
         let rules = store.rules()?;
-        store.check(&rules)?;
+        let damage = directory.join(files::DAMAGE);
+        let most = if damage.exists() { u64::MAX } else { most };
+        let mut rest = store.check(&rules, most)?;
         let anchor = anchor.map_or_else(|| store.anchor_path(), |path| Ok(path.to_owned()))?;
         let cosigners = Cosigners::new(&rules)?;
-        store.confirm(&anchor, cosigners.can_ask())?;
-        Ok(Self { store, rules, anchor, cosigners, lock })
+        store.confirm(&anchor, cosigners.can_ask(), most == u64::MAX)?;
+        // A new file can take the place of one that does not know the log.
+        if matches!(store.standing()?, Standing::Confirmed | Standing::Unasked(None)) {
+            rest.anchors = store.older_anchors();
+        }
+        if most == u64::MAX {
+            // Somebody has repaired the log.
+            files::replace(&damage, "")?;
+        }
+        Ok(Self { store, rules, anchor, cosigners, rest, lock })
     }
 
     fn ask_witnesses(&mut self, access: &WitnessAccess) -> Result<(), Error> {
@@ -776,15 +794,19 @@ impl OpenLog {
 /// a time.
 #[derive(Debug)]
 pub struct Service {
-    pub(crate) store: Mutex<Store>,
-    queue: Queue,
+    /// The check of the entries that the start did not read.
+    _background: Option<Background>,
+    readers: Readers,
+    writer: Writer,
+    /// After all that only read: the last connection that is closed moves the
+    /// write-ahead log into the database, and has to be one that can write.
+    pub(crate) store: Arc<SharedStore>,
     rules: Rules,
     /// The key that signs receipts, one for ML-DSA.
     key: ActiveKey,
     /// Those that sign if a client asks for their algorithm.
     other_keys: Vec<ActiveKey>,
     key_set: KeySet,
-    signer: Signer,
     url: String,
     pub(crate) numbers: Arc<LogNumbers>,
     directory: PathBuf,
@@ -798,6 +820,21 @@ pub struct Service {
     pub(crate) grown: Notify,
     /// The last field, so that it is given back after the database is closed.
     _lock: WriteLock,
+}
+
+/// What becomes of a statement that the policy lets in.
+pub(crate) enum Admitted {
+    /// It is one of the service itself, and in the log.
+    Known(Registered),
+    /// It is given to the writer.
+    Waits(Ticket),
+}
+
+/// What a receipt and the limits need besides the place in the log.
+pub(crate) struct Ticket {
+    id: Hash,
+    issuer: String,
+    subject: String,
 }
 
 /// A statement that is in the log and on the disk.
@@ -825,9 +862,15 @@ impl Registered {
 impl Service {
     /// Opens the log that [`init`] made in `directory`.
     ///
-    /// Each statement is compared with its identifier, and the tree is computed
-    /// from all identifiers and compared with the stored tiles and the newest
-    /// checkpoint.
+    /// The tree is computed from the tiles and compared with the newest
+    /// checkpoint and its signature. Each of the newest 65,536 statements is
+    /// compared with its identifier, and that with the tiles.
+    ///
+    /// In a longer log the older statements are compared by a thread of their own
+    /// while the service runs. If one is wrong, every use of the service is an
+    /// error from then on, and the next start reads the whole log first. The file
+    /// `damage.txt` says what was found. [`open_checked`](Self::open_checked)
+    /// reads everything before it returns.
     ///
     /// Not found is a changed time of registration, which is not in the tree.
     /// The signatures of issuers are for [`verify`](crate::verify) to check.
@@ -855,7 +898,22 @@ impl Service {
     ///
     /// Those of [`open`](Self::open).
     pub fn open_with_anchor(directory: &Path, anchor: Option<&Path>) -> Result<Self, Error> {
-        let log = OpenLog::open(directory, anchor)?;
+        Self::start(directory, anchor, scan::RECENT)
+    }
+
+    /// [`open_with_anchor`](Self::open_with_anchor), and every statement and tile
+    /// is compared before it returns. This takes minutes for each 10 million
+    /// entries.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`open`](Self::open).
+    pub fn open_checked(directory: &Path, anchor: Option<&Path>) -> Result<Self, Error> {
+        Self::start(directory, anchor, u64::MAX)
+    }
+
+    pub(crate) fn start(directory: &Path, anchor: Option<&Path>, most: u64) -> Result<Self, Error> {
+        let log = OpenLog::open(directory, anchor, most)?;
         let keys = &log.rules.keys;
         let mut active = read_receipt_keys(directory, keys)?.into_iter();
         let key = active.next().ok_or_else(|| Error::new("no receipt key is active"))?;
@@ -864,22 +922,31 @@ impl Service {
         let key_set = KeySet::new(&keys.receipt)?;
         // A crash can have come between new keys and the files.
         log.write_public_keys(directory)?;
-        let OpenLog { mut store, rules, anchor, cosigners, lock } = log;
+        let OpenLog { mut store, rules, anchor, cosigners, rest, lock } = log;
         cosigners.load(&mut store, &rules)?;
+        let (numbers, published) = (store.numbers(), store.published());
+        let (url, standing) = (store.url()?, store.shared_standing());
+        let readers = Readers::new(&directory.join(files::DATABASE), Arc::clone(&published));
+        let is_left = rest.entries() > 0 || !rest.anchors.is_empty();
+        let background = is_left.then(|| {
+            Background::start(rest, directory, rules.policy.name(), Arc::clone(&numbers), published)
+        });
+        let store = Arc::new(SharedStore::new(store));
         Ok(Self {
             anchor,
-            standing: store.shared_standing(),
+            standing,
             cosigners,
             grown: Notify::new(),
-            url: store.url()?,
-            numbers: store.numbers(),
-            store: Mutex::new(store),
-            queue: Queue::default(),
+            url,
+            numbers,
+            writer: Writer::start(Arc::clone(&store), signer, now)?,
+            store,
+            _background: background.transpose()?,
+            readers,
             rules,
             key,
             other_keys: active.collect(),
             key_set,
-            signer,
             directory: directory.to_owned(),
             min_free_disk: MIN_FREE_DISK,
             rates: None,
@@ -890,7 +957,7 @@ impl Service {
     /// Brings a log of 0.1.0 to the format of this version, if this is known to be
     /// its newest state.
     pub(crate) fn convert(&self) -> Result<(), Error> {
-        self.store()?.convert()
+        self.store.lock()?.convert()
     }
 
     /// How the witnesses that the policy names are reached. Without this it is as
@@ -922,7 +989,7 @@ impl Service {
     }
 
     pub(crate) fn standing(&self) -> Result<Standing, Error> {
-        Ok(batch::lock(&self.standing)?.clone())
+        Ok(store::lock(&self.standing)?.clone())
     }
 
     /// Why nothing is registered, if nothing confirms that this is the newest
@@ -982,7 +1049,7 @@ impl Service {
                 Err(Error::new(standing.read_only().unwrap_or_default()))
             }
             Standing::Unconfirmed(_) => {
-                let (size, root) = self.store()?.state()?;
+                let State { size, root } = self.readers.published().get()?;
                 self.rules.draft_override(size, &root)
             }
         }
@@ -1056,6 +1123,27 @@ impl Service {
     /// [`RegisterError::Refused`] if the policy says no, and
     /// [`RegisterError::Failed`] if the log cannot be written.
     pub fn register(&self, statement: &[u8]) -> Result<Registered, RegisterError> {
+        let (sender, written) = mpsc::sync_channel(1);
+        let done = move |place| {
+            // The other end is there until the place has come.
+            let _ = sender.send(place);
+        };
+        match self.admit(statement, done)? {
+            Admitted::Known(known) => Ok(known),
+            Admitted::Waits(ticket) => {
+                let place = written.recv().map_err(|_| store::poisoned())??;
+                Ok(self.complete(&ticket, place)?)
+            }
+        }
+    }
+
+    /// Checks a statement and gives it to the writer, who calls `done` when it is
+    /// on the disk. [`complete`](Self::complete) comes next.
+    pub(crate) fn admit(
+        &self,
+        statement: &[u8],
+        done: impl FnOnce(Result<Place, RegisterError>) + Send + 'static,
+    ) -> Result<Admitted, RegisterError> {
         let statement = Statement::read(statement).map_err(Refusal::from)?;
         let (id, form) = policy::registered(&statement);
         let time = self.numbers.not_before(now()?);
@@ -1067,7 +1155,7 @@ impl Service {
                 let can_be_there = self.rules.policy.is_own(&statement)
                     || refusal.word() == Category::CertificateTime.as_str();
                 if can_be_there && let Some(receipt) = self.receipt(&id)? {
-                    return Ok(Registered { id, receipt });
+                    return Ok(Admitted::Known(Registered { id, receipt }));
                 }
                 return Err(refusal.into());
             }
@@ -1083,21 +1171,39 @@ impl Service {
             && let Err(over) = rates.check_issuer(statement.issuer())
         {
             return match self.receipt(&id)? {
-                Some(receipt) => Ok(Registered { id, receipt }),
+                Some(receipt) => Ok(Admitted::Known(Registered { id, receipt })),
                 None => Err(rates.refuse_issuer(over).into()),
             };
         }
-        let place = {
-            let classical = policy::is_classical(&statement, certificates.as_ref());
-            let new = New { id, statement: form, classical, certificates };
-            self.queue.register(&self.store, &self.signer, now, new)?
-        };
-        let place = place.ok_or_else(roots::expired)?;
+        let classical = policy::is_classical(&statement, certificates.as_ref());
+        self.writer.add(New { id, statement: form, classical, certificates }, done)?;
+        let (issuer, subject) = (statement.issuer().to_owned(), statement.subject().to_owned());
+        Ok(Admitted::Waits(Ticket { id, issuer, subject }))
+    }
+
+    /// The receipt of a statement that the writer has put into the log.
+    pub(crate) fn complete(&self, ticket: &Ticket, place: Place) -> Result<Registered, Error> {
+        let Ticket { id, issuer, subject } = ticket;
         if let Some(rates) = self.rates().filter(|_| place.is_new) {
-            rates.add_entry(statement.issuer());
+            rates.add_entry(issuer);
         }
         self.grown.notify_one();
-        Ok(Registered { id, receipt: self.sign(&id, statement.subject(), &place, &self.key)? })
+        let proof = self.readers.proof(place.state, place.index, id)?;
+        let receipt = self.sign(id, subject, place.time, &proof, &self.key)?;
+        Ok(Registered { id: *id, receipt })
+    }
+
+    /// Why the log cannot be used any more, if the check beside the service found
+    /// something or a write failed.
+    pub(crate) fn failure(&self) -> Option<Error> {
+        self.readers.published().failure().cloned()
+    }
+
+    /// How many of the older entries the check beside the service has still to
+    /// compare.
+    #[must_use]
+    pub fn unchecked(&self) -> u64 {
+        self.numbers.unchecked()
     }
 
     /// A new receipt for the entry `id`, under the first active receipt key;
@@ -1129,14 +1235,11 @@ impl Service {
     }
 
     fn receipt_under(&self, id: &Hash, key: &ActiveKey) -> Result<Option<Vec<u8>>, Error> {
-        let store = self.store()?;
-        let Some(entry) = store.find(id)? else {
+        let Some((entry, proof)) = self.readers.find_with_proof(id)? else {
             return Ok(None);
         };
-        let place = Place { time: entry.time, proof: store.proof(entry.index)?, is_new: false };
-        drop(store);
         let statement = store::read_stored(&entry.statement)?;
-        self.sign(id, statement.subject(), &place, key).map(Some)
+        self.sign(id, statement.subject(), entry.time, &proof, key).map(Some)
     }
 
     /// The signed statement with the policy or the keys in force. There is none
@@ -1155,7 +1258,7 @@ impl Service {
     ///
     /// [`Error`] if the log cannot be read.
     pub fn statement(&self, id: &Hash) -> Result<Option<Vec<u8>>, Error> {
-        Ok(self.store()?.find(id)?.map(|entry| entry.statement))
+        Ok(self.readers.find(id)?.map(|entry| entry.statement))
     }
 
     /// The signed checkpoint of a size, or the newest one, as text. There is
@@ -1165,7 +1268,7 @@ impl Service {
     ///
     /// [`Error`] if the log cannot be read.
     pub fn checkpoint(&self, size: Option<u64>) -> Result<Option<Vec<u8>>, Error> {
-        self.store()?.checkpoint(size)
+        self.readers.checkpoint(size)
     }
 
     /// The newest signed checkpoint that enough witnesses have signed, if there is
@@ -1175,7 +1278,7 @@ impl Service {
     ///
     /// [`Error`] if the log cannot be read.
     pub fn witnessed_checkpoint(&self) -> Result<Option<Vec<u8>>, Error> {
-        self.store()?.witnessed_checkpoint()
+        self.readers.witnessed_checkpoint()
     }
 
     /// The keys that verify the checkpoints.
@@ -1185,29 +1288,26 @@ impl Service {
     }
 
     pub(crate) fn tile(&self, request: &Request) -> Result<Option<Vec<u8>>, Error> {
-        self.store()?.tile(request)
+        self.readers.tile(request)
     }
 
-    /// At most `count` entries from `first` on.
-    pub(crate) fn range(&self, first: u64, count: u64) -> Result<Vec<Entry>, Error> {
-        self.store()?.range(first, count)
+    /// 256 statements with their times in CBOR, and whether there are so many.
+    pub(crate) fn statements(&self, number: u64) -> Result<Option<(Vec<u8>, bool)>, Error> {
+        self.readers.statements(number)
     }
 
     fn sign(
         &self,
         id: &Hash,
         subject: &str,
-        place: &Place,
+        time: u64,
+        proof: &InclusionProof,
         (algorithm, key): &ActiveKey,
     ) -> Result<Vec<u8>, Error> {
-        let claims = LogClaims::new(self.rules.policy.name(), subject, place.time);
+        let claims = LogClaims::new(self.rules.policy.name(), subject, time);
         let public = key.public_key();
-        let unsigned = UnsignedReceipt::new(id, &place.proof, &claims, public, *algorithm)?;
+        let unsigned = UnsignedReceipt::new(id, proof, &claims, public, *algorithm)?;
         Ok(unsigned.sign(key)?)
-    }
-
-    fn store(&self) -> Result<MutexGuard<'_, Store>, Error> {
-        batch::lock(&self.store)
     }
 
     /// The name of the log in its receipts.
@@ -1244,9 +1344,9 @@ impl Service {
     ///
     /// # Errors
     ///
-    /// [`Error`] if an earlier use of the log panicked.
+    /// [`Error`] if the log cannot be used any more.
     pub fn size(&self) -> Result<u64, Error> {
-        Ok(self.store()?.size())
+        Ok(self.readers.published().get()?.size)
     }
 }
 

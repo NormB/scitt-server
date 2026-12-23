@@ -10,7 +10,8 @@ removal shows to whoever kept a receipt or a checkpoint. A receipt proves that t
 log recorded the statement, not that the statement is true, and its time is the
 word of the operator.
 
-It is one program, today with one SQLite file.
+It needs no other service: no database server and no queue. [How much it
+handles](#how-much-it-handles) has numbers.
 
 **Post-quantum by default.** Algorithms that are meant to resist quantum computers
 are required:
@@ -178,7 +179,7 @@ sudo -u scitt-witness scitt-server witness init --data /var/lib/scitt-witness/st
 | Policy | Who may register is an entry of the log. The operator signs each change with a key that the service does not have | [Policy and issuers](https://scitt-server.com/docs/policy/) |
 | Issuers by certificate | The policy can name a root in place of a key | [Certificates of issuers](#certificates-of-issuers) |
 | Keys | Which keys sign is an entry of the log too, and is changed in the same way | [Keys](#keys) |
-| Log | In this version one SQLite file. An answer with a receipt is sent only after the entry is on the disk | [Checkpoints and tiles](https://scitt-server.com/docs/checkpoints/) |
+| Log | One writer, and any number of readers beside it. An answer with a receipt is sent only after the entry is on the disk | [Checkpoints and tiles](https://scitt-server.com/docs/checkpoints/) |
 | Reading it | A signed checkpoint for each commit, the tree as tiles, and every statement, for everybody | [Checkpoints and tiles](https://scitt-server.com/docs/checkpoints/) |
 | Old copies | Each start compares the log with an anchor file on another disk. If that knows a newer state, nothing is registered | [Backup](https://scitt-server.com/docs/backup/) |
 | Copies | Others keep a checked copy, see what is logged in their name, and can give lost entries back | [Copies of a log](#copies-of-a-log) |
@@ -200,6 +201,41 @@ than 30 days and have no cosignature of a witness. Receipts stay good, and the r
 every size can still be computed from the tiles. What is lost is the operator's signature
 under that root: whoever may need it one day, to show what the operator signed, has to
 keep a copy of the checkpoint.
+
+## How much it handles
+
+Measured on 14 ARM processors at 2.6 GHz with other work on them, with ML-DSA-65
+signatures and TLS 1.3 with hybrid keys:
+
+| What | Result |
+|---|---|
+| Clients that register at the same time | 4,000, and none was refused |
+| Registrations in a second, 1,000 clients | 4,256 to 6,362 |
+| Receipts read in a second, from a log of one million entries, over HTTP | 6,304 |
+| Statements read in a second, from the same log, over HTTP | 35,293 |
+| A start with ten million entries, 42 GB | Under 1 second; 5 seconds when nothing of the log is in memory |
+
+[Capacity](https://github.com/NormB/scitt-server/blob/main/docs/capacity.md) has all
+measurements, the machine, the commands and what limits each number.
+
+| Option of `serve` | Default | Meaning |
+|---|---|---|
+| `--max-connections` | 4096 | Connections at a time; more clients wait. The service raises its own limit of open files for them, as far as the system lets it, and says so if that is too low |
+| `--max-waiting` | 4096 | Requests that use the log or wait for it. One more gets 503 |
+| `--check-all` | Off | Compare every entry before the service starts |
+
+**A start** reads the newest 65,536 entries, so it takes about as long for a log of any
+size. It says how many older entries are left. Those are compared while the service runs;
+the metric `scitt_unchecked_entries` counts down to 0. If one is wrong, the service stops
+and writes why into `damage.txt` in the directory of the log. Then each start compares
+everything first, until the log is right again. No receipt is ever signed over a wrong
+entry: each proof is checked against the published root before.
+
+**Limits today**
+
+- A policy has at most 4 MiB, which is about 1,500 issuers with ML-DSA-65 keys.
+- One process serves one log. Start one for each log, behind a proxy that knows the hosts.
+- `backup` copies the whole log each time.
 
 ## Keys
 
@@ -608,7 +644,7 @@ says what the finished service will do.
 - The entry of a statement is the SHA-256 of its bytes with an empty unprotected header.
   How others read RFC 9942 here is still open; a log made with 0.1.0 keeps this rule for
   good. Its signed policy names the rule, as `entry_rule`, and `receipt_profile`.
-- One SQLite file is how this version stores a log, and not a promise.
+- How a log is stored is not a promise. This version has it in one SQLite file.
 - The library, the options and the exit statuses follow Cargo's rules for 0.x: a change
   that breaks a caller needs 0.2.0. Text for people can change.
 

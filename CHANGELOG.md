@@ -130,6 +130,18 @@ an older, shorter form.
   - Do: Pass `&WitnessAccess::default()` for a log without witnesses.
 - **`scitt-server verify` checks the stored signatures of witnesses.**
   - Effect: One that does not verify is an error, if the policy in force names the witness.
+- **`scitt-server serve`: 4,096 connections and 4,096 waiting requests, in place of 256 and 128.**
+  - Effect: Thousands of clients get their answers, where most got 503. Requests no longer wait for each other to read, prove or sign.
+  - Do: Set others with `--max-connections` and `--max-waiting`.
+  - Docs: [Capacity](docs/capacity.md)
+- **`scitt-server serve`: a start no longer reads the whole log.**
+  - Was: Every entry was compared first, which took minutes for a long log.
+  - Effect: The newest 65,536 are. The others follow while it runs, and damage stops the service.
+  - Do: `--check-all` compares all of them first, as before. Watch `scitt_unchecked_entries`.
+  - Docs: [How much it handles](crates/scitt-server/README.md#how-much-it-handles)
+- **`scitt-server verify`: it uses all processors.**
+  - Effect: One million entries took 19 to 22 seconds in place of 85 to 102.
+  - Docs: [Capacity](docs/capacity.md)
 - **`scitt-client verify`: breaking: a classical signature no longer counts by itself.**
   - Was: Without `--require-post-quantum`, `verify` ended with status 0 for ES256 and others.
   - Effect: It ends with status 11, for the issuer and for a receipt that is needed.

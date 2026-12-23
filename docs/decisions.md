@@ -11,7 +11,7 @@ the sources are in [design.md](design.md); the exact rules in
 | D1 | Build or join | Build: the library first, then the server | Decided, 2026-12-22 | Low until stage 2 |
 | D2 | What one log entry is | SHA-256 of the statement | Decided, 2026-12-22 | **Impossible** in a running log |
 | D3 | What may be logged | Hash envelopes only, by default | Decided, 2026-12-22 | Loosening: low. Tightening: old entries stay |
-| D4 | Storage, tiles, witnesses | One SQLite file; C2SP formats | Decided, 2026-12-22 | Storage: medium. Formats: high |
+| D4 | Storage, tiles, witnesses | SQLite with one writer for each log; C2SP formats. How it grows: D22 | Decided, 2026-12-22 | Storage: medium. Formats: high |
 | D5 | Receipt algorithm | ML-DSA-65 (-49), or ML-DSA-87; a classical one only as a second receipt | Decided with D19, 2026-12-22 | Low |
 | D6 | Who runs the first service, and priority | The owner, privately; no public instance before stage 3 | Decided, 2026-12-22 | A public promise is hard to take back |
 | D7 | Removal of a statement body | Possible, off unless the policy says so from entry 0 on | Decided, 2026-12-23 | High: must be announced from entry 0 |
@@ -29,6 +29,7 @@ the sources are in [design.md](design.md); the exact rules in
 | D19 | Post-quantum required by default | ML-KEM for traffic, ML-DSA for signatures; anything weaker is a named, visible choice | Decided, 2026-12-22 | Loosening: low. Old entries keep their signatures |
 | D20 | A key in a KMS, an HSM or a smart card | A program that gets the message and gives the signature | Working assumption, 2026-12-23 | Low: one more option |
 | D21 | Certificates of issuers | rustls-webpki for the paths; code signing or a purpose that the policy names; nothing in a statement that is not part of the path | Working assumption, 2026-12-23 | Loosening: low. Tightening: high |
+| D22 | Size | Many clients, issuers, logs and entries, before one file and one program. More logs with one writer each; finished parts of a log as files | The aim: decided, 2026-12-23. The way: working assumption | Low until the first log has such files |
 
 ## D1. Build, or join an existing project
 
@@ -470,3 +471,24 @@ the issuer's certificate has to have one of them.
   know, so the first users are private ones.
 
 **Cost later:** low where a rule is loosened, high where one is tightened.
+
+## D22. How the service grows
+
+*The aim: decided, 23 December 2026. The way: working assumption, 23 December 2026.*
+
+The service has to support large numbers of clients, issuers, logs and entries. That
+comes before "one program and one SQLite file" of D4, and before any other choice here
+that stands against it. What does not change is the entry rule (D2), and that nothing
+acknowledged is lost.
+
+| Option | For | Against |
+|---|---|---|
+| a. One SQLite file for each log, as now | One transaction; one file to back up | A backup copies everything each time; no web server or object store can serve the entries |
+| **b. Many logs in one service, each with one writer. SQLite has the index and the newest entries; finished parts of a log become files that never change, on a disk or in an object store** | More logs give more writers; backups copy only what is new; a CDN can serve nearly all reads; a log of 0.1.0 goes on as it is | Two places to read, check and restore from; the form of the files is one more promise |
+| c. PostgreSQL | Others know how to run it, copy it and switch over | A second service. The order of a log still needs one writer, and signatures are what limits a service, not SQLite |
+| d. Several front processes for one writer | Signatures on more machines | One machine with 14 processors reaches about what one writer can take; see [capacity](capacity.md) |
+
+**Choice:** b. d can come later for a log that needs it. c is taken up again if somebody
+needs a second machine to take over a log at once.
+**Cost later:** low for more logs. The files have to be readable for ever once a log has
+them. More in [the design](design.md#growing-further).

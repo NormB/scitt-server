@@ -11,4 +11,5 @@ __pycache__/
 /website/content/docs/spec.md
 /website/content/docs/design.md
 /website/content/docs/decisions.md
+/website/content/docs/capacity.md
 /website/content/docs/changelog.md

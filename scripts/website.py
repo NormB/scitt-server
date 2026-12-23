@@ -43,6 +43,7 @@ PAGES = {
     "docs/design.md": ("design", "Design", "How the service is meant to work, what it defends against and what it leaves out.", "project", 53),
     "docs/decisions.md": ("decisions", "Decisions", "Each choice with its options, its reason, and what a change would cost later.", "project", 54),
     "CHANGELOG.md": ("docs/changelog", "Changelog", "What each version of the three crates changed.", "project", 55),
+    "docs/capacity.md": ("capacity", "Capacity", "What the server was measured to handle, on which machine, with which commands, and what limits it.", "project", 56),
 }
 
 # Claims the front page must not make (docs/design.md, section 14).

@@ -248,7 +248,7 @@ fn the_start_and_the_metrics_say_which_limits_hold() {
     for line in [
         "limit:       12000 requests a minute from one address",
         "limit:       6000 new entries a minute of one issuer",
-        "limit:       64 connections of one address at a time",
+        "limit:       1024 connections of one address at a time",
     ] {
         assert!(lines.iter().any(|found| found == line), "{line} in {lines:?}");
     }
@@ -261,7 +261,7 @@ fn the_start_and_the_metrics_say_which_limits_hold() {
     let text = metrics(&start(&log, &[]));
     has_line(&text, "scitt_rate_limit_per_minute{by=\"address\"} 12000");
     has_line(&text, "scitt_rate_limit_per_minute{by=\"issuer\"} 6000");
-    has_line(&text, "scitt_connections_per_address 64");
+    has_line(&text, "scitt_connections_per_address 1024");
 
     // A choice of the operator, and not a mistake: no warning.
     let none = [
@@ -432,8 +432,8 @@ fn one_address_cannot_hold_all_connections_of_a_witness() {
 fn a_witness_says_which_limit_holds() {
     let witness = TestWitness::knowing(&[&TestLog::new("log.example/tlog/1", 1)]);
     for (options, line, warns) in [
-        (&[][..], "scitt_connections_per_address 64", true),
-        (&["--trusted-proxy", "127.0.0.1"], "scitt_connections_per_address 64", false),
+        (&[][..], "scitt_connections_per_address 1024", true),
+        (&["--trusted-proxy", "127.0.0.1"], "scitt_connections_per_address 1024", false),
         (&["--connections-per-address", "none"], "scitt_connections_per_address +Inf", false),
     ] {
         let mut command = witness.command();

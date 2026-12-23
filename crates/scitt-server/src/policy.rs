@@ -3,6 +3,7 @@
 //! The service's own statements, `policy` and `keys`, and the decision whether
 //! a statement is registered.
 
+use std::collections::HashMap;
 use std::fmt::{Display, Write as _};
 
 use base64::Engine as _;
@@ -189,9 +190,12 @@ const fn yes() -> bool {
 pub(crate) struct Policy {
     text: PolicyText,
     operator_keys: Vec<PublicKey>,
-    /// The keys of each row of `text.issuers`.
-    issuer_keys: Vec<Vec<PublicKey>>,
+    /// The keys of each row of `text.issuers`, with their thumbprints.
+    issuer_keys: Vec<Vec<(Hash, PublicKey)>>,
     issuer_roots: Vec<Roots>,
+    /// The row of each issuer, so that a policy with thousands of them takes no
+    /// longer to ask than one with a few.
+    rows: HashMap<String, usize>,
     profile: HashOnlyProfile,
     /// What `text.witnesses` says.
     witnesses: WitnessPolicy,
@@ -421,6 +425,7 @@ impl Policy {
             return Err(Error::new("policy: `runs_until` is not a date such as 2030-12-31"));
         }
         let witnesses = read_witnesses(&text.witnesses, &text.origin)?;
+        let mut rows = HashMap::with_capacity(text.issuers.len());
         for (index, row) in text.issuers.iter().enumerate() {
             if row.iss.is_empty() || (row.keys.is_empty() && row.roots.is_empty()) {
                 return Err(Error::new("policy: an issuer has no name, or no key and no root"));
@@ -432,7 +437,7 @@ impl Policy {
             if (1..numbers.len()).any(|at| numbers[..at].contains(&numbers[at])) {
                 return Err(Error::new("policy: an issuer has an algorithm twice"));
             }
-            if text.issuers[..index].iter().any(|other| other.iss == row.iss) {
+            if rows.insert(row.iss.clone(), index).is_some() {
                 return Err(Error::new("policy: an issuer is there twice"));
             }
         }
@@ -453,7 +458,7 @@ impl Policy {
                 algorithms_of(key).iter().any(|usable| row.algorithms.contains(&usable.number()))
             };
             if keys.iter().all(usable) {
-                return Ok(keys);
+                return Ok(keys.into_iter().map(|key| (key.thumbprint(), key)).collect());
             }
             Err(Error::new(format!(
                 "policy: the issuer {:?} has a key that none of its algorithms can use",
@@ -473,6 +478,7 @@ impl Policy {
             profile,
             witness_keys: witnesses.witnesses().iter().map(|one| one.key.clone()).collect(),
             witnesses,
+            rows,
             text,
         })
     }
@@ -527,11 +533,12 @@ impl Policy {
     pub(crate) fn summary(&self) -> String {
         let text = &self.text;
         let mut lines = vec![format!("policy {} of {}", text.number, text.name)];
-        let keys = |what: &str, keys: &[PublicKey]| {
-            let ids: Vec<String> = keys.iter().map(|key| hex(&key.thumbprint())).collect();
+        let ids = |what: &str, ids: &mut dyn Iterator<Item = Hash>| {
+            let ids: Vec<String> = ids.map(|id| hex(&id)).collect();
             format!("{what}: {}", ids.join(", "))
         };
-        lines.push(keys("  operator keys", &self.operator_keys));
+        let operators = &mut self.operator_keys.iter().map(PublicKey::thumbprint);
+        lines.push(ids("  operator keys", operators));
         let known = self.issuer_keys.iter().zip(&self.issuer_roots);
         for (row, (issuer_keys, roots)) in text.issuers.iter().zip(known) {
             // In quotes, with anything that is not plain text written out.
@@ -539,7 +546,7 @@ impl Policy {
             lines.push(if issuer_keys.is_empty() {
                 format!("{issuer}, by certificates alone")
             } else {
-                keys(&issuer, issuer_keys)
+                ids(&issuer, &mut issuer_keys.iter().map(|(id, _)| *id))
             });
             lines.extend(roots.summary());
             let classical: Vec<String> = row.classical().map(|name| format!("{name:?}")).collect();
@@ -664,7 +671,7 @@ impl Policy {
         if !hash.is_some_and(|hash| self.text.hash_algorithms.contains(&hash)) {
             return Err(statement::ProfileError::HashAlgorithm.into());
         }
-        let row = self.text.issuers.iter().position(|row| row.iss == statement.issuer());
+        let row = self.rows.get(statement.issuer()).copied();
         let row = row.ok_or_else(|| {
             Refusal::rejected("issuer: the issuer is not one that this log takes statements from")
         })?;
@@ -689,7 +696,10 @@ impl Policy {
             let detail = "algorithm: the policy does not let this issuer sign with this algorithm";
             return Err(Refusal::new(400, "Bad Signature Algorithm", detail));
         }
-        let key = find_key(&self.issuer_keys[row], statement);
+        let id = statement.key_id();
+        let mut keys = self.issuer_keys[row].iter();
+        let key = keys.find(|(thumbprint, _)| id.is_some_and(|id| id == thumbprint));
+        let key = key.map(|(_, key)| key);
         if has_chain {
             return roots.check(statement, key, time).map(Some);
         }
