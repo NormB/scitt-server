@@ -34,6 +34,7 @@ pub(crate) enum Exit {
     NotRegistered = 7,
     Unknown = 8,
     Protocol = 9,
+    NotAvailable = 10,
 }
 
 pub(crate) struct Failure {
@@ -86,6 +87,9 @@ impl From<Error> for Failure {
                 Outcome::Refused { .. } => (Exit::Refused, "refused", None),
                 Outcome::Failed { location, .. } => (Exit::Refused, "failed", Some(location)),
                 Outcome::NotRegistered { .. } => (Exit::NotRegistered, "busy", None),
+                Outcome::NotAvailable { location, .. } => {
+                    (Exit::NotAvailable, "not-available", Some(location))
+                }
                 Outcome::Protocol { reason, location } => {
                     (Exit::Protocol, reason.as_str(), location)
                 }

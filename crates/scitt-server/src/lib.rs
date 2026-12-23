@@ -62,10 +62,10 @@ mod verify;
 
 pub use error::{Error, ErrorKind, Refusal, RegisterError};
 pub use files::read_private_key;
+#[doc(hidden)]
+pub use http::status_of_get;
 pub use http::{Options, serve};
 pub use policy::Change;
-pub use service::{
-    Registered, Service, Setup, Signed, backup, init, next_override, next_policy, sign_change,
-};
+pub use service::{Registered, Service, Setup, Signed, backup, init, next_policy, sign_change};
 pub use tls::Tls;
 pub use verify::{Verified, verify};

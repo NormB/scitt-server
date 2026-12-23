@@ -28,6 +28,7 @@ use tokio::sync::{Notify, Semaphore, watch};
 use tokio_rustls::TlsAcceptor;
 
 use crate::metrics::Refusals;
+use crate::store::Entry;
 use crate::{Error, Refusal, RegisterError, Service, Tls, tiles};
 
 /// The most requests at a time that use the log. Others get 503.
@@ -441,10 +442,11 @@ impl<'a> Resource<'a> {
     }
 }
 
-/// A number in its one form: decimal, without a sign or leading zeros.
+/// A size or a place of a log in its one form: decimal, without a sign or
+/// leading zeros. No log has one over [`MAX_SIZE`].
 fn number(text: &str) -> Option<u64> {
     let number: u64 = text.parse().ok()?;
-    (number.to_string() == text).then_some(number)
+    (number <= MAX_SIZE && number.to_string() == text).then_some(number)
 }
 
 fn invalid_locator() -> Answer {
@@ -501,76 +503,12 @@ impl Shared {
             return answer;
         }
         match resource {
-            Resource::Start => respond(StatusCode::OK, "text/plain", START_PAGE),
             Resource::Entries => self.register(request).await,
-            Resource::Receipt(id) => self.receipt(id, query).await,
-            Resource::Statement(id) => self.statement(id).await,
-            Resource::Keys => {
-                let key = cose_key(self.service.receipt_key());
-                self.or_stop(
-                    key.map(|key| respond(StatusCode::OK, CBOR, encode(&Value::Array(vec![key])))),
-                )
+            Resource::Start | Resource::Keys | Resource::Key(_) => {
+                self.or_stop(get(&self.service, &path, &query))
             }
-            Resource::Key(id) => self.key(id),
-            Resource::Checkpoint(size) => self.checkpoint(size).await,
-            Resource::Tile(path) => self.tile(path).await,
-            Resource::Statements(number) => self.statements(number).await,
+            _ => self.with_log(move |service| get(service, &path, &query)).await,
         }
-    }
-
-    async fn statement(self: Arc<Self>, id: &str) -> Answer {
-        let Some(id) = entry_id(id) else { return invalid_locator() };
-        self.with_log(move |service| {
-            Ok(match service.statement(&id)? {
-                Some(statement) => respond(StatusCode::OK, COSE, statement),
-                None => not_found(NO_ENTRY),
-            })
-        })
-        .await
-    }
-
-    async fn checkpoint(self: Arc<Self>, size: Option<&str>) -> Answer {
-        let none = || not_found("checkpoint: the log has no checkpoint of this size");
-        let size = match size.map(number) {
-            None => None,
-            Some(None) => return none(),
-            Some(size) => size,
-        };
-        self.with_log(move |service| {
-            let found = service.checkpoint(size)?;
-            // Witnesses can sign one of a size later, so it can change too.
-            Ok(found.map_or_else(none, |note| log_file(NOTE, note, false)))
-        })
-        .await
-    }
-
-    async fn tile(self: Arc<Self>, path: &str) -> Answer {
-        let none = || not_found("tile: the log has no such tile");
-        let Some(tile) = tiles::Request::read(path) else { return none() };
-        self.with_log(move |service| {
-            let tile = service.tile(&tile)?;
-            Ok(tile.map_or_else(none, |tile| log_file("application/octet-stream", tile, true)))
-        })
-        .await
-    }
-
-    async fn statements(self: Arc<Self>, text: &str) -> Answer {
-        let none = || not_found("statements: the log has no such statements");
-        let first = number(text).and_then(|number| number.checked_mul(256));
-        let Some(first) = first.filter(|first| *first <= MAX_SIZE) else { return none() };
-        self.with_log(move |service| {
-            let entries = service.range(first, 256)?;
-            if entries.is_empty() {
-                return Ok(none());
-            }
-            let full = entries.len() == 256;
-            let entries = entries
-                .into_iter()
-                .map(|entry| vec![Value::from(entry.time), Value::Bytes(entry.statement)]);
-            let body = encode(&Value::Array(entries.map(Value::Array).collect()));
-            Ok(log_file(CBOR, body, full))
-        })
-        .await
     }
 
     async fn register(self: Arc<Self>, request: Request<Incoming>) -> Answer {
@@ -586,33 +524,6 @@ impl Shared {
             Err(RegisterError::Failed(error)) => Err(error),
         })
         .await
-    }
-
-    async fn receipt(self: Arc<Self>, id: &str, query: String) -> Answer {
-        let Some(id) = entry_id(id) else { return invalid_locator() };
-        self.with_log(move |service| {
-            let Some(receipt) = service.receipt(&id)? else {
-                return Ok(not_found(NO_ENTRY));
-            };
-            match asked_algorithm(&query) {
-                Err(refusal) => Ok(refusal.into()),
-                Ok(Some(asked)) if asked != service.algorithm().number() => {
-                    let detail = "algorithm: the service has no receipts with this algorithm";
-                    Ok(Refusal::new(404, "Not Found", detail).into())
-                }
-                Ok(_) => receipt_answer(service, StatusCode::OK, &id, &receipt),
-            }
-        })
-        .await
-    }
-
-    fn key(&self, id: &str) -> Answer {
-        let key = self.service.receipt_key();
-        if URL_SAFE_NO_PAD.encode(key.thumbprint()) != id {
-            let detail = "key: there is no key with this identifier";
-            return Refusal::new(404, "No such key", detail).into();
-        }
-        self.or_stop(cose_key(key).map(|key| respond(StatusCode::OK, CBOR, encode(&key))))
     }
 
     /// Runs `work` on a thread that may block.
@@ -645,6 +556,92 @@ impl Shared {
             Refusal::new(500, "Internal Server Error", detail).into()
         })
     }
+}
+
+/// The answer to a `GET`. **An error stops the service**, so it must come from
+/// the log, and never from what the client asked for.
+fn get(service: &Service, path: &str, query: &str) -> Result<Answer, Error> {
+    let cose = |body| respond(StatusCode::OK, COSE, body);
+    let answer = match Resource::of(path) {
+        Some(Resource::Start) => Some(respond(StatusCode::OK, "text/plain", START_PAGE)),
+        Some(Resource::Receipt(id)) => {
+            let Some(id) = entry_id(id) else { return Ok(invalid_locator()) };
+            let Some(receipt) = service.receipt(&id)? else { return Ok(not_found(NO_ENTRY)) };
+            match asked_algorithm(query) {
+                Err(refusal) => return Ok(refusal.into()),
+                Ok(Some(asked)) if asked != service.algorithm().number() => {
+                    let detail = "algorithm: the service has no receipts with this algorithm";
+                    return Ok(not_found(detail));
+                }
+                Ok(_) => return receipt_answer(service, StatusCode::OK, &id, &receipt),
+            }
+        }
+        Some(Resource::Statement(id)) => {
+            let Some(id) = entry_id(id) else { return Ok(invalid_locator()) };
+            let Some(statement) = service.statement(&id)? else { return Ok(not_found(NO_ENTRY)) };
+            Some(cose(statement))
+        }
+        Some(Resource::Keys) => {
+            let keys = Value::Array(vec![cose_key(service.receipt_key())?]);
+            Some(respond(StatusCode::OK, CBOR, encode(&keys)))
+        }
+        Some(Resource::Key(id)) => {
+            let key = service.receipt_key();
+            if URL_SAFE_NO_PAD.encode(key.thumbprint()) != id {
+                let detail = "key: there is no key with this identifier";
+                return Ok(Refusal::new(404, "No such key", detail).into());
+            }
+            Some(respond(StatusCode::OK, CBOR, encode(&cose_key(key)?)))
+        }
+        Some(Resource::Checkpoint(size)) => {
+            let none = || not_found("checkpoint: the log has no checkpoint of this size");
+            let size = match size.map(number) {
+                Some(None) => return Ok(none()),
+                size => size.flatten(),
+            };
+            // Witnesses can sign one of a size later, so it can change too.
+            let found = service.checkpoint(size)?;
+            Some(found.map_or_else(none, |note| log_file(NOTE, note, false)))
+        }
+        Some(Resource::Tile(path)) => {
+            let none = || not_found("tile: the log has no such tile");
+            let Some(tile) = tiles::Request::read(path) else { return Ok(none()) };
+            let kind = "application/octet-stream";
+            Some(service.tile(&tile)?.map_or_else(none, |tile| log_file(kind, tile, true)))
+        }
+        Some(Resource::Statements(text)) => Some(statements(service, text)?),
+        Some(Resource::Entries) | None => None,
+    };
+    Ok(answer.unwrap_or_else(|| not_found("path: there is nothing at this address")))
+}
+
+/// 256 statements with their times.
+fn statements(service: &Service, text: &str) -> Result<Answer, Error> {
+    let first = number(text).and_then(|number| number.checked_mul(256));
+    let entries = match first {
+        Some(first) => service.range(first, 256)?,
+        None => Vec::new(),
+    };
+    if entries.is_empty() {
+        return Ok(not_found("statements: the log has no such statements"));
+    }
+    let full = entries.len() == 256;
+    let pair = |entry: Entry| vec![Value::from(entry.time), Value::Bytes(entry.statement)];
+    let entries = entries.into_iter().map(pair).map(Value::Array).collect();
+    Ok(log_file(CBOR, encode(&Value::Array(entries)), full))
+}
+
+/// The status of the answer to `GET target`, for the fuzz target `request`.
+/// Not a part of the interface.
+///
+/// # Errors
+///
+/// What would stop the service.
+#[doc(hidden)]
+pub fn status_of_get(service: &Service, target: &str) -> Result<u16, Error> {
+    let Ok(target) = target.parse::<hyper::Uri>() else { return Ok(400) };
+    let answer = get(service, target.path(), target.query().unwrap_or_default())?;
+    Ok(answer.status().as_u16())
 }
 
 fn receipt_answer(

@@ -11,7 +11,7 @@ digest is in the statement.
 > value to it.
 
 ```sh
-cargo install --locked scitt-client@0.1.0-alpha.1
+cargo install --locked scitt-client@0.1.0-alpha.2
 ```
 
 The command is for Unix. Building it needs a C compiler, for the cryptographic
@@ -97,6 +97,11 @@ No private key is ever printed. A wrong command line gives a text and no JSON.
 | 7 | Not registered: no connection, or the service is too busy |
 | 8 | Unknown whether it is registered: the answer was lost |
 | 9 | The service does not keep to the protocol |
+| 10 | No receipt under the algorithm of `--algorithm`. This says nothing about whether the statement is registered |
+
+A service can have several keys, for example one of ES256 and one of ML-DSA-65.
+`--resume <location> --algorithm ml-dsa-65` then fetches the second receipt. The
+file of `--service-key` needs both keys; `fetch-keys` writes all of them.
 
 After 8, a service that names its entries by the hash of the statement, as
 scitt-server does, can be asked with `--resume /entries/<entry>`. The word
@@ -117,11 +122,11 @@ scitt-server does, can be asked with `--resume /entries/<entry>`. The word
 
 ## Not in this version
 
-A second receipt under another algorithm, certificates in statements, proxies
-(the variables such as `HTTPS_PROXY` are ignored), access tokens, checkpoints
-and witnesses, receipts inside a statement, encrypted private keys, keys in
-hardware, and the older protocol of scitt-ccf-ledger. The library
-[`scitt`](https://crates.io/crates/scitt) has some of these.
+Certificates in statements, proxies (the variables such as `HTTPS_PROXY` are
+ignored), access tokens, checkpoints and witnesses, receipts inside a
+statement, encrypted private keys, keys in hardware, and the older protocol of
+scitt-ccf-ledger. The library [`scitt`](https://crates.io/crates/scitt) has
+some of these.
 
 ## The library
 
@@ -130,7 +135,7 @@ receipt only after it was checked. It blocks the calling thread.
 
 ```toml
 [dependencies]
-scitt-client = { version = "=0.1.0-alpha.1", default-features = false, features = ["aws-lc"] }
+scitt-client = { version = "=0.1.0-alpha.2", default-features = false, features = ["aws-lc"] }
 ```
 
 Without the default feature `cli` the command and its dependencies are left
@@ -153,7 +158,8 @@ A build has one cryptographic library, for the signatures and for TLS:
   the feature `openssl`:
 
   ```sh
-  cargo install --locked scitt-client --no-default-features --features cli,openssl
+  cargo install --locked scitt-client@0.1.0-alpha.2 \
+    --no-default-features --features cli,openssl
   ```
 
 With both features or none the build stops. The connection to OpenSSL's TLS

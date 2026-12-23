@@ -568,6 +568,11 @@ impl Rules {
         Ok(())
     }
 
+    /// Whether `id` is the entry of the policy in force.
+    pub(crate) fn is_in_force(&self, id: &Hash) -> bool {
+        self.policy_id == *id
+    }
+
     /// The JSON with which the operator lets the log go on from this state.
     pub(crate) fn draft_override(&self, size: u64, root: &Hash) -> Result<String, Error> {
         pretty(&OverrideText {
@@ -656,7 +661,7 @@ pub(crate) fn sign(
         Change::Override => {
             let OverrideText { name, origin, size, root, .. } = from_json(json)?;
             let summary = format!(
-                "override for {name}: go on with {size} entries and the root {root:?}.\n  If the \
+                "override for {name:?}: go on with {size} entries and the root {root:?}.\n  If the \
                  log ever had more entries, this makes a FORK, which nobody can undo"
             );
             (name, origin, summary)

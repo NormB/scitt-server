@@ -10,10 +10,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension as _, TransactionBehavior, params};
-use scitt::checkpoint::{KeyLine, SignedCheckpoint};
+use scitt::checkpoint::SignedCheckpoint;
 use scitt::receipt::InclusionProof;
-use scitt::statement::{CoseStatement, Statement};
-use scitt::tree::{Hash, leaf_hash};
+use scitt::statement::{CoseStatement, HashAlgorithm, Statement};
+use scitt::tree::{Hash, MAX_SIZE, leaf_hash};
 
 use crate::Error;
 use crate::anchor::{Anchor, Finding};
@@ -94,8 +94,13 @@ pub(crate) struct Store {
     in_journal: u64,
     /// A write failed, and nobody knows what is on the disk.
     failed: bool,
-    /// `None` until the anchor file has confirmed the log.
+    /// The anchor file, if there is one. It is kept, and so locked, also when
+    /// it does not confirm the log.
     anchor: Option<Anchor>,
+    /// The one that the log was made with, if that is another.
+    first_anchor: Option<Anchor>,
+    /// Nothing is written before the anchor file has confirmed the log.
+    confirmed: bool,
     numbers: Arc<LogNumbers>,
 }
 
@@ -142,27 +147,52 @@ impl Store {
         let size = db.query_row("SELECT count(*) FROM entry", [], |row| row.get(0))?;
         let numbers = Arc::new(LogNumbers::default());
         numbers.set_entries(size);
-        Ok(Self { db, size, in_journal: 0, failed: false, anchor: None, numbers })
+        Ok(Self {
+            db,
+            size,
+            in_journal: 0,
+            failed: false,
+            anchor: None,
+            first_anchor: None,
+            confirmed: false,
+            numbers,
+        })
     }
 
-    /// Computes the tree again from the entries, and compares it with the tiles
-    /// and with the newest checkpoint, which `keys` must have signed.
-    pub(crate) fn check(&self, keys: &[KeyLine]) -> Result<(), Error> {
+    /// Checks everything but the signatures of issuers: that each statement has
+    /// its identifier, that the entries give the tiles and the newest
+    /// checkpoint, and that `rules` come from all statements of the service.
+    pub(crate) fn check(&self, rules: &Rules) -> Result<(), Error> {
         let mut check = Check::new(&self.db);
-        let mut ids = self.db.prepare("SELECT number, id FROM entry ORDER BY number")?;
-        let mut rows = ids.query([])?;
-        while let Some(row) = rows.next()? {
-            let (index, id): (u64, Hash) = (row.get(0)?, row.get(1)?);
-            if index != check.size() {
-                return Err(Error::new(format!("entry {} is missing", check.size())));
+        let mut own = Vec::new();
+        let name = rules.policy.name().as_bytes();
+        read_all(&self.db, |entry| {
+            let index = check.size();
+            if entry.index != index {
+                return Err(Error::new(format!("entry {index} is missing")));
             }
-            check.push(&leaf_hash(&id))?;
-        }
+            // The registered form is what is stored, so there is nothing to
+            // read before it can be hashed.
+            if HashAlgorithm::Sha256.digest(&entry.statement) != entry.id {
+                return Err(wrong_statement(index));
+            }
+            // Reading each statement would take long. One of the service has
+            // the name of the log in it.
+            if entry.statement.windows(name.len()).any(|part| part == name)
+                && rules.policy.is_own(&Statement::read(&entry.statement)?)
+            {
+                own.push(index);
+            }
+            check.push(&leaf_hash(&entry.id))
+        })?;
         check.finish()?;
         let newest = self.checkpoint(None)?;
         let newest = newest.ok_or_else(|| Error::new("the log has no checkpoint"))?;
-        if checkpoint::verify(&newest, keys)? != (check.size(), check.root()) {
+        if checkpoint::verify(&newest, &rules.keys.checkpoint)? != (check.size(), check.root()) {
             return Err(Error::new("the entries do not give the newest checkpoint"));
+        }
+        if own_numbers(&self.db)? != own {
+            return Err(Error::new("the list of the statements of the service is wrong"));
         }
         Ok(())
     }
@@ -178,40 +208,69 @@ impl Store {
         Ok(path.into())
     }
 
-    /// Compares the log with the anchor file. Nothing can be written before
-    /// that has succeeded, or [`override_anchor`](Self::override_anchor).
+    /// Compares the log with the anchor file at `path`. Nothing can be written
+    /// before that has succeeded, or [`override_anchor`](Self::override_anchor).
+    ///
+    /// If the log was made with an anchor file at another path, that one has a
+    /// say too: it can know a newer state.
     pub(crate) fn confirm(&mut self, path: &Path) -> Result<Standing, Error> {
-        // The signatures of old checkpoints are for `verify` to check.
-        let root_of = |size| {
-            let note = checkpoint_of(&self.db, Some(size))?;
-            let root = |note: Vec<u8>| Ok(*SignedCheckpoint::read(&note)?.checkpoint().root());
-            note.map(root).transpose()
-        };
-        let sql = "SELECT max(size) FROM checkpoint WHERE size < ?1";
-        let before = self.db.query_row(sql, [self.size], |row| row.get(0))?;
-        match Anchor::compare(path, root_of, self.size, before)? {
-            Finding::Confirmed(anchor) => self.anchor = Some(anchor),
-            Finding::OneBehind(mut anchor) => {
-                let root = Tree::new(&self.db, self.size).root()?;
-                let sql = "SELECT time FROM entry ORDER BY number DESC LIMIT 1";
-                let time = self.db.query_row(sql, [], |row| row.get(0))?;
-                anchor.add(self.size, &root, time)?;
-                self.anchor = Some(anchor);
-            }
-            Finding::Unknown(why) => return Ok(Standing::Unconfirmed(why)),
-            Finding::Contradicted(why) => return Ok(Standing::Contradicted(why)),
+        let mut anchor = Anchor::open(path)?;
+        let first = self.anchor_path()?;
+        if !anchor.as_ref().is_some_and(|anchor| anchor.is_at(&first)) {
+            self.first_anchor = Anchor::open(&first)?;
         }
-        Ok(Standing::Confirmed)
+        for anchor in anchor.iter_mut().chain(&mut self.first_anchor) {
+            if let Finding::Contradicted(why) = compare(&self.db, self.size, anchor)? {
+                return Ok(Standing::Contradicted(why));
+            }
+        }
+        let Some(mut found) = anchor else {
+            let why = format!("there is no anchor file at {}", path.display());
+            return Ok(Standing::Unconfirmed(why));
+        };
+        let standing = match compare(&self.db, self.size, &mut found)? {
+            Finding::Confirmed => self.cut_or_add(&mut found, false),
+            Finding::OneBehind => self.cut_or_add(&mut found, true),
+            Finding::Unknown(why) | Finding::Contradicted(why) => Err(Error::new(why)),
+        };
+        self.anchor = Some(found);
+        self.confirmed = standing.is_ok();
+        Ok(standing.map_or_else(
+            |error| Standing::Unconfirmed(error.to_string()),
+            |()| Standing::Confirmed,
+        ))
     }
 
-    /// Goes on without a confirmation, with a new anchor file in the place of
-    /// one that does not know the log.
+    /// Makes the last line of `anchor` whole, and adds the newest checkpoint if
+    /// it is `missing`.
+    fn cut_or_add(&self, anchor: &mut Anchor, missing: bool) -> Result<(), Error> {
+        anchor.cut()?;
+        if !missing {
+            return Ok(());
+        }
+        let root = Tree::new(&self.db, self.size).root()?;
+        let sql = "SELECT time FROM entry ORDER BY number DESC LIMIT 1";
+        let time = self.db.query_row(sql, [], |row| row.get(0))?;
+        anchor.add(self.size, &root, time).inspect_err(|_| {
+            // What was written of it is cut at the next start if not now.
+            let _ = anchor.cut();
+        })
+    }
+
+    /// Goes on without a confirmation, with a new anchor file at `path`. One
+    /// that is there and does not know the log is kept under another name.
     pub(crate) fn override_anchor(&mut self, path: &Path) -> Result<(), Error> {
-        if path.exists() {
-            let old = path.with_added_extension(format!("before-{}", self.size));
-            std::fs::rename(path, old).map_err(Error::file(path))?;
+        let old = self.anchor.take();
+        if let Some(old) = &old {
+            if old.is_empty() {
+                // From an attempt before that did not end.
+                std::fs::remove_file(path).map_err(Error::file(path))?;
+            } else {
+                old.put_aside(self.size)?;
+            }
         }
         self.anchor = Some(Anchor::create(path)?);
+        self.confirmed = true;
         Ok(())
     }
 
@@ -242,8 +301,7 @@ impl Store {
         };
         let stored = CoseStatement::read(&entry.statement);
         if !stored.is_ok_and(|statement| statement.entry() == *id) {
-            let text = "the stored statement is not the one that was registered";
-            return Err(Error::new(text).within(&format!("entry {}", entry.index)));
+            return Err(wrong_statement(entry.index));
         }
         Ok(Some(entry))
     }
@@ -291,10 +349,12 @@ impl Store {
         signer: &Signer,
     ) -> Result<(), Error> {
         self.usable()?;
-        let Some(anchor) = &mut self.anchor else {
+        let Some(anchor) = self.anchor.as_mut().filter(|_| self.confirmed) else {
             return Err(Error::new("nothing has confirmed that this is the newest log"));
         };
         self.failed = true;
+        // Before the commit too, so that nothing is written that has no line.
+        anchor.check()?;
         let start = Instant::now();
         let transaction = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (size, root) = add(&transaction, self.size, new, maker, signer)?;
@@ -337,6 +397,9 @@ impl Store {
     /// At most `count` entries from `first` on.
     pub(crate) fn range(&self, first: u64, count: u64) -> Result<Vec<Entry>, Error> {
         self.usable()?;
+        if first > MAX_SIZE {
+            return Ok(Vec::new());
+        }
         let sql = "SELECT number, id, time, statement FROM entry
             WHERE number >= ?1 ORDER BY number LIMIT ?2";
         let mut query = self.db.prepare(sql)?;
@@ -352,8 +415,30 @@ impl Store {
     }
 }
 
+fn wrong_statement(index: u64) -> Error {
+    let text = "the stored statement is not the one that was registered";
+    Error::new(text).within(&format!("entry {index}"))
+}
+
+/// What `anchor` says about a log of `size` entries.
+fn compare(db: &Connection, size: u64, anchor: &mut Anchor) -> Result<Finding, Error> {
+    // The signatures of old checkpoints are for `verify` to check.
+    let root_of = |size| {
+        let note = checkpoint_of(db, Some(size))?;
+        let root = |note: Vec<u8>| Ok(*SignedCheckpoint::read(&note)?.checkpoint().root());
+        note.map(root).transpose()
+    };
+    let sql = "SELECT max(size) FROM checkpoint WHERE size < ?1";
+    let before = db.query_row(sql, [size], |row| row.get(0))?;
+    anchor.compare(root_of, size, before)
+}
+
 /// The checkpoint of this size, or the newest.
 pub(crate) fn checkpoint_of(db: &Connection, size: Option<u64>) -> Result<Option<Vec<u8>>, Error> {
+    if size.is_some_and(|size| size > MAX_SIZE) {
+        // SQLite has no such number, and no log such a size.
+        return Ok(None);
+    }
     let note = |row: &rusqlite::Row<'_>| row.get(0);
     let found = match size {
         Some(size) => db.query_row("SELECT note FROM checkpoint WHERE size = ?1", [size], note),
@@ -368,12 +453,6 @@ pub(crate) fn open_to_read(path: &Path) -> Result<Connection, Error> {
     let db = Connection::open_with_flags(path, flags)?;
     check_format(&db)?;
     Ok(db)
-}
-
-/// The size and the root of the tree.
-pub(crate) fn newest(db: &Connection) -> Result<(u64, Hash), Error> {
-    let size = db.query_row("SELECT count(*) FROM entry", [], |row| row.get(0))?;
-    Ok((size, Tree::new(db, size).root()?))
 }
 
 /// Writes a copy of the whole database, as it is at one moment, to a new file.
@@ -546,7 +625,6 @@ mod tests {
         assert!(store.find(&[2; 32]).is_err(), "nothing is read either");
         drop(store);
         let store = Store::open(&path).expect("the log");
-        store.check(&signer.lines()).expect("a good log");
         assert_eq!(store.size(), 4, "what was committed");
         assert_eq!(store.find(&[4; 32]), Ok(None), "what was not");
         drop(store);

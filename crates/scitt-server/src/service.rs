@@ -17,11 +17,16 @@ use scitt::tree::Hash;
 use crate::batch::{self, Place, Queue};
 use crate::checkpoint::Signer;
 use crate::files::{self, WriteLock};
-use crate::metrics::{self, LogNumbers, Now, Refusals};
+use crate::metrics::{self, Disks, LogNumbers, Now, Refusals};
 use crate::policy::{self, Change, Keys, Policy, Rules};
 use crate::store::{self, Entry, Maker, Standing, Store};
 use crate::tiles::Request;
 use crate::{Error, Refusal, RegisterError};
+
+const CONFIRMED: &str = "the anchor file confirms the log: there is nothing to override";
+
+/// Enough for more than 10,000 lines of the anchor file.
+const MIN_FREE_ANCHOR_DISK: u64 = 1 << 20;
 
 /// Enough for the largest batch, its journal and the tiles.
 const MIN_FREE_DISK: u64 = 256 << 20;
@@ -162,21 +167,8 @@ pub fn next_policy(
     draft.to_pretty_json()
 }
 
-/// The JSON with which the operator lets the log in `directory` go on although
-/// no anchor file confirms its state. **If the log ever had more entries, it
-/// then contradicts receipts that are out.** The service can run meanwhile.
-///
-/// # Errors
-///
-/// [`Error`] if the log cannot be read.
-pub fn next_override(directory: &Path) -> Result<String, Error> {
-    let db = store::open_to_read(&directory.join(files::DATABASE))?;
-    let (size, root) = store::newest(&db)?;
-    store::rules(&db)?.draft_override(size, &root)
-}
-
 /// Signs the JSON of [`next_policy`], with the operator's changes, or of
-/// [`next_override`]. This needs no log, so the operator's key can be on
+/// [`Service::next_override`]. This needs no log, so the operator's key can be on
 /// another machine.
 ///
 /// # Errors
@@ -267,12 +259,12 @@ impl Registered {
 impl Service {
     /// Opens the log that [`init`] made in `directory`.
     ///
-    /// The tree is computed from the identifiers of all entries, and compared
-    /// with the stored tiles and the newest checkpoint. A statement is compared with
-    /// its identifier when it is used, and [`verify`](crate::verify) compares
-    /// all of them.
+    /// Each statement is compared with its identifier, and the tree is computed
+    /// from all identifiers and compared with the stored tiles and the newest
+    /// checkpoint.
     ///
     /// Not found is a changed time of registration, which is not in the tree.
+    /// The signatures of issuers are for [`verify`](crate::verify) to check.
     ///
     /// The anchor file then says whether this is the newest state of the log.
     /// If it does not, the service gives receipts and registers nothing: see
@@ -287,7 +279,8 @@ impl Service {
     }
 
     /// [`open`](Self::open) with the anchor file at another path than the one
-    /// that the log was made with.
+    /// that the log was made with. If there is still a file at that one, it is
+    /// compared too: the log is read-only if it knows a newer state.
     ///
     /// # Errors
     ///
@@ -304,7 +297,7 @@ impl Service {
         let mut store = Store::open(&database)?;
         let rules = store.rules()?;
         let keys = &rules.keys;
-        store.check(&keys.checkpoint)?;
+        store.check(&rules)?;
         let signer = Signer::read(directory, rules.policy.origin(), &keys.checkpoint)?;
         if keys.receipt != *key.public_key() {
             let text = format!("{}: the log names another receipt key", path.display());
@@ -338,6 +331,25 @@ impl Service {
         }
     }
 
+    /// The JSON with which the operator lets the log go on from the state that
+    /// it has now, although no anchor file confirms it. **If the log ever had
+    /// more entries, it then contradicts receipts that are out.**
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] if the anchor file confirms the log, or if it knows a state
+    /// that this log does not have. Then nobody can go on.
+    pub fn next_override(&self) -> Result<String, Error> {
+        match &self.standing {
+            Standing::Confirmed => Err(Error::new(CONFIRMED)),
+            Standing::Contradicted(why) => Err(Error::new(why.clone())),
+            Standing::Unconfirmed(_) => {
+                let (size, root) = self.store()?.state()?;
+                self.rules.draft_override(size, &root)
+            }
+        }
+    }
+
     /// Whether the anchor file is on the same file system as the log. One
     /// snapshot of that file system then takes both back, and a start finds
     /// nothing.
@@ -350,25 +362,32 @@ impl Service {
 
     /// Registers nothing while fewer bytes than this are free on the disk of
     /// the log. Receipts are given all the same. Without this it is 256 MiB.
+    /// The disk of the anchor file needs 1 MiB, or this if it is less.
     #[must_use]
     pub const fn min_free_disk(mut self, bytes: u64) -> Self {
         self.min_free_disk = bytes;
         self
     }
 
-    /// The free bytes on the disk of the log, if the system says it, and
-    /// whether they are too few.
-    fn disk(&self) -> (Option<u64>, bool) {
-        let found = rustix::fs::statvfs(&self.directory);
-        let free = found.ok().map(|found| found.f_bavail.saturating_mul(found.f_frsize));
-        (free, free.is_some_and(|free| free < self.min_free_disk))
+    /// The free bytes on the disks of the log and of the anchor file, and
+    /// whether one has too few.
+    fn disks(&self) -> Disks {
+        let free = |path: &Path| {
+            let found = rustix::fs::statvfs(path).ok()?;
+            Some(found.f_bavail.saturating_mul(found.f_frsize))
+        };
+        let (log, anchor) = (free(&self.directory), free(files::parent(&self.anchor)));
+        let low = |free: Option<u64>, limit| free.is_some_and(|free| free < limit);
+        let too_low = low(log, self.min_free_disk)
+            || low(anchor, self.min_free_disk.min(MIN_FREE_ANCHOR_DISK));
+        Disks { log, anchor, too_low }
     }
 
     /// The numbers for the operator, while `queue` requests use the log.
     pub(crate) fn metrics(&self, refusals: &Refusals, queue: usize) -> String {
-        let (free_disk, disk_low) = self.disk();
+        let disks = self.disks();
         metrics::text(&self.numbers, refusals, {
-            Now { queue, free_disk, disk_low, unconfirmed: self.read_only().is_some() }
+            Now { queue, disks, unconfirmed: self.read_only().is_some() }
         })
     }
 
@@ -396,8 +415,8 @@ impl Service {
             let detail = "read-only: nothing confirms that this is the newest state of the log";
             return Err(Refusal::new(503, "Service Unavailable", detail).into());
         }
-        if self.disk().1 {
-            let detail = "read-only: the disk of the log has too little free space";
+        if self.disks().too_low {
+            let detail = "read-only: the disk of the log or of its anchor file is almost full";
             return Err(Refusal::new(503, "Service Unavailable", detail).into());
         }
         let place = self.queue.register(&self.store, &self.signer, now, (id, form))?;
@@ -426,7 +445,8 @@ impl Service {
     ///
     /// # Errors
     ///
-    /// [`Error`] if it does not follow the state of the log, if no operator key
+    /// [`Error`] if it was logged before and is no longer in force. [`Error`]
+    /// too if it does not follow the state of the log, if no operator key
     /// of the policy in force signed it, or if the log cannot be written. While
     /// the log is [`read_only`](Self::read_only) only [`Change::Override`] is
     /// taken, and not even that if the anchor file knows a state that this log
@@ -441,11 +461,21 @@ impl Service {
         if self.rules.policy.is_own(&statement)
             && let Some(entry) = store.find(&id)?
         {
-            return Ok(entry.index);
+            let index = entry.index;
+            if change == Change::Policy && !self.rules.is_in_force(&id) {
+                return Err(Error::new(format!(
+                    "this policy is entry {index} already, and a newer policy is in force. To go \
+                     back to it, sign its rules again as the next policy"
+                )));
+            }
+            if change == Change::Override && index + 1 != store.size() {
+                return Err(Error::new(format!("this override is entry {index} already")));
+            }
+            return Ok(index);
         }
         match (&self.standing, change) {
             (Standing::Confirmed, Change::Override) => {
-                return Err(Error::new("the log is confirmed: there is nothing to override"));
+                return Err(Error::new(CONFIRMED));
             }
             (Standing::Confirmed, _) | (Standing::Unconfirmed(_), Change::Override) => {}
             (Standing::Unconfirmed(why) | Standing::Contradicted(why), _) => {

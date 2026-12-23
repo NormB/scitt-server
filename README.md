@@ -9,8 +9,8 @@ Transparency and Trust.
 > [`scitt-server`](https://crates.io/crates/scitt-server) and the client
 > [`scitt-client`](https://crates.io/crates/scitt-client). Do not use them for
 > anything real: they will change, and nobody outside the project has reviewed
-> them. The server has no TLS, no witnesses and no protection against an old
-> backup yet. The [specification](docs/spec.md) says what the finished service
+> them. The checkpoints of the server have no witnesses yet, so its operator has
+> to be trusted. The [specification](docs/spec.md) says what the finished service
 > will do.
 
 [Try it](https://scitt-server.com/#try) runs a service and a client on one

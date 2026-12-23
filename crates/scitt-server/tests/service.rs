@@ -228,6 +228,74 @@ fn a_receipt_can_be_asked_for_by_its_algorithm() {
     assert_eq!((unknown.status, unknown.word().as_str()), (404, "entry"), "in every case");
 }
 
+/// The numbers at which a type, a database or a float ends.
+const NUMBERS: [&str; 12] = [
+    "0",
+    "1",
+    "9007199254740992",
+    "9223372036854775807",
+    "9223372036854775808",
+    "18446744073709551615",
+    "18446744073709551616",
+    "340282366920938463463374607431768211456",
+    "-1",
+    "-9223372036854775808",
+    "-9223372036854775809",
+    "",
+];
+
+/// No address can stop the service, whatever number is in it.
+#[test]
+fn every_number_in_every_address_gets_an_answer() {
+    let log = Log::new(Algorithm::Es256);
+    let server = log.start();
+    let entry = server.post(&log.statement("urn:example:1"));
+    let entry = entry.header("location").and_then(|location| location.strip_prefix(LOG));
+    let entry = entry.expect("a location in the log");
+    let addresses = [
+        "/entries/{}".to_owned(),
+        "/entries/{}/statement".to_owned(),
+        format!("{entry}?alg={{}}"),
+        format!("{entry}/{{}}"),
+        "/.well-known/scitt-keys/{}".to_owned(),
+        "/tlog/{}/checkpoint".to_owned(),
+        "/tlog/1/checkpoint/{}".to_owned(),
+        "/tlog/1/statements/{}".to_owned(),
+        "/tlog/1/tile/{}/000".to_owned(),
+        "/tlog/1/tile/0/{}".to_owned(),
+        "/tlog/1/tile/7/{}".to_owned(),
+        "/tlog/1/tile/entries/{}".to_owned(),
+        "/tlog/1/tile/0/000.p/{}".to_owned(),
+        "/tlog/1/tile/entries/{}.p/1".to_owned(),
+    ];
+    for address in &addresses {
+        for number in NUMBERS {
+            // As it is, and as a tile path has it.
+            for number in [number.to_owned(), tile_number(number)] {
+                let path = address.replace("{}", &number);
+                let reply = server.get(&path);
+                assert!(reply.status < 500, "{path}: {}", reply.head);
+            }
+        }
+    }
+    assert_eq!(server.post(&log.statement("urn:example:2")).status, 201, "it still works");
+}
+
+/// A number as tlog-tiles writes it, `x001/234` for 1234. Others stay.
+fn tile_number(number: &str) -> String {
+    if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+        return number.to_owned();
+    }
+    let padded = format!("{}{number}", "0".repeat((3 - number.len() % 3) % 3));
+    let groups: Vec<&str> = padded
+        .as_bytes()
+        .chunks(3)
+        .map(|part| std::str::from_utf8(part).expect("digits"))
+        .collect();
+    let (last, first) = groups.split_last().expect("a group");
+    first.iter().map(|group| format!("x{group}/")).chain([(*last).to_owned()]).collect()
+}
+
 /// SRV-404.
 #[test]
 fn the_location_does_not_come_from_the_request() {
