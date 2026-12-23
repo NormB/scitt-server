@@ -268,7 +268,7 @@ fn the_algorithm_asked_for_is_the_last_part_of_the_query() {
             .map(|error| error.category())
     };
     assert_eq!(refused("//other.example/1", Algorithm::Es256), Some(Category::Url), "the host");
-    for rsa in [Algorithm::Ps256, Algorithm::Rs256] {
+    for rsa in [Algorithm::Ps256, Algorithm::Ps384, Algorithm::Ps512, Algorithm::Rs256] {
         assert_eq!(refused("/1", rsa), Some(Category::Unsupported), "{rsa:?} signs no receipt");
     }
 }

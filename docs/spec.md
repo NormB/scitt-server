@@ -76,7 +76,7 @@ and keys. RFC 8949 allows more.
 | LIB-101 | Input MUST be exactly one data item with nothing after it. | Own | `trailing-byte`, `truncated` |
 | LIB-102 | Every integer, length and tag number MUST be in its shortest form. | 8949 4.2.1; as a condition: Own | `long-payload-head`, `proof-long-integer` |
 | LIB-103 | Indefinite lengths MUST be refused. | 8949 4.2.1; as a condition: Own | `indefinite-outer` |
-| LIB-104 | Allowed types: integers from -2^63 to 2^63-1, byte strings, text strings in valid UTF-8, arrays, maps, `true`, `false`, `null`. Floats, `undefined`, other simple values, and tags MUST be refused, also under labels the library does not read. The one tag allowed is 18, around the whole COSE_Sign1. | Own | `float`, `inner-tag`, `wrong-tag`, `iat-float` |
+| LIB-104 | Allowed types: integers from -2^63 to 2^63-1, byte strings, text strings in valid UTF-8, arrays, maps, `true`, `false`, `null`. Floats, `undefined`, other simple values, and tags MUST be refused, also under labels the library does not read. The one tag allowed is 18, around the whole COSE_Sign1; LIB-238 has the one exception. | Own | `float`, `inner-tag`, `wrong-tag`, `iat-float` |
 | LIB-105 | Map keys MUST be integers or text strings, and MUST be unique within a map. | 9052 3 (unique labels); key types: Own | `duplicate-label` |
 | LIB-106 | The order of map keys MUST NOT matter when reading. | 9052 3: the signed bytes are kept as they came | `map-order` |
 | LIB-107 | The outer item is at level 1, its elements at level 2, and so on; tag 18 does not count. An item below level 16 MUST be refused. A byte string that is decoded on its own (a protected header, a proof) starts again at level 1. | Own | Own test: 16 accepted, 17 refused |
@@ -170,6 +170,9 @@ from scitt-ccf-ledger among the scitt-cose vectors has no `sub`.
 | LIB-236 | At the SCITT level a statement with 395 or 396 in either header MUST be refused: `header`. With its root put in as the payload, a receipt would otherwise be a valid statement of the log, about a subject that somebody else chose. The documentation MUST say that a log's receipt key must not be trusted as an issuer's key, and that the COSE level does not refuse this. | Own; 9943 6 calls a receipt a kind of statement | `receipt-as-statement`, `receipt-as-statement-bare` |
 | LIB-237 | A successful check of the signature MUST return a type of its own, which gives issuer, subject, payload, key and entry. The type before the check MUST say in its documentation that nothing in it is proven. | Own | Compile-time |
 
+| LIB-238 | The tag 1 around the integer of claim 6 (`iat`) in the protected header MUST be read at the COSE level, as that integer, and the result MUST say that it was there. The signature and the entry are over the bytes as received. At the SCITT level it is `claims`, also if the statement was read at the COSE level first. The tag in another place, another tag, or anything but an integer in it is `encoding` at both levels. | [RFC 8392](https://www.rfc-editor.org/rfc/rfc8392.html) 2: the tag MUST be left out; reading it: Own, because issuers write it | `iat-tagged` in `accept_cose_level`, `iat-tagged-*`, `iat-other-tag`, `iat-long-tag`, `nbf-tagged` |
+| LIB-239 | At the COSE level the library MUST give the CWT claims without a check of their types, and the digest of a hash envelope. For the digest the rules of LIB-226 for 3, 258, 259 and 260 MUST hold, else `header`. | 9995 4; Own | Own test |
+
 ### 3.4 The hash-only profile
 
 One function checks a statement against the default registration policy, so
@@ -194,7 +197,7 @@ defaults are these.
 
 ### 3.5 Algorithms and keys
 
-For statements and for receipts, the last two rows for statements only:
+For statements and for receipts, the rows with RSA for statements only:
 
 | `alg` | Name | Key | Signature | COSE key |
 |---|---|---|---|---|
@@ -204,6 +207,7 @@ For statements and for receipts, the last two rows for statements only:
 | -49 | ML-DSA-65 | 1952 bytes | 3309 bytes | type 7, `alg` -49, `pub` (-1) |
 | -50 | ML-DSA-87 | 2592 bytes | 4627 bytes | type 7, `alg` -50, `pub` (-1) |
 | -37 | PS256 | RSA, 2048 to 8192 bits | As long as the modulus | type 3, `n` (-1), `e` (-2) |
+| -38, -39 | PS384, PS512 | The same | The same | The same |
 | -257 | RS256 | The same | The same | The same |
 
 ML-DSA is that of FIPS 204, algorithms 2 and 3, with an empty context (9964 5).
@@ -211,14 +215,14 @@ ML-DSA-44 (-48) is for witnesses and checkpoints only, section 6.
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
-| LIB-250 | These algorithms MUST be supported, and no others. Another number is `unsupported`, and so are -37 and -257 in a receipt. | Own (D17); numbers: 9053, 9864, 9964, 8230, 8812 | `esp384-kid`, `ml-dsa-65-kid`, `ml-dsa-87-kid`, `ml-dsa-44`, `unknown-alg`, `ps256`, `alg-38`, `alg-39`, `alg-258`, `alg-259`, `alg-65535` |
+| LIB-250 | These algorithms MUST be supported, and no others. Another number is `unsupported`, and so are -37, -38, -39 and -257 in a receipt. | Own (D17); numbers: 9053, 9864, 9964, 8230, 8812 | `esp384-kid`, `ml-dsa-65-kid`, `ml-dsa-87-kid`, `ml-dsa-44`, `unknown-alg`, `ps256`, `alg-258`, `alg-259`, `alg-65535` |
 | LIB-251 | The algorithm fixes the key as in the table. Another key is `key`. If a COSE key states an algorithm, it MUST be exactly the one used. | 9053 2.1, 9864, 9964 3 | `alg-key-ml-dsa`, `alg-key-p384`, `alg-of-other-key`, `ml-dsa-other-set`, `es256-under-rsa` |
 | LIB-252 | The thumbprint MUST be taken over the members 1, -1, -2, -3 for type 2; 1, -1, -2 for types 1 and 3; 1, 3, -1 for type 7. | 9679 4, 9964 6 | `keys.json`; the keys of 9964 A.2 |
 | LIB-253 | The library MUST NOT choose an algorithm for the caller. The documentation MUST say which ones resist a quantum computer. | Own (D17) | Review |
-| LIB-254 | -8 MUST be refused when writing: it is deprecated and does not name the curve. | 9864 4.2.2 | Own test |
+| LIB-254 | -8, -38 and -39 MUST be refused when writing. -8 is deprecated and does not name the curve. PS384 and PS512 are there to read what others have signed; who chooses anew has PS256. | 9864 4.2.2; -38 and -39: Own (D17) | Own test |
 | LIB-255 | An Ed25519 key MUST be refused as `key` if it is one of the eight points of small order, if its y is not below 2^255 - 19, or if it stands for x = 0 with the sign bit. Under a key of small order one signature can fit every message. Others may be read: nothing verifies under a key that is no point of the curve, and a key with a part of small order (mixed order) is one that only its holder can sign for. | [RFC 8032](https://www.rfc-editor.org/rfc/rfc8032.html) 5.1.3; small order: Own | `ed25519-small-order-1` to `-8`, `ed25519-y-not-below-p`, `ed25519-y-18-over-p`, `ed25519-x-0-signed` |
 | LIB-256 | An RSA key MUST have an odd modulus of 2048 to 8192 bits and an odd exponent above 2^16 and below 2^33, both in their shortest form; else `key`. FIPS 186-5 allows exponents up to 2^256; AWS-LC takes none over 33 bits, so the library refuses them itself and every build gives the same answer. | 8230 4, 8812 2, [FIPS 186-5](https://csrc.nist.gov/pubs/fips/186-5/final) 5.4 (e); 8192 and 2^33: Own | `rsa-*` in `keys.json` |
-| LIB-257 | PS256 MUST use SHA-256, MGF1 with SHA-256, and a salt of exactly 32 bytes. | 8230 2 | `ps256-kid`, `ps256-salt-20`, `ps256-signed-as-rs256`, `ps256-short`, `ps256-long` |
+| LIB-257 | PS256 MUST use SHA-256, MGF1 with SHA-256, and a salt of exactly 32 bytes. PS384 and PS512 MUST use SHA-384 and SHA-512, also in MGF1, and a salt of exactly 48 and 64 bytes. | 8230 2 | `ps256-kid`, `ps384-kid`, `ps512-kid`, `ps256-salt-20`, `ps256-signed-as-rs256`, `ps256-short`, `ps256-long`, `ps384-*`, `ps512-*`; [Wycheproof](https://github.com/C2SP/wycheproof) |
 | LIB-258 | RS256 MUST be PKCS #1 v1.5 with SHA-256, the parameters of the hash algorithm written as `NULL`. A signature without them is `signature`. The documentation MUST recommend PS256 instead, and one key for one of the two only. | 8812 2 and 5.2 ("not recommended"); [RFC 8017](https://www.rfc-editor.org/rfc/rfc8017.html) 6 (one scheme per key); refusing the form without `NULL`: Own | `rs256-kid`, `rs256-no-null`; review |
 | LIB-259 | An RSA key in the form of X.509 MUST be read if its algorithm is `rsaEncryption` with the parameters `NULL`, and refused as `key` if it is anything else. | RFC 8017 A.1; refusal: Own | Own test |
 | LIB-260 | A backend MUST refuse, as `signature`: r or s that is 0 or not below the order; an Ed25519 S not below the order; an ML-DSA signature made with a context. | FIPS 186-5 6.4.2, RFC 8032 5.1.7, 9964 5 | `ecdsa-r-0`, `ecdsa-s-0`, `ecdsa-both-0`, `ecdsa-r-n`, `ecdsa-s-n`, `ed25519-s-plus-l`, `ml-dsa-context` |
@@ -282,6 +286,32 @@ context. The public key is the raw one, 1952 or 2592 bytes.
 | LIB-290 | The library MUST have an interface that a caller implements for such a key: it names the public key, and signs a message with an algorithm. It MUST be there without the feature `signer`. A private key of that feature MUST be one too. The library itself MUST NOT start a process or open a connection for it. | Own (D14, D20) | Own test: every algorithm; build without the feature |
 | LIB-291 | A signature that comes through this interface MUST be checked with the public key before a statement or a receipt is made with it; else `signature`. A key that is not one for the algorithm is `key`, and so is another one than the key that is named: that of the receipt, or the one given to a statement for its `kid`. The signer MUST NOT be asked then. A `kid` that the caller chose itself, and certificates, are not compared; the documentation MUST say so. | Own (D20) | Own test: another key, one that is not named, a signed hash, a wrong length |
 | LIB-292 | The library MUST be able to turn the DER form of an ECDSA signature (RFC 3279 2.2.3) into `r \|\| s`, because most devices give that one. It MUST take one form only for each signature: shortest lengths, no zero that is not needed, nothing after it, r and s neither 0 nor negative nor longer than the curve's numbers. LIB-210 stays as it is: nothing else takes DER. | Own (D20) | Own test; signatures of another library |
+
+### 3.9 Published statements of others
+
+What the library does with the statements in the
+[examples of the working group](https://github.com/ietf-wg-scitt/examples/tree/727ee03d86fa2c2ca8c534584b870235a1b252df),
+in the tests of
+[scitt-ccf-ledger](https://github.com/microsoft/scitt-ccf-ledger/tree/5eb9008d7e1e73cd16bfcbea6dcd682d245e0431/test),
+[scitt-verifier](https://github.com/microsoft/scitt-verifier/tree/bbf04188747251a73dc11802002cd2682d75b037/corpus/fixtures)
+and
+[CoseSignTool](https://github.com/microsoft/CoseSignTool/tree/a511d480e1f5c12786bd836a279e2812c5a06fd1).
+`interop/tests/public_statements.rs` checks each of them, with the signature under
+the key of its first certificate. No path of certificates is checked there.
+
+| Statement | COSE level | SCITT level |
+|---|---|---|
+| The example of the working group, also with one and with two receipts; `uvm_0.2.10`; `manifest.spdx.json.sha384.digest`: PS384 and a tagged `iat` | The signature verifies | `claims`: LIB-238 |
+| `cts-hashv-cwtclaims-b64url`: PS256 and a tagged `iat` | The signature verifies | `claims`: LIB-238 |
+| `UnitTestSignatureWithCRL`: no CWT claims | The signature verifies | `claims`: LIB-225 |
+| `css-attested-cosesign1-*`, four: the key is in a header of their own, which `crit` names | `critical`: LIB-224 | `critical` |
+| `proofbundle-s1` to `-s3`: a length not in its shortest form | `encoding`: LIB-102 | `encoding` |
+| `nested-sign1`: a COSE_Sign1 with its tag in a header | `encoding`: LIB-104 | `encoding` |
+| `cosesign1tool-scitt-a3be7e5`, `proofbundle-s0`, `1227.572226`, `hash-envelope`, `cbor-header`, `transparent-statement` | The signature verifies | Accepted |
+
+The last three kinds of refusal stay. A critical header that is not understood MUST
+stop the reader (9052 3.1), and a second encoding of one statement would give it a
+second entry.
 
 ## 4. Entries and the tree
 
@@ -1050,8 +1080,8 @@ the interface and do not change.
 |---|---|---|---|
 | CLI-101 | TLS as in SRV-410 and SRV-414. A service without ML-KEM MUST be refused. The message MUST say that TLS 1.3 with ML-KEM could not be agreed on, that the statement was not sent, and which alert came: TLS does not tell a client more. The option `--allow-classical-tls` allows it for one call and MUST give a warning. | Own (D19) | A service for each group; one without ML-KEM |
 | CLI-102 | `keygen` MUST make an ML-DSA-65 key if no algorithm is named, and MUST have ML-DSA-87 as a choice. For a classical one it MUST say on the terminal what it is. | Own (D19) | Own test |
-| CLI-103 | `verify` MUST name the algorithm of each signature it checks (statement, receipt, checkpoint, each cosignature) and say whether it is post-quantum. In the JSON output that is `signatures`, a list of objects with `part`, `algorithm`, `number` and `post_quantum`. A version that does not check checkpoints yet lists the first two only. | LIB-280 | Every mix |
-| CLI-104 | With `--require-post-quantum`, `verify` MUST fail if LIB-281 names a part, and MUST name it. The exit code is 11, another than that of a signature that does not verify. | LIB-281 | Every mix |
+| CLI-103 | `verify` MUST name the algorithm of each signature it checks (statement, each receipt, checkpoint, each cosignature) and say whether it is post-quantum. In the JSON output that is `signatures`, a list of objects with `part`, `algorithm`, `number`, `post_quantum` and, for a receipt, its number `receipt`. A version that does not check checkpoints yet lists the first two only. | LIB-280 | Every mix |
+| CLI-104 | In `verify` a classical signature MUST NOT count, unless `--allow-classical-signatures` is given. One of the issuer, or of a receipt without which too few services are left (CLI-153), makes `verify` fail with exit code 11, another than that of a signature that does not verify. The message MUST name the parts and that option, and what such a signature says MUST NOT be among what is proven. `--require-post-quantum`, which 0.1.0 has, MUST be accepted with a notice that it does nothing. | Own (D19) | Every mix |
 | CLI-105 | `register` MUST ask for a post-quantum receipt by default, and so MUST `register --resume`. If none of the service keys given is ML-DSA, it MUST refuse **before** it sends the statement: an entry cannot be taken back. If the first receipt is classical, it MUST ask for one under a given ML-DSA key (LIB-616) before it judges the first, which can be under a key that was not given. Both requests share one deadline (LIB-622). | Own (D19) | A service with a classical key only; one with both |
 | CLI-106 | If no post-quantum receipt comes after the statement was sent, and the classical one that came verifies under a given key, the program MUST say that the statement is registered, keep that receipt, and end with exit code 12. If no receipt could be checked, it MUST NOT say that the statement is registered: it says that nothing is proven and that an entry may exist, keeps no receipt, and ends as for a receipt that does not verify. | Own (D19) | A service that ignores `alg`, with and without its classical key given |
 | CLI-107 | `--allow-classical-receipt` turns CLI-105 off for one call. Asking for a classical algorithm by name needs it too. | Own (D19) | Own test |
@@ -1082,6 +1112,23 @@ how to write one, with examples.
 | CLI-143 | PROGRAM writes the bytes of the signature to standard output and nothing else, in the form of LIB-210. For ECDSA the DER form of LIB-292 MUST be taken too. Another length is an error that names both lengths. More than 16,384 bytes MUST NOT be read. | Own (D20) | Own test: base64, nothing, too much |
 | CLI-144 | `--key` and `--signer-command` together, or neither, MUST be an error of the command line. | Own | Own test |
 | CLI-145 | An exit code of PROGRAM other than 0 MUST be an error, whatever it wrote. Its standard error is that of the caller, so that it can say what is wrong and ask for a PIN. If it cannot be started, fails, is too slow or gives no signature, `scitt-client` ends with exit code 1 and the word `signer-command`. | Own (D20) | Own test |
+
+### 20.3 Statements of others, receipts and digests
+
+A statement with its receipts in label 394 is a *transparent statement* (9943 7):
+one file, which needs nothing else but the keys that the reader trusts.
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| CLI-150 | `verify` MUST refuse a statement that breaks a rule of the SCITT level, with exit code 3, and name the rule. With `--allow-nonconforming` it MUST check one that can be read at the COSE level: signature, digest and receipts as always. It MUST then name the rule in a warning, and say that the statement is not proven to be one of RFC 9943. A receipt (LIB-236) MUST be refused all the same. `register` MUST have no such option. | Own | A tagged `iat`; no `kid`; a receipt as the statement |
+| CLI-151 | `attach` MUST write a new file: the statement with the receipts that it has and those of `--receipt`, one or more, each once. It MUST refuse a file that is not a receipt, and MUST say that nothing was checked. A receipt with a tree that the program does not know MUST be taken, and so MUST every statement that `verify` takes. | LIB-233 | Own test; the entry stays the same |
+| CLI-152 | `verify` MUST look at every receipt, those in the statement first and then those of `--receipt`, and MUST say of each: its number and file, the result, and the service with its key if one was found. The results are `registered`; `classical`: it verifies, and does not count (CLI-104); `withdrawn-key` (CLI-109); `no-key`: no key that was given is that of its service, so it was not checked; `unsupported`: a tree that the program does not know; `unreadable`; `invalid`. Of one that did not verify, what it says of itself MUST be under the name `unproven`. What a receipt proves and does not prove MUST carry its number. A statement with more than 64 receipts MUST be refused, also by `attach`: nobody signs label 394, so whoever passes a statement on can fill it. A receipt of scitt-ccf-ledger MUST be tried with each key of a service: its `kid` is the SHA-256 of the key's SPKI in hexadecimal digits, and not the thumbprint. | 9943 7 | Own test with every result |
+| CLI-153 | `--service-key` can be there once for each service. `verify` succeeds only if at least one of them registered the statement, or as many as `--require-receipts` says. Two receipts under keys of one file, or with one name of the service, are of one service. A key in two files MUST be refused. The documentation MUST say that the program cannot know whether two services have one operator. | Own | Two services; two receipts of one; one name under two keys |
+| CLI-154 | If a service key is given, a receipt that is `invalid` MUST make `verify` fail with exit code 4, also beside one that is good: one valid receipt MUST NOT stand for all. One that names a key that was given, and does not verify under it, is `invalid`; so is one whose proof is wrong. A result of `no-key`, `unsupported` or `unreadable` does not count, and is no failure of its own: label 394 is not signed, and whose such a receipt is cannot be known. A file of `--receipt` that cannot be read ends with exit code 3. | Own | A good receipt beside a changed one; beside one of an unknown service |
+| CLI-155 | With several services, `--service-name` MUST be given for each or for none, in the order of the keys. A `--keys-statement` belongs to the service whose key it names, and to no other one; one that belongs to none is an error. | Own | Own test |
+| CLI-156 | `sign` MUST take `--digest HASH:HEX` in place of a file, with `sha-256`, `sha-384` or `sha-512`, also written without the hyphen as container registries do. The length MUST be that of the hash. The program MUST warn that the digest was given and not computed, and also if it is the digest of no bytes. | LIB-201 | Own test |
+| CLI-157 | `verify --digest` MUST compare a digest that is given with the one in the statement. One of another hash MUST be an error of its own: it cannot be compared. The output MUST say that no file was read, and that the digest has to come from the thing itself. | Own | Own test |
+| CLI-158 | `inspect` MUST show a statement that can be read at the COSE level only, with the rule that it breaks, and what each receipt in a statement says of itself, also one with a tree that the program does not know. `receipts` stays their number, as in 0.1.0; the list is `stated_receipts`. | Own | Own test |
 
 ## Part 4: the witness
 

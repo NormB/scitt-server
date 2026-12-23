@@ -21,6 +21,7 @@ use base64::engine::general_purpose::STANDARD;
 use crate::cbor::{self, Map, Value};
 use crate::crypto::{self, Scheme, VerifyingKey};
 use crate::rsa::{self, Numbers};
+use crate::statement::HashAlgorithm;
 use crate::{Category, Error};
 
 /// The type of a public key.
@@ -154,6 +155,12 @@ pub enum Algorithm {
     /// ([RFC 8230](https://www.rfc-editor.org/rfc/rfc8230.html)). For
     /// statements only.
     Ps256,
+    /// `PS384`, -38: RSA with PSS, SHA-384 and a salt of 48 bytes. Statements
+    /// of others have it: it is read and not written.
+    Ps384,
+    /// `PS512`, -39: RSA with PSS, SHA-512 and a salt of 64 bytes. It is read
+    /// and not written.
+    Ps512,
     /// `RS256`, -257: RSA with PKCS #1 v1.5 and SHA-256
     /// ([RFC 8812](https://www.rfc-editor.org/rfc/rfc8812.html)). For
     /// statements only.
@@ -164,7 +171,7 @@ pub enum Algorithm {
 }
 
 impl Algorithm {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 12] = [
         Self::Es256,
         Self::Esp256,
         Self::Es384,
@@ -174,6 +181,8 @@ impl Algorithm {
         Self::MlDsa65,
         Self::MlDsa87,
         Self::Ps256,
+        Self::Ps384,
+        Self::Ps512,
         Self::Rs256,
     ];
 
@@ -190,6 +199,8 @@ impl Algorithm {
             Self::MlDsa65 => -49,
             Self::MlDsa87 => -50,
             Self::Ps256 => -37,
+            Self::Ps384 => -38,
+            Self::Ps512 => -39,
             Self::Rs256 => -257,
         }
     }
@@ -207,6 +218,10 @@ impl Algorithm {
                 let rule = "EdDSA is deprecated: Ed25519 has its own number";
                 Err(Error::new(Category::Unsupported, rule))
             }
+            Self::Ps384 | Self::Ps512 => {
+                let rule = "PS384 and PS512 are only read: PS256 is the one to write";
+                Err(Error::new(Category::Unsupported, rule))
+            }
             _ => Ok(()),
         }
     }
@@ -220,7 +235,7 @@ impl Algorithm {
             Self::Ed25519 | Self::EdDsa => KeyType::Ed25519,
             Self::MlDsa65 => KeyType::MlDsa65,
             Self::MlDsa87 => KeyType::MlDsa87,
-            Self::Ps256 | Self::Rs256 => KeyType::Rsa,
+            Self::Ps256 | Self::Ps384 | Self::Ps512 | Self::Rs256 => KeyType::Rsa,
         }
     }
 
@@ -233,7 +248,9 @@ impl Algorithm {
 
     const fn scheme(self) -> Scheme {
         match self {
-            Self::Ps256 => Scheme::RsaPss,
+            Self::Ps256 => Scheme::RsaPss(HashAlgorithm::Sha256),
+            Self::Ps384 => Scheme::RsaPss(HashAlgorithm::Sha384),
+            Self::Ps512 => Scheme::RsaPss(HashAlgorithm::Sha512),
             Self::Rs256 => Scheme::RsaPkcs1,
             _ => Scheme::Usual,
         }
@@ -241,8 +258,8 @@ impl Algorithm {
 
     /// Refuses an algorithm that is for statements only.
     pub(crate) const fn check_for_receipt(self) -> Result<(), Error> {
-        match self {
-            Self::Ps256 | Self::Rs256 => {
+        match self.key_type() {
+            KeyType::Rsa => {
                 Err(Error::new(Category::Unsupported, "a receipt is not signed with RSA"))
             }
             _ => Ok(()),

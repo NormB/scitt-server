@@ -150,6 +150,20 @@ impl Receipt {
         Ok(Self { cose, proofs, claims })
     }
 
+    /// The `kid` that the receipt states: see
+    /// [`receipt::Receipt::stated_key_id`].
+    #[must_use]
+    pub fn stated_key_id(&self) -> Option<&[u8]> {
+        self.cose.key_id()
+    }
+
+    /// The name of the log that the receipt states: see
+    /// [`receipt::Receipt::stated_log_name`].
+    #[must_use]
+    pub fn stated_log_name(&self) -> Option<&str> {
+        self.claims.issuer.as_deref()
+    }
+
     /// Checks that `log` signed a tree with `entry` in it, for every proof in
     /// the receipt.
     ///

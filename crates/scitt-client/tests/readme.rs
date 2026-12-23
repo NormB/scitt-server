@@ -39,6 +39,31 @@ fn run(place: &Place, server: &Server, script: &str) -> (Option<i32>, Vec<Value>
     (output.status.code(), printed.collect::<Result<_, _>>().expect("JSON"))
 }
 
+/// CLI-151, CLI-153: one file with the receipts of two services.
+#[test]
+fn the_commands_for_several_receipts_work() {
+    let place = Place::with_statement();
+    for (from, to) in [
+        ("statement", "release.statement"),
+        ("key.pub", "issuer.pem.pub"),
+        ("file", "release.tar.gz"),
+    ] {
+        place.write(to, &place.read(from));
+    }
+    let server = Server::start(|_, _| answer("404 Not Found", &[], b""));
+    for name in ["first", "second"] {
+        let log = Log::new(KeyType::MlDsa65);
+        let receipt = log.receipt_as(&format!("https://{name}.example"), &place.read("statement"));
+        place.write(&format!("{name}.receipt"), &receipt);
+        place.write(&format!("{name}.pem"), log.0.public_key().to_pem().as_bytes());
+    }
+    let (status, printed) = run(&place, &server, blocks("sh")[2]);
+    assert_eq!(status, Some(0), "{printed:?}");
+    let receipts = printed[1]["receipts"].as_array().expect("a list");
+    let results: Vec<_> = receipts.iter().map(|receipt| receipt["result"].as_str()).collect();
+    assert_eq!(results, [Some("registered"); 2]);
+}
+
 /// CLI-108, CLI-109: the commands for later, after the key was withdrawn.
 #[test]
 fn the_commands_for_later_say_that_a_key_was_withdrawn() {
@@ -67,13 +92,13 @@ fn the_commands_for_later_say_that_a_key_was_withdrawn() {
     assert_eq!(status, Some(0), "{printed:?}");
     later.store(true, Ordering::SeqCst);
 
-    let (status, printed) = run(&place, &server, blocks("sh")[2]);
+    let (status, printed) = run(&place, &server, blocks("sh")[3]);
     let commands: Vec<&str> = printed.iter().filter_map(|json| json["command"].as_str()).collect();
     assert_eq!(commands, ["fetch-keys", "verify"]);
     let last = &printed[1];
     assert_eq!((status, last["error"].as_str()), (Some(13), Some("withdrawn-key")), "{last}");
-    assert_eq!(last["service"]["key_state"]["in_doubt_since"], 1_700_000_000);
-    assert_eq!(last["keys_statement"]["operator_signature"], "verified");
+    assert_eq!(last["receipts"][0]["service"]["key_state"]["in_doubt_since"], 1_700_000_000);
+    assert_eq!(last["keys_statements"][0]["operator_signature"], "verified");
     let message = last["message"].as_str().expect("a message");
     for text in ["in doubt since 1700000000", "A fresh receipt settles it"] {
         assert!(message.contains(text), "{message}");

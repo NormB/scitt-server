@@ -199,8 +199,8 @@ fn verify_says_what_is_proven_and_what_is_not() {
         "key-state",
     ];
     assert_eq!(words(&json, "not_proven"), not_proven);
-    assert_eq!(json["service"]["name"], NAME);
-    assert_eq!(json["service"]["registered_at"], 1_798_000_000);
+    assert_eq!(json["receipts"][0]["service"]["name"], NAME);
+    assert_eq!(json["receipts"][0]["service"]["registered_at"], 1_798_000_000);
 }
 
 #[test]
@@ -255,11 +255,12 @@ fn verify_says_of_each_signature_whether_it_is_post_quantum() {
             place.write("receipt", &log.receipt(&place.read("statement")));
             place.write("service.pem", log.0.public_key().to_pem().as_bytes());
 
-            let alone = place.run(&verify(&["--require-post-quantum"]));
+            let alone = place.run(&VERIFY);
             assert_eq!(alone.status, if issuer == "es256" { 11 } else { 0 }, "{alone:?}");
 
             let all = verify(&["--receipt", "receipt", "--service-key", "service.pem"]);
-            let json = place.ok(&all);
+            let json = place.ok(&[&all[..], &["--allow-classical-signatures"]].concat());
+            assert_eq!(words(&json, "proven"), ["issuer-signature", "registered"]);
             assert_eq!(json.get("post_quantum"), None, "one word for two signatures");
             let found: Vec<_> = json["signatures"].as_array().expect("a list").iter().collect();
             let expected = [("statement", issuer_name), ("receipt", service_name)];
@@ -272,7 +273,7 @@ fn verify_says_of_each_signature_whether_it_is_post_quantum() {
                 assert_eq!(found["post_quantum"], name != "ES256");
             }
 
-            let ended = place.run(&[&all[..], &["--require-post-quantum"]].concat());
+            let ended = place.run(&all);
             let message = ended.json["message"].as_str().unwrap_or_default();
             for (part, name) in expected {
                 let named = message.contains(&format!("{part} ({name})"));
@@ -284,20 +285,20 @@ fn verify_says_of_each_signature_whether_it_is_post_quantum() {
             assert_eq!(ended.json["error"].as_str(), error);
             assert_eq!(ended.json["signatures"], json["signatures"]);
             assert_eq!(ended.json.get("post_quantum"), None);
-            assert_eq!(words(&ended.json, "proven"), ["issuer-signature", "registered"]);
+            let proven = [("issuer-signature", issuer_name), ("registered", service_name)];
+            let proven = proven.iter().filter(|(_, name)| *name != "ES256").map(|(word, _)| *word);
+            assert_eq!(words(&ended.json, "proven"), proven.collect::<Vec<_>>());
+            assert_eq!(message.contains("--allow-classical-signatures"), !every, "{message}");
+            // Scripts for 0.1.0 have the option that is now the default.
+            let old = place.run(&[&all[..], &["--require-post-quantum"]].concat());
+            assert_eq!(old.status, ended.status);
+            assert!(old.stderr.contains("--require-post-quantum does nothing"), "{old:?}");
         }
     }
     // A signature that does not verify is another failure.
     let place = Place::with_statement();
     place.ok(&["keygen", "--out", "other"]);
-    let ended = place.run(&[
-        "verify",
-        "--statement",
-        "statement",
-        "--issuer-key",
-        "other.pub",
-        "--require-post-quantum",
-    ]);
+    let ended = place.run(&["verify", "--statement", "statement", "--issuer-key", "other.pub"]);
     assert_eq!(ended.status, 4);
 }
 
@@ -309,7 +310,8 @@ fn a_file_with_several_service_keys_chooses_by_the_receipt() {
     place.write("service.pem", both.as_bytes());
     for log in [old, new] {
         place.write("receipt", &log.receipt(&place.read("statement")));
-        place.ok(&verify(&["--receipt", "receipt", "--service-key", "service.pem"]));
+        let receipt = ["--receipt", "receipt", "--service-key", "service.pem"];
+        place.ok(&verify(&[&receipt[..], &["--allow-classical-signatures"]].concat()));
     }
 }
 
@@ -379,7 +381,13 @@ fn a_wrong_command_line_ends_with_2_and_the_help_says_the_rest() {
     for arguments in [
         &["keygen", "--algorithm", "rs256", "--out", "k"][..],
         &verify(&["--receipt", "statement"]),
-        &verify(&["--service-key", "key.pub"]),
+        &verify(&["--service-name", "a"]),
+        &verify(&["--require-receipts", "1"]),
+        &verify(&["--service-key", "key.pub", "--require-receipts", "0"]),
+        &verify(&["--digest", "sha-256:00"]),
+        &verify(&["--require-post-quantum", "--allow-classical-signatures"]),
+        &["sign", "--key", "key", "--issuer", "i", "--subject", "s", "--out", "o"],
+        &["attach", "--statement", "statement", "--out", "o"],
         &verify(&["--operator-key", "key.pub"]),
         &verify(&["--known-statement", "statement"]),
         &[],

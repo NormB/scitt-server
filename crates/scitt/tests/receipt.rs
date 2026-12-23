@@ -8,8 +8,8 @@
 mod common;
 
 use common::{
-    ALGORITHMS, STATEMENT_ALGORITHMS, Signer, bytes, cases, key_pair, passes, text, vector_key,
-    vectors,
+    ALGORITHMS, RSA_ALGORITHMS, STATEMENT_ALGORITHMS, Signer, bytes, cases, key_pair, passes, text,
+    vector_key, vectors,
 };
 use proptest::prelude::*;
 use scitt::Category;
@@ -370,7 +370,7 @@ fn a_receipt_that_cannot_be_written_is_refused() {
         assert_eq!(write(&good, &claims, es256), Some(Category::Claims), "{claims:?}");
     }
     assert_eq!(write(&good, &CLAIMS, Algorithm::MlDsa65), Some(Category::Key), "ML-DSA-65");
-    for rsa in [Algorithm::Ps256, Algorithm::Rs256] {
+    for rsa in RSA_ALGORITHMS {
         let (_, rsa_key) = key_pair(rsa);
         let got = category(UnsignedReceipt::new(&[0; 32], &good, &CLAIMS, &rsa_key, rsa));
         assert_eq!(got, Some(Category::Unsupported), "{rsa:?}");

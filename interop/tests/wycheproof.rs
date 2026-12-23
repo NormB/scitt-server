@@ -8,7 +8,7 @@ use scitt::key::{Algorithm, PublicKey};
 use scitt_interop::{json, text, vectors};
 
 /// The files, their algorithm, and how many tests they have.
-const FILES: [(&str, Algorithm, usize); 12] = [
+const FILES: [(&str, Algorithm, usize); 14] = [
     ("ed25519", Algorithm::Ed25519, 210),
     ("ecdsa_secp256r1_sha256_p1363", Algorithm::Es256, 262),
     ("ecdsa_secp384r1_sha384_p1363", Algorithm::Es384, 280),
@@ -17,6 +17,8 @@ const FILES: [(&str, Algorithm, usize); 12] = [
     ("rsa_pss_2048_sha256_mgf1_32", Algorithm::Ps256, 108),
     ("rsa_pss_3072_sha256_mgf1_32", Algorithm::Ps256, 108),
     ("rsa_pss_4096_sha256_mgf1_32", Algorithm::Ps256, 108),
+    ("rsa_pss_4096_sha384_mgf1_48", Algorithm::Ps384, 141),
+    ("rsa_pss_4096_sha512_mgf1_64", Algorithm::Ps512, 179),
     ("rsa_signature_2048_sha256", Algorithm::Rs256, 259),
     ("rsa_signature_3072_sha256", Algorithm::Rs256, 259),
     ("rsa_signature_4096_sha256", Algorithm::Rs256, 258),

@@ -65,12 +65,46 @@ SOURCES = [
             "testvectors_v1/rsa_pss_2048_sha256_mgf1_32_test.json",
             "testvectors_v1/rsa_pss_3072_sha256_mgf1_32_test.json",
             "testvectors_v1/rsa_pss_4096_sha256_mgf1_32_test.json",
+            "testvectors_v1/rsa_pss_4096_sha384_mgf1_48_test.json",
+            "testvectors_v1/rsa_pss_4096_sha512_mgf1_64_test.json",
             "testvectors_v1/rsa_signature_2048_sha256_test.json",
             "testvectors_v1/rsa_signature_3072_sha256_test.json",
             "testvectors_v1/rsa_signature_4096_sha256_test.json",
             "testvectors_v1/rsa_signature_8192_sha256_test.json",
         ],
-        "29d2d81cb58d2eeaca5cfeab97b7e583928043e0419b74dad9c203a4f59d8a73",
+        "09c08f48df81f20db9ba7c0a6be6f7120919853ca82d8873dde7121117a98f8d",
+    ),
+    # No license is stated there: the files are only read by the tests.
+    (
+        "wg-examples",
+        "ietf-wg-scitt/examples",
+        "727ee03d86fa2c2ca8c534584b870235a1b252df",
+        ["signed-statements", "transparent-statements", "receipts"],
+        "12e605120bdc1d1406b2faa8bea6dddc8ac09cf786e410b3f456b7a1c464bceb",
+    ),
+    # MIT
+    (
+        "ccf-ledger",
+        "microsoft/scitt-ccf-ledger",
+        "5eb9008d7e1e73cd16bfcbea6dcd682d245e0431",
+        ["test/payloads", "test/transparent_statements"],
+        "563c511e9cf66f5e31c9477309ea074de8447d17b3e5c6c41ccda915951ce8a9",
+    ),
+    # MIT
+    (
+        "scitt-verifier",
+        "microsoft/scitt-verifier",
+        "bbf04188747251a73dc11802002cd2682d75b037",
+        ["corpus/fixtures"],
+        "8173a3a1e9b940f0f9a4cc94cc194252989039da796034c77b279ddb0d9b19d7",
+    ),
+    # MIT
+    (
+        "cose-sign-tool",
+        "microsoft/CoseSignTool",
+        "a511d480e1f5c12786bd836a279e2812c5a06fd1",
+        ["CoseSignTool.Tests/TestData/UnitTestSignatureWithCRL.cose"],
+        "e5c297057c3378534037ccaf4a1e280cc79f2f5e57f498a2daa0c9d81e9680b8",
     ),
     # Code components: Revised BSD License of the IETF Trust
     (

@@ -319,10 +319,7 @@ impl TrustedLog {
     ) -> Result<(&PublicKey, Algorithm, usize), Error> {
         let algorithm = cose.algorithm()?;
         algorithm.check_for_receipt()?;
-        let id = match cose.protected.get(cose::KID) {
-            Some(Value::Bytes(id)) => Some(id),
-            _ => None,
-        };
+        let id = cose.key_id();
         let chosen = |key: &&PublicKey| !self.by_id || id.is_some_and(|id| key.id() == *id);
         let mut error = Error::new(Category::Key, "the log has no key with this kid");
         for key in self.keys.iter().filter(chosen) {
@@ -381,6 +378,20 @@ impl Receipt {
     #[must_use]
     pub const fn algorithm_number(&self) -> i64 {
         self.cose.alg
+    }
+
+    /// The `kid` that the receipt states. It helps to choose among several
+    /// logs, and proves nothing.
+    #[must_use]
+    pub fn stated_key_id(&self) -> Option<&[u8]> {
+        self.cose.key_id()
+    }
+
+    /// The name of the log (`iss`) that the receipt states. **Nothing is
+    /// checked here**: [`VerifiedReceipt::log_name`] is what a log signed.
+    #[must_use]
+    pub fn stated_log_name(&self) -> Option<&str> {
+        self.claims.issuer.as_deref()
     }
 
     /// Checks that `log` signed a tree with `entry` in it.

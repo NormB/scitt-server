@@ -590,7 +590,7 @@ fn algorithms_of(key: &PublicKey) -> &'static [Algorithm] {
         KeyType::P256 => &[Algorithm::Es256, Algorithm::Esp256],
         KeyType::P384 => &[Algorithm::Es384, Algorithm::Esp384],
         KeyType::Ed25519 => &[Algorithm::Ed25519],
-        KeyType::Rsa => &[Algorithm::Ps256, Algorithm::Rs256],
+        KeyType::Rsa => &[Algorithm::Ps256, Algorithm::Ps384, Algorithm::Ps512, Algorithm::Rs256],
         KeyType::MlDsa65 => &[Algorithm::MlDsa65],
         KeyType::MlDsa87 => &[Algorithm::MlDsa87],
         _ => &[],
@@ -716,7 +716,8 @@ impl ReceiptKey {
         // The library signs no receipt with RSA or with the old number of EdDSA.
         let signs = |known: &Algorithm| {
             known.key_type() == key.key_type()
-                && !matches!(known, Algorithm::EdDsa | Algorithm::Ps256 | Algorithm::Rs256)
+                && known.key_type() != KeyType::Rsa
+                && *known != Algorithm::EdDsa
         };
         let algorithm = Algorithm::from_number(alg).filter(signs).ok_or_else(|| {
             Error::new("keys: a receipt key cannot sign receipts with its algorithm")
@@ -1200,8 +1201,10 @@ impl PolicyText {
             self.issuers.len() - 1
         });
         let row = &mut self.issuers[at];
-        // RS256 is only for a policy that is edited by hand.
-        let algorithms = algorithms_of(key).iter().filter(|known| **known != Algorithm::Rs256);
+        // The others for RSA are only for a policy that is edited by hand.
+        let algorithms = algorithms_of(key).iter().filter(|known| {
+            !matches!(known, Algorithm::Ps384 | Algorithm::Ps512 | Algorithm::Rs256)
+        });
         for number in algorithms.map(|algorithm| algorithm.number()) {
             if !row.algorithms.contains(&number) {
                 row.algorithms.push(number);
@@ -1339,6 +1342,20 @@ mod tests {
             // The numbers are taken away, and the key stays.
             let without = text.replace(numbers, "[-49,-50]");
             assert!(Policy::read(without.as_bytes()).is_err(), "a key without a use");
+        }
+        // An RSA key gets PS256. The other algorithms are for whoever writes them
+        // into the policy, and then the issuer is seen as classical.
+        let vectors = include_str!("../../../docs/vectors/keys.json");
+        let vectors: serde_json::Value = serde_json::from_str(vectors).expect("JSON");
+        let rsa = vectors["rsa_keys"][0]["cose_key"].as_str().expect("a key");
+        let rsa = PublicKey::from_cose_key(&hex::decode(rsa).expect("hexadecimal"));
+        let json = first(&new, &[issuer(rsa.expect("a key"), true)]).expect("a policy");
+        let text = String::from_utf8(json).expect("a text");
+        for numbers in ["[-38]", "[-39]", "[-257]"] {
+            let by_hand = text.replace("[-49,-50,-37]", numbers);
+            assert_ne!(by_hand, text, "{text}");
+            let read = Policy::read(by_hand.as_bytes()).expect("a policy");
+            assert_eq!(read.classical_issuers().count(), 1, "{numbers}");
         }
         let read = Policy::read(policy().as_bytes()).expect("a policy");
         assert_eq!(read.classical_issuers().count(), 0, "the usual policy has none");

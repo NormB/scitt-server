@@ -71,15 +71,20 @@ This is shortened: each word comes with a sentence, and the output also has
 the issuer, the subject, the digest, the algorithm of each signature and what
 the receipt says.
 
+[Recipes](https://github.com/NormB/scitt-server/blob/main/crates/scitt-client/RECIPES.md) for
+container images, SBOMs, VEX documents, in-toto statements and signatures of
+cosign.
+
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `keygen` | Makes a key pair for ML-DSA-65, or with `--algorithm` for ML-DSA-87 or the classical ES256. The private key is in a file with the mode 0600, not encrypted |
-| `sign` | Writes a statement: issuer, subject, time and the digest of the file |
+| `sign` | Writes a statement: issuer, subject, time and the digest of the file, or the one of `--digest` |
 | `fetch-keys` | Fetches the public keys of a service, unchecked, and its signed [statement about them](#withdrawn-keys) |
 | `register` | Sends a statement, waits for the receipt, checks it against the key you give, and only then saves it. `--resume` goes on after a wait that was too long |
-| `verify` | Checks the issuer's signature, and the file and the receipt if they are given. It says of each signature whether it is post-quantum (ML-DSA, FIPS 204). It needs no network |
+| `attach` | Puts receipts, also of several services, into a new file with the statement. It checks nothing |
+| `verify` | Checks the issuer's signature, the file or its digest, and [the receipts](#statements-with-receipts) in the statement and in files. Only post-quantum signatures (ML-DSA, FIPS 204) count, unless you say otherwise. It needs no network |
 | `inspect` | Shows what is in a statement, a receipt or a public key, and checks nothing |
 
 `scitt-client <command> --help` has the options. No command writes over a file.
@@ -97,7 +102,7 @@ random bits then.
 | Connection | TLS 1.3 with X25519MLKEM768, SecP256r1MLKEM768 or SecP384r1MLKEM1024 (ML-KEM, FIPS 203). A service without one is refused, and nothing is sent | `--allow-classical-tls`, for one call: also TLS 1.2 and the curves P-256 and P-384. With a warning |
 | Your key | ML-DSA-65 (FIPS 204) | `keygen --algorithm es256`. With a warning, there and at `sign` |
 | Receipt | ML-DSA-65 or ML-DSA-87. Without such a key in the file of `--service-key` nothing is sent, because an entry cannot be taken back | `--allow-classical-receipt`, for one call |
-| `verify` | Takes classical signatures too, and says of each what it is | `--require-post-quantum`, which is stricter: a classical signature ends it with status 11 |
+| `verify` | A classical signature does not count, of the issuer or of a service. If it is needed, the status is 11 | `--allow-classical-signatures`, for one call. The output says of each signature what it is |
 
 Two things are not refused, and `register` gives no warning of them: a statement
 that is signed with a classical key, and plain `http` to an address of the same
@@ -132,6 +137,66 @@ scitt-client sign --signer-command ./sign-with-kms --public-key issuer.pub \
 
 [Signers](https://github.com/NormB/scitt-server/tree/main/docs/signers) says how to write one, with examples for PKCS #11, AWS KMS and Google
 Cloud KMS.
+
+## Statements with receipts
+
+A statement can carry its receipts: one file for whoever checks it later.
+
+```sh
+scitt-client attach --statement release.statement --receipt first.receipt \
+  --receipt second.receipt --out release.scitt
+
+scitt-client verify --statement release.scitt --issuer-key issuer.pem.pub \
+  --file release.tar.gz --service-key first.pem --service-key second.pem \
+  --require-receipts 2
+```
+
+`--service-key` is there once for each service that you trust, with all its keys in
+one file. One of these services is enough, unless `--require-receipts` says more. Two
+receipts of one service count once. **The program cannot know whether two services
+belong to one operator.** That is for you to know.
+
+The output has `receipts`, one object for each receipt: its `number`, its `file` or
+`null` if it is in the statement, `service` if it verifies, `unproven` with what it
+says of itself if it does not, and `result`:
+
+| `result` | Meaning |
+|---|---|
+| `registered` | A service that you trust registered the statement |
+| `classical` | It verifies, and does not count: its signature is not post-quantum |
+| `withdrawn-key` | It verifies, but under a [withdrawn key](#withdrawn-keys) alone |
+| `no-key` | It is of a service whose key you did not give, so it was not checked |
+| `unsupported` | It has a kind of tree that this version cannot check |
+| `unreadable` | It is not a receipt that this version can read, so nobody can say whose it is |
+| `invalid` | It is wrong. If you gave a service key, the status is 4, also beside a good receipt |
+
+In `proven`, `not_proven` and `signatures`, what is about a receipt has its number as
+`receipt`. Receipts of scitt-ccf-ledger are checked, too. A statement can have 64
+receipts at most. `inspect` shows what each says of itself, unchecked, as
+`stated_receipts`.
+
+With `--service-name` for each service, in the order of the keys, you also say what
+it has to call itself. `--keys-statement` can be there several times: each belongs to
+the service whose key it names.
+
+## A digest in place of the file
+
+`verify --digest sha256:...` compares two digests and reads no file. Take the digest
+from the thing itself, such as the image reference that you run or your own
+`sha256sum`, and not from whoever gave you the statement.
+
+## Statements of others
+
+`verify` checks ECDSA, Ed25519, ML-DSA, and RSA from 2048 bits (PS256, PS384, PS512 and
+RS256). Two options are for what others make today:
+
+- `--allow-classical-signatures`: most statements are signed with ECDSA or RSA.
+- `--allow-nonconforming`: a statement that breaks a rule of RFC 9943, for example
+  with no subject, or with its time in a CBOR tag, which RFC 8392 leaves out. The
+  output names the rule, and `conforming` is `false`. `register` has no such option.
+
+The key of the issuer comes from you, as always. A certificate in the statement is
+not used.
 
 ## Withdrawn keys
 
@@ -200,7 +265,7 @@ No private key is ever printed. A wrong command line gives a text and no JSON.
 | 8 | Unknown whether it is registered: the answer was lost, or `--resume` got none that says it. After `--resume`, `location` is for the next try |
 | 9 | The service does not keep to the protocol |
 | 10 | No receipt under the algorithm of `--algorithm`. This says nothing about whether the statement is registered |
-| 11 | Only with `verify --require-post-quantum`: every check passed, and a signature is classical |
+| 11 | Only `verify`: every check passed, and a signature that is needed is classical. `--allow-classical-signatures` lets it count |
 | 12 | The statement **is** registered, and only a classical receipt came. It is checked and saved |
 | 13 | Every signature that was checked verifies, and the receipt rests on a withdrawn key alone. That proves no registration, though there may be an entry |
 
@@ -208,9 +273,9 @@ The members about the keys of the service:
 
 | Member | In | Content |
 |---|---|---|
-| `keys_statement` | `fetch-keys`, `verify`, `register`, and `inspect` of such a statement | `null`, or what the statement says: `name` and `origin` of the log, `number`, `newness` (`unknown`, `same` as the one of `--known-statement`, or `newer`), `entry`, `algorithm`, `post_quantum`, `operator_key` (the thumbprint that it names), `operator_signature` (`verified` or `not-checked`), `receipt_keys`, and `skipped`, the number of keys with an algorithm that this version does not know |
+| `keys_statement`; in `verify` the list `keys_statements` | `fetch-keys`, `verify`, `register`, and `inspect` of such a statement | `null`, or what the statement says: `name` and `origin` of the log, `number`, `newness` (`unknown`, `same` as the one of `--known-statement`, or `newer`), `entry`, `algorithm`, `post_quantum`, `operator_key` (the thumbprint that it names), `operator_signature` (`verified` or `not-checked`), `receipt_keys`, and `skipped`, the number of keys with an algorithm that this version does not know |
 | `receipt_keys` | `keys_statement` | For each key `type`, `thumbprint`, `post_quantum`, `algorithm`, `state`, and for a withdrawn one `in_doubt_since` (seconds since 1970) and `reason` |
-| `service.key_state` | `verify`, `register` | `state`, `in_doubt_since` and `reason` of the key that signed the receipt. `null` if the statement does not name it, or if none was given |
+| `service.key_state` | `register`, and `verify` in each object of `receipts` | `state`, `in_doubt_since` and `reason` of the key that signed the receipt. `null` if the statement does not name it, or if none was given |
 | `withdrawn_key`, `key_state` | `register` with status 13 | The thumbprint of the key, and the same three members |
 | `left_out`, `keys_statement_file` | `fetch-keys` | The keys that are not in the file, and the name of the second file or `null` |
 
@@ -245,9 +310,8 @@ scitt-server does, can be asked with `--resume /entries/<entry>`. The word
 ## Not in this version
 
 Certificates in statements, proxies (the variables such as `HTTPS_PROXY` are
-ignored), access tokens, checkpoints and witnesses, receipts inside a
-statement, encrypted private keys, and the older protocol of
-scitt-ccf-ledger. The library [`scitt`](https://crates.io/crates/scitt) has
+ignored), access tokens, checkpoints and witnesses, encrypted private keys, and the
+older protocol of scitt-ccf-ledger. The library [`scitt`](https://crates.io/crates/scitt) has
 some of these.
 
 ## The library

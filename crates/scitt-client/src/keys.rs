@@ -10,7 +10,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use clap::Args;
 use scitt::checkpoint::{KeyLine, SignatureType};
-use scitt::key::{Algorithm, PublicKey};
+use scitt::key::{Algorithm, KeyType, PublicKey};
 use scitt::statement::Statement;
 use scitt_client::{MAX_KEYS_STATEMENT_LEN, signs_post_quantum_receipts};
 use serde::{Deserialize, Deserializer};
@@ -243,7 +243,7 @@ fn read_key(text: &str, algorithm: Algorithm) -> Result<PublicKey, String> {
     let key = URL_SAFE_NO_PAD.decode(text).map_err(|_| "a key is not base64url")?;
     let key = PublicKey::from_cose_key(&key).map_err(|error| error.to_string())?;
     // No receipt is signed with RSA or with the old number of EdDSA.
-    let signs = !matches!(algorithm, Algorithm::EdDsa | Algorithm::Ps256 | Algorithm::Rs256);
+    let signs = algorithm != Algorithm::EdDsa && algorithm.key_type() != KeyType::Rsa;
     if signs && algorithm.key_type() == key.key_type() {
         Ok(key)
     } else {
@@ -319,12 +319,17 @@ impl KeysStatement {
         self.content.key(thumbprint).map(|key| &key.state)
     }
 
+    fn is_of_log_of(&self, other: &Self) -> bool {
+        let (own, other) = (&self.content, &other.content);
+        (&own.name, &own.origin) == (&other.name, &other.origin)
+    }
+
     /// Refuses this statement if `known`, which the user has already, shows that
     /// it is an old one, or if not both can be true.
     pub(crate) fn compare(&self, known: Option<&Self>) -> Result<Newness, Failure> {
         let Some(known) = known else { return Ok(Newness::Unknown) };
         let (new, old) = (&self.content, &known.content);
-        if (&new.name, &new.origin) != (&old.name, &old.origin) {
+        if !self.is_of_log_of(known) {
             let message = format!(
                 "the keys statement is of the log {:?} ({:?}), and the one that you have is of \
                  {:?} ({:?})",
@@ -402,34 +407,56 @@ impl KeysStatement {
 pub(crate) struct StatesOptions {
     /// The signed statement of the service about its keys, which fetch-keys
     /// saves. A receipt under a key that it calls withdrawn proves nothing
-    #[arg(long, value_name = "FILE")]
-    keys_statement: Option<PathBuf>,
+    #[arg(long = "keys-statement", value_name = "FILE")]
+    keys_statements: Vec<PathBuf>,
     /// The public key of the operator of the service, or several in one file, to
     /// check who signed the keys statement. It must have come to you in a way
     /// you trust
-    #[arg(long, value_name = "PEM", requires = "keys_statement")]
+    #[arg(long, value_name = "PEM", requires = "keys_statements")]
     operator_key: Option<PathBuf>,
     /// A keys statement that you have from before. An older one than this, or
     /// one that contradicts it, is refused
-    #[arg(long, value_name = "FILE", requires = "keys_statement")]
-    known_statement: Option<PathBuf>,
+    #[arg(long = "known-statement", value_name = "FILE", requires = "keys_statements")]
+    known_statements: Vec<PathBuf>,
 }
 
 impl StatesOptions {
-    /// Reads and checks what the user gave.
+    /// Reads and checks what the user gave about one service.
     pub(crate) fn read(&self) -> Result<Option<KeyStates>, Failure> {
-        let Some(path) = &self.keys_statement else { return Ok(None) };
-        let statement = KeysStatement::from_file(path)?;
-        let known = self.known_statement.as_deref().map(KeysStatement::from_file).transpose()?;
+        if self.keys_statements.len() > 1 {
+            let message = "one service has one keys statement, and several are there";
+            return Err(Failure::new(Exit::Input, "keys-statement", message));
+        }
+        Ok(self.read_all()?.pop())
+    }
+
+    /// Reads and checks what the user gave, for each service a statement at
+    /// most.
+    pub(crate) fn read_all(&self) -> Result<Vec<KeyStates>, Failure> {
+        let from_files = |paths: &[PathBuf]| -> Result<Vec<KeysStatement>, Failure> {
+            paths.iter().map(|path| KeysStatement::from_file(path)).collect()
+        };
+        let statements = from_files(&self.keys_statements)?;
+        let mut known = from_files(&self.known_statements)?;
         let operators = self.operator_key.as_deref().map(read_operator_keys).transpose()?;
         if let Some(operators) = &operators {
-            statement.check_operator(path, operators)?;
-            if let (Some(known), Some(path)) = (&known, &self.known_statement) {
-                known.check_operator(path, operators)?;
+            let paths = self.keys_statements.iter().chain(&self.known_statements);
+            for (statement, path) in statements.iter().chain(&known).zip(paths) {
+                statement.check_operator(path, operators)?;
             }
         }
-        let newness = statement.compare(known.as_ref())?;
-        Ok(Some(KeyStates { statement, by_operator: operators.is_some(), newness }))
+        let mut all: Vec<KeyStates> = Vec::with_capacity(statements.len());
+        for statement in statements {
+            let same = known.iter().position(|known| known.is_of_log_of(&statement));
+            let same = same.map(|at| known.remove(at));
+            let newness = statement.compare(same.as_ref())?;
+            all.push(KeyStates { statement, by_operator: operators.is_some(), newness });
+        }
+        // One of another log: the comparison says which.
+        if let (Some(states), Some(other)) = (all.first(), known.first()) {
+            states.statement.compare(Some(other))?;
+        }
+        Ok(all)
     }
 }
 
@@ -468,17 +495,27 @@ impl KeyStates {
     /// The name of the log, if the statement is about the log with these keys
     /// and, if the user gave one, this name.
     pub(crate) fn log_name(&self, keys: &[PublicKey], name: Option<&str>) -> Result<&str, Failure> {
-        let own = self.statement.content.name.as_str();
+        let own = self.name();
         if let Some(name) = name.filter(|name| *name != own) {
             let message = format!("the keys statement is of the service {own:?}, not {name:?}");
             return Err(Failure::new(Exit::Check, "issuer", message));
         }
-        if keys.iter().any(|key| self.statement.state(&key.thumbprint()).is_some()) {
+        if self.names_one_of(keys) {
             return Ok(own);
         }
         let message = "the keys statement names none of the service keys that you gave: it is of \
                        another log, or older than these keys";
         Err(Failure::new(Exit::Check, "other-log", message))
+    }
+
+    /// The name of the log.
+    pub(crate) fn name(&self) -> &str {
+        &self.statement.content.name
+    }
+
+    /// Whether the statement names one of `keys`.
+    pub(crate) fn names_one_of(&self, keys: &[PublicKey]) -> bool {
+        keys.iter().any(|key| self.statement.state(&key.thumbprint()).is_some())
     }
 
     /// The keys that are withdrawn, whether the user trusts them or not.

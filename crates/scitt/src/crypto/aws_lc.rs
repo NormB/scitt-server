@@ -5,7 +5,8 @@
 use aws_lc_rs::digest::{Context, SHA256, SHA384, SHA512};
 use aws_lc_rs::signature::{
     ECDSA_P256_SHA256_FIXED, ECDSA_P384_SHA384_FIXED, ED25519, ML_DSA_44, ML_DSA_65, ML_DSA_87,
-    ParsedPublicKey, RSA_PKCS1_2048_8192_SHA256, RSA_PSS_2048_8192_SHA256, VerificationAlgorithm,
+    ParsedPublicKey, RSA_PKCS1_2048_8192_SHA256, RSA_PSS_2048_8192_SHA256,
+    RSA_PSS_2048_8192_SHA384, RSA_PSS_2048_8192_SHA512, VerificationAlgorithm,
 };
 
 use super::{KeyError, Scheme};
@@ -47,11 +48,17 @@ pub(crate) fn sha256(parts: &[&[u8]]) -> [u8; 32] {
 #[derive(Clone)]
 pub(crate) enum VerifyingKey {
     Usual(ParsedPublicKey),
-    /// A parsed key belongs to one scheme here, so an RSA key is there twice.
-    Rsa {
-        pss: ParsedPublicKey,
-        pkcs1: ParsedPublicKey,
-    },
+    Rsa(Box<RsaKey>),
+}
+
+/// A parsed key belongs to one scheme here, so an RSA key is there once for
+/// each.
+#[derive(Clone)]
+pub(crate) struct RsaKey {
+    pss_sha256: ParsedPublicKey,
+    pss_sha384: ParsedPublicKey,
+    pss_sha512: ParsedPublicKey,
+    pkcs1: ParsedPublicKey,
 }
 
 impl VerifyingKey {
@@ -67,22 +74,27 @@ impl VerifyingKey {
             KeyType::MlDsa65 => parse(&ML_DSA_65)?,
             KeyType::MlDsa87 => parse(&ML_DSA_87)?,
             KeyType::Rsa => {
-                return Ok(Self::Rsa {
-                    pss: parse(&RSA_PSS_2048_8192_SHA256)?,
+                return Ok(Self::Rsa(Box::new(RsaKey {
+                    pss_sha256: parse(&RSA_PSS_2048_8192_SHA256)?,
+                    pss_sha384: parse(&RSA_PSS_2048_8192_SHA384)?,
+                    pss_sha512: parse(&RSA_PSS_2048_8192_SHA512)?,
                     pkcs1: parse(&RSA_PKCS1_2048_8192_SHA256)?,
-                });
+                })));
             }
         }))
     }
 
     pub(crate) fn verify(&self, scheme: Scheme, message: &[u8], signature: &[u8]) -> bool {
-        match (self, scheme) {
-            (Self::Usual(key), Scheme::Usual)
-            | (Self::Rsa { pss: key, .. }, Scheme::RsaPss)
-            | (Self::Rsa { pkcs1: key, .. }, Scheme::RsaPkcs1) => {
-                key.verify_sig(message, signature).is_ok()
-            }
-            _ => false,
-        }
+        let key = match (self, scheme) {
+            (Self::Usual(key), Scheme::Usual) => key,
+            (Self::Rsa(keys), Scheme::RsaPkcs1) => &keys.pkcs1,
+            (Self::Rsa(keys), Scheme::RsaPss(hash)) => match hash {
+                HashAlgorithm::Sha256 => &keys.pss_sha256,
+                HashAlgorithm::Sha384 => &keys.pss_sha384,
+                HashAlgorithm::Sha512 => &keys.pss_sha512,
+            },
+            _ => return false,
+        };
+        key.verify_sig(message, signature).is_ok()
     }
 }

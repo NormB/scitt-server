@@ -489,7 +489,7 @@ def statement(key, *, header=None, drop=(), payload=None, unprotected=None, prot
 
 def statement_vectors():
     leaf, root = certificates()
-    good, bad = [], []
+    good, bad, cose_level = [], [], []
 
     def accept(name, key, note, s, profile=None):
         body = s["bytes"]
@@ -647,6 +647,23 @@ def statement_vectors():
     signed(enc({k: v for k, v in {**base, 259: "text/plain"}.items() if k != 258}), "header", "preimage-type-alone", "label 259 without label 258")
     signed(enc({**base, 33: [leaf]}), "header", "x5chain-array-of-1", "one certificate in an array")
     signed(enc({**base, 33: leaf, 34: [-16, sha256(root)]}), "header", "x5t-mismatch", "x5t is not the first certificate's")
+    def tagged(name, note, time):
+        """Read at the COSE level only."""
+        made = statement(ISSUER_ED, header={15: claims(set={6: Raw(time)})})["bytes"]
+        cose_level.append({"name": name, "note": note, "statement": made, "entry": sha256(made)})
+        reject(name, "claims", note, made)
+
+    time = b"\x1a" + struct.pack(">I", IAT)
+    tagged("iat-tagged", "iat in the tag 1, as some issuers write it", b"\xc1" + time)
+    for name, note, value in (
+        ("iat-tagged-twice", "two tags around iat", b"\xc1\xc1" + time),
+        ("iat-other-tag", "the tag 100 around iat", b"\xd8\x64" + time),
+        ("iat-long-tag", "the tag 1 not in its shortest form", b"\xd8\x01" + time),
+        ("iat-tagged-long", "iat in a tag, and not in its shortest form", b"\xc1\x1b" + bytes(4) + time[1:]),
+        ("iat-tagged-float", "a float in the tag", b"\xc1\xf9\x3c\x00"),
+    ):
+        signed(enc({**base, 15: claims(set={6: Raw(value)})}), "encoding", name, note)
+    signed(enc({**base, 15: claims(set={5: Raw(b"\xc1" + time)})}), "encoding", "nbf-tagged", "a tag around another claim")
     reject(
         "label-in-both",
         "header",
@@ -669,6 +686,7 @@ def statement_vectors():
         "accept": good,
         "reject_key": "issuer-ed25519",
         "reject": bad,
+        "accept_cose_level": cose_level,
     }
 
 
@@ -1272,11 +1290,11 @@ class Rsa:
     def raw(self, encoded):
         return pow(int.from_bytes(encoded, "big"), self.d, self.n).to_bytes(self.size, "big")
 
-    def pss(self, message, salt):
-        """EMSA-PSS with SHA-256; the salt is given, so the output is fixed."""
-        h = sha256(bytes(8) + sha256(message) + salt)
-        block = bytes(self.size - len(salt) - 34) + b"\x01" + salt
-        mask = b"".join(sha256(h + struct.pack(">I", i)) for i in range(self.size // 32))
+    def pss(self, message, salt, name="sha256", mgf="sha256"):
+        """EMSA-PSS; the salt is given, so the output is fixed."""
+        h = hashlib.new(name, bytes(8) + hashlib.new(name, message).digest() + salt).digest()
+        block = bytes(self.size - len(salt) - len(h) - 2) + b"\x01" + salt
+        mask = b"".join(hashlib.new(mgf, h + struct.pack(">I", i)).digest() for i in range(self.size // 32))
         masked = bytearray(x ^ y for x, y in zip(block, mask))
         masked[0] &= 0xFF >> (8 * self.size - self.n.bit_length() + 1)
         return self.raw(bytes(masked) + h + b"\xbc")
@@ -1288,6 +1306,21 @@ class Rsa:
 
     def sign(self, message):
         return self.pss(message, sha256(b"scitt-server test vector: salt"))
+
+
+HASHES = {-38: hashes.SHA384(), -39: hashes.SHA512()}
+
+
+class LongerPss(Rsa):
+    """The same key, signing as PS384 or PS512."""
+
+    def __init__(self, key, alg):
+        self.__dict__.update(key.__dict__)
+        self.alg, self.name = alg, HASHES[alg].name
+
+    def sign(self, message):
+        salt = hashlib.new(self.name, b"scitt-server test vector: salt").digest()
+        return self.pss(message, salt, self.name, self.name)
 
 
 class Pkcs1(Rsa):
@@ -1309,7 +1342,7 @@ def rsa_vectors():
 
     def accept(name, note, signer, how, **options):
         s = statement(signer, **options)
-        numbers.verify(signer.sign(s["tbs"]), s["tbs"], how, hashes.SHA256())
+        numbers.verify(signer.sign(s["tbs"]), s["tbs"], how, HASHES.get(signer.alg, hashes.SHA256()))
         entry = sha256(s["bytes"])
         good.append({
             "name": name, "note": note, "key": "issuer-rsa", "statement": s["bytes"],
@@ -1321,6 +1354,11 @@ def rsa_vectors():
     pss_rule = padding.PSS(padding.MGF1(hashes.SHA256()), 32)
     accept("ps256-kid", "PS256 with a salt of 32 bytes", pss, pss_rule)
     accept("rs256-kid", "RS256", old, padding.PKCS1v15())
+    longer = {}
+    for alg, size in ((-38, 48), (-39, 64)):
+        longer[alg] = LongerPss(pss, alg)
+        rule = padding.PSS(padding.MGF1(HASHES[alg]), size)
+        accept("ps%d-kid" % (8 * size), "PS%d with a salt of %d bytes" % (8 * size, size), longer[alg], rule)
 
     def reject(name, error, note, body):
         bad.append({"name": name, "error": error, "note": note, "statement": body})
@@ -1338,7 +1376,17 @@ def rsa_vectors():
     reject("rs256-no-null", "signature", "RS256 whose hash algorithm has no parameters, not even NULL",
            sign1(old_form["protected"], {}, old_form["payload"], pss.pkcs1(old_form["tbs"], null=False)))
     reject("es256-under-rsa", "key", "ES256 under an RSA key", statement(pss, header={1: -7})["bytes"])
-    for alg in (-38, -39, -258, -259, -65535):
+    for alg, size in ((-38, 48), (-39, 64)):
+        s, number, salt = statement(longer[alg]), 8 * size, bytes(size)
+        name = "sha%d" % number
+        for case, note, signature in (
+            ("salt-32", "a salt of 32 bytes", pss.pss(s["tbs"], bytes(32), name, name)),
+            ("mgf-sha256", "MGF1 with SHA-256", pss.pss(s["tbs"], salt, name)),
+            ("as-ps256", "the signature is PS256", pss.sign(s["tbs"])),
+        ):
+            reject("ps%d-%s" % (number, case), "signature", "alg says PS%d: %s" % (number, note),
+                   sign1(s["protected"], {}, s["payload"], signature))
+    for alg in (-258, -259, -65535):
         reject("alg%d" % alg, "unsupported", "another RSA algorithm of COSE", statement(pss, header={1: alg})["bytes"])
 
     def key(name, note, value):

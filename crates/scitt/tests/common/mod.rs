@@ -8,7 +8,8 @@ use aws_lc_rs::rsa::KeySize;
 use aws_lc_rs::signature::{
     ECDSA_P256_SHA256_FIXED_SIGNING, ECDSA_P384_SHA384_FIXED_SIGNING, EcdsaKeyPair, Ed25519KeyPair,
     KeyPair as _, ML_DSA_44_SIGNING, ML_DSA_65_SIGNING, ML_DSA_87_SIGNING, PqdsaKeyPair,
-    RSA_PKCS1_SHA256, RSA_PSS_SHA256, RsaKeyPair, RsaSignatureEncoding,
+    RSA_PKCS1_SHA256, RSA_PSS_SHA256, RSA_PSS_SHA384, RSA_PSS_SHA512, RsaKeyPair,
+    RsaSignatureEncoding,
 };
 use scitt::key::{Algorithm, KeyType, PublicKey};
 use serde_json::Value;
@@ -107,6 +108,8 @@ impl Signer {
 pub fn key_pair(algorithm: Algorithm) -> (Signer, PublicKey) {
     let signer = match algorithm {
         Algorithm::Ps256 => Signer::rsa(KeySize::Rsa2048, &RSA_PSS_SHA256),
+        Algorithm::Ps384 => Signer::rsa(KeySize::Rsa2048, &RSA_PSS_SHA384),
+        Algorithm::Ps512 => Signer::rsa(KeySize::Rsa2048, &RSA_PSS_SHA512),
         Algorithm::Rs256 => Signer::rsa(KeySize::Rsa3072, &RSA_PKCS1_SHA256),
         _ => Signer::generate(algorithm.key_type()),
     };
@@ -119,7 +122,11 @@ pub fn passes<T>(result: Result<T, scitt::Error>) -> Result<(), scitt::Error> {
     result.map(|_| ())
 }
 
-/// The algorithms of a statement.
+/// The algorithms with RSA.
+pub const RSA_ALGORITHMS: [Algorithm; 4] =
+    [Algorithm::Ps256, Algorithm::Ps384, Algorithm::Ps512, Algorithm::Rs256];
+
+/// The algorithms of a statement that this crate writes.
 pub const STATEMENT_ALGORITHMS: [Algorithm; 9] = [
     Algorithm::Es256,
     Algorithm::Esp256,

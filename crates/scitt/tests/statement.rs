@@ -71,7 +71,58 @@ fn accepted_vectors_have_their_bytes_entry_and_verdict() {
             }
             _ => assert!(matches!(envelope, Ok(Some(_))), "{name}: a digest"),
         }
+        let first_level = verified.statement().cose().verify(&key).expect(name);
+        assert_eq!(first_level.hash_envelope(), envelope, "{name}: at the first level");
     }
+}
+
+/// LIB-238: an `iat` in a tag is read and checked at the first level, and no
+/// way leads from there to a statement that is registered.
+#[test]
+fn a_tagged_time_is_read_at_the_first_level_only() {
+    let file = vectors("statement.json");
+    let key = vector_key(text(&file, "reject_key"));
+    for case in cases(&file, "accept_cose_level") {
+        let name = text(case, "name");
+        let bytes_of_it = bytes(case, "statement");
+        let cose = CoseStatement::read(&bytes_of_it).expect(name);
+        assert!(cose.has_tagged_time(), "{name}: it says so");
+        let time = cose.claims().and_then(|claims| claims.get(6));
+        assert_eq!(time, Some(&Value::Int(1_798_000_000)), "{name}: the time");
+        assert_eq!(cose.entry().as_slice(), bytes(case, "entry"), "{name}: entry");
+        assert_eq!(cose.registered_form(), bytes_of_it, "{name}: the tag stays");
+        let verified = cose.verify(&key).expect(name);
+        assert!(matches!(verified.hash_envelope(), Ok(Some((SHA256, _)))), "{name}: the digest");
+        assert_eq!(category(Statement::try_from(cose)), Some(Category::Claims), "{name}");
+        assert_eq!(category(Statement::read(&bytes_of_it)), Some(Category::Claims), "{name}");
+    }
+    let usual = bytes(&cases(&file, "accept")[0], "statement");
+    assert!(!CoseStatement::read(&usual).expect("a statement").has_tagged_time(), "no tag");
+}
+
+/// The first level shows the claims as they are, and applies the rules of a
+/// hash envelope only when the digest is asked for.
+#[test]
+fn the_first_level_shows_claims_and_digest() {
+    let file = vectors("statement.json");
+    let key = vector_key(text(&file, "reject_key"));
+    let find = |list, name| {
+        let mut cases = cases(&file, list).iter();
+        let case = cases.find(|case| text(case, "name") == name).expect(name);
+        CoseStatement::read(&bytes(case, "statement")).expect(name)
+    };
+    assert_eq!(find("reject", "no-claims").claims(), None, "no claims");
+    let no_subject = find("reject", "no-sub");
+    let claims = no_subject.claims().expect("claims");
+    assert_eq!((claims.get(1), claims.get(2)), (Some(&Value::Text(ISSUER.to_owned())), None));
+    let digest = |statement: &CoseStatement| {
+        let verified = statement.verify(&key).expect("the signature");
+        verified.hash_envelope().map(|found| found.is_some()).map_err(|error| error.category())
+    };
+    assert_eq!(digest(&no_subject), Ok(true), "a hash envelope");
+    assert_eq!(digest(&find("accept", "embedded-payload")), Ok(false), "content");
+    let both = find("reject", "hash-envelope-content-type");
+    assert_eq!(digest(&both), Err(Category::Header), "two content types");
 }
 
 #[test]
@@ -293,6 +344,10 @@ fn a_draft_that_breaks_a_rule_is_refused() {
     assert_eq!(named(&uri(8192), SUBJECT), Ok(()), "a URI of 8192 characters");
     assert_eq!(named(&uri(8193), SUBJECT), Err(Category::Claims), "a URI of 8193 characters");
 
+    for only_read in [Algorithm::Ps384, Algorithm::Ps512] {
+        let refused = envelope().key_id(b"1").prepare(only_read);
+        assert_eq!(category(refused), Some(Category::Unsupported), "{only_read:?}");
+    }
     let deprecated = envelope().key_id(b"1").prepare(Algorithm::EdDsa);
     assert_eq!(category(deprecated), Some(Category::Unsupported), "EdDSA, -8");
     assert_eq!(unsigned(envelope()), Err(Category::Header), "no way to find the key");

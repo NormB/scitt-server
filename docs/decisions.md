@@ -265,7 +265,7 @@ part of stage 3.
 | Question | Decision | Consequence |
 |---|---|---|
 | Post-quantum signatures | From the start, for statements, receipts and checkpoints: ML-DSA-65 and ML-DSA-87 ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)) beside the classic ones; ML-DSA-44 where the C2SP formats use it | A classic statement can have a post-quantum receipt, and the reverse |
-| Which algorithms | Only those approved in the current NIST standards: ECDSA, Ed25519, RSA ([FIPS 186-5](https://csrc.nist.gov/pubs/fips/186-5/final)) and ML-DSA | RSA for statements only, from 2048 bits: PS256 (-37) preferred, RS256 (-257) read and written, in a service only if the policy names it for an issuer. Not in receipts: a log chooses a new key, so it needs no old algorithm |
+| Which algorithms | Only those approved in the current NIST standards: ECDSA, Ed25519, RSA ([FIPS 186-5](https://csrc.nist.gov/pubs/fips/186-5/final)) and ML-DSA | RSA for statements only, from 2048 bits: PS256 (-37) preferred, RS256 (-257) read and written, PS384 (-38) and PS512 (-39) read only, the last three in a service only if the policy names them for an issuer. Not in receipts: a log chooses a new key, so it needs no old algorithm |
 | Which library | Chosen when building: AWS-LC (default) or OpenSSL from 3.5; wolfSSL later | All calls go through one private module, and every verdict is the same with each (LIB-262) |
 
 **Until when.** [NIST IR 8547](https://csrc.nist.gov/pubs/ir/8547/final)
@@ -278,6 +278,11 @@ in time.
 registers PS256 without that mark. So PS256 is preferred for new keys. RFC 8017
 section 6 advises one scheme for one key: a key that already signs RS256
 elsewhere should stay with RS256, or be replaced.
+
+**PS384 and PS512** were left out at first, to keep the list short. They were added
+for reading on 23 December 2026: the example statement of the SCITT working group
+and statements of Microsoft are signed with PS384, and both are in FIPS 186-5. The
+library writes neither, so the list of what a new user can choose stays as short.
 
 The tree uses SHA-256, as RFC 9942 defines it for this tree type.
 
@@ -342,7 +347,7 @@ others need it, but it has a name that says what it is, and it can be seen.
 | Operator keys | ML-DSA-65 or -87 | None |
 | Checkpoints | ML-DSA-44, the one ML-DSA that the C2SP formats have | An Ed25519 line beside it, for witnesses that ask for one; listed in the log |
 | Statements of issuers | ML-DSA-65 or -87 | `algorithms` of one issuer in the policy; in the log, marked at every entry |
-| `scitt-client` | ML-DSA-65 keys; a post-quantum receipt or an error | Options for one call |
+| `scitt-client` | ML-DSA-65 keys; a post-quantum receipt or an error; `verify` counts ML-DSA signatures only | Options for one call |
 | The library | Reads everything | Says of each signature what it is, and has one check for all of them |
 
 **What it protects**

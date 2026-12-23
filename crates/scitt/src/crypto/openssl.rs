@@ -99,7 +99,7 @@ impl VerifyingKey {
                 der = ecdsa_to_der(signature)?;
                 (ecdsa_digest(self.key_type), der.as_slice())
             }
-            KeyType::Rsa => (Some(Md::sha256()), signature),
+            KeyType::Rsa => (Some(rsa_digest(scheme)), signature),
             _ => (None, signature),
         };
         let mut context = MdCtx::new()?;
@@ -107,13 +107,28 @@ impl VerifyingKey {
         match scheme {
             Scheme::Usual => {}
             Scheme::RsaPkcs1 => key_context.set_rsa_padding(Padding::PKCS1)?,
-            Scheme::RsaPss => {
+            Scheme::RsaPss(hash) => {
+                // As long as the hash: 32, 48 or 64 bytes.
+                let salt = match hash {
+                    HashAlgorithm::Sha256 => 32,
+                    HashAlgorithm::Sha384 => 48,
+                    HashAlgorithm::Sha512 => 64,
+                };
                 key_context.set_rsa_padding(Padding::PKCS1_PSS)?;
-                key_context.set_rsa_mgf1_md(Md::sha256())?;
-                key_context.set_rsa_pss_saltlen(RsaPssSaltlen::custom(32))?;
+                key_context.set_rsa_mgf1_md(rsa_digest(scheme))?;
+                key_context.set_rsa_pss_saltlen(RsaPssSaltlen::custom(salt))?;
             }
         }
         context.digest_verify(message, signature)
+    }
+}
+
+/// The hash of an RSA signature.
+fn rsa_digest(scheme: Scheme) -> &'static MdRef {
+    match scheme {
+        Scheme::RsaPss(HashAlgorithm::Sha384) => Md::sha384(),
+        Scheme::RsaPss(HashAlgorithm::Sha512) => Md::sha512(),
+        _ => Md::sha256(),
     }
 }
 

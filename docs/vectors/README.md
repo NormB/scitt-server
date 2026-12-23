@@ -9,7 +9,7 @@ Byte strings are hexadecimal. The keys are test keys: never use them.
 | File | Contents |
 |---|---|
 | `keys.json` | Every key the other files name. Private keys (Ed25519 seed, P-256 scalar), public COSE keys, thumbprints |
-| `statement.json` | `accept`: bytes, signed bytes, registered form, entry, leaf, verdict of the hash-only profile. `reject`: bytes and error category |
+| `statement.json` | `accept`: bytes, signed bytes, registered form, entry, leaf, verdict of the hash-only profile. `reject`: bytes and error category. `accept_cose_level`: refused at the SCITT level, read at the COSE level |
 | `tree.json` | Roots, inclusion and consistency proofs, tile paths |
 | `rsa.json` | Statements with RSA: `accept` and `reject` as in `statement.json` |
 | `refusals.json` | Inputs that are easy to accept by mistake: statements and receipts, each with its key and category. `statements_accept`: valid ones close to them |

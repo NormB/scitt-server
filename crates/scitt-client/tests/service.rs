@@ -812,6 +812,7 @@ fn a_classical_receipt_alone_is_saved_and_said() {
         assert_eq!(ended.json["signatures"][0]["algorithm"], "ES256");
         place.ok(&[
             "verify",
+            "--allow-classical-signatures",
             "--statement",
             "statement",
             "--issuer-key",

@@ -44,7 +44,7 @@
 
 use std::fmt;
 
-use crate::cbor::{Map, Value};
+use crate::cbor::{self, Map, Value};
 use crate::cose::{self, Sign1, header};
 use crate::key::{Algorithm, PublicKey};
 use crate::signer::{Signer, sign_checked};
@@ -59,7 +59,7 @@ const MAX_URI_CHARS: usize = 8192;
 
 const ISS: i64 = 1;
 const SUB: i64 = 2;
-const IAT: i64 = 6;
+const IAT: i64 = cbor::IAT;
 
 /// The headers that `crit` may name.
 const UNDERSTOOD: [i64; 10] = [
@@ -459,6 +459,10 @@ impl Unsigned {
 /// does not say that its signer made a statement: [`Statement`] refuses
 /// receipts. A `crit` header with anything but `alg` is refused, because this
 /// level enforces no other header.
+///
+/// This level is for statements that others made. It also reads one whose time
+/// is [in a tag](Self::has_tagged_time), and that can be checked but not made a
+/// [`Statement`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CoseStatement(Sign1);
 
@@ -480,7 +484,7 @@ impl CoseStatement {
     ///
     /// Those of [`read`](Self::read).
     pub fn read_within(bytes: &[u8], max_len: usize) -> Result<Self, Error> {
-        Sign1::read(bytes, max_len, &[cose::ALG]).map(Self)
+        Sign1::read_tagged_time(bytes, max_len, &[cose::ALG]).map(Self)
     }
 
     /// The number of the signature algorithm. It can be one that this crate
@@ -502,10 +506,53 @@ impl CoseStatement {
         &self.0.unprotected
     }
 
+    /// The CWT claims in the protected header; `None` if there are none. Their
+    /// types are not checked.
+    #[must_use]
+    pub fn claims(&self) -> Option<&Map> {
+        match self.protected().get(cose::CWT_CLAIMS) {
+            Some(Value::Map(claims)) => Some(claims),
+            _ => None,
+        }
+    }
+
+    /// True if the claim `iat` is in the CBOR tag 1. The
+    /// [claims](Self::claims) have it as the integer inside.
+    ///
+    /// Some issuers write that. [RFC 8392 section
+    /// 2](https://www.rfc-editor.org/rfc/rfc8392.html#section-2) says that the
+    /// tag is left out, so [`Statement`] refuses it, and so does a log.
+    #[must_use]
+    pub const fn has_tagged_time(&self) -> bool {
+        self.0.tagged_time
+    }
+
     /// The payload, or `None` if it is kept apart from the statement.
     #[must_use]
     pub fn payload(&self) -> Option<&[u8]> {
         self.0.payload.as_deref()
+    }
+
+    /// The hash algorithm and the digest, if the statement is a hash envelope;
+    /// `None` if its payload is content.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Statement::hash_envelope`], and [`Category::Header`] if the
+    /// headers of the envelope break a rule of RFC 9995.
+    pub fn hash_envelope(&self) -> Result<Option<(HashAlgorithm, &[u8])>, Error> {
+        self.envelope_of(self.payload())
+    }
+
+    fn envelope_of<'a>(
+        &self,
+        payload: Option<&'a [u8]>,
+    ) -> Result<Option<(HashAlgorithm, &'a [u8])>, Error> {
+        check_hash_envelope(self.protected(), self.unprotected())?;
+        if !matches!(self.protected().get(cose::PAYLOAD_HASH_ALG), None | Some(Value::Int(_))) {
+            return Err(header("payload-hash-alg is not an integer"));
+        }
+        hash_envelope(self.protected(), payload)
     }
 
     /// Checks the signature.
@@ -647,6 +694,16 @@ impl<'a> VerifiedCose<'a> {
         self.payload
     }
 
+    /// As [`CoseStatement::hash_envelope`], also for a payload that is kept
+    /// apart.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`CoseStatement::hash_envelope`].
+    pub fn hash_envelope(&self) -> Result<Option<(HashAlgorithm, &'a [u8])>, Error> {
+        self.statement.envelope_of(Some(self.payload))
+    }
+
     /// The key that verifies the signature.
     #[must_use]
     pub const fn key(&self) -> &PublicKey {
@@ -691,7 +748,7 @@ impl Statement {
     ///
     /// Those of [`read`](Self::read).
     pub fn read_within(bytes: &[u8], max_len: usize) -> Result<Self, Error> {
-        CoseStatement(Sign1::read(bytes, max_len, &UNDERSTOOD)?).try_into()
+        CoseStatement(Sign1::read_tagged_time(bytes, max_len, &UNDERSTOOD)?).try_into()
     }
 
     /// Checks the signature.
@@ -749,19 +806,13 @@ impl Statement {
     /// The CWT claims, with those that this crate does not know.
     #[must_use]
     pub fn claims(&self) -> &Map {
-        match self.cose.protected().get(cose::CWT_CLAIMS) {
-            Some(Value::Map(claims)) => claims,
-            _ => const { &Map::empty() },
-        }
+        self.cose.claims().unwrap_or(const { &Map::empty() })
     }
 
     /// The `kid` in the protected header.
     #[must_use]
     pub fn key_id(&self) -> Option<&[u8]> {
-        match self.cose.protected().get(cose::KID) {
-            Some(Value::Bytes(id)) => Some(id),
-            _ => None,
-        }
+        self.cose.0.key_id()
     }
 
     /// The certificates of `x5chain`, in DER, the issuer's first.
@@ -912,6 +963,9 @@ impl TryFrom<CoseStatement> for Statement {
     type Error = Error;
 
     fn try_from(cose: CoseStatement) -> Result<Self, Error> {
+        if cose.has_tagged_time() {
+            return Err(claims("iat is in a CBOR tag, which RFC 8392 section 2 leaves out"));
+        }
         let (issuer, subject, issued_at) = check_scitt(cose.protected(), cose.unprotected())?;
         Ok(Self { cose, issuer, subject, issued_at })
     }
