@@ -49,7 +49,9 @@ fn kill_again_and_again(rounds: u64) {
         if round % 4 == 0 {
             // Killed while it starts.
             let mut command = program();
-            command.args(["serve", "--listen", "127.0.0.1:0", "--data"]).arg(log.path());
+            command
+                .args(["serve", "--plain-http", "--listen", "127.0.0.1:0", "--data"])
+                .arg(log.path());
             command.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
             let mut child = command.spawn().expect("it starts");
             std::thread::sleep(Duration::from_micros(random(20_000)));

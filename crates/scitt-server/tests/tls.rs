@@ -7,6 +7,7 @@ mod common;
 use std::fs::File;
 use std::io::{Read as _, Write as _};
 use std::net::{SocketAddr, TcpStream};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
@@ -15,6 +16,7 @@ use std::time::{Duration, Instant};
 use common::{Directory, Log, Server, certificate, mode, program};
 use rustls::crypto::SupportedKxGroup;
 use rustls::crypto::aws_lc_rs::{self, kx_group};
+use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{
     CipherSuite, ClientConfig, ClientConnection, NamedGroup, ProtocolVersion, RootCertStore,
@@ -28,6 +30,109 @@ fn command(log: &Log, files: &Path) -> Command {
     command.arg("--tls-cert").arg(files.join("cert.pem"));
     command.arg("--tls-key").arg(files.join("key.pem"));
     command
+}
+
+/// SRV-418: the files of `cert create` are taken by the service, their owner
+/// alone can read them, and they are not written over.
+#[test]
+fn a_made_certificate_serves_and_stays() {
+    let place = Directory::new();
+    let files = place.path().join("tls");
+    let create = |more: &[&str]| {
+        let mut command = program();
+        command.args(["cert", "create", "--dir"]).arg(&files).args(more);
+        command.output().expect("it ends")
+    };
+    for wrong in [&[][..], &["--name", "https://a.example"], &["--name", "a", "--days", "398"]] {
+        assert!(!create(wrong).status.success(), "{wrong:?}");
+        assert!(!files.exists(), "nothing is left behind: {wrong:?}");
+    }
+    let made = create(&["--name", "localhost", "--name", "log.example"]);
+    let shown = String::from_utf8(made.stdout).expect("a text");
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    for text in ["good until 2", "/ca.pem", "Renew: ", "classical certificate", "ML-KEM, FIPS 203"]
+    {
+        assert!(shown.contains(text), "{text}: {shown}");
+    }
+    let key = files.join("key.pem");
+    assert_eq!(key.metadata().expect("the key").permissions().mode() & 0o777, 0o600);
+    let before = std::fs::read(&key).expect("the key");
+    assert!(!create(&["--name", "localhost"]).status.success(), "not written over");
+    assert_eq!(std::fs::read(&key).expect("the key"), before);
+
+    let log = Log::new(Algorithm::MlDsa65);
+    let server = Server::run(command(&log, &files)).expect("it starts");
+    let pem = std::fs::read(files.join("ca.pem")).expect("the certificate");
+    let root = CertificateDer::from_pem_slice(&pem).expect("a certificate");
+    let offer = Offer {
+        groups: vec![kx_group::X25519MLKEM768],
+        suites: |_| true,
+        versions: rustls::ALL_VERSIONS,
+    };
+    let (group, _) = get(server.address, &root, offer).expect("an answer");
+    assert_eq!(group, NamedGroup::X25519MLKEM768);
+}
+
+/// A log of 0.1.0 can have an http address for ever. Over TLS its clients would
+/// refuse what it says, so the start tells the operator.
+#[test]
+fn a_log_with_an_http_address_is_told_from_one_with_https() {
+    let place = Directory::new();
+    let issuer = place.path().join("issuer.pem");
+    let key = scitt::signer::SigningKey::generate(scitt::key::KeyType::MlDsa65).expect("a key");
+    std::fs::write(&issuer, key.public_key().to_pem()).expect("a file");
+    let init = |url: &str, more: &[&str]| {
+        let data = place.path().join("log");
+        let mut command = program();
+        command.args(["init", "--url", url, "--issuer", "https://issuer.example"]);
+        command.arg(&issuer).arg("--data").arg(&data).args(more);
+        (command.output().expect("it ends"), data)
+    };
+    for (url, more) in [
+        ("http://localhost:8080", &[][..]),
+        ("http://log.example", &["--allow-http"]),
+        ("http://192.0.2.1", &["--allow-http"]),
+        ("http://127.0.0.1.example", &["--allow-http"]),
+    ] {
+        let (output, data) = init(url, more);
+        assert!(!output.status.success() && !data.exists(), "{url} {more:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("is not https"), "{url}");
+    }
+    let (output, data) = init("http://[::1]:8080", &["--allow-http"]);
+    let shown = String::from_utf8_lossy(&output.stdout).into_owned();
+    let start = " --plain-http --listen [::1]:8080\n";
+    assert!(output.status.success() && shown.contains(start), "{shown}");
+    // The anchor file is beside the log.
+    let remove = || {
+        std::fs::remove_dir_all(&data).expect("the log is removed");
+        std::fs::remove_file(data.with_extension("anchor")).expect("the anchor file is removed");
+    };
+    for (url, listen) in [
+        ("https://localhost:8443", ""),
+        ("https://localhost", " --listen 127.0.0.1:443"),
+        ("https://127.0.0.1:9000/log", " --listen 127.0.0.1:9000"),
+        ("https://localhost.example:9000", ""),
+        ("https://log.example", ""),
+    ] {
+        remove();
+        let (output, _) = init(url, &[]);
+        let shown = String::from_utf8_lossy(&output.stdout).into_owned();
+        let start = format!(" --tls-key key.pem{listen}\n");
+        assert!(output.status.success() && shown.contains(&start), "{url}: {shown}");
+    }
+    remove();
+    assert!(init("http://[::1]:8080", &["--allow-http"]).0.status.success(), "again");
+
+    certificate(place.path());
+    let mut command = program();
+    command.args(["serve", "--listen", "127.0.0.1:0", "--data"]).arg(&data);
+    command.arg("--tls-cert").arg(place.path().join("cert.pem"));
+    command.arg("--tls-key").arg(place.path().join("key.pem"));
+    let errors = place.path().join("errors");
+    let file = File::create(&errors).expect("a file");
+    drop(Server::run_with(command, file.into()).expect("it starts"));
+    let errors = std::fs::read_to_string(&errors).expect("the output");
+    assert!(errors.contains("WRONG ADDRESS: "), "{errors}");
 }
 
 /// What a client offers.
@@ -238,6 +343,45 @@ fn a_new_certificate_is_taken_without_a_restart() {
     assert!(!classical_works(&new), "and a client without ML-KEM is refused as before");
 }
 
+/// SRV-419, SRV-904: at the start and at each SIGHUP.
+#[test]
+fn the_operator_hears_that_the_certificate_ends() {
+    let log = Log::new(Algorithm::MlDsa65);
+    let files = log.beside("tls");
+    let create = |days| {
+        let _ = std::fs::remove_dir_all(&files);
+        let made = scitt_server::make_certificate(&files, &["127.0.0.1".to_owned()], days);
+        made.expect("a certificate");
+    };
+    create(13);
+    let errors = log.beside("errors");
+    let file = File::create(&errors).expect("a file");
+    let mut command = command(&log, &files);
+    command.args(["--metrics", "127.0.0.1:0"]);
+    let server = Server::run_with(command, file.into()).expect("it starts");
+    let said = || std::fs::read_to_string(&errors).expect("the output");
+    let end = || common::witness::metric(&server, "scitt_tls_certificate_end_seconds");
+    let now = std::time::SystemTime::UNIX_EPOCH.elapsed().expect("a time").as_secs_f64();
+    assert!((end() - now - 13.0 * 86_400.0).abs() < 60.0, "{}", end());
+    assert!(said().contains("CERTIFICATE ENDS: "), "{}", said());
+
+    let reload = || {
+        let id = server.child.id().to_string();
+        let sent = Command::new("kill").args(["-HUP", &id]).status().expect("a signal");
+        assert!(sent.success(), "a signal");
+    };
+    common::certificate_until(&files, "20260601000000Z");
+    reload();
+    common::witness::wait_until("the warning", || said().contains("CERTIFICATE EXPIRED: "));
+    assert!((end() - 1_780_272_000.0).abs() < 1.0, "{}", end());
+
+    let before = said();
+    create(90);
+    reload();
+    common::witness::wait_until("the new end", || end() > now + 89.0 * 86_400.0);
+    assert_eq!(said().matches("CERTIFICATE").count(), before.matches("CERTIFICATE").count());
+}
+
 /// SRV-416: what a proxy says of its own connection proves nothing.
 #[test]
 fn without_tls_the_start_says_what_it_cannot_see() {
@@ -253,7 +397,7 @@ fn without_tls_the_start_says_what_it_cannot_see() {
         errors.lines().any(|line| line.contains("proxy") && line.contains("ML-KEM"))
     };
     let mut plain = program();
-    plain.args(["serve", "--listen", "127.0.0.1:0", "--data"]).arg(log.path());
+    plain.args(["serve", "--plain-http", "--listen", "127.0.0.1:0", "--data"]).arg(log.path());
     let claimed = notice(plain, &|server| {
         let headers = [
             ("X-Forwarded-Proto", "https"),

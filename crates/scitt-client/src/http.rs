@@ -9,8 +9,13 @@ use std::time::Duration;
 use rustls::RootCertStore;
 use rustls::crypto::CryptoProvider;
 use scitt::client::{Method, Request};
+use ureq::config::{Config, ConfigBuilder};
+use ureq::http::Uri;
 use ureq::http::{HeaderMap, Response};
 use ureq::tls::{Certificate, PemItem, RootCerts, TlsConfig, parse_pem};
+use ureq::typestate::AgentScope;
+use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 use ureq::{Agent, Body, Timeout};
 
 use crate::{Error, Roots};
@@ -57,28 +62,61 @@ impl Failure {
     }
 }
 
-impl Http {
-    /// Without `roots` it sends plain `http`, and with them `https` only.
-    pub(crate) fn new(roots: Option<&Roots>, classical_tls: bool) -> Result<Self, Error> {
-        let mut config = Agent::config_builder()
-            .https_only(roots.is_some())
-            .http_status_as_error(false)
-            // A redirect is an answer like any other, and never followed.
-            .max_redirects(0)
-            .max_redirects_will_error(false)
-            // Otherwise the library reads HTTPS_PROXY and its like.
-            .proxy(None)
-            .max_response_header_size(MAX_HEAD_LEN)
-            .timeout_connect(Some(CONNECT_TIMEOUT))
-            .user_agent(concat!("scitt-client/", env!("CARGO_PKG_VERSION")));
-        if let Some(roots) = roots {
-            let tls = TlsConfig::builder()
-                .root_certs(certificates(roots)?)
-                .unversioned_rustls_crypto_provider(Arc::new(provider(classical_tls)))
-                .build();
-            config = config.tls_config(tls);
+/// Finds addresses, and refuses all of them if one is not of this machine. The
+/// connection goes to an address that was looked at here: nothing asks for the
+/// name a second time, when it could have another answer.
+#[derive(Debug)]
+struct ThisMachine<R>(R);
+
+impl<R: Resolver> Resolver for ThisMachine<R> {
+    fn resolve(
+        &self,
+        uri: &Uri,
+        config: &Config,
+        timeout: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let found = self.0.resolve(uri, config, timeout)?;
+        for address in &found {
+            if !address.ip().to_canonical().is_loopback() {
+                let host = uri.host().unwrap_or_default();
+                let text = format!("http is only for this machine, and {host} is {address}");
+                return Err(ureq::Error::Other(text.into()));
+            }
         }
-        Ok(Self { agent: config.build().new_agent(), classical_tls })
+        Ok(found)
+    }
+}
+
+fn config() -> ConfigBuilder<AgentScope> {
+    Agent::config_builder()
+        .http_status_as_error(false)
+        // A redirect is an answer like any other, and never followed.
+        .max_redirects(0)
+        .max_redirects_will_error(false)
+        // Otherwise the library reads HTTPS_PROXY and its like.
+        .proxy(None)
+        .max_response_header_size(MAX_HEAD_LEN)
+        .timeout_connect(Some(CONNECT_TIMEOUT))
+        .user_agent(concat!("scitt-client/", env!("CARGO_PKG_VERSION")))
+}
+
+impl Http {
+    /// Without `roots` it sends plain `http`, to this machine only, and with
+    /// them `https` only.
+    pub(crate) fn new(roots: Option<&Roots>, classical_tls: bool) -> Result<Self, Error> {
+        let Some(roots) = roots else { return Ok(Self::plain(DefaultResolver::default())) };
+        let tls = TlsConfig::builder()
+            .root_certs(certificates(roots)?)
+            .unversioned_rustls_crypto_provider(Arc::new(provider(classical_tls)))
+            .build();
+        let config = config().https_only(true).tls_config(tls).build();
+        Ok(Self { agent: config.new_agent(), classical_tls })
+    }
+
+    fn plain(resolver: impl Resolver) -> Self {
+        let connector = DefaultConnector::default();
+        let agent = Agent::with_parts(config().build(), connector, ThisMachine(resolver));
+        Self { agent, classical_tls: false }
     }
 
     pub(crate) fn send(&self, request: &Request<'_>) -> Result<Answer, Failure> {
@@ -100,7 +138,11 @@ impl Http {
         let response = response.map_err(|error| Failure {
             maybe_sent: maybe_sent(&error),
             no_post_quantum_tls: !self.classical_tls && tls_error(&error).is_some_and(no_agreement),
-            cause: error.to_string(),
+            cause: match error {
+                // That of `ThisMachine`, without the words of the library.
+                ureq::Error::Other(error) => error.to_string(),
+                error => error.to_string(),
+            },
         })?;
         read(response, request.max_answer_len).map_err(|error| Failure {
             maybe_sent: true,
@@ -133,6 +175,8 @@ fn maybe_sent(error: &ureq::Error) -> bool {
     match error {
         ureq::Error::HostNotFound
         | ureq::Error::ConnectionFailed
+        // That of `ThisMachine`.
+        | ureq::Error::Other(_)
         | ureq::Error::Tls(_)
         | ureq::Error::Timeout(Timeout::Resolve | Timeout::Connect) => false,
         ureq::Error::Io(error) => error.kind() != io::ErrorKind::ConnectionRefused,
@@ -252,4 +296,65 @@ fn provider(classical: bool) -> CryptoProvider {
         provider.kx_groups.extend([kx_group::SECP256R1 as _, kx_group::SECP384R1]);
     }
     provider
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
+
+    use scitt::client::ServiceUrl;
+
+    use super::*;
+
+    /// A name service with one answer for every name.
+    #[derive(Debug)]
+    struct Says(Vec<SocketAddr>);
+
+    impl Resolver for Says {
+        fn resolve(
+            &self,
+            _: &Uri,
+            _: &Config,
+            _: NextTimeout,
+        ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+            let mut found = self.empty();
+            self.0.iter().for_each(|address| found.push(*address));
+            Ok(found)
+        }
+    }
+
+    fn ask(addresses: Vec<SocketAddr>) -> Failure {
+        // Port 1: only the answer of `Says` leads to the listener.
+        let service = ServiceUrl::allowing_http("http://localhost:1").expect("a URL");
+        let mut request = service.keys_request();
+        request.time_left = Some(Duration::from_millis(500));
+        Http::plain(Says(addresses)).send(&request).err().expect("nobody answers")
+    }
+
+    /// One address that is not of this machine is enough, wherever it is in the
+    /// answer. Otherwise the connection goes to the address that was checked.
+    #[test]
+    fn localhost_is_this_machine_only_if_every_address_is() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        listener.set_nonblocking(true).expect("a listener");
+        let ours = listener.local_addr().expect("an address");
+        let private = Ipv4Addr::new(10, 0, 0, 1);
+        let documented: IpAddr = "2001:db8::1".parse().expect("an address");
+        for other in [
+            private.into(),
+            Ipv4Addr::new(120, 0, 0, 1).into(),
+            private.to_ipv6_mapped().into(),
+            documented,
+        ] {
+            let other = SocketAddr::new(other, 1);
+            for found in [vec![other], vec![ours, other], vec![other, ours]] {
+                let failure = ask(found);
+                assert!(!failure.maybe_sent, "{other}");
+                assert!(failure.cause.contains("localhost is "), "{}", failure.cause);
+            }
+        }
+        assert!(listener.accept().is_err(), "nobody came");
+        assert!(ask(vec![ours]).maybe_sent, "it waits for an answer");
+        assert!(listener.accept().is_ok(), "at the checked address");
+    }
 }

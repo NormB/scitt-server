@@ -2,7 +2,7 @@
 
 State: 23 December 2026, with 0.1.0. This document gives the reasons. The exact
 rules are in [spec.md](spec.md); where the two differ, the
-specification holds. D1 to D21 are the decisions in
+specification holds. The names D1, D2 and so on are the decisions in
 [decisions.md](decisions.md).
 
 How to read the claims: a linked claim was read at that source, in the
@@ -449,8 +449,8 @@ checkpoint = "/etc/scitt-server/checkpoint.pem"
 
 What affects registration is not in this file but in the signed policy.
 
-- **TLS** by rustls with certificate reload, or plain HTTP on localhost behind
-  a proxy.
+- **TLS** by rustls with certificate reload. Plain HTTP only with an option that
+  names it, on a loopback address behind a proxy ([D22](decisions.md)).
 - **Limits** per issuer and per address; 429 with `Retry-After`, as SCRAPI
   section 5.3 requires.
 - **Metrics** on a separate address: entries, refusals by reason, queue,

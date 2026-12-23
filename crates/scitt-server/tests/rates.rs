@@ -20,7 +20,15 @@ const COSE: (&str, &str) = ("Content-Type", "application/cose");
 
 fn start(log: &Log, options: &[&str]) -> Server {
     let mut command = program();
-    command.args(["serve", "--listen", "127.0.0.1:0", "--metrics", "127.0.0.1:0", "--data"]);
+    command.args([
+        "serve",
+        "--plain-http",
+        "--listen",
+        "127.0.0.1:0",
+        "--metrics",
+        "127.0.0.1:0",
+        "--data",
+    ]);
     command.arg(log.path()).args(options);
     Server::run(command).expect("it starts")
 }
@@ -112,7 +120,15 @@ fn a_program_on_this_machine_is_not_limited_by_its_address() {
     let start = |options: &[&str]| {
         let errors = place.path().join("errors");
         let mut command = program();
-        command.args(["serve", "--listen", "127.0.0.1:0", "--requests-per-minute", "1", "--data"]);
+        command.args([
+            "serve",
+            "--plain-http",
+            "--listen",
+            "127.0.0.1:0",
+            "--requests-per-minute",
+            "1",
+            "--data",
+        ]);
         command.arg(log.path()).args(options);
         let file = std::fs::File::create(&errors).expect("a file");
         let server = Server::run_with(command, file.into()).expect("it starts");
@@ -216,7 +232,9 @@ fn a_wrong_limit_stops_the_start() {
         (&["--entries-per-minute", "urn:a=5", "--entries-per-minute", "urn:a=none"], 1),
     ] {
         let mut command = program();
-        command.args(["serve", "--listen", "127.0.0.1:0", "--data"]).arg(log.path());
+        command
+            .args(["serve", "--plain-http", "--listen", "127.0.0.1:0", "--data"])
+            .arg(log.path());
         let output = command.args(options).output().expect("it ends");
         let errors = String::from_utf8_lossy(&output.stderr).into_owned();
         assert_eq!(output.status.code(), Some(code), "{options:?}: {errors}");
@@ -229,7 +247,7 @@ fn start_lines(log: &Log, options: &[&str]) -> (Vec<String>, String) {
     let mut command = program();
     command.args(["serve", "--data"]).arg(log.path()).args(options);
     if !options.contains(&"--listen") {
-        command.args(["--listen", "127.0.0.1:0"]);
+        command.args(["--plain-http", "--listen", "127.0.0.1:0"]);
     }
     let command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn().expect("it starts");

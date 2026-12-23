@@ -16,7 +16,8 @@ pub enum Error {
     /// The URL of the service, or a location, has a wrong form or is on
     /// another host.
     Url(scitt::Error),
-    /// The URL is `http` and not for a loopback address in numbers.
+    /// The URL is `http`, and that is not allowed or not for this machine. See
+    /// [`Settings::allow_http`](crate::Settings::allow_http).
     PlainHttp,
     /// There is no certificate authority to trust.
     Roots(String),
@@ -117,8 +118,8 @@ impl fmt::Display for Error {
         match self {
             Self::Url(error) => error.fmt(f),
             Self::PlainHttp => f.write_str(
-                "the URL must be https; http is only for this machine, as http://127.0.0.1 or \
-                 http://[::1]",
+                "the URL must be https; http is only for this machine, as http://localhost or \
+                 http://127.0.0.1, and only if allow_http is set",
             ),
             Self::Roots(cause) => write!(f, "no certificate authority to trust: {cause}"),
             Self::Statement(error) => write!(f, "the statement was not sent: {error}"),

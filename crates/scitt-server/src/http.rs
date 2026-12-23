@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use std::net::{IpAddr, TcpListener};
 use std::num::NonZeroU32;
 use std::pin::pin;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -34,7 +34,9 @@ use crate::rates::{ClientLimits, Seat, Seats};
 use crate::store::Entry;
 use crate::tls::{self, Handshake};
 use crate::witness::Witness;
-use crate::{Change, Error, ReceiptKey, Refusal, RegisterError, Service, Tls, tiles};
+use crate::{
+    Change, Error, ReceiptKey, Refusal, RegisterError, Service, Tls, certificate, service, tiles,
+};
 
 /// The most requests at a time that use the log. Others get 503.
 const MAX_QUEUE: usize = 128;
@@ -105,10 +107,15 @@ GET  /tlog/1/keys                   the same as /keys
 GET  /tlog/1/policy                 the same as /policy
 ";
 
-/// What [`serve`] and [`serve_witness`] do besides plain HTTP on one address.
+/// How [`serve`] and [`serve_witness`] listen. One of [`tls`](Self::tls),
+/// [`plain_http`](Self::plain_http) and
+/// [`insecure_plain_http_on_network`](Self::insecure_plain_http_on_network) has to
+/// be named. With several of them the first counts.
 #[derive(Debug, Default)]
 pub struct Options {
     tls: Option<Tls>,
+    plain_http: bool,
+    insecure_plain_http_on_network: bool,
     metrics: Option<TcpListener>,
     client_limits: ClientLimits,
     ready: Option<fn()>,
@@ -125,8 +132,52 @@ impl Options {
         self
     }
 
+    /// Serves without TLS, on a loopback address only: for a proxy with TLS on
+    /// this machine. **While the service is down, any local program can take its
+    /// port and answer in its place.**
+    #[must_use]
+    pub const fn plain_http(mut self) -> Self {
+        self.plain_http = true;
+        self
+    }
+
+    /// Serves without TLS on any address. **Anybody on the way can read and
+    /// change every request and every answer.**
+    #[must_use]
+    pub const fn insecure_plain_http_on_network(mut self) -> Self {
+        self.insecure_plain_http_on_network = true;
+        self
+    }
+
+    /// Refuses a listener without protection that nobody asked for.
+    fn check(&self, listener: &TcpListener) -> Result<(), Error> {
+        let is_loopback = |listener: &TcpListener| {
+            let address = listener.local_addr();
+            let address = address.map_err(|error| Error::new(format!("network: {error}")))?;
+            Ok::<_, Error>(address.ip().is_loopback())
+        };
+        if let Some(metrics) = &self.metrics
+            && !is_loopback(metrics)?
+        {
+            return Err(Error::new("metrics are served on a loopback address only"));
+        }
+        if self.tls.is_some() || self.insecure_plain_http_on_network {
+            return Ok(());
+        }
+        if !self.plain_http {
+            return Err(Error::new(
+                "there is no certificate for TLS, and plain HTTP is not allowed",
+            ));
+        }
+        if !is_loopback(listener)? {
+            return Err(Error::new("plain HTTP is allowed on a loopback address only"));
+        }
+        Ok(())
+    }
+
     /// Serves numbers about the service at `/metrics` on `listener`, always
-    /// over plain HTTP.
+    /// over plain HTTP: it has to have a loopback address. No statement and no
+    /// key is in them.
     #[must_use]
     pub fn metrics(mut self, listener: TcpListener) -> Self {
         self.metrics = Some(listener);
@@ -161,9 +212,8 @@ impl Options {
 /// asked what they know of the log, for ten seconds at most, and nothing is
 /// registered before.
 ///
-/// Without [`Options::tls`] nothing is encrypted, and a receipt can be exchanged on the
-/// way by whoever sits between. `listener` then belongs on a loopback address,
-/// with a proxy that speaks TLS in front of it.
+/// Plain HTTP has to be named in `options`: nothing is encrypted then, and a
+/// receipt can be exchanged on the way by whoever sits between.
 ///
 /// # Errors
 ///
@@ -217,7 +267,19 @@ pub(crate) trait Site: Send + Sync + Sized + 'static {
 }
 
 fn serve_site(site: impl Site, listener: TcpListener, options: Options) -> Result<(), Error> {
-    let Options { tls, metrics, client_limits, ready } = options;
+    options.check(&listener)?;
+    let Options { tls, metrics, client_limits, ready, .. } = options;
+    let certificate_end = Arc::new(AtomicU64::new(0));
+    let load = || -> Result<Option<Arc<ServerConfig>>, Error> {
+        let Some(tls) = &tls else { return Ok(None) };
+        let (config, end) = tls.load()?;
+        certificate_end.store(end.unwrap_or(0), Relaxed);
+        if let Some(warning) = end.and_then(|end| certificate::warning(end, service::now().ok()?)) {
+            eprintln!("{warning}");
+        }
+        Ok(Some(config))
+    };
+    let config = load()?;
     let classical_tls_allowed = tls.as_ref().is_some_and(Tls::allows_classical);
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build();
     let runtime = runtime.map_err(|error| Error::new(format!("threads: {error}")))?;
@@ -227,7 +289,6 @@ fn serve_site(site: impl Site, listener: TcpListener, options: Options) -> Resul
         let mut terminate = signal(SignalKind::terminate())?;
         let mut hangup = signal(SignalKind::hangup())?;
         // After that, so that no SIGHUP for a newer certificate is lost.
-        let config = tls.as_ref().map(Tls::load).transpose()?;
         let (new_config, config) = watch::channel(config);
         let stop = async {
             loop {
@@ -236,7 +297,7 @@ fn serve_site(site: impl Site, listener: TcpListener, options: Options) -> Resul
                     _ = terminate.recv() => return,
                     _ = hangup.recv() => {}
                 }
-                match tls.as_ref().map(Tls::load).transpose() {
+                match load() {
                     Ok(config) => {
                         new_config.send_replace(config);
                     }
@@ -244,10 +305,15 @@ fn serve_site(site: impl Site, listener: TcpListener, options: Options) -> Resul
                 }
             }
         };
-        let doors = Doors { listener, metrics, tls: config, classical_tls_allowed, client_limits };
         if let Some(ready) = ready {
             ready();
         }
+        let counts = Counts {
+            classical_tls_allowed,
+            certificate_end: Arc::clone(&certificate_end),
+            ..Counts::default()
+        };
+        let doors = Doors { listener, metrics, tls: config, counts, client_limits };
         run(site, doors, LIMITS, stop).await
     });
     // What still uses the storage gets time to end. A question to a name server
@@ -273,7 +339,8 @@ pub(crate) struct Doors {
     listener: TcpListener,
     metrics: Option<TcpListener>,
     tls: watch::Receiver<Option<Arc<ServerConfig>>>,
-    classical_tls_allowed: bool,
+    /// What is known about TLS before the first request.
+    counts: Counts,
     client_limits: ClientLimits,
 }
 
@@ -283,7 +350,7 @@ async fn run<S: Site>(
     limits: Limits,
     stop: impl Future<Output = ()>,
 ) -> Result<(), Error> {
-    let Doors { listener, metrics, tls, classical_tls_allowed, client_limits } = doors;
+    let Doors { listener, metrics, tls, counts, client_limits } = doors;
     let seats = Seats::new(client_limits, limits.connections);
     let open = |listener: TcpListener| {
         listener.set_nonblocking(true)?;
@@ -294,7 +361,7 @@ async fn run<S: Site>(
         site,
         read_time: limits.read_time,
         queue: Arc::new(Semaphore::new(MAX_QUEUE)),
-        counts: Counts { seats, classical_tls_allowed, ..Counts::default() },
+        counts: Counts { seats, ..counts },
         last_notice: Mutex::new(None),
         failure: OnceLock::new(),
         failed: Notify::new(),
@@ -1006,7 +1073,7 @@ pub(crate) async fn run_until(
 ) -> Result<(), Error> {
     let tls = watch::channel(None).1;
     let client_limits = ClientLimits::default();
-    let doors = Doors { listener, metrics: None, tls, classical_tls_allowed: false, client_limits };
+    let doors = Doors { listener, metrics: None, tls, counts: Counts::default(), client_limits };
     run(site, doors, LIMITS, stop).await
 }
 
@@ -1050,7 +1117,7 @@ mod tests {
                     listener,
                     metrics: None,
                     tls: watch::channel(None).1,
-                    classical_tls_allowed: false,
+                    counts: Counts::default(),
                     client_limits: ClientLimits::default(),
                 },
                 limits,

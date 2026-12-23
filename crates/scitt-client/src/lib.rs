@@ -37,8 +37,8 @@
 //!
 //! # What it does on the network
 //!
-//! - It connects with `https` and TLS 1.3. With `http` it talks to an address
-//!   of this machine only.
+//! - It connects with `https` and TLS 1.3. `http` has to be allowed with
+//!   [`Settings::allow_http`], and then leads to this machine only.
 //! - It follows no redirect, reads no more of an answer than a receipt or a
 //!   `keys` statement can have, and stops at a deadline.
 //! - It takes no proxy from the environment and uses none.
@@ -47,7 +47,7 @@ mod error;
 mod http;
 
 use std::hash::{BuildHasher as _, RandomState};
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::IpAddr;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub use error::Error;
@@ -103,6 +103,12 @@ pub struct Settings {
     /// Whether TLS 1.2, and TLS 1.3 with a key exchange without ML-KEM, are
     /// allowed. Off. **Who records such a connection may read it one day.**
     pub allow_classical_tls: bool,
+    /// Whether an `http` URL is taken for a service on this machine: one with a
+    /// loopback address, or with the name `localhost` if every address of it is
+    /// a loopback one. Off. **Nothing is encrypted then, and nobody vouches for
+    /// the service**: while it is down, any local program can take its port and
+    /// answer in its place.
+    pub allow_http: bool,
     /// Whether a receipt with a classical signature is enough. Off.
     pub allow_classical_receipts: bool,
     /// The keys of the service that are withdrawn: stolen, or in doubt. **A
@@ -117,6 +123,7 @@ impl Default for Settings {
         Self {
             roots: Roots::Platform,
             allow_classical_tls: false,
+            allow_http: false,
             allow_classical_receipts: false,
             withdrawn_keys: Vec::new(),
         }
@@ -136,9 +143,7 @@ pub struct Client {
 impl Client {
     /// A client of the service at `url`. Nothing is sent.
     ///
-    /// The URL is `https`. `http` is taken for a loopback address in numbers,
-    /// for example `http://127.0.0.1:8080`, and for nothing else: a name such
-    /// as `localhost` can lead to another machine.
+    /// The URL is `https`. [`Settings::allow_http`] says when `http` is taken.
     ///
     /// # Errors
     ///
@@ -148,7 +153,7 @@ impl Client {
         let text = service.to_string();
         let roots = match text.strip_prefix("http://") {
             None => Some(&settings.roots),
-            Some(rest) if is_loopback(rest) => None,
+            Some(rest) if settings.allow_http && is_this_machine(rest) => None,
             Some(_) => return Err(Error::PlainHttp),
         };
         Ok(Self {
@@ -571,14 +576,17 @@ fn is_cose(content_type: &str) -> bool {
     media_type.trim().eq_ignore_ascii_case("application/cose")
 }
 
-/// True if the text after `http://` starts with a loopback address.
-fn is_loopback(rest: &str) -> bool {
+/// True if the text after `http://` starts with a loopback address, or with
+/// `localhost`, whose addresses are looked at before the connection.
+fn is_this_machine(rest: &str) -> bool {
     let authority = rest.split('/').next().unwrap_or_default();
-    if let Some((host, _)) = authority.strip_prefix('[').and_then(|rest| rest.split_once(']')) {
-        return host.parse().is_ok_and(|address: Ipv6Addr| address.is_loopback());
-    }
-    let host = authority.split(':').next().unwrap_or_default();
-    host.parse().is_ok_and(|address: Ipv4Addr| address.is_loopback())
+    let bracketed = authority.strip_prefix('[').and_then(|rest| rest.split_once(']'));
+    let host = match bracketed {
+        Some((host, _)) => host,
+        None => authority.split(':').next().unwrap_or_default(),
+    };
+    host.eq_ignore_ascii_case("localhost")
+        || host.parse().is_ok_and(|address: IpAddr| address.to_canonical().is_loopback())
 }
 
 /// A byte that differs from client to client, so that they do not all come

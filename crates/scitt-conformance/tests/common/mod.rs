@@ -427,9 +427,11 @@ pub fn command(arguments: &[&str]) -> Command {
     command
 }
 
-/// Runs the program, which prints JSON unless it ends before its first check.
+/// Runs the program, which prints JSON unless it ends before its first check. The
+/// services of most tests have plain HTTP on a loopback address.
 pub fn run(arguments: &[&str]) -> Ended {
-    let output = command(arguments).args(["--json", "-"]).output().expect("it runs");
+    let output =
+        command(arguments).args(["--allow-http", "--json", "-"]).output().expect("it runs");
     let stderr = String::from_utf8(output.stderr).expect("UTF-8");
     let json = if output.stdout.is_empty() {
         Json::Null

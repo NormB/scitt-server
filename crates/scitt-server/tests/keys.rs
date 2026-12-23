@@ -119,7 +119,8 @@ fn command(arguments: &[&str], data: &Path) -> Command {
 
 /// What a start that must fail writes to standard error.
 fn refused_start(log: &Log) -> String {
-    let output = run(command(&["serve"], log.path()).args(["--listen", "127.0.0.1:0"]));
+    let output =
+        run(command(&["serve"], log.path()).args(["--plain-http", "--listen", "127.0.0.1:0"]));
     assert!(!output.status.success(), "it must not start");
     text(&output.stderr)
 }
@@ -358,7 +359,7 @@ fn a_withdrawn_key_is_named_at_every_start_and_signs_no_more() {
     for round in 0..2 {
         let errors = log.beside("errors");
         let mut serve = command(&["serve"], log.path());
-        serve.args(["--listen", "127.0.0.1:0"]);
+        serve.args(["--plain-http", "--listen", "127.0.0.1:0"]);
         let file = std::fs::File::create(&errors).expect("a file");
         let server = Server::run_with(serve, file.into()).expect("it starts");
         let shown = std::fs::read_to_string(&errors).expect("the output");

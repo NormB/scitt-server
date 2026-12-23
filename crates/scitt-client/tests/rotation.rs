@@ -21,7 +21,7 @@ fn start(place: &Place, address: SocketAddr) -> JoinHandle<Result<(), scitt_serv
     let service = Service::open(&place.path("log")).expect("a service");
     let listener = TcpListener::bind(address).expect("the port");
     std::thread::spawn(move || {
-        scitt_server::serve(service, listener, scitt_server::Options::default())
+        scitt_server::serve(service, listener, scitt_server::Options::default().plain_http())
     })
 }
 
@@ -61,7 +61,7 @@ fn the_client_follows_a_rotation_and_a_withdrawal() {
     let address = free.expect("a port that is free");
     let url = format!("http://{address}");
     let data = place.path("log");
-    let setup = Setup::new(&url).name(NAME).issuer("https://issuer.example", issuer);
+    let setup = Setup::new(&url).allow_http().name(NAME).issuer("https://issuer.example", issuer);
     scitt_server::init(&data, &setup).expect("a log");
     let public = |name: &str| {
         let key = scitt_server::read_private_key(&data.join(name)).expect("a private key");

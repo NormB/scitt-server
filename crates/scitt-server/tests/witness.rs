@@ -11,7 +11,7 @@ use std::sync::{Arc, Barrier, Mutex};
 use std::time::{Duration, Instant};
 
 use common::witness::{NAME, Pages, TestLog, TestWitness, answer, ask, last, metric, wait_until};
-use common::{Directory, Log, Server, certificate, mode, program};
+use common::{Directory, Log, Server, certificate, forged_certificate, mode, program};
 use rustls::crypto::aws_lc_rs::{self, kx_group};
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
@@ -445,12 +445,36 @@ fn a_wrong_start_is_refused() {
         ("127.0.0.1:0", "0.0.0.0:0", "on a loopback address only"),
     ] {
         let mut command = program();
-        command.args(["witness", "serve", "--listen", listen, "--metrics", metrics]);
+        command.args([
+            "witness",
+            "serve",
+            "--plain-http",
+            "--listen",
+            listen,
+            "--metrics",
+            metrics,
+        ]);
         command.arg("--data").arg(witness.data()).arg("--logs").arg(witness.beside("logs"));
         let output = command.output().expect("it ends");
         let refusal = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success() && refusal.contains(expected), "{refusal}");
     }
+    // Without TLS on one side or the other, and nobody said so.
+    witness.write_logs(&[(&log, Some("http://127.0.0.1:1/log"))]);
+    for (option, expected) in
+        [("--plain-http", "--allow-http-to-logs"), ("--allow-http-to-logs", "scitt-server cert")]
+    {
+        let mut command = program();
+        command.args(["witness", "serve", option, "--listen", "127.0.0.1:0"]);
+        command.arg("--data").arg(witness.data()).arg("--logs").arg(witness.beside("logs"));
+        let output = command.output().expect("it ends");
+        let refusal = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success() && refusal.contains(expected), "{refusal}");
+    }
+    drop(witness.start());
+    let warned = witness.errors().contains("PLAIN HTTP TO A LOG: log.example/1 ");
+    assert!(warned, "{}", witness.errors());
+    witness.write_logs(&[(&log, None)]);
 
     let key = witness.data().join("witness-key.pem");
     mode(&key, 0o640);
@@ -492,7 +516,9 @@ fn a_classical_key_is_asked_for_and_seen() {
         let errors = place.path().join("errors");
         for _ in 0..2 {
             let mut command = program();
-            command.args(["witness", "serve", "--listen", "127.0.0.1:0", "--data"]).arg(&data);
+            command
+                .args(["witness", "serve", "--plain-http", "--listen", "127.0.0.1:0", "--data"])
+                .arg(&data);
             command.arg("--logs").arg(&logs);
             let file = std::fs::File::create(&errors).expect("a file");
             let server = Server::run_with(command, file.into()).expect("it starts");
@@ -539,7 +565,7 @@ fn a_log_of_scitt_server_is_asked_and_signed_for() {
     let witness = TestWitness::new();
     let line = format!("log {key} https://{}/tlog/1\n", service.address);
     std::fs::write(witness.beside("logs"), line).expect("a file");
-    let mut command = witness.command();
+    let mut command = witness.command_for_tls();
     command.arg("--ca").arg(files.path().join("cert.pem"));
     // This witness speaks TLS too.
     tls(&mut command);
@@ -576,6 +602,45 @@ fn a_log_of_scitt_server_is_asked_and_signed_for() {
         older = size;
         let statement = log.statement(&format!("urn:example:{number}"));
         assert_eq!(service.post(&statement).status, 201, "one more entry");
+    }
+}
+
+/// SRV-418: the witness takes the log with the certificate of `cert create`, and
+/// not one with a certificate that its stolen key signed.
+#[test]
+fn a_stolen_key_makes_no_other_log() {
+    let log = Log::new(Algorithm::MlDsa65);
+    let made = log.beside("tls");
+    scitt_server::make_certificate(&made, &["127.0.0.1".to_owned()], 90).expect("a certificate");
+    let forged = Directory::new();
+    forged_certificate(forged.path(), &made);
+    let keys = std::fs::read_to_string(log.path().join("checkpoint-public-keys.txt"));
+    let keys = keys.expect("the keys of the log");
+    let key: KeyLine = keys.trim().parse().expect("a key line");
+    let name = format!("scitt_witness_not_signing{{log=\"{}\",reason=\"no-answer\"}}", key.name());
+    let witness = TestWitness::new();
+    for (files, is_good) in [(forged.path(), false), (made.as_path(), true)] {
+        let tls = |command: &mut std::process::Command| {
+            command.arg("--tls-cert").arg(files.join("cert.pem"));
+            command.arg("--tls-key").arg(files.join("key.pem"));
+        };
+        let mut command = program();
+        command.args(["serve", "--listen", "127.0.0.1:0", "--data"]).arg(log.path());
+        tls(&mut command);
+        let service = Server::run(command).expect("it starts");
+        let line = format!("log {key} https://{}/tlog/1\n", service.address);
+        std::fs::write(witness.beside("logs"), line).expect("a file");
+        let mut command = witness.command_for_tls();
+        command.arg("--ca").arg(made.join("ca.pem"));
+        tls(&mut command);
+        let server = witness.start_with(command);
+        if is_good {
+            wait_until("the log is asked", || metric(&server, &name) < 1.0);
+        } else {
+            wait_until("it is refused", || witness.errors().contains("NO ANSWER: "));
+            assert!(witness.errors().contains("certificate"), "{}", witness.errors());
+            assert!(metric(&server, &name) > 0.0, "nothing is signed");
+        }
     }
 }
 

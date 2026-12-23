@@ -8,8 +8,8 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::num::NonZeroU32;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::rates::Seats;
@@ -197,6 +197,9 @@ pub(crate) struct Counts {
     pub(crate) seats: Seats,
     /// The operator allows TLS without ML-KEM.
     pub(crate) classical_tls_allowed: bool,
+    /// When the certificate of the service ends, in seconds since 1970. 0 without
+    /// one.
+    pub(crate) certificate_end: Arc<AtomicU64>,
 }
 
 /// What a witness has done for one log.
@@ -268,6 +271,11 @@ impl Text {
         let help = "1 if clients without a post-quantum key exchange are let in.";
         let allowed = u8::from(counts.classical_tls_allowed);
         self.metric("classical_tls_allowed", "gauge", help, &one(&allowed));
+        let end = counts.certificate_end.load(Relaxed);
+        if end > 0 {
+            let help = "When the certificate of the service ends, in seconds since 1970.";
+            self.metric("tls_certificate_end_seconds", "gauge", help, &one(&end));
+        }
     }
 
     fn refusals(&mut self, counts: &Counts, help: &str) {

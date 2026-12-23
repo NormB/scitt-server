@@ -64,6 +64,11 @@ impl Service {
     /// `url` is the address of the log, with `/tlog/1`.
     pub(crate) fn new(url: &str, network: &Network) -> Result<Self, Error> {
         let address = Address::read(url).map_err(Error::new)?;
+        if !network.allow_http && !address.is_https() {
+            return Err(Error::new(
+                "it is not https. --allow-http-to-log takes http, for loopback addresses only",
+            ));
+        }
         let caller = Caller::new(
             std::iter::once(&address),
             network.authorities.as_deref(),

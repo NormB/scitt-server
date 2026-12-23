@@ -122,6 +122,10 @@ impl Server {
         format!("http://{}", self.address)
     }
 
+    pub fn https_url(&self) -> String {
+        format!("https://{}", self.address)
+    }
+
     pub fn requests(&self) -> Vec<Request> {
         self.requests.lock().expect("the requests").clone()
     }
@@ -190,12 +194,18 @@ fn der(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
     [head, content].concat()
 }
 
-/// A certificate for 127.0.0.1 that `key`, an Ed25519 key, signs for itself:
-/// RFC 5280 written out by hand.
-fn certificate(key: &SigningKey) -> Vec<u8> {
+/// A certificate for 127.0.0.1 and `key` that `by` signs, an Ed25519 key or
+/// one for P-256: RFC 5280 written out by hand.
+fn certificate(key: &SigningKey, issuer: &str, by: &SigningKey) -> Vec<u8> {
     let sequence = |parts: &[&[u8]]| der(0x30, parts);
-    let algorithm = sequence(&[b"\x06\x03\x2b\x65\x70"]);
-    let name = sequence(&[&der(0x31, &[&sequence(&[b"\x06\x03\x55\x04\x03", &der(12, &[b"t"])])])]);
+    let is_p256 = by.public_key().key_type() == KeyType::P256;
+    let algorithm: &[u8] =
+        if is_p256 { b"\x06\x08\x2a\x86\x48\xce\x3d\x04\x03\x02" } else { b"\x06\x03\x2b\x65\x70" };
+    let algorithm = sequence(&[algorithm]);
+    let name = |name: &str| {
+        let pair = sequence(&[b"\x06\x03\x55\x04\x03", &der(12, &[name.as_bytes()])]);
+        sequence(&[&der(0x31, &[&pair])])
+    };
     let validity = sequence(&[&der(23, &[b"260101000000Z"]), &der(24, &[b"21000101000000Z"])]);
     let address = der(4, &[&sequence(&[&der(0x87, &[&[127, 0, 0, 1]])])]);
     let extensions = sequence(&[&sequence(&[b"\x06\x03\x55\x1d\x11", &address])]);
@@ -203,14 +213,43 @@ fn certificate(key: &SigningKey) -> Vec<u8> {
         &der(0xa0, &[&[2, 1, 2]]),
         &[2, 1, 1],
         &algorithm,
-        &name,
+        &name(issuer),
         &validity,
-        &name,
+        &name("t"),
         &key.public_key().to_spki(),
         &der(0xa3, &[&extensions]),
     ]);
-    let signature = key.sign(&signed).expect("a signature");
+    let mut signature = by.sign(&signed).expect("a signature");
+    if is_p256 {
+        // r and s, as X.509 has them.
+        let number = |bytes: &[u8]| {
+            let start = bytes.iter().position(|byte| *byte != 0).expect("not 0");
+            let sign: &[u8] = if bytes[start] >= 0x80 { &[0] } else { &[] };
+            der(2, &[sign, &bytes[start..]])
+        };
+        signature = sequence(&[&number(&signature[..32]), &number(&signature[32..])]);
+    }
     sequence(&[&signed, &algorithm, &der(3, &[&[0], &signature])])
+}
+
+/// What somebody can make who stole the `key.pem` that `scitt-server cert create`
+/// wrote in `stolen`: a server for 127.0.0.1 with a certificate that this key signs.
+pub fn forged_tls(stolen: &Path) -> ServerConfig {
+    let read = |name: &str| std::fs::read_to_string(stolen.join(name)).expect("a file");
+    let signer = SigningKey::from_pkcs8_pem(&read("key.pem")).expect("a key");
+    let id = signer.public_key().thumbprint();
+    let issuer = format!("scitt-server {:02x}{:02x}{:02x}{:02x}", id[0], id[1], id[2], id[3]);
+    let key = SigningKey::generate(KeyType::Ed25519).expect("a key");
+    let forged = CertificateDer::from(certificate(&key, &issuer, &signer));
+    let its = CertificateDer::from_pem_slice(read("cert.pem").as_bytes()).expect("a certificate");
+    let private = key.to_pkcs8_pem().expect("a PEM text");
+    let private = PrivateKeyDer::from_pem_slice(private.as_str().as_bytes()).expect("a key");
+    ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+        .with_protocol_versions(rustls::ALL_VERSIONS)
+        .expect("the versions")
+        .with_no_client_auth()
+        .with_single_cert(vec![forged, its], private)
+        .expect("a certificate for the key")
 }
 
 /// A certificate for 127.0.0.1, in PEM, and a server configuration with it
@@ -225,7 +264,7 @@ pub fn tls_of(
     versions: &[&'static SupportedProtocolVersion],
 ) -> (String, ServerConfig) {
     let key = SigningKey::generate(KeyType::Ed25519).expect("a key");
-    let certificate = certificate(&key);
+    let certificate = certificate(&key, "t", &key);
     let pem = format!(
         "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
         STANDARD.encode(&certificate)
@@ -428,12 +467,24 @@ impl Place {
         std::fs::read(self.path(name)).expect("a file")
     }
 
+    /// A service with TLS, as the examples in the documentation show it. A
+    /// command trusts it with `roots.pem` as `SSL_CERT_FILE`.
+    pub fn serve(&self, handler: impl Fn(&Request, usize) -> Vec<u8> + Send + 'static) -> Server {
+        let (certificate, config) = tls(&[]);
+        self.write("roots.pem", certificate.as_bytes());
+        Server::start_tls(config, handler)
+    }
+
     pub fn has(&self, name: &str) -> bool {
         self.path(name).symlink_metadata().is_ok()
     }
 
+    /// With `--allow-http` for the servers of the tests without TLS. Those of
+    /// the option itself use [`command`].
     pub fn output(&self, arguments: &[&str]) -> Output {
-        command(self.0.path()).args(arguments).output().expect("the command runs")
+        let is_http = arguments.iter().any(|argument| argument.starts_with("http://"));
+        let option = is_http.then_some("--allow-http");
+        command(self.0.path()).args(arguments).args(option).output().expect("the command runs")
     }
 
     pub fn run(&self, arguments: &[&str]) -> Ended {

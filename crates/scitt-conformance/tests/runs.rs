@@ -239,7 +239,7 @@ fn the_report_is_text_and_json_and_cannot_control_a_terminal() {
     let place = tempfile::tempdir().expect("a directory");
     let key = service.write_key(&place);
     let json = place.path().join("report.json");
-    let output = common::command(&["--url", &service.url(), "--issuer", ISSUER])
+    let output = common::command(&["--url", &service.url(), "--issuer", ISSUER, "--allow-http"])
         .arg("--key")
         .arg(key)
         .arg("--json")

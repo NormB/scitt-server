@@ -148,8 +148,15 @@ impl TestWitness {
     }
 
     pub fn command(&self) -> Command {
+        let mut command = self.command_for_tls();
+        command.arg("--plain-http");
+        command
+    }
+
+    /// The same, without the files for TLS that it needs.
+    pub fn command_for_tls(&self) -> Command {
         let mut command = program();
-        command.args(["witness", "serve", "--listen", "127.0.0.1:0"]);
+        command.args(["witness", "serve", "--listen", "127.0.0.1:0", "--allow-http-to-logs"]);
         command.args(["--metrics", "127.0.0.1:0", "--data"]).arg(self.data());
         command.arg("--logs").arg(self.beside("logs"));
         command

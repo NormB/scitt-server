@@ -10,7 +10,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-"${OPENSSL_DIR:+$OPENSSL_DIR/bin/}openssl" version
+openssl="${OPENSSL_DIR:+$OPENSSL_DIR/bin/}openssl"
+"$openssl" version
 # The vectors that OpenSSL makes are those that the tests read.
 # Without git, which does not trust the directory in the container of CI.
 before="$(sha256sum docs/vectors/certificates.json)"
@@ -30,6 +31,23 @@ cargo clippy "${client[@]}" --all-targets -- -D warnings
 cargo test "${client[@]}" --no-fail-fast
 cargo clippy "${server[@]}" --all-targets -- -D warnings
 cargo test "${server[@]}" --no-fail-fast
+
+# Another implementation takes the certificate of `cert create`, with its strict
+# checks: for the right names, only with ca.pem, and not as an authority.
+place="$(mktemp -d)"
+trap 'rm -rf "$place"' EXIT
+cargo run "${server[@]}" -- cert create --name localhost --name log.example --dir "$place/tls"
+verify=("$openssl" verify -x509_strict -purpose sslserver -no-CApath -no-CAstore)
+"${verify[@]}" -CAfile "$place/tls/ca.pem" -verify_hostname log.example "$place/tls/cert.pem"
+"${verify[@]}" -CAfile "$place/tls/ca.pem" -verify_ip 127.0.0.1 "$place/tls/cert.pem"
+if "${verify[@]}" -CAfile "$place/tls/ca.pem" -verify_hostname other.example "$place/tls/cert.pem"; then
+  echo "check-openssl: the certificate is good for another name" >&2
+  exit 1
+fi
+if "${verify[@]}" -CAfile "$place/tls/cert.pem" -verify_hostname log.example "$place/tls/cert.pem"; then
+  echo "check-openssl: the certificate vouches for itself" >&2
+  exit 1
+fi
 
 # A build has exactly one cryptographic library: with none or with both it stops
 # and says why. Each alone is built above and by scripts/check-rust.sh.
