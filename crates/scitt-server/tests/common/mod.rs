@@ -4,6 +4,8 @@
 //! HTTP client.
 #![allow(dead_code, reason = "each test program uses a part of this")]
 
+pub mod witness;
+
 use std::io::{BufRead as _, BufReader, Error, ErrorKind, Read as _, Write as _};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
@@ -11,6 +13,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use scitt::key::{Algorithm, KeyType};
 use scitt::signer::SigningKey;
 use scitt::statement::{Draft, HashAlgorithm, Unsigned};
@@ -254,4 +258,61 @@ fn parse(answer: &[u8], method: &str) -> Option<Reply> {
     let reply = Reply { status, head, body: answer[end + 4..].to_vec() };
     let len: usize = reply.header("content-length")?.parse().ok()?;
     (reply.body.len() == len || method == "HEAD").then_some(reply)
+}
+
+/// One item of DER with a length below 65,536.
+fn der(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
+    let content = parts.concat();
+    let [high, low] = u16::try_from(content.len()).expect("a short item").to_be_bytes();
+    let head = match (high, low) {
+        (0, 0..=127) => vec![tag, low],
+        (0, _) => vec![tag, 0x81, low],
+        _ => vec![tag, 0x82, high, low],
+    };
+    [head, content].concat()
+}
+
+/// Writes a new key and a certificate for 127.0.0.1 that it signs for itself,
+/// RFC 5280 written out by hand. Returns the certificate.
+pub fn certificate(directory: &Path) -> Vec<u8> {
+    let key = SigningKey::generate(KeyType::P256).expect("a key");
+    let sequence = |parts: &[&[u8]]| der(0x30, parts);
+    let algorithm = sequence(&[b"\x06\x08\x2a\x86\x48\xce\x3d\x04\x03\x02"]);
+    let name = sequence(&[&der(0x31, &[&sequence(&[b"\x06\x03\x55\x04\x03", &der(12, &[b"t"])])])]);
+    let validity = sequence(&[&der(23, &[b"260101000000Z"]), &der(24, &[b"21000101000000Z"])]);
+    let address = der(4, &[&sequence(&[&der(0x87, &[&[127, 0, 0, 1]])])]);
+    let extensions = sequence(&[&sequence(&[b"\x06\x03\x55\x1d\x11", &address])]);
+    let signed = sequence(&[
+        &der(0xa0, &[&[2, 1, 2]]),
+        &[2, 1, 1],
+        &algorithm,
+        &name,
+        &validity,
+        &name,
+        &key.public_key().to_spki(),
+        &der(0xa3, &[&extensions]),
+    ]);
+    // r and s, as X.509 has them.
+    let raw = key.sign(&signed).expect("a signature");
+    let number = |bytes: &[u8]| {
+        let start = bytes.iter().position(|byte| *byte != 0).expect("not 0");
+        let sign: &[u8] = if bytes[start] >= 0x80 { &[0] } else { &[] };
+        der(2, &[sign, &bytes[start..]])
+    };
+    let signature = sequence(&[&number(&raw[..32]), &number(&raw[32..])]);
+    let certificate = sequence(&[&signed, &algorithm, &der(3, &[&[0], &signature])]);
+    let pem = format!(
+        "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
+        STANDARD.encode(&certificate)
+    );
+    std::fs::write(directory.join("cert.pem"), pem).expect("a file");
+    let pem = key.to_pkcs8_pem().expect("a PEM text");
+    std::fs::write(directory.join("key.pem"), pem.as_str()).expect("a file");
+    mode(&directory.join("key.pem"), 0o600);
+    certificate
+}
+
+pub fn mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("the mode");
 }

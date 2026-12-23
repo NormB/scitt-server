@@ -11,9 +11,14 @@ an older, shorter form.
 
 ### Added
 
+- **`scitt-server witness`: be a witness for the logs of other operators.**
+  - Effect: It signs a checkpoint with ML-DSA-44 (FIPS 204) only if that extends the last one. `init` makes it, `serve` runs it, `evidence` prints forks.
+  - Do: Never start it from a backup of its directory. Make a new witness instead.
+  - Limit: `scitt-server` does not send the checkpoints of its own log to witnesses yet.
+  - Docs: [Witness](crates/scitt-server/README.md#witness)
 - **`scitt`: the module `witness` decides whether a witness signs a checkpoint.**
   - Effect: It answers an `add-checkpoint` request of C2SP tlog-witness, and hands over two checkpoints of one size with different roots.
-  - Limit: The library stores and sends nothing. `scitt-server` has no witness mode yet.
+  - Limit: The library stores and sends nothing.
   - Docs: [Library](crates/scitt/README.md)
 - **`scitt-server keys`: a receipt key can be replaced, or withdrawn if it was stolen.**
   - Effect: `make`, `next`, `sign` and `apply` log keys that the operator signed. The next start signs with them, also for older entries.

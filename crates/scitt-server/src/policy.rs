@@ -1206,6 +1206,7 @@ pub(crate) fn registered(statement: &Statement) -> (Hash, Vec<u8>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::checkpoint::{Role, Signer};
 
     fn key(key_type: KeyType) -> PublicKey {
         SigningKey::generate(key_type).expect("a key").public_key().clone()
@@ -1349,7 +1350,7 @@ mod tests {
     /// What the vectors do not have.
     #[test]
     fn keys_that_are_not_understood_are_refused() {
-        let signer = crate::checkpoint::Signer::generate("log.example/tlog/1", true).expect("keys");
+        let signer = Signer::generate(Role::Log, "log.example/tlog/1", true).expect("keys");
         let checkpoint = signer.lines();
         let keys = |receipt| {
             let (name, origin) = ("https://log.example", "log.example/tlog/1");
@@ -1396,7 +1397,7 @@ mod tests {
     /// SRV-233: a plain request gets a post-quantum receipt after each change.
     #[test]
     fn a_new_key_comes_first_and_a_classical_one_does_not() {
-        let signer = crate::checkpoint::Signer::generate("log.example/tlog/1", false);
+        let signer = Signer::generate(Role::Log, "log.example/tlog/1", false);
         let first = ReceiptKey::active(key(KeyType::MlDsa65), Algorithm::MlDsa65);
         let lines = signer.expect("keys").lines();
         let mut keys = Keys::first("https://log.example", "log.example/tlog/1", vec![first], lines);
@@ -1423,7 +1424,7 @@ mod tests {
         let policy = Policy::read(&policy.expect("a policy")).expect("a policy");
         let receipt = key(KeyType::MlDsa87);
         let read = |receipt: &PublicKey, stated_name: &str, stated_origin: &str| {
-            let signer = crate::checkpoint::Signer::generate(stated_origin, false).expect("keys");
+            let signer = Signer::generate(Role::Log, stated_origin, false).expect("keys");
             let receipt = vec![ReceiptKey::active(receipt.clone(), Algorithm::MlDsa87)];
             let keys = Keys::first(stated_name, stated_origin, receipt, signer.lines());
             let json = keys.to_json().expect("JSON");

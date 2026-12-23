@@ -609,7 +609,7 @@ fn check_format(db: &Connection) -> Result<(), Error> {
 
 /// The settings that make a commit return only when the entry is on the disk.
 /// Each is read back, because SQLite ignores one that it cannot have.
-fn configure(db: &Connection) -> Result<(), Error> {
+pub(crate) fn configure(db: &Connection) -> Result<(), Error> {
     let settings = [
         ("journal_mode", "WAL", "wal"),
         ("synchronous", "FULL", "2"),
@@ -636,11 +636,11 @@ fn configure(db: &Connection) -> Result<(), Error> {
 }
 
 /// Moves the write-ahead log into the database file, with a sync of both.
-fn move_to_database(db: &Connection, mode: &str) -> Result<(), Error> {
+pub(crate) fn move_to_database(db: &Connection, mode: &str) -> Result<(), Error> {
     let busy: i64 =
         db.query_row(&format!("PRAGMA wal_checkpoint({mode})"), [], |row| row.get(0))?;
     if busy != 0 && mode == "TRUNCATE" {
-        return Err(Error::new("another process has the log open: try again when it is done"));
+        return Err(Error::new("another process has the database open: try again when it is done"));
     }
     Ok(())
 }
@@ -648,6 +648,7 @@ fn move_to_database(db: &Connection, mode: &str) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::checkpoint::Role;
 
     /// SRV-301. And after a failed write nothing more happens (SRV-306).
     #[test]
@@ -661,7 +662,7 @@ mod tests {
             statement: vec![index],
             classical: false,
         };
-        let signer = Signer::generate("log.example/tlog/1", true).expect("keys");
+        let signer = Signer::generate(Role::Log, "log.example/tlog/1", true).expect("keys");
         let anchor = path.with_extension("anchor");
         Store::create(&path, "https://log.example", &anchor, &[entry(0), entry(1)], &signer)
             .expect("a log");

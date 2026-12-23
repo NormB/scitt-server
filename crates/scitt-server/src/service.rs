@@ -15,7 +15,7 @@ use scitt::statement::Statement;
 use scitt::tree::Hash;
 
 use crate::batch::{self, Place, Queue};
-use crate::checkpoint::{self, Signer};
+use crate::checkpoint::{self, Role, Signer};
 use crate::files::{self, PrivateKeys, WriteLock};
 use crate::http::KeySet;
 use crate::metrics::{self, Counts, Disks, LogNumbers, Now};
@@ -166,7 +166,7 @@ pub fn init(directory: &Path, setup: &Setup) -> Result<(), Error> {
     let receipt = SigningKey::generate(algorithm.key_type())?;
     let classical = setup.classical_receipt_key.then(|| SigningKey::generate(KeyType::P256));
     let classical = classical.transpose()?;
-    let signer = Signer::generate(&origin, setup.classical_checkpoint_key)?;
+    let signer = Signer::generate(Role::Log, &origin, setup.classical_checkpoint_key)?;
     let mut operators = vec![operator.public_key().clone()];
     for key in &setup.operators {
         if operators.contains(key) {
@@ -232,7 +232,7 @@ fn write_public_keys(directory: &Path, keys: &Keys) -> Result<(), Error> {
     Ok(())
 }
 
-fn now() -> Result<u64, Error> {
+pub(crate) fn now() -> Result<u64, Error> {
     let time = SystemTime::now().duration_since(UNIX_EPOCH);
     Ok(time.map_err(|_| Error::new("the clock is before 1970"))?.as_secs())
 }
@@ -533,7 +533,7 @@ pub fn apply(
     // The first checkpoint that covers new keys is signed as they say, and by a
     // key that leaves with them: whoever knows the log by that one sees why.
     let origin = log.rules.policy.origin();
-    let signer = Signer::read(directory, origin, &keys.checkpoint, leaving)?;
+    let signer = Signer::read(Role::Log, directory, origin, &keys.checkpoint, leaving)?;
     if change == Change::Override {
         log.store.override_anchor(&log.anchor)?;
         log.standing = Standing::Confirmed;
@@ -731,7 +731,8 @@ impl Service {
         let keys = &log.rules.keys;
         let mut active = read_receipt_keys(directory, keys)?.into_iter();
         let key = active.next().ok_or_else(|| Error::new("no receipt key is active"))?;
-        let signer = Signer::read(directory, log.rules.policy.origin(), &keys.checkpoint, None)?;
+        let origin = log.rules.policy.origin();
+        let signer = Signer::read(Role::Log, directory, origin, &keys.checkpoint, None)?;
         let key_set = KeySet::new(&keys.receipt)?;
         // A crash can have come between new keys and the files.
         log.write_public_keys(directory)?;

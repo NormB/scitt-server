@@ -12,6 +12,7 @@ use std::process::ExitCode;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use scitt::checkpoint::KeyLine;
 use scitt::key::{Algorithm, KeyType, PublicKey};
+use scitt_server::witness::{self, EvidenceKind, Witness, WitnessOptions};
 use scitt_server::{
     Change, ErrorKind, KeyChanges, KeyState, PolicyChanges, ReceiptKey, Service, Setup, Tls,
 };
@@ -20,8 +21,13 @@ const WARNING: &str = "EXPERIMENTAL: do not rely on it. Nobody independent has r
     program, its log format will change, and users have to trust the operator.";
 
 const MISSING: &str = "\
-This version has no witnesses for its checkpoints, no certificates \
-of issuers, and no rate limits.";
+This version sends no checkpoints of its log to witnesses, and has no \
+certificates of issuers and no rate limits.";
+
+const WITNESS_LIMITS: &str = "\
+A witness that the operator of the log runs adds nothing. A witness does not \
+judge what is in a log. Never start one from a backup of its directory: it \
+could sign a second version of a log.";
 
 /// A SCITT transparency service: records signed statements in a log that can
 /// only grow, and answers with receipts that can be checked offline.
@@ -113,6 +119,10 @@ enum Command {
     /// entries, it then contradicts receipts that are out.
     #[command(before_help = WARNING, subcommand)]
     Override(OverrideCommand),
+    /// Be a witness for the logs of other operators: sign a checkpoint only if
+    /// it extends the last one signed for the same log.
+    #[command(before_help = WARNING, after_help = WITNESS_LIMITS, subcommand)]
+    Witness(WitnessCommand),
 }
 
 #[derive(Debug, Args)]
@@ -120,6 +130,20 @@ struct ServeOptions {
     /// The directory of the log.
     #[arg(long)]
     data: PathBuf,
+    #[command(flatten)]
+    network: Doors,
+    /// The anchor file, if it is not where it was at `init`.
+    #[arg(long, value_name = "FILE")]
+    anchor: Option<PathBuf>,
+    /// Register nothing while less space than this is free on the disk of
+    /// the log, in MiB. Receipts are given all the same.
+    #[arg(long, value_name = "MIB", default_value_t = 256)]
+    min_free_disk: u32,
+}
+
+/// Where a log or a witness listens, and how.
+#[derive(Debug, Args)]
+struct Doors {
     /// The address and port to listen on.
     #[arg(long, default_value = "127.0.0.1:8080")]
     listen: SocketAddr,
@@ -139,18 +163,70 @@ struct ServeOptions {
     /// Serve numbers about the service at /metrics on this loopback address.
     #[arg(long, value_name = "ADDRESS")]
     metrics: Option<SocketAddr>,
-    /// The anchor file, if it is not where it was at `init`.
-    #[arg(long, value_name = "FILE")]
-    anchor: Option<PathBuf>,
-    /// Register nothing while less space than this is free on the disk of
-    /// the log, in MiB. Receipts are given all the same.
-    #[arg(long, value_name = "MIB", default_value_t = 256)]
-    min_free_disk: u32,
     /// Listen on an address that is not loopback although nothing is
     /// encrypted: anybody on the way can read and change every request and
     /// every answer.
     #[arg(long, conflicts_with = "tls_cert")]
     insecure_plain_http_on_network: bool,
+}
+
+#[derive(Debug, Subcommand)]
+enum WitnessCommand {
+    /// Make a new witness: its keys, and an empty state.
+    Init {
+        /// The directory of the witness. It must be empty or not exist. Do not
+        /// restore it from a backup later: make a new witness instead.
+        #[arg(long)]
+        data: PathBuf,
+        /// The name of the witness for ever, such as witness.example/w1: a
+        /// domain name of yours, without https://
+        #[arg(long)]
+        name: String,
+        /// Sign with Ed25519 too, for logs and users that do not know
+        /// ML-DSA-44. Whoever trusts that key trusts a classical signature.
+        #[arg(long)]
+        classical_witness_key: bool,
+    },
+    /// Run the witness.
+    #[command(after_help = WITNESS_LIMITS)]
+    Serve(WitnessServeOptions),
+    /// Print what the witness keeps of logs that showed two versions of
+    /// themselves, and checkpoints that came with a wrong proof. The witness can
+    /// run meanwhile.
+    Evidence {
+        /// The directory of the witness.
+        #[arg(long)]
+        data: PathBuf,
+        /// Only that of the log with this name.
+        #[arg(long, value_name = "NAME")]
+        log: Option<String>,
+    },
+}
+
+#[derive(Debug, Args)]
+struct WitnessServeOptions {
+    /// The directory of the witness.
+    #[arg(long)]
+    data: PathBuf,
+    /// A file with the logs that the witness knows, at most 32 lines: `log`,
+    /// the key line of the log and its URL, as in c2sp.org/tlog-policy. At each
+    /// start a log with a URL is asked for its checkpoint, and nothing is signed
+    /// for it before it has answered.
+    #[arg(long, value_name = "FILE")]
+    logs: PathBuf,
+    #[command(flatten)]
+    network: Doors,
+    /// Trust only the certificate authorities in this PEM file when a log is
+    /// asked, and not those of the system.
+    #[arg(long, value_name = "PEM")]
+    ca: Option<PathBuf>,
+    /// Ask logs over TLS without ML-KEM too, and over TLS 1.2.
+    #[arg(long)]
+    allow_classical_tls_to_logs: bool,
+    /// Take the clock of this machine for right, after you have looked at it.
+    /// Needed once if a log was silent for more than 366 days.
+    #[arg(long)]
+    confirm_clock: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -361,7 +437,7 @@ fn main() -> ExitCode {
             }
             init(&data, setup, &operator_key, &issuers)
         }
-        Command::Serve(options) => serve(options),
+        Command::Serve(options) => serve(&options),
         Command::Verify { data, checkpoint } => verify(&data, &checkpoint),
         Command::Backup { data, out } => backup(&data, &out),
         Command::Policy(PolicyCommand::Next { data, issuers, remove_issuer }) => {
@@ -378,6 +454,13 @@ fn main() -> ExitCode {
         }
         Command::Override(OverrideCommand::Sign(options)) => sign(Change::Override, &options),
         Command::Override(OverrideCommand::Apply(options)) => apply(Change::Override, &options),
+        Command::Witness(WitnessCommand::Init { data, name, classical_witness_key }) => {
+            init_witness(&data, &name, classical_witness_key)
+        }
+        Command::Witness(WitnessCommand::Serve(options)) => serve_witness(&options),
+        Command::Witness(WitnessCommand::Evidence { data, log }) => {
+            print_evidence(&data, log.as_deref())
+        }
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,
@@ -643,17 +726,19 @@ fn listen(address: SocketAddr) -> Result<TcpListener, String> {
     TcpListener::bind(address).map_err(|error| format!("{address}: {error}"))
 }
 
-fn serve(options: ServeOptions) -> Outcome {
-    eprintln!("{WARNING}");
-    let address = options.listen;
-    let tls = options.tls_cert.zip(options.tls_key).map(|(cert, key)| Tls::new(&cert, &key));
-    let tls = if options.allow_classical_tls { tls.map(Tls::allow_classical) } else { tls };
+/// Refuses a network without protection that nobody asked for, and warns about
+/// one that somebody did ask for. Returns the files for TLS.
+fn check_network(network: &Doors) -> Result<Option<Tls>, String> {
+    let address = network.listen;
+    let tls = network.tls_cert.as_ref().zip(network.tls_key.as_ref());
+    let tls = tls.map(|(cert, key)| Tls::new(cert, key));
+    let tls = if network.allow_classical_tls { tls.map(Tls::allow_classical) } else { tls };
     if tls.is_none() && !address.ip().is_loopback() {
-        if !options.insecure_plain_http_on_network {
+        if !network.insecure_plain_http_on_network {
             let text = "is not a loopback address. Use TLS (--tls-cert, --tls-key), or listen on \
                 127.0.0.1 behind a proxy with TLS, or accept that anybody on the way can read \
                 and change everything, with --insecure-plain-http-on-network";
-            return Err(format!("{address} {text}").into());
+            return Err(format!("{address} {text}"));
         }
         eprintln!("INSECURE: plain HTTP on {address}: anybody on the way can change everything.");
     }
@@ -663,12 +748,42 @@ fn serve(options: ServeOptions) -> Outcome {
              exchange (TLS 1.3 with ML-KEM). The service cannot see whether it does."
         );
     }
-    if options.allow_classical_tls {
+    if network.allow_classical_tls {
         eprintln!(
             "CLASSICAL TLS ALLOWED: clients without a post-quantum key exchange are let in. \
              Their traffic can be recorded now and read later."
         );
     }
+    Ok(tls)
+}
+
+/// Opens the ports, says which they are, and runs `serve` on them.
+fn run(
+    network: &Doors,
+    tls: Option<Tls>,
+    serve: impl FnOnce(TcpListener, scitt_server::Options) -> Result<(), scitt_server::Error>,
+) -> Outcome {
+    let mut more = scitt_server::Options::default();
+    let scheme = if tls.is_some() { "https" } else { "http" };
+    if let Some(tls) = tls {
+        more = more.tls(tls);
+    }
+    if let Some(address) = network.metrics {
+        if !address.ip().is_loopback() {
+            return Err(format!("{address}: metrics are served on a loopback address only").into());
+        }
+        let listener = listen(address)?;
+        say!("metrics on {}", listener.local_addr()?);
+        more = more.metrics(listener);
+    }
+    let listener = listen(network.listen)?;
+    say!("listening on {}, {scheme}", listener.local_addr()?);
+    Ok(serve(listener, more)?)
+}
+
+fn serve(options: &ServeOptions) -> Outcome {
+    eprintln!("{WARNING}");
+    let tls = check_network(&options.network)?;
     let service = Service::open_with_anchor(&options.data, options.anchor.as_deref())?;
     if let Some(why) = service.read_only() {
         eprintln!("READ-ONLY: {why}. Receipts are given, and nothing is registered.");
@@ -684,23 +799,91 @@ fn serve(options: ServeOptions) -> Outcome {
     let service = service.min_free_disk(u64::from(options.min_free_disk) << 20);
     say!("log:         {}, {} entries", service.name(), service.size()?);
     say!("receipt key: {}", hex(&service.receipt_key().thumbprint()));
+    run(&options.network, tls, |listener, more| scitt_server::serve(service, listener, more))
+}
 
-    let mut more = scitt_server::Options::default();
-    let scheme = if tls.is_some() { "https" } else { "http" };
-    if let Some(tls) = tls {
-        more = more.tls(tls);
+fn init_witness(data: &Path, name: &str, with_classical: bool) -> Outcome {
+    let keys = witness::init(data, name, with_classical)?;
+    eprintln!("{WARNING}");
+    if with_classical {
+        eprintln!(
+            "CLASSICAL WITNESS KEY: this witness signs with Ed25519 too. Whoever trusts that key \
+             trusts a classical signature."
+        );
     }
-    if let Some(address) = options.metrics {
-        if !address.ip().is_loopback() {
-            return Err(format!("{address}: metrics are served on a loopback address only").into());
+    let data = data.display();
+    for key in keys {
+        say!("key: {key}");
+    }
+    say!(
+        "Give {data}/witness-public-keys.txt to the logs and to those who check their checkpoints."
+    );
+    say!("Never start this witness from a backup of {data}: make a new one, with another name.");
+    say!("Start it with: scitt-server witness serve --data {data} --logs FILE");
+    Ok(())
+}
+
+fn serve_witness(options: &WitnessServeOptions) -> Outcome {
+    eprintln!("{WARNING}");
+    let tls = check_network(&options.network)?;
+    let mut more = WitnessOptions::default();
+    if options.confirm_clock {
+        more = more.confirm_clock();
+    }
+    if let Some(file) = &options.ca {
+        more = more.authorities(file);
+    }
+    if options.allow_classical_tls_to_logs {
+        more = more.allow_classical_tls();
+    }
+    let witness = Witness::open(&options.data, &options.logs, &more)?;
+    for warning in witness.warnings() {
+        eprintln!("{}", printable(warning));
+    }
+    for key in witness.keys() {
+        say!("key: {key}");
+    }
+    for (origin, size) in witness.logs()? {
+        let origin = printable(origin);
+        match size {
+            Some(size) => say!("log: {origin}, last signed with {size} entries"),
+            None => say!("log: {origin}, not signed yet"),
         }
-        let listener = listen(address)?;
-        say!("metrics on {}", listener.local_addr()?);
-        more = more.metrics(listener);
     }
-    let listener = listen(address)?;
-    say!("listening on {}, {scheme}", listener.local_addr()?);
-    scitt_server::serve(service, listener, more)?;
+    run(&options.network, tls, |listener, more| {
+        scitt_server::serve_witness(witness, listener, more)
+    })
+}
+
+fn print_evidence(data: &Path, log: Option<&str>) -> Outcome {
+    let mut is_empty = true;
+    for found in witness::evidence(data)? {
+        if log.is_some_and(|log| log != found.origin) {
+            continue;
+        }
+        is_empty = false;
+        let origin = printable(&found.origin);
+        match found.kind {
+            EvidenceKind::Fork => say!(
+                "FORK: {origin} signed these two checkpoints of one size with different roots. It\n\
+                 showed two versions of itself. The first is the one that this witness signed."
+            ),
+            EvidenceKind::OldCopy => say!(
+                "OLD COPY: this witness signed the first of these checkpoints of {origin}, and its\n\
+                 state has only the one after it, or none. This says nothing against the log."
+            ),
+            _ => say!(
+                "NO PROOF: {origin} signed this checkpoint, and it came with a wrong proof. Anybody\n\
+                 can send a good checkpoint so. Ask the log for a right proof."
+            ),
+        }
+        for note in found.notes {
+            say!("\n{}", printable(&note));
+        }
+    }
+    if is_empty {
+        say!("nothing is kept");
+    }
     Ok(())
 }
 

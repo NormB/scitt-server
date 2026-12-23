@@ -52,8 +52,9 @@ peers.
 
 **Known limitations:**
 
-- No witnesses: an operator can show different logs to different people, and
-  nobody notices unless users compare checkpoints.
+- The log does not send its checkpoints to witnesses yet: an operator can show
+  different logs to different people, and nobody notices unless users compare
+  checkpoints.
 - No certificates of issuers: the policy lists each issuer with its public keys.
 - No rate limits, only limits on size, time, connections and waiting requests.
 - No way to change the keys of a log, to repair one that lost entries, or to
