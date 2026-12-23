@@ -171,8 +171,10 @@ scripts/check-rust.sh   # format, clippy, documentation, tests
 
 - [sipnab](https://sipnab.com/) reads SIP calls and shows why they failed.
 - [vcon-server](https://vcon-server.com/) stores conversation records, encrypted.
+- [consent-server](https://consent-server.com/), in design, asks before a
+  conversation is recorded, used, shared or kept.
 
-They are the first two projects that this service is designed with.
+sipnab and vcon-server are the first two projects that this service is designed with.
 
 ## Support the project
 
