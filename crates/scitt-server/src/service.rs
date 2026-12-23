@@ -61,6 +61,7 @@ pub struct Setup {
     removal: bool,
     witnesses: Option<String>,
     http: bool,
+    receipt_after_quorum: bool,
 }
 
 impl Setup {
@@ -81,6 +82,7 @@ impl Setup {
             removal: false,
             witnesses: None,
             http: false,
+            receipt_after_quorum: false,
         }
     }
 
@@ -199,6 +201,15 @@ impl Setup {
         self.witnesses = Some(policy.to_owned());
         self
     }
+
+    /// Gives no receipt for an entry before enough witnesses have signed a
+    /// checkpoint that covers it. [`witnesses`](Self::witnesses) has to name a
+    /// quorum then. **While that is missing, no new statement gets a receipt.**
+    #[must_use]
+    pub const fn receipt_after_quorum(mut self) -> Self {
+        self.receipt_after_quorum = true;
+        self
+    }
 }
 
 /// Makes a log in `directory`, which must be empty or not there, and its anchor
@@ -251,6 +262,7 @@ pub fn init(directory: &Path, setup: &Setup) -> Result<(), Error> {
         Ok(Entry { index: 0, id, time, statement, classical: false })
     };
     let (removal, witnesses) = (setup.removal, setup.witnesses.as_deref());
+    let witnesses = (witnesses, setup.receipt_after_quorum);
     let first = Policy::first(name, &origin, &operators, &setup.issuers, removal, witnesses)?;
     let first = own(first)?;
     let mut keys = vec![ReceiptKey::active(receipt.public_key().clone(), algorithm)];
@@ -366,6 +378,9 @@ pub fn next_policy(directory: &Path, changes: &PolicyChanges) -> Result<String, 
     if let Some(witnesses) = &changes.witnesses {
         draft.set_witnesses(witnesses)?;
     }
+    if let Some(waits) = changes.receipt_after_quorum {
+        draft.set_receipt_after_quorum(waits);
+    }
     draft.to_pretty_json()
 }
 
@@ -384,6 +399,7 @@ pub struct PolicyChanges {
     added: Vec<NewIssuer>,
     removed: Vec<String>,
     witnesses: Option<String>,
+    receipt_after_quorum: Option<bool>,
 }
 
 impl PolicyChanges {
@@ -428,6 +444,13 @@ impl PolicyChanges {
     #[must_use]
     pub fn witnesses(mut self, policy: &str) -> Self {
         self.witnesses = Some(policy.to_owned());
+        self
+    }
+
+    /// Whether receipts wait as with [`Setup::receipt_after_quorum`].
+    #[must_use]
+    pub const fn receipt_after_quorum(mut self, waits: bool) -> Self {
+        self.receipt_after_quorum = Some(waits);
         self
     }
 }
@@ -691,7 +714,7 @@ pub fn apply(
     let time = log.store.not_before(now()?);
     let entry = Entry { index, id, time, statement: form, classical: false };
     log.store.append(&[entry], Maker::Own, &signer)?;
-    log.rules.take(id, next);
+    log.rules.take(index, id, next);
     log.write_public_keys(directory).map_err(|error| {
         let place = format!("the change is in the log as entry {index}, do the same again");
         error.within(&place)
@@ -895,7 +918,8 @@ pub(crate) struct Ticket {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Registered {
     id: Hash,
-    receipt: Vec<u8>,
+    pub(crate) index: u64,
+    receipt: Option<Vec<u8>>,
 }
 
 impl Registered {
@@ -906,10 +930,13 @@ impl Registered {
         &self.id
     }
 
-    /// The receipt.
+    /// The receipt; `None` if the policy lets it wait for witnesses
+    /// ([`Setup::receipt_after_quorum`]). [`Service::receipt`] gives it when enough have
+    /// signed: [`serve`](crate::serve) asks them, and so does
+    /// [`Service::send_checkpoint`].
     #[must_use]
-    pub fn receipt(&self) -> &[u8] {
-        &self.receipt
+    pub fn receipt(&self) -> Option<&[u8]> {
+        self.receipt.as_deref()
     }
 }
 
@@ -980,7 +1007,11 @@ impl Service {
         cosigners.load(&mut store, &rules)?;
         let (numbers, published) = (store.numbers(), store.published());
         let (url, standing) = (store.url()?, store.shared_standing());
-        let readers = Readers::new(&directory.join(files::DATABASE), Arc::clone(&published));
+        let readers = Readers::new(
+            &directory.join(files::DATABASE),
+            Arc::clone(&published),
+            rules.policy.receipt_after_quorum(),
+        );
         let store = Arc::new(SharedStore::new(store));
         let background = (!rest.is_empty()).then(|| {
             let (directory, name) = (directory.to_owned(), rules.policy.name().to_owned());
@@ -1031,6 +1062,35 @@ impl Service {
     #[must_use]
     pub fn needs_witnesses(&self) -> bool {
         !self.rules.policy.witnesses().is_enough(|_| false)
+    }
+
+    /// Whether a receipt waits until enough witnesses have signed a checkpoint that
+    /// covers its entry.
+    #[must_use]
+    pub const fn receipt_after_quorum(&self) -> bool {
+        self.readers.after_quorum()
+    }
+
+    /// What to say of a log that is read-only.
+    #[must_use]
+    pub const fn what_read_only_means(&self) -> &'static str {
+        if self.receipt_after_quorum() {
+            "Nothing is registered. Receipts are given, but not those that wait for witnesses: \
+             their signatures cannot be stored."
+        } else {
+            "Receipts are given, and nothing is registered."
+        }
+    }
+
+    /// Whether enough witnesses have signed the newest checkpoint.
+    pub(crate) fn has_quorum(&self) -> Result<bool, Error> {
+        self.readers.has_quorum()
+    }
+
+    /// In how many seconds a client should ask again for the receipt of the entry
+    /// at `index`, which waits for witnesses.
+    pub(crate) fn retry_after(&self, index: u64) -> u64 {
+        self.cosigners.retry_after(index, self.numbers.uncovered().unwrap_or_default())
     }
 
     /// What the operator has to hear at each start about the witnesses.
@@ -1158,7 +1218,17 @@ impl Service {
         let disks = self.disks();
         // Only a panic in the middle of a change leaves none.
         let standing = self.standing().unwrap_or(Standing::Unasked(None));
-        let witnesses = self.cosigners.state(&standing);
+        let mut witnesses = self.cosigners.state(&standing);
+        if let Some(state) = witnesses.as_mut().filter(|_| self.receipt_after_quorum()) {
+            match self.readers.waiting() {
+                Ok(waiting) => state.waiting = Some(waiting),
+                // The other numbers are given all the same.
+                Err(error) => {
+                    self.numbers.add_error();
+                    eprintln!("scitt-server: METRICS: the waiting receipts: {error}");
+                }
+            }
+        }
         let by_witness = witnesses.as_ref().is_some_and(|state| state.contradict);
         let unconfirmed = match standing {
             Standing::Confirmed | Standing::Unasked(None) => false,
@@ -1210,8 +1280,8 @@ impl Service {
                 // what is in the log stays there when its certificates expire.
                 let can_be_there = self.rules.policy.is_own(&statement)
                     || refusal.word() == Category::CertificateTime.as_str();
-                if can_be_there && let Some(receipt) = self.receipt(&id)? {
-                    return Ok(Admitted::Known(Registered { id, receipt }));
+                if can_be_there && let Some(known) = self.registered(&id, &self.key)? {
+                    return Ok(Admitted::Known(known));
                 }
                 return Err(refusal.into());
             }
@@ -1224,8 +1294,8 @@ impl Service {
         // After the signature, because everybody can send a statement in the name
         // of an issuer. One that is in the log takes nothing from the issuer.
         let reserved = if let Some(rates) = self.rates() {
-            if let Some(receipt) = self.receipt(&id)? {
-                return Ok(Admitted::Known(Registered { id, receipt }));
+            if let Some(known) = self.registered(&id, &self.key)? {
+                return Ok(Admitted::Known(known));
             }
             let reserved = rates.reserve(statement.issuer(), &id);
             Some(reserved.map_err(|over| rates.refuse_issuer(over))?)
@@ -1238,16 +1308,26 @@ impl Service {
         Ok(Admitted::Waits(Ticket { id, subject, reserved }))
     }
 
-    /// The receipt of a statement that the writer has put into the log.
+    /// The receipt of a statement that the writer has put into the log, or none if
+    /// it has to wait for witnesses.
     pub(crate) fn complete(&self, ticket: Ticket, place: Place) -> Result<Registered, Error> {
         let Ticket { id, subject, reserved } = ticket;
         if let Some(reserved) = reserved.filter(|_| place.is_new) {
             reserved.keep();
         }
         self.grown.notify_one();
-        let proof = self.readers.proof(place.state, place.index, &id)?;
-        let receipt = self.sign(&id, &subject, place.time, &proof, &self.key)?;
-        Ok(Registered { id, receipt })
+        let index = place.index;
+        let state = if self.receipt_after_quorum() {
+            self.readers.state_for(index)?
+        } else {
+            Some(place.state)
+        };
+        let receipt = |state| {
+            let proof = self.readers.proof(state, index, &id)?;
+            self.sign(&id, &subject, place.time, &proof, &self.key)
+        };
+        let receipt = state.map(receipt).transpose()?;
+        Ok(Registered { id, index, receipt })
     }
 
     /// Why the log cannot be used any more, if the check beside the service found
@@ -1264,13 +1344,15 @@ impl Service {
     }
 
     /// A new receipt for the entry `id`, under the first active receipt key;
-    /// `None` if there is no such entry.
+    /// `None` if there is no such entry, and also while the receipt waits for
+    /// witnesses ([`Setup::receipt_after_quorum`]): then
+    /// [`statement`](Self::statement) has the entry.
     ///
     /// # Errors
     ///
     /// [`Error`] if the log cannot be read.
     pub fn receipt(&self, id: &Hash) -> Result<Option<Vec<u8>>, Error> {
-        self.receipt_under(id, &self.key)
+        Ok(self.registered(id, &self.key)?.and_then(|found| found.receipt))
     }
 
     /// [`receipt`](Self::receipt) under the first active key with this
@@ -1284,19 +1366,42 @@ impl Service {
         id: &Hash,
         algorithm: Algorithm,
     ) -> Result<Option<Vec<u8>>, Error> {
-        let mut keys = std::iter::once(&self.key).chain(&self.other_keys);
-        match keys.find(|(known, _)| *known == algorithm) {
-            Some(key) => self.receipt_under(id, key),
-            None => Ok(None),
+        Ok(self.registered_under(id, algorithm)?.and_then(|found| found.receipt))
+    }
+
+    /// The entry `id` with its receipt, under the first active key or that with an
+    /// algorithm; `None` if there is no such entry or key.
+    pub(crate) fn find(
+        &self,
+        id: &Hash,
+        algorithm: Option<Algorithm>,
+    ) -> Result<Option<Registered>, Error> {
+        match algorithm {
+            None => self.registered(id, &self.key),
+            Some(algorithm) => self.registered_under(id, algorithm),
         }
     }
 
-    fn receipt_under(&self, id: &Hash, key: &ActiveKey) -> Result<Option<Vec<u8>>, Error> {
+    fn registered_under(
+        &self,
+        id: &Hash,
+        algorithm: Algorithm,
+    ) -> Result<Option<Registered>, Error> {
+        let mut keys = std::iter::once(&self.key).chain(&self.other_keys);
+        let key = keys.find(|(known, _)| *known == algorithm);
+        key.map_or(Ok(None), |key| self.registered(id, key))
+    }
+
+    fn registered(&self, id: &Hash, key: &ActiveKey) -> Result<Option<Registered>, Error> {
         let Some((entry, proof)) = self.readers.find_with_proof(id)? else {
             return Ok(None);
         };
-        let statement = store::read_stored(&entry.statement)?;
-        self.sign(id, statement.subject(), entry.time, &proof, key).map(Some)
+        let receipt = |proof| {
+            let statement = store::read_stored(&entry.statement)?;
+            self.sign(id, statement.subject(), entry.time, &proof, key)
+        };
+        let receipt = proof.map(receipt).transpose()?;
+        Ok(Some(Registered { id: *id, index: entry.index, receipt }))
     }
 
     /// The signed statement with the policy or the keys in force. There is none

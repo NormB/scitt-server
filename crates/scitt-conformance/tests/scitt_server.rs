@@ -6,11 +6,13 @@ mod common;
 
 use std::io::{Read as _, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::time::Duration;
 
 use common::{Ended, ISSUER, run, write_key};
 use scitt::key::{Algorithm, KeyType};
 use scitt::signer::SigningKey;
-use scitt_server::{Options, Service, Setup};
+use scitt_server::witness::{self, Witness, WitnessOptions};
+use scitt_server::{Options, Service, Setup, WitnessAccess};
 
 const NAME: &str = "https://log.example";
 
@@ -25,10 +27,11 @@ fn size(address: SocketAddr) -> u64 {
     checkpoint.lines().nth(1).expect("a size").parse().expect("a number")
 }
 
-fn check(ended: &Ended) {
+/// `expected` is how many the run got.
+fn check(ended: &Ended, expected: usize) {
     assert_eq!((ended.status, ended.checks("fail").len()), (0, 0), "{ended:#?}");
     let receipts = ended.json["receipts"].as_array().expect("a list");
-    assert_eq!(receipts.len(), 2, "one with the 201 and one that was asked for");
+    assert_eq!(receipts.len(), expected);
     for receipt in receipts {
         // SRV-501.
         assert_eq!(receipt["iss"], NAME);
@@ -64,7 +67,8 @@ fn scitt_server_passes_every_check_that_it_can_show() {
         let key = key.to_str().expect("a path");
         let arguments = ["--url", &url, "--key", key, "--issuer", ISSUER, "--strict"];
         let ended = run(&[&arguments[..], &["--entry-rule", "sha256"]].concat());
-        check(&ended);
+        // One with the 201, and one that was asked for.
+        check(&ended, 2);
         assert_eq!(size(address), before + 1, "the run makes the one entry that it says");
         assert_eq!(ended.json["entries"].as_array().map(Vec::len), Some(1));
         let mut untested = ended.checks("not-tested");
@@ -74,5 +78,52 @@ fn scitt_server_passes_every_check_that_it_can_show() {
             untested,
             ["transport", "key-raw", "register-same-location", "resolve-no-store"]
         );
+    }
+}
+
+/// SRV-507: every receipt waits for a witness that answers late.
+#[test]
+fn it_passes_too_if_receipts_wait_for_a_slow_witness() {
+    let place = tempfile::tempdir().expect("a directory");
+    let issuer = SigningKey::generate(KeyType::MlDsa65).expect("a key");
+    let key = write_key(&place, &issuer);
+    let bind = || TcpListener::bind("127.0.0.1:0").expect("a port");
+    let (listener, door) = (bind(), bind());
+    let url = format!("http://{}", listener.local_addr().expect("an address"));
+    let address = door.local_addr().expect("an address");
+    let state = place.path().join("witness");
+    let line = &witness::init(&state, "w.example", false).expect("a witness")[0];
+    let setup = Setup::new(&url)
+        .allow_http()
+        .name(NAME)
+        .issuer(ISSUER, issuer.public_key().clone())
+        .witnesses(&format!("witness w {line} http://{address}\nquorum w\n"))
+        .receipt_after_quorum();
+    let log = place.path().join("log");
+    scitt_server::init(&log, &setup).expect("a log");
+    let service = Service::open(&log).expect("a service");
+    let access = WitnessAccess::default().allow_http().interval(Duration::from_secs(1));
+    let service = service.witness_access(&access).expect("access");
+    let logs = place.path().join("logs");
+    std::fs::write(&logs, format!("log {}\n", service.checkpoint_keys()[0])).expect("a file");
+    // They end with the process.
+    std::thread::spawn(move || {
+        scitt_server::serve(service, listener, Options::default().plain_http())
+    });
+    std::thread::spawn(move || {
+        // Connections wait for it until it runs.
+        std::thread::sleep(Duration::from_secs(4));
+        let witness = Witness::open(&state, &logs, &WitnessOptions::default()).expect("a witness");
+        scitt_server::serve_witness(witness, door, Options::default().plain_http())
+    });
+    // The log takes statements when it has asked the witness, or after ten seconds.
+    std::thread::sleep(Duration::from_secs(5));
+
+    let key = key.to_str().expect("a path");
+    let ended = run(&["--url", &url, "--key", key, "--issuer", ISSUER, "--strict"]);
+    check(&ended, 1);
+    let untested = ended.checks("not-tested");
+    for name in ["register-same-location", "resolve-no-store", "retry-after"] {
+        assert!(!untested.contains(&name), "{name}: {ended:#?}");
     }
 }

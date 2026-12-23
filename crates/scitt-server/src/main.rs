@@ -369,6 +369,11 @@ struct WitnessFile {
     /// these and no others; `quorum none` alone takes all out.
     #[arg(long, value_name = "FILE")]
     witnesses: Option<PathBuf>,
+    /// Whether a statement gets its receipt only once enough witnesses have
+    /// signed a checkpoint with its entry. While they do not, no new statement
+    /// gets one. Without this option it stays as it is, and is false at first.
+    #[arg(long, value_name = "true|false")]
+    receipt_after_quorum: Option<bool>,
 }
 
 impl WitnessFile {
@@ -972,6 +977,9 @@ fn init(
     if let Some(text) = witnesses.read()? {
         setup = setup.witnesses(&text);
     }
+    if witnesses.receipt_after_quorum == Some(true) {
+        setup = setup.receipt_after_quorum();
+    }
     for file in operators {
         setup = setup.operator(read_public_key(file)?);
     }
@@ -1112,6 +1120,9 @@ fn next_policy(
     let mut changes = PolicyChanges::default();
     if let Some(text) = witnesses.read()? {
         changes = changes.witnesses(&text);
+    }
+    if let Some(waits) = witnesses.receipt_after_quorum {
+        changes = changes.receipt_after_quorum(waits);
     }
     for name in remove {
         changes = changes.without_issuer(name);
@@ -1489,7 +1500,7 @@ fn serve(options: &ServeOptions) -> Outcome {
     let open = if options.check_all { Service::open_checked } else { Service::open_with_anchor };
     let service = open(&options.data, options.anchor.as_deref())?.witness_access(&access)?;
     if let Some(why) = service.read_only().filter(|_| !service.waits_for_witnesses()) {
-        eprintln!("READ-ONLY: {why}. Receipts are given, and nothing is registered.");
+        eprintln!("READ-ONLY: {why}. {}", service.what_read_only_means());
     }
     warn(&service);
     if tls.is_some() && is_http(&service) {

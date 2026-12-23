@@ -32,39 +32,55 @@ pub(crate) struct State {
     pub(crate) root: Hash,
 }
 
+/// The states that are out.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct States {
+    pub(crate) newest: State,
+    /// The newest that enough witnesses have signed, or `newest` if nobody asks
+    /// for them.
+    pub(crate) witnessed: Option<State>,
+    /// The newest for which receipts are given if they wait for witnesses. It can
+    /// be ahead of `witnessed`: new witnesses take no receipt back.
+    pub(crate) released: Option<State>,
+}
+
 /// What the writer tells the readers.
 #[derive(Debug)]
 pub(crate) struct Published {
-    /// The newest state, and the newest that enough witnesses have signed.
-    states: RwLock<(State, Option<State>)>,
+    states: RwLock<States>,
     failure: OnceLock<Error>,
 }
 
 impl Published {
     pub(crate) const fn new(state: State) -> Self {
-        Self { states: RwLock::new((state, Some(state))), failure: OnceLock::new() }
+        let states = States { newest: state, witnessed: Some(state), released: Some(state) };
+        Self { states: RwLock::new(states), failure: OnceLock::new() }
     }
 
-    /// `witnessed` is the newest state that enough witnesses have signed, or
-    /// `newest` if nobody asks for them.
-    pub(crate) fn set(&self, newest: State, witnessed: Option<State>) -> Result<(), Error> {
-        *self.states.write().map_err(|_| store::poisoned())? = (newest, witnessed);
+    pub(crate) fn set(&self, states: States) -> Result<(), Error> {
+        *self.states.write().map_err(|_| store::poisoned())? = states;
         Ok(())
     }
 
     /// The newest state, or why nobody can rely on the log any more.
     pub(crate) fn get(&self) -> Result<State, Error> {
-        Ok(self.states()?.0)
+        Ok(self.states()?.newest)
     }
 
     /// The state for the receipt of the entry at `index`: the newest that enough
     /// witnesses have signed, if that has the entry, or the newest of all.
     pub(crate) fn covering(&self, index: u64) -> Result<State, Error> {
-        let (newest, witnessed) = self.states()?;
+        let States { newest, witnessed, .. } = self.states()?;
         Ok(witnessed.filter(|state| state.size > index).unwrap_or(newest))
     }
 
-    fn states(&self) -> Result<(State, Option<State>), Error> {
+    /// The newest state for which receipts are given if they wait for witnesses, if
+    /// it has the entry at `index`.
+    pub(crate) fn released(&self, index: u64) -> Result<Option<State>, Error> {
+        Ok(self.states()?.released.filter(|state| state.size > index))
+    }
+
+    fn states(&self) -> Result<States, Error> {
         if let Some(error) = self.failure.get() {
             return Err(error.clone());
         }
@@ -88,16 +104,45 @@ pub(crate) struct Readers {
     idle: Mutex<Vec<Connection>>,
     nodes: Nodes,
     published: Arc<Published>,
+    /// No receipt is given for a state that not enough witnesses have signed.
+    after_quorum: bool,
 }
 
 impl Readers {
-    pub(crate) fn new(database: &Path, published: Arc<Published>) -> Self {
+    pub(crate) fn new(database: &Path, published: Arc<Published>, after_quorum: bool) -> Self {
         Self {
             database: database.to_owned(),
             idle: Mutex::default(),
             nodes: Nodes::default(),
             published,
+            after_quorum,
         }
+    }
+
+    pub(crate) const fn after_quorum(&self) -> bool {
+        self.after_quorum
+    }
+
+    /// The state for a receipt of the entry at `index`; `None` if the receipt has
+    /// to wait for witnesses.
+    pub(crate) fn state_for(&self, index: u64) -> Result<Option<State>, Error> {
+        if self.after_quorum {
+            self.published.released(index)
+        } else {
+            self.published.covering(index).map(Some)
+        }
+    }
+
+    /// How many entries wait for witnesses before they get a receipt, and the time
+    /// of the oldest of them.
+    pub(crate) fn waiting(&self) -> Result<(u64, Option<u64>), Error> {
+        let first = self.published.states()?.released.map_or(0, |state| state.size);
+        self.with(|db, state| {
+            let sql = "SELECT time FROM entry WHERE number = ?1";
+            let count = state.size.saturating_sub(first);
+            let time = (count > 0).then(|| db.query_row(sql, [first], |row| row.get(0)));
+            Ok((count, time.transpose()?))
+        })
     }
 
     pub(crate) const fn published(&self) -> &Arc<Published> {
@@ -127,20 +172,17 @@ impl Readers {
     }
 
     /// The entry with this identifier, and its proof in the tree that
-    /// [`covering`](Published::covering) gives.
+    /// [`state_for`](Self::state_for) gives, if there is one.
     pub(crate) fn find_with_proof(
         &self,
         id: &Hash,
-    ) -> Result<Option<(Entry, InclusionProof)>, Error> {
+    ) -> Result<Option<(Entry, Option<InclusionProof>)>, Error> {
         self.with(|db, state| {
             let found = store::find(db, id)?.filter(|entry| entry.index < state.size);
             let prove = |entry: Entry| {
-                let proof = proof(
-                    (&self.nodes, db),
-                    self.published.covering(entry.index)?,
-                    entry.index,
-                    id,
-                )?;
+                let state = self.state_for(entry.index)?;
+                let prove = |state| proof((&self.nodes, db), state, entry.index, id);
+                let proof = state.map(prove).transpose()?;
                 Ok((entry, proof))
             };
             found.map(prove).transpose()
@@ -158,9 +200,15 @@ impl Readers {
         self.with(|db, _| proof((&self.nodes, db), state, index, id))
     }
 
+    /// Whether enough witnesses have signed the newest checkpoint.
+    pub(crate) fn has_quorum(&self) -> Result<bool, Error> {
+        let States { newest, witnessed, .. } = self.published.states()?;
+        Ok(witnessed == Some(newest))
+    }
+
     /// The newest checkpoint that enough witnesses have signed, if there is one.
     pub(crate) fn witnessed_checkpoint(&self) -> Result<Option<Vec<u8>>, Error> {
-        let Some(state) = self.published.states()?.1 else { return Ok(None) };
+        let Some(state) = self.published.states()?.witnessed else { return Ok(None) };
         self.with(|db, _| store::checkpoint_of(db, Some(state.size)))
     }
 
@@ -171,7 +219,7 @@ impl Readers {
             let entry = store::find(db, id)?.filter(|entry| entry.index < state.size);
             let Some(entry) = entry else { return Ok(EntryProof::NoEntry) };
             let covers = |state: &State| state.size > entry.index;
-            let Some(state) = self.published.states()?.1.filter(covers) else {
+            let Some(state) = self.published.states()?.witnessed.filter(covers) else {
                 return Ok(EntryProof::NotYet);
             };
             let size = state.size;

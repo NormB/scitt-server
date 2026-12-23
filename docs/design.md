@@ -302,6 +302,7 @@ before the first answer.
 | The address of the service, the path of the anchor file, the time of the newest entry | The record | The start stops |
 | `restored`: up to where `restore` brought entries | The record. Without one, an anchor file that is one commit behind confirms nothing | The start stops |
 | `cosigned`, `quorum`: where the last signatures of witnesses are | The signatures under the checkpoint that a row names; the record says if a row is missing | A line in capital letters. A wrong row is ignored, and written again |
+| The newest checkpoint with a quorum that the service saw, if receipts wait for witnesses | The record, and the signatures. No signature alone counts for witnesses that the policy no longer names | Entries that only they covered wait for the next quorum |
 | How far the check of older entries is, and the number of classical signatures | The record | Every entry is compared |
 | Whether the log is confirmed | Not in the database: the anchor file and the witnesses say it at each start | Read-only |
 | Limits for clients | Not in the database: options of `serve`, and memory | |
@@ -316,7 +317,9 @@ What the record does not find:
 - **Somebody who has the private keys** of the service, and so can sign everything.
 
 If the private key for checkpoints is in a device one day, there is no record. Then each
-start compares every entry, and says why it takes long.
+start compares every entry, and says why it takes long. And if receipts wait for
+witnesses, a change of witnesses lets older entries wait too, until the new ones have
+signed once.
 
 **The check that goes on** writes down how far it is after each 65,536 entries. The next
 start goes on there, and compares the next part before it answers. So damage that
@@ -512,7 +515,9 @@ aim for 3 of 4.
 Cosignatures arrive after the first receipt. Once a checkpoint with a quorum
 covers an entry, `GET /entries/{id}` answers with a receipt at that size.
 A witness never delays an entry, and what it says stops the log only with a
-signature of the log itself under it.
+signature of the log itself under it. If the policy says `receipt_after_quorum`,
+there is no receipt before that checkpoint. Nothing has to remember who waits:
+an entry waits while the newest checkpoint with a quorum does not cover it.
 
 | Client holds, offline | It can detect | It cannot detect |
 |---|---|---|

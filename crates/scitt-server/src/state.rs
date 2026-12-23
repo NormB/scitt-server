@@ -95,7 +95,7 @@ pub(crate) struct Progress {
     pub(crate) complete: u64,
 }
 
-/// What a start believes. All fields but the last two can be read from the
+/// What a start believes. All fields but the last three can be read from the
 /// tables too.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -115,6 +115,10 @@ pub(crate) struct Record {
     /// The rows of the table `cosigned`.
     cosigned: Hash,
     quorum: Option<u64>,
+    /// The size of the newest checkpoint that the service itself saw signed by enough
+    /// of the witnesses that the policy then asked for. No table has it: whoever has
+    /// the keys of former witnesses could sign for them, with any date.
+    witnessed: Option<u64>,
     /// The entries with a classical signature.
     classical: u64,
     progress: Progress,
@@ -197,6 +201,7 @@ impl Kept {
             restored,
             cosigned: digest(&cosigned),
             quorum,
+            witnessed: None,
             classical: 0,
             progress: Progress::default(),
         };
@@ -257,6 +262,7 @@ impl Kept {
                  of witnesses. Rows that no signature confirms are ignored."
             );
         }
+        self.record.witnessed = stored.witnessed;
         (self.record.classical, self.record.progress) = (stored.classical, stored.progress);
         Ok(Known::Record)
     }
@@ -303,6 +309,19 @@ impl Kept {
         self.cosigned.extend(rows.into_iter().map(|(key, size)| (key.clone(), *size)));
         self.record.cosigned = digest(&self.cosigned);
         self.record.quorum = quorum.or(self.record.quorum);
+        self.saw_quorum(quorum);
+    }
+
+    /// Enough of the witnesses of now have signed the checkpoint of `size` entries.
+    /// It is written down with the next commit.
+    pub(crate) fn saw_quorum(&mut self, size: Option<u64>) {
+        self.record.witnessed = self.record.witnessed.max(size);
+    }
+
+    /// The newest checkpoint that had a quorum when the service saw it. `None` also
+    /// if this start has no record of that.
+    pub(crate) const fn witnessed(&self) -> Option<u64> {
+        self.record.witnessed
     }
 
     /// Writes the record, in the transaction of what it says.

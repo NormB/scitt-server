@@ -106,6 +106,14 @@ Its policy names witnesses, which sign a checkpoint only if it extends the last 
 that they signed. They do not check the entries, the policy or the times. This helps
 only who checks the signatures of witnesses that he chose himself.";
 
+/// What it says besides if receipts wait for them.
+const RECEIPTS_WAIT: &str = "
+
+No receipt is given before enough of them have signed a checkpoint with the entry.
+Until then POST /entries answers 202 and GET /entries/{id} 204, with Retry-After.
+After a change of witnesses, a receipt can rest on a checkpoint that only the
+earlier ones signed.";
+
 const START_PAGE: &str = "\
 scitt-server: a SCITT transparency service
 
@@ -1149,7 +1157,7 @@ fn finish(
 }
 
 fn created(service: &Service, registered: &Registered) -> Result<Answer, Error> {
-    receipt_answer(service, StatusCode::CREATED, registered.id(), registered.receipt())
+    receipt_answer(service, StatusCode::CREATED, registered)
 }
 
 /// The answer to a `GET`. **An error stops the service**, so it must come from
@@ -1158,22 +1166,27 @@ fn get(service: &Service, path: &str, query: &str) -> Result<Answer, Error> {
     let cose = |body| respond(StatusCode::OK, COSE, body);
     let answer = match Resource::of(path) {
         Some(Resource::Start) => {
-            let text = if service.needs_witnesses() { WITH_WITNESSES } else { WITHOUT_WITNESSES };
-            Some(respond(StatusCode::OK, "text/plain", START_PAGE.replace("{witnesses}", text)))
+            let mut text =
+                if service.needs_witnesses() { WITH_WITNESSES } else { WITHOUT_WITNESSES }
+                    .to_owned();
+            if service.receipt_after_quorum() {
+                text.push_str(RECEIPTS_WAIT);
+            }
+            Some(respond(StatusCode::OK, "text/plain", START_PAGE.replace("{witnesses}", &text)))
         }
         Some(Resource::Receipt(id)) => {
             let Some(id) = entry_id(id) else { return Ok(invalid_locator()) };
             let asked = asked_algorithm(query);
-            let receipt = match &asked {
-                Ok(None) => service.receipt(&id)?,
+            let found = match &asked {
+                Ok(None) => service.find(&id, None)?,
                 Ok(Some(number)) => match Algorithm::from_number(*number) {
-                    Some(algorithm) => service.receipt_with_algorithm(&id, algorithm)?,
+                    Some(algorithm) => service.find(&id, Some(algorithm))?,
                     None => None,
                 },
                 Err(_) => None,
             };
-            if let Some(receipt) = receipt {
-                return receipt_answer(service, StatusCode::OK, &id, &receipt);
+            if let Some(found) = found {
+                return receipt_answer(service, StatusCode::OK, &found);
             }
             // An unknown entry is the reason in every case.
             if service.statement(&id)?.is_none() {
@@ -1272,20 +1285,31 @@ pub fn status_of_get(service: &Service, target: &str) -> Result<u16, Error> {
     Ok(answer.status().as_u16())
 }
 
+/// The answer with a receipt and `status`. If the receipt waits for witnesses, it
+/// is 202 in place of 201 and 204 in place of 200, and says when to ask again.
 fn receipt_answer(
     service: &Service,
     status: StatusCode,
-    id: &Hash,
-    receipt: &[u8],
+    registered: &Registered,
 ) -> Result<Answer, Error> {
+    let mut answer = if let Some(receipt) = registered.receipt() {
+        respond(status, COSE, receipt.to_vec())
+    } else {
+        let mut answer = Answer::default();
+        let is_new = status == StatusCode::CREATED;
+        *answer.status_mut() = if is_new { StatusCode::ACCEPTED } else { StatusCode::NO_CONTENT };
+        let seconds = service.retry_after(registered.index);
+        answer.headers_mut().insert(RETRY_AFTER, HeaderValue::from(seconds));
+        answer.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        answer
+    };
     let mut location = format!("{}/entries/", service.url());
-    for byte in id {
+    for byte in registered.id() {
         // Writing to a string does not fail.
         let _ = write!(location, "{byte:02x}");
     }
     let location =
         HeaderValue::try_from(location).map_err(|_| Error::new("the URL of the log is wrong"))?;
-    let mut answer = respond(status, COSE, receipt.to_vec());
     answer.headers_mut().insert(LOCATION, location);
     Ok(answer)
 }

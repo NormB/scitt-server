@@ -44,6 +44,8 @@ pub(crate) struct LogNumbers {
     commit_micros: AtomicU64,
     /// Commits that took at most the time of each bucket.
     within: [AtomicU64; BUCKETS.len()],
+    /// Reads of the log for these numbers that failed.
+    errors: AtomicU64,
     /// The size of the newest checkpoint that enough witnesses have signed.
     quorum_size: AtomicU64,
     /// If the log has newer entries: since it has them, or since that checkpoint
@@ -54,6 +56,10 @@ pub(crate) struct LogNumbers {
 impl LogNumbers {
     pub(crate) fn entries(&self) -> u64 {
         self.entries.load(Relaxed)
+    }
+
+    pub(crate) fn add_error(&self) {
+        self.errors.fetch_add(1, Relaxed);
     }
 
     /// The newest checkpoint with a quorum has `quorum` entries, and the log
@@ -212,6 +218,9 @@ pub(crate) struct WitnessState<'a> {
     pub(crate) are_asked: bool,
     /// One has shown a state that the log does not have.
     pub(crate) contradict: bool,
+    /// If receipts wait for the witnesses: how many entries have none, and the time
+    /// of the oldest of them.
+    pub(crate) waiting: Option<(u64, Option<u64>)>,
 }
 
 /// What the HTTP side counts.
@@ -338,7 +347,7 @@ impl Text {
         self.metric("rate_forgotten_addresses_total", "counter", help, &one(&forgotten));
     }
 
-    fn cosigners(&mut self, log: &LogNumbers, state: &WitnessState<'_>) {
+    fn cosigners(&mut self, log: &LogNumbers, state: &WitnessState<'_>, now: u64) {
         let of_each = |value: fn(&CosignerNumbers, u64) -> u64| -> Vec<(String, String)> {
             let line = |(name, id, numbers, failures): &(&str, String, &CosignerNumbers, u64)| {
                 let name = label(name);
@@ -360,6 +369,13 @@ impl Text {
         let help = "For how long no new one came although the log has newer entries.";
         let seconds = log.uncovered().map_or(0, |time| time.as_secs());
         self.metric("quorum_missing_seconds", "gauge", help, &one(&seconds));
+        if let Some((entries, oldest)) = state.waiting {
+            let help = "Entries whose receipt waits for the signatures of witnesses.";
+            self.metric("receipts_waiting", "gauge", help, &one(&entries));
+            let help = "Seconds since the oldest of them was registered, or 0.";
+            let seconds = oldest.map_or(0, |time| now.saturating_sub(time));
+            self.metric("receipts_waiting_seconds", "gauge", help, &one(&seconds));
+        }
     }
 
     fn queue(&mut self, queue: usize) {
@@ -477,7 +493,9 @@ pub(crate) fn text(
     let reasons: Vec<_> = reasons.into_iter().map(line).collect();
     out.metric("read_only", "gauge", "1 if nothing is registered, and why.", &reasons);
     if let Some(state) = witnesses {
-        out.cosigners(log, state);
+        out.cosigners(log, state, now.time);
     }
+    let help = "Numbers that are missing here because the log could not be read.";
+    out.metric("errors_total", "counter", help, &one(&log.errors.load(Relaxed)));
     out.0
 }

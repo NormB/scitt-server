@@ -1333,6 +1333,354 @@ fn a_witness_can_show_its_checkpoints_elsewhere() {
     assert!(errors.contains("no witness with the URL"), "{errors}");
 }
 
+/// The number of a header that says when to ask again.
+fn retry_after(reply: &common::Reply) -> u64 {
+    reply.header("retry-after").expect("a time").parse().expect("seconds")
+}
+
+/// Registers one more statement, whose receipt has to wait. Returns its path.
+fn wait_for_receipt(log: &Log, server: &Server, statement: &[u8]) -> String {
+    let mut reply = server.post(statement);
+    let begin = Instant::now();
+    while reply.status == 503 && begin.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(20));
+        reply = server.post(statement);
+    }
+    assert_eq!((reply.status, reply.body.len()), (202, 0), "{}{}", reply.head, said(log));
+    assert!((1..=60).contains(&retry_after(&reply)), "{}", reply.head);
+    let location = reply.header("location").expect("a location");
+    location[location.find("/entries/").expect("a path")..].to_owned()
+}
+
+/// SRV-507, SRV-516: whether a statement comes once, again, or after a kill, there
+/// is one entry, and no receipt before the quorum.
+#[test]
+fn a_receipt_waits_for_the_quorum() {
+    let stub = Stub::new(Mode::Status(500, ""));
+    let log = Log::with(|setup| setup.witnesses(&stub.policy()).receipt_after_quorum());
+    let server = start(&log, &["--quorum-warning", "1"]);
+    assert!(said(&log).contains("RECEIPTS WAIT FOR WITNESSES: "), "{}", said(&log));
+    let page = String::from_utf8(server.get("/").body).expect("a text");
+    assert!(page.contains("No receipt is given before"), "{page}");
+    let statement = log.statement("urn:example:1");
+    let path = wait_for_receipt(&log, &server, &statement);
+    assert_eq!(path, format!("/entries/{}", log.entry(2)));
+    let waits = |server: &Server| {
+        let reply = server.get(&path);
+        assert_eq!((reply.status, reply.body.len()), (204, 0), "{}", reply.head);
+        assert_eq!(reply.header("cache-control"), Some("no-store"));
+        assert!((1..=60).contains(&retry_after(&reply)), "{}", reply.head);
+    };
+    waits(&server);
+    let status = |path: String| server.get(&path).status;
+    assert_eq!(status(format!("{path}?alg=-49")), 204, "with an algorithm too");
+    assert_eq!(status(format!("{path}?alg=-7")), 404, "no such key, and no need to wait");
+    assert_eq!(status(format!("{path}?alg=x")), 400);
+    assert_eq!(status(format!("/entries/{}", "0".repeat(64))), 404, "no such entry");
+    assert_eq!(status(format!("{path}/statement")), 200);
+    assert_eq!(status(format!("/entries/{}", log.entry(0))), 204, "the policy waits too");
+    assert_eq!(wait_for_receipt(&log, &server, &statement), path, "the same entry");
+    assert!(is(metric(&server, "scitt_receipts_waiting"), 3.0));
+    wait_until("the operator hears it", || {
+        said(&log).contains("NO QUORUM: ") && said(&log).contains("get no receipt until")
+    });
+    wait_until("it gets older", || metric(&server, "scitt_receipts_waiting_seconds") >= 1.0);
+
+    // A kill.
+    drop(server);
+    let server = start(&log, &[]);
+    waits(&server);
+    assert_eq!(wait_for_receipt(&log, &server, &statement), path, "still the same");
+    let other = wait_for_receipt(&log, &server, &log.statement("urn:example:2"));
+    stub.state().mode = Mode::Sign;
+    // A round that began before the second one gives a quorum for three entries.
+    wait_until("the quorum", || server.get(&other).status == 200);
+    let covered = tree_size(&server.get(&path).body);
+    assert_eq!(served(&server, "").map(|found| found.0), Some(covered), "SRV-502");
+    assert_eq!((covered, server.get(&path).status), (4, 200), "one signature for all");
+    assert_eq!(send(&log, &server, &statement), 4, "201 now");
+    assert!(is(metric(&server, "scitt_receipts_waiting"), 0.0));
+    assert!(is(metric(&server, "scitt_receipts_waiting_seconds"), 0.0));
+
+    // The witness is lost.
+    stub.state().mode = Mode::Silent;
+    let new = wait_for_receipt(&log, &server, &log.statement("urn:example:3"));
+    assert_eq!((server.get(&path).status, server.get(&new).status), (200, 204));
+    drop(server);
+
+    // Nothing confirms the log, so it can store no signature.
+    stub.state().mode = Mode::Status(500, "");
+    std::fs::remove_file(log.anchor()).expect("the anchor file");
+    let server = start(&log, &[]);
+    wait_until("it is said", || said(&log).contains("but not those that wait for witnesses"));
+    assert_eq!((server.get(&path).status, server.get(&new).status), (200, 204));
+    drop(server);
+    assert_eq!(scitt_server::verify(log.path(), &[]).expect("a good log").size(), 5);
+}
+
+/// SRV-514: those who wait take no place in the queue, and nobody waits for them.
+#[test]
+fn many_receipts_wait_for_one_checkpoint() {
+    let stub = Stub::new(Mode::Status(500, ""));
+    let log = Log::with(|setup| setup.witnesses(&stub.policy()).receipt_after_quorum());
+    let server = start(&log, &["--max-waiting", "8"]);
+    wait_for_receipt(&log, &server, &log.statement("urn:example:first"));
+    let begin = Instant::now();
+    let paths: Vec<String> = std::thread::scope(|scope| {
+        let one = |thread: u32| {
+            let (log, server) = (&log, &server);
+            move || {
+                let statement = |number| log.statement(&format!("urn:example:{thread}:{number}"));
+                let one = |number| wait_for_receipt(log, server, &statement(number));
+                (0..50).map(one).collect::<Vec<_>>()
+            }
+        };
+        let threads: Vec<_> = (0..4).map(|thread| scope.spawn(one(thread))).collect();
+        threads.into_iter().flat_map(|thread| thread.join().expect("no panic")).collect()
+    });
+    assert!(begin.elapsed() < Duration::from_secs(30), "nobody waited for the witness");
+    assert!(is(metric(&server, "scitt_receipts_waiting"), 203.0));
+    assert!(metric(&server, "scitt_queue") < 1.0);
+    stub.state().requests.clear();
+    stub.state().mode = Mode::Sign;
+    // After failures the log asks seldom, and at once if it has a new entry.
+    wait_for_receipt(&log, &server, &log.statement("urn:example:last"));
+    wait_until("the quorum", || served(&server, "").is_some_and(|found| found.0 == 204));
+    assert!(paths.iter().all(|path| server.get(path).status == 200), "all at once");
+    assert!(stub.state().requests.len() < 5, "not one request for each entry");
+}
+
+/// SRV-507: a new policy says for whom new receipts wait, and takes none back.
+#[test]
+fn a_new_policy_takes_no_receipt_back() {
+    let (first, second) = (Stub::new(Mode::Status(500, "")), Stub::new(Mode::Status(500, "")));
+    let log = Log::with(|setup| setup.witnesses(&first.policy()));
+    let apply = |changes: PolicyChanges| {
+        let policy = next_policy(log.path(), &changes).expect("a policy");
+        let key = read_private_key(&log.path().join("operator-key.pem")).expect("the operator key");
+        let signed = sign_change(Change::Policy, policy.as_bytes(), &key)?;
+        let access = WitnessAccess::default().allow_http();
+        scitt_server::apply(log.path(), None, &access, Change::Policy, signed.statement())
+    };
+    let verify = || scitt_server::verify(log.path(), &[]).expect("a good log");
+    let size = |server: &Server, path: &str| {
+        let reply = server.get(path);
+        (reply.status == 200).then(|| tree_size(&reply.body))
+    };
+    let server = start(&log, &[]);
+    let old = log.statement("urn:example:1");
+    assert_eq!(send(&log, &server, &old), 3, "without the rule nobody waits");
+    drop(server);
+
+    // Nobody has signed anything yet, and the receipt of before is still given: for
+    // the state before the rule, and for none that the witness has not seen.
+    apply(PolicyChanges::default().receipt_after_quorum(true)).expect("a policy");
+    let server = start(&log, &[]);
+    let new = wait_for_receipt(&log, &server, &log.statement("urn:example:2"));
+    let old_path = format!("/entries/{}", log.entry(2));
+    assert_eq!((size(&server, &old_path), size(&server, &new)), (Some(3), None));
+    assert_eq!(send(&log, &server, &old), 3, "the same statement again");
+    first.state().mode = Mode::Sign;
+    wait_until("the quorum", || size(&server, &new) == Some(5));
+    assert_eq!(size(&server, &old_path), Some(5), "SRV-502");
+    drop(server);
+    verify();
+
+    // Other witnesses, which nobody can reach. Twice, for the second start reads
+    // what the first one left.
+    apply(PolicyChanges::default().witnesses(&second.policy())).expect("a policy");
+    for subject in ["urn:example:3", "urn:example:4"] {
+        let server = start(&log, &[]);
+        let newer = wait_for_receipt(&log, &server, &log.statement(subject));
+        assert_eq!((size(&server, &old_path), size(&server, &new)), (Some(5), Some(5)));
+        assert_eq!(size(&server, &newer), None, "new ones wait");
+        drop(server);
+        verify();
+    }
+    second.state().mode = Mode::Sign;
+    let server = start(&log, &[]);
+    wait_until("the new quorum", || size(&server, &new) == Some(8));
+    drop(server);
+    verify();
+
+    // And back to the first witness, which has not signed the newest ones.
+    first.state().mode = Mode::Status(500, "");
+    apply(PolicyChanges::default().witnesses(&first.policy())).expect("a policy");
+    let server = start(&log, &[]);
+    wait_for_receipt(&log, &server, &log.statement("urn:example:5"));
+    assert_eq!(size(&server, &new), Some(8), "the quorum of the second one still counts");
+    drop(server);
+
+    let without = PolicyChanges::default().witnesses("quorum none\n");
+    let error = apply(without.clone()).expect_err("nobody to wait for").to_string();
+    assert!(error.contains("`receipt_after_quorum` needs a quorum"), "{error}");
+    apply(without.receipt_after_quorum(false)).expect("a policy");
+    let server = start(&log, &[]);
+    assert_eq!(server.post(&log.statement("urn:example:5")).status, 201, "it waits no more");
+    drop(server);
+    verify();
+}
+
+/// Lets the log go on under a policy with these changes.
+fn change_policy(log: &Log, changes: &PolicyChanges) {
+    let policy = next_policy(log.path(), changes).expect("a policy");
+    let key = read_private_key(&log.path().join("operator-key.pem")).expect("the operator key");
+    let signed = sign_change(Change::Policy, policy.as_bytes(), &key).expect("a signature");
+    let access = WitnessAccess::default().allow_http();
+    scitt_server::apply(log.path(), None, &access, Change::Policy, signed.statement())
+        .expect("a new policy");
+}
+
+/// SRV-507: whoever has the key of a former witness can sign with any date. What
+/// counts is what the service itself saw while that witness was in the policy.
+#[test]
+fn a_former_witness_releases_nothing_later() {
+    let (first, second) = (Stub::new(Mode::Sign), Stub::new(Mode::Status(500, "")));
+    let log = Log::with(|setup| setup.witnesses(&first.policy()).receipt_after_quorum());
+    let server = start(&log, &[]);
+    let covered = wait_for_receipt(&log, &server, &log.statement("urn:example:1"));
+    wait_until("the quorum", || server.get(&covered).status == 200);
+    first.state().mode = Mode::Status(500, "");
+    let waiting = wait_for_receipt(&log, &server, &log.statement("urn:example:2"));
+    let note = server.get("/tlog/1/checkpoint/4").body;
+    drop(server);
+    change_policy(&log, &PolicyChanges::default().witnesses(&second.policy()));
+
+    // The key of the first one is stolen, and somebody can write to the database.
+    let db = || rusqlite::Connection::open(log.database()).expect("the database");
+    let forged = first.sign(&read(&note));
+    db().execute("UPDATE checkpoint SET note = ?1 WHERE size = 4", [forged.as_bytes()])
+        .expect("a checkpoint");
+    db().execute_batch("UPDATE cosigned SET size = 4; UPDATE quorum SET size = 4").expect("rows");
+    let statuses = |server: &Server| (server.get(&covered).status, server.get(&waiting).status);
+    // The second start has the record that the first one wrote.
+    for subject in ["urn:example:3", "urn:example:4"] {
+        let server = start(&log, &[]);
+        assert_eq!(statuses(&server), (200, 204), "only what the service saw");
+        wait_for_receipt(&log, &server, &log.statement(subject));
+        drop(server);
+    }
+
+    // Without the record nobody knows what the service saw.
+    for damage in ["UPDATE state SET tag = zeroblob(32)", "DELETE FROM state"] {
+        db().execute_batch(damage).expect("another record");
+        let server = start(&log, &[]);
+        assert_eq!(statuses(&server), (204, 204), "{damage}: all wait");
+        drop(server);
+        let server = start(&log, &[]);
+        assert_eq!(statuses(&server), (204, 204), "{damage}: and at the next start");
+        drop(server);
+    }
+    second.state().mode = Mode::Sign;
+    let server = start(&log, &[]);
+    wait_until("the quorum of now", || statuses(&server) == (200, 200));
+}
+
+/// SRV-507: a stored checkpoint that cannot be read stops nothing. What rests on it
+/// waits for the next quorum.
+#[test]
+fn a_damaged_checkpoint_makes_receipts_wait() {
+    let (first, second) = (Stub::new(Mode::Sign), Stub::new(Mode::Status(500, "")));
+    let log = Log::with(|setup| setup.witnesses(&first.policy()));
+    let server = start(&log, &[]);
+    let before = log.statement("urn:example:1");
+    assert_eq!(send(&log, &server, &before), 3);
+    drop(server);
+    // Entry 3 lets receipts wait, 4 is covered, and 5 names other witnesses.
+    change_policy(&log, &PolicyChanges::default().receipt_after_quorum(true));
+    let server = start(&log, &[]);
+    let covered = wait_for_receipt(&log, &server, &log.statement("urn:example:2"));
+    wait_until("the quorum", || server.get(&covered).status == 200);
+    drop(server);
+    change_policy(&log, &PolicyChanges::default().witnesses(&second.policy()));
+    let old = format!("/entries/{}", log.entry(2));
+    let statuses = |server: &Server| (server.get(&old).status, server.get(&covered).status);
+    let server = start(&log, &[]);
+    assert_eq!(statuses(&server), (200, 200));
+    drop(server);
+
+    let db = rusqlite::Connection::open(log.database()).expect("the database");
+    for (size, expected) in [(5, (200, 204)), (3, (204, 204))] {
+        db.execute("UPDATE checkpoint SET note = x'00' WHERE size = ?1", [size]).expect("damage");
+        let server = start(&log, &[]);
+        assert_eq!(statuses(&server), expected, "without checkpoint {size}");
+        let expected = format!("WITNESS TABLE: the stored checkpoint {size} ");
+        assert!(said(&log).contains(&expected), "{}", said(&log));
+        wait_for_receipt(&log, &server, &log.statement(&format!("urn:example:new:{size}")));
+        drop(server);
+    }
+    drop(db);
+    second.state().mode = Mode::Sign;
+    let server = start(&log, &[]);
+    wait_until("the next quorum", || statuses(&server) == (200, 200));
+}
+
+/// SRV-507: the rule off, and on again. What got a receipt meanwhile keeps it.
+#[test]
+fn the_rule_can_be_turned_off_and_on_again() {
+    let stub = Stub::new(Mode::Status(500, ""));
+    let log = Log::with(|setup| setup.witnesses(&stub.policy()).receipt_after_quorum());
+    let server = start(&log, &[]);
+    let first = wait_for_receipt(&log, &server, &log.statement("urn:example:1"));
+    drop(server);
+    change_policy(&log, &PolicyChanges::default().receipt_after_quorum(false));
+    let server = start(&log, &[]);
+    assert_eq!(server.get(&first).status, 200, "nobody waits");
+    assert_eq!(register(&log, &server, "urn:example:2"), 5);
+    let second = format!("/entries/{}", log.entry(4));
+    drop(server);
+
+    change_policy(&log, &PolicyChanges::default().receipt_after_quorum(true));
+    let server = start(&log, &[]);
+    for path in [&first, &second] {
+        let reply = server.get(path);
+        assert_eq!((reply.status, tree_size(&reply.body)), (200, 5), "from before the rule");
+    }
+    let third = wait_for_receipt(&log, &server, &log.statement("urn:example:3"));
+    assert_eq!(server.get(&format!("/entries/{}", log.entry(5))).status, 204, "the policy too");
+    stub.state().mode = Mode::Sign;
+    wait_until("the quorum", || server.get(&third).status == 200);
+    assert_eq!(tree_size(&server.get(&first).body), 7, "SRV-502");
+}
+
+/// SRV-507, SRV-517: a program that uses the library asks the witnesses itself.
+#[test]
+fn the_library_gets_receipts_that_wait() {
+    let stub = Stub::new(Mode::Status(500, ""));
+    let log = Log::with(|setup| setup.witnesses(&stub.policy()).receipt_after_quorum());
+    let service = scitt_server::Service::open(log.path()).expect("the log");
+    let service = service.witness_access(&WitnessAccess::default().allow_http()).expect("access");
+    let service = Arc::new(service);
+    service.ask_witnesses().expect("the log");
+    let statement = log.statement("urn:example:1");
+    let registered = service.register(&statement).expect("an entry");
+    assert!(service.receipt_after_quorum() && registered.receipt().is_none());
+    assert_eq!(service.send_checkpoint(), Ok(false), "it does not sign");
+    assert_eq!(service.receipt(registered.id()), Ok(None));
+    assert!(service.statement(registered.id()).expect("the log").is_some(), "it is there");
+    stub.state().mode = Mode::Sign;
+    assert_eq!(service.send_checkpoint(), Ok(true));
+    let receipt = service.receipt(registered.id()).expect("the log").expect("a receipt");
+    assert_eq!(tree_size(&receipt), 3);
+    let again = service.register(&statement).expect("an entry");
+    assert!(again.receipt().is_some(), "at once");
+}
+
+/// SRV-516: a number that cannot be read is an error that somebody sees.
+#[test]
+fn a_metric_that_cannot_be_read_is_counted() {
+    let stub = Stub::new(Mode::Status(500, ""));
+    let log = Log::with(|setup| setup.witnesses(&stub.policy()).receipt_after_quorum());
+    let server = start(&log, &[]);
+    wait_for_receipt(&log, &server, &log.statement("urn:example:1"));
+    assert!(is(metric(&server, "scitt_errors_total"), 0.0));
+    let db = rusqlite::Connection::open(log.database()).expect("the database");
+    db.execute_batch("PRAGMA foreign_keys = OFF; DELETE FROM entry WHERE number = 0")
+        .expect("a damaged log");
+    wait_until("it is counted", || metric(&server, "scitt_errors_total") >= 1.0);
+    assert!(said(&log).contains("METRICS: the waiting receipts: "), "{}", said(&log));
+}
+
 /// A log without witnesses gets them by a new policy, and is as before until
 /// then. With `quorum none` they are asked, and nobody waits for them.
 #[test]

@@ -215,8 +215,14 @@ mod tests {
     fn policy_with(table: &Value, rows: &[Value]) -> Vec<u8> {
         let key = SigningKey::generate(KeyType::MlDsa65).expect("a key");
         let operators = std::slice::from_ref(key.public_key());
-        let json =
-            Policy::first("https://log.example", "log.example/tlog/1", operators, &[], false, None);
+        let json = Policy::first(
+            "https://log.example",
+            "log.example/tlog/1",
+            operators,
+            &[],
+            false,
+            (None, false),
+        );
         let mut json: Value = serde_json::from_slice(&json.expect("a policy")).expect("JSON");
         json["trusted_certificates"] = table.clone();
         let whole = |row: &Value| {

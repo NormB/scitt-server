@@ -33,7 +33,7 @@
 //! let registered = service.register(&statement)?;
 //!
 //! let log = TrustedLog::with_key(service.receipt_key().clone()).named("https://log.example");
-//! let receipt = Receipt::read(registered.receipt())?;
+//! let receipt = Receipt::read(registered.receipt().ok_or("it waits for witnesses")?)?;
 //! let statement = Statement::read(&statement)?;
 //! receipt.verify_statement(&statement.verify(issuer.public_key())?, &log)?;
 //! # std::fs::remove_dir_all(&parent)?;
