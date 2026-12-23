@@ -6,6 +6,7 @@ a built site finds each thing it is there to find."""
 import datetime
 import pathlib
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -90,11 +91,17 @@ class Tree(unittest.TestCase):
 
 
 class Examples(unittest.TestCase):
-    def test_the_rust_examples_are_those_that_the_crates_compile(self):
-        root = website.ROOT
-        page = (root / "website/content/docs/library.md").read_text(encoding="utf-8")
-        compiled = (root / "crates/scitt/README.md").read_text(encoding="utf-8")
-        for line in (root / "crates/scitt-client/src/lib.rs").read_text(encoding="utf-8").splitlines():
+    def published(self, crate, path):
+        """A file of the crate as it was in the version that the site names. The
+        code on main can be newer."""
+        version = next(one["version"] for one in website.read_crates() if one["name"] == crate)
+        command = ["git", "show", f"{crate}-v{version}:crates/{crate}/{path}"]
+        return subprocess.run(command, cwd=website.ROOT, check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout
+
+    def test_the_rust_examples_are_those_that_the_published_crates_compile(self):
+        page = (website.ROOT / "website/content/docs/library.md").read_text(encoding="utf-8")
+        compiled = self.published("scitt", "README.md")
+        for line in self.published("scitt-client", "src/lib.rs").splitlines():
             if line.startswith("//!"):
                 compiled += line[4:] + "\n"
         examples = re.findall(r"^```rust\n(.*?)^```$", page, re.M | re.S)
