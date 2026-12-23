@@ -21,8 +21,10 @@ Makes a new log: database, keys, and a policy that names the issuers.
 | `--url` | Required | The address at which clients reach the service |
 | `--name` | The URL | The name of the log in its receipts, a URI, for ever |
 | `--anchor` | Beside the directory of the log, with `.anchor` added to its name | Where to keep the [anchor file](@/docs/backup.md#the-anchor-file), best on another disk |
-| `--algorithm` | `es256` | The algorithm that signs the receipts: `es256` or `ml-dsa-65` |
-| `--issuer` | Required | Who may register: a name and a file with its public key in PEM. Can be repeated |
+| `--algorithm` | `ml-dsa-65` | The algorithm that signs the receipts and the statements of the operator: `ml-dsa-65` or `ml-dsa-87` |
+| `--classical-checkpoint-key` | Off | Sign checkpoints with Ed25519 too, for readers that do not know ML-DSA-44 |
+| `--issuer` | One issuer at least | Who may register: a name and a file with its public key for ML-DSA in PEM. Can be repeated |
+| `--classical-issuer` | None | The same for an issuer that [cannot use ML-DSA yet](@/docs/policy.md#an-issuer-without-ml-dsa) |
 
 ## scitt-server serve
 
@@ -35,6 +37,7 @@ again.
 | `--listen` | `127.0.0.1:8080` | The address and port to listen on |
 | `--tls-cert` | None | A PEM file with the certificate of the service, and those between it and the root. Needs `--tls-key` |
 | `--tls-key` | None | A PEM file with the private key of the certificate |
+| `--allow-classical-tls` | Off | Let TLS clients in that have no ML-KEM, and TLS 1.2. It warns at each start |
 | `--metrics` | Off | Serves [numbers](@/docs/monitoring.md) at `/metrics` on this loopback address |
 | `--anchor` | Where it was at `init` | The anchor file |
 | `--min-free-disk` | `256` | Register nothing while less space than this is free on the disk of the log, in MiB |
@@ -67,7 +70,8 @@ Prints the policy in force as JSON, with the number of the next one, to be edite
 | Option | Default | Meaning |
 |---|---|---|
 | `--data` | Required | The directory of the log |
-| `--issuer` | None | Adds an issuer: a name and a file with its public key. One that is there gets a further key |
+| `--issuer` | None | Adds an issuer: a name and a file with its public key for ML-DSA. One that is there gets a further key |
+| `--classical-issuer` | None | The same for an issuer that [cannot use ML-DSA yet](@/docs/policy.md#an-issuer-without-ml-dsa) |
 | `--remove-issuer` | None | Takes an issuer out, with all its keys |
 
 ## scitt-server policy sign

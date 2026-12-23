@@ -16,12 +16,12 @@ for signatures, hashes or key exchange.
 |---|---|---|
 | Tree, entries | SHA-256 | [FIPS 180-4](https://csrc.nist.gov/pubs/fips/180-4/upd1/final), [RFC 9162](https://www.rfc-editor.org/rfc/rfc9162.html) |
 | Digest of a file | SHA-256, SHA-384 or SHA-512 | FIPS 180-4, [RFC 9995](https://www.rfc-editor.org/rfc/rfc9995.html) |
-| Receipts | ML-DSA-65, or ES256 | [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final), [FIPS 186-5](https://csrc.nist.gov/pubs/fips/186-5/final), [RFC 9942](https://www.rfc-editor.org/rfc/rfc9942.html) |
-| Checkpoints | Ed25519, and ML-DSA-44 beside it | FIPS 186-5, FIPS 204, [C2SP](https://c2sp.org/tlog-checkpoint) |
-| Key exchange in TLS 1.3 | X25519MLKEM768 first | [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final), [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html) |
+| Receipts | ML-DSA-65, or ML-DSA-87 | [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final), [RFC 9942](https://www.rfc-editor.org/rfc/rfc9942.html) |
+| Checkpoints | ML-DSA-44, and Ed25519 beside it if the operator wants | FIPS 204, [FIPS 186-5](https://csrc.nist.gov/pubs/fips/186-5/final), [C2SP](https://c2sp.org/tlog-checkpoint) |
+| Key exchange in TLS 1.3 | X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024 | [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final), [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html) |
 
-[Post-quantum](@/docs/post-quantum.md) says which of these are, and what is
-required from the next version on.
+[Post-quantum](@/docs/post-quantum.md) says what they protect, and how to allow
+weaker ones.
 
 ## Signatures of statements
 
@@ -35,8 +35,9 @@ required from the next version on.
 | PS256 | -37 | RSA, 2048 to 8192 bits | No |
 | RS256 | -257 | RSA, 2048 to 8192 bits | No |
 
-The library reads all of them. A new policy of a service allows all but EdDSA and
-RS256. `scitt-client keygen` makes keys for ML-DSA-65 and ES256.
+The library reads all of them. A service takes ML-DSA from every issuer in its
+policy, and any other but EdDSA only from an issuer that the policy names for it.
+`scitt-client keygen` makes keys for ML-DSA-65, ML-DSA-87 and ES256.
 
 ## Two libraries, one verdict
 
@@ -45,7 +46,7 @@ RS256. `scitt-client keygen` makes keys for ML-DSA-65 and ES256.
 | Feature when building | `aws-lc`, the default | `openssl`, with the default features off |
 | Where it comes from | Built from source into the program | The one of the system, 3.5 or later |
 | Security updates | A new build | Those of the system |
-| Key exchange SecP256r1MLKEM768 | Yes | No |
+| Key exchanges with ML-KEM | X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024 | X25519MLKEM768 |
 
 A build has exactly one, for signatures and for TLS. The same tests run on both,
 with the cases of [Wycheproof](https://github.com/C2SP/wycheproof), so that both

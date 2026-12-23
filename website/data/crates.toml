@@ -16,19 +16,19 @@ warning = "Do not use it for anything real. It will change, nobody outside the p
 name = "scitt"
 what = "Library"
 state = "alpha"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 text = "Makes and checks statements, receipts, checkpoints and proofs. Opens no socket and no file."
 
 [[crates]]
 name = "scitt-server"
 what = "Server"
 state = "alpha"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 text = "The transparency service: one program and one SQLite file, with TLS. It has no witnesses yet, so its users have to trust its operator."
 
 [[crates]]
 name = "scitt-client"
 what = "Client"
 state = "alpha"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 text = "A command that signs a statement about a file, registers it and checks the receipt. The file stays where it is."

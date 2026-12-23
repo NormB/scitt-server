@@ -1,6 +1,6 @@
 +++
 title = "Policy and issuers"
-description = "Who may register: what the policy says, how the operator changes it in three steps, and how to admit post-quantum statements only."
+description = "Who may register: what the policy says, how the operator changes it in three steps, and how to admit an issuer that has no ML-DSA yet."
 weight = 22
 
 [extra]
@@ -20,7 +20,7 @@ service runs, and `operator-key.pem` is outside the directory of the log.
 A new issuer signs a statement:
 
 ```sh
-scitt-client keygen --algorithm ml-dsa-65 --out new.pem >/dev/null
+scitt-client keygen --out new.pem >/dev/null
 scitt-client sign --key new.pem --issuer https://new.example \
   --subject urn:example:build:7 --out new.statement release.txt >/dev/null
 ```
@@ -101,30 +101,33 @@ scitt-server policy next --data ./log \
 
 Then sign and apply it as above.
 
-## Admit post-quantum statements only
+## An issuer without ML-DSA
 
-The policy lists the algorithms that a statement may be signed with, by their
-COSE numbers. `-49` is ML-DSA-65 and `-50` ML-DSA-87:
+Every issuer signs with ML-DSA, and a statement with another algorithm is refused as
+`algorithm`. For an issuer that cannot do it yet, the operator makes an exception by
+name:
 
 ```sh
-scitt-server policy next --data ./log | jq '.algorithms = [-49, -50]' > pq.json
-scitt-server policy sign --key operator-key.pem --out pq.cose pq.json | grep algorithms
+scitt-client keygen --algorithm es256 --out old.pem >/dev/null
+scitt-server policy next --data ./log \
+  --classical-issuer https://old.example old.pem.pub > old.json
+scitt-server policy sign --key operator-key.pem --out old.cose old.json | grep CLASSICAL
 ```
 
 ```text
-  statement algorithms: [-49, -50]
-  hash algorithms: [-16, -43, -44]
+    CLASSICAL: may also sign without ML-DSA: Es256, Esp256
 ```
 
-Apply it as in step 3. A statement with another algorithm is then refused as
-`algorithm`.
+Apply it as in step 3. The policy is in the log, so everybody sees the exception.
+Each start names the issuer, and `scitt-server verify` says how many such entries it
+has. `init` takes `--classical-issuer` too.
 
 ## What a policy can say
 
 | Member | Default | Meaning |
 |---|---|---|
-| `issuers` | From `init --issuer` | One row for each issuer: `iss`, its `keys`, and `sub_prefixes`, with which a subject must start if there are any |
-| `algorithms` | -7, -9, -35, -51, -19, -37, -49, -50 | Signatures of statements |
+| `issuers` | From `init --issuer` | One row for each issuer: `iss`, its `keys`, its `algorithms`, and `sub_prefixes`, with which a subject must start if there are any |
+| `algorithms` of an issuer | -49, -50 | What it may sign with, by COSE number: ML-DSA-65 and ML-DSA-87. `--classical-issuer` adds those of its key |
 | `hash_algorithms` | -16, -43, -44 | SHA-256, SHA-384 and SHA-512 |
 | `limits` | 49,152 bytes; 512; 256; 4 | Length of a statement, characters of issuer and of subject, certificates |
 | `operator_keys` | The one of `init` | Who may sign the next change |

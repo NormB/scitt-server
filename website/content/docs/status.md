@@ -11,19 +11,20 @@ Everything is an **experimental alpha**. Do not use it for anything real.
 
 | Crate | Version |
 |---|---|
-| scitt-server | [0.1.0-alpha.2](https://crates.io/crates/scitt-server/0.1.0-alpha.2) |
-| scitt-client | [0.1.0-alpha.2](https://crates.io/crates/scitt-client/0.1.0-alpha.2) |
-| scitt | [0.1.0-alpha.3](https://crates.io/crates/scitt/0.1.0-alpha.3) |
+| scitt-server | [0.1.0-alpha.3](https://crates.io/crates/scitt-server/0.1.0-alpha.3) |
+| scitt-client | [0.1.0-alpha.3](https://crates.io/crates/scitt-client/0.1.0-alpha.3) |
+| scitt | [0.1.0-alpha.4](https://crates.io/crates/scitt/0.1.0-alpha.4) |
 
 ## Built
 
 | Part | What works |
 |---|---|
 | Interface | The four resources of SCRAPI 11, and read-only ones for the whole log |
-| Statements | Hashes only, signed with ML-DSA or a classical algorithm |
-| Receipts | COSE receipts with ML-DSA-65 or ES256 |
+| Post-quantum by default | ML-KEM for connections, ML-DSA for signatures. Every weaker choice is an [option by name](@/docs/post-quantum.md) |
+| Statements | Hashes only, signed with ML-DSA, or with a classical algorithm by an issuer that the policy names for it |
+| Receipts | COSE receipts with ML-DSA-65 or ML-DSA-87 |
 | Log | One SQLite file, one commit for statements that come at the same time |
-| Checkpoints | One for each commit, with Ed25519 and, beside ML-DSA receipts, ML-DSA-44 |
+| Checkpoints | One for each commit, with ML-DSA-44, and with Ed25519 beside it if the operator wants |
 | Tiles | The tree and the statements, for everybody |
 | Policy | In the log, with changes that an operator signs elsewhere |
 | Old copies | Found at the start with an anchor file |
@@ -35,7 +36,6 @@ Everything is an **experimental alpha**. Do not use it for anything real.
 
 | Part | What that means today |
 |---|---|
-| Post-quantum by default | It has to be chosen: see [post-quantum](@/docs/post-quantum.md). Required from 0.1.0-alpha.3 |
 | Witnesses | An operator could show different logs to different people |
 | Change of the keys of a log | A stolen key ends the log |
 | A second receipt key | A log has receipts of one algorithm |
@@ -51,13 +51,12 @@ Nobody outside the project has reviewed the design or the code.
 
 In this order:
 
-1. Post-quantum required by default
-2. A change of keys, and the second receipt
-3. Witnesses, and a mode in which two operators witness each other
-4. Certificates of issuers
-5. Rate limits
-6. A successor of a log, and repair
-7. Programs for Linux with checksums and attestation, and a container image
+1. A change of keys, and the second receipt
+2. Witnesses, and a mode in which two operators witness each other
+3. Certificates of issuers
+4. Rate limits
+5. A successor of a log, and repair
+6. Programs for Linux with checksums and attestation, and a container image
 
 No dates are promised. The [design](@/docs/design.md) has the reasons and the
 [specification](@/docs/spec.md) the rules.

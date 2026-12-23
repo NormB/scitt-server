@@ -20,7 +20,8 @@ scitt-client sign --key issuer.pem --issuer https://issuer.example \
 
 ```text
 {
-  "algorithm": -49,
+  "algorithm": "ML-DSA-65",
+  "algorithm_number": -49,
   "command": "sign",
   "digest": {
     "algorithm": "sha-256",
@@ -101,6 +102,7 @@ scitt-server verify --data ./log
 ```text
 ok: http://127.0.0.1:8080, 3 entries
 checkpoints: 2, all signed by the log
+signatures: post-quantum, every statement is signed with ML-DSA (FIPS 204)
 root: <root>
 …
 ```

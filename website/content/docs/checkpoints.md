@@ -33,12 +33,11 @@ curl -s http://127.0.0.1:8080/tlog/1/checkpoint | cut -c 1-60
 <root>
 
 <dash> 127.0.0.1:8080/tlog/1 <signature>
-<dash> 127.0.0.1:8080/tlog/1 <signature>
 ```
 
 - The first three lines are the name, the size and the root.
-- Then comes a line for each signature: Ed25519, and ML-DSA-44 if the log has ML-DSA
-  receipts.
+- Then comes the signature with ML-DSA-44. A log made with
+  `--classical-checkpoint-key` has a second line, for Ed25519.
 - `/tlog/1/checkpoint/3` has the one of a size. Not every size has one: statements
   that come at the same time share a commit.
 - The size of a receipt is always that of a checkpoint. So the checkpoint proves

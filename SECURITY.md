@@ -64,16 +64,16 @@ Out of scope, because they are known and documented:
 
 ## Post-quantum key exchange
 
-[Post-quantum](https://scitt-server.com/docs/post-quantum/) covers signatures too, and what 0.1.0-alpha.3
-changes. Today `scitt-server` and `scitt-client` agree on X25519MLKEM768 in TLS 1.3
-when both ends have it. The groups, in their order:
+[Post-quantum](https://scitt-server.com/docs/post-quantum/) covers signatures too. `scitt-server` and
+`scitt-client` connect only with TLS 1.3 and one of these groups, in their order:
 
-| Built on | Groups of the server |
+| Built on | Groups |
 |---|---|
-| AWS-LC (default) | X25519MLKEM768, SecP256r1MLKEM768, secp256r1, secp384r1 |
-| OpenSSL 3.5 or later | X25519MLKEM768, secp256r1, secp384r1 |
+| AWS-LC (default) | X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024 |
+| OpenSSL 3.5 or later | X25519MLKEM768 |
 
-TLS 1.2 has no such group, and certificates are classical. Using these libraries
+`--allow-classical-tls` adds secp256r1, secp384r1 and TLS 1.2, which has no
+post-quantum group. Certificates are classical. Using these libraries
 does not make a program validated: nothing here is, under FIPS 140-3 or anything
 else.
 

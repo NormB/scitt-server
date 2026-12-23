@@ -1,24 +1,24 @@
 +++
 title = "Post-quantum"
-description = "What is post-quantum today and what the next release requires, what that protects, how to use it now, and how to serve older peers."
+description = "What the programs require, what that protects and what not, how to serve older peers, and what it costs."
 weight = 21
 
 [extra]
 group = "how-to"
 +++
 
-From 0.1.0-alpha.3 on, post-quantum algorithms are required by default: a weaker
-one is an explicit choice that has a name and can be seen. In 0.1.0-alpha.2 they
-are there, and you choose them. The reasons are in
+Post-quantum algorithms are required by default. A weaker one is an explicit choice
+that has a name and can be seen. The reasons are in
 [decision D19](@/docs/decisions.md).
 
-| Where | Today, 0.1.0-alpha.2 | From 0.1.0-alpha.3 |
+| Where | Default | The weaker choice |
 |---|---|---|
-| **Connections** | X25519MLKEM768 comes first; a peer without it gets a classical exchange | TLS 1.3 with ML-KEM only |
-| **Receipts** | ML-DSA-65 with `init --algorithm ml-dsa-65`, else ES256 | ML-DSA-65 or ML-DSA-87. ES256 as a second receipt comes with a later version |
-| **Checkpoints** | ML-DSA-44 beside Ed25519, in a log with ML-DSA receipts | ML-DSA-44 always |
-| **Operator key** | The algorithm of the receipts | ML-DSA-65 or ML-DSA-87 |
-| **Issuers** | ML-DSA-65 and ML-DSA-87 are accepted, and classical algorithms too | ML-DSA only, unless the policy admits a classical algorithm for an issuer |
+| **Connections** | TLS 1.3 with ML-KEM only | `--allow-classical-tls`, of `scitt-server serve` and of the client |
+| **Receipts** | ML-DSA-65, or ML-DSA-87 with `init --algorithm ml-dsa-87` | None in the service. `scitt-client register --allow-classical-receipt` takes one of another service |
+| **Checkpoints** | ML-DSA-44 | `init --classical-checkpoint-key` adds Ed25519 beside it |
+| **Operator key** | ML-DSA-65 or ML-DSA-87, as the receipts | None |
+| **Issuers** | ML-DSA-65 or ML-DSA-87 | `--classical-issuer`, of `init` and `policy next`, for one issuer |
+| **Your key** | ML-DSA-65 | `scitt-client keygen --algorithm es256` |
 
 ## What it protects
 
@@ -46,29 +46,26 @@ be checked after that needs ML-DSA.
 - **Validation.** The algorithms are standards of NIST. The programs are not
   validated under FIPS 140-3, and the project does not say so.
 
-## Use it today
+## See what you have
 
-Everything on these pages is made with ML-DSA already. Two options do it:
-
-| Command | Option |
-|---|---|
-| `scitt-client keygen` | `--algorithm ml-dsa-65` |
-| `scitt-server init` | `--algorithm ml-dsa-65` |
+- `scitt-client verify` names each signature and says whether it is post-quantum.
+  With `--require-post-quantum` a classical one ends it with status 11.
+- `scitt-client inspect` shows the algorithm of a receipt as label `1` of the
+  protected header: `-49` is ML-DSA-65, `-50` ML-DSA-87, and `-7` ES256.
+- `scitt-server verify` names each issuer with classical entries, and how many.
+- The [metrics](@/docs/monitoring.md) count entries and TLS connections of both
+  kinds.
 
 The algorithm of a log is fixed at `init`: this version has no way to change it.
-A policy can already admit ML-DSA only:
-[admit post-quantum statements only](@/docs/policy.md#admit-post-quantum-statements-only).
-
-Which algorithm a statement or a receipt has, `inspect` shows as label `1` of the
-protected header: `-49` is ML-DSA-65, `-50` ML-DSA-87, and `-7` ES256.
 
 ## Older peers, and what they cost
 
-| Peer | Today | From 0.1.0-alpha.3 |
+| Peer | By default | What lets it in, and the cost |
 |---|---|---|
-| A TLS client without ML-KEM, such as one on OpenSSL before 3.5 | Connects with a classical exchange. Recorded traffic can be read later | Refused, unless the operator starts the service with an option for classical TLS. It warns at every start |
-| A client that knows no ML-DSA | Cannot check a receipt of a log made with `--algorithm ml-dsa-65`. A log made with `es256` serves it, with classical receipts only | Cannot check the receipts. A second, classical receipt for such clients comes with a later version |
-| An issuer that signs with ES256 | Accepted, if the policy has its key and allows the algorithm | Accepted only if the policy names the algorithm for that issuer. The policy is in the log, so everybody sees it |
+| A TLS client without ML-KEM, such as one on OpenSSL before 3.5 | Refused. The service says so on standard error | `scitt-server serve --allow-classical-tls`. Its traffic can be recorded now and read later. The service warns at every start |
+| A client that knows no ML-DSA | Cannot check the receipts | Nothing yet. A second, classical receipt for such clients comes with a later version |
+| An issuer that signs with ES256, for example | Refused | [`--classical-issuer`](@/docs/policy.md#an-issuer-without-ml-dsa). The policy is in the log, so everybody sees it |
+| A service without ML-KEM or ML-DSA | `scitt-client` sends it nothing | `--allow-classical-tls` and `--allow-classical-receipt`, for one call |
 
 What a client does not say is which exchange a connection had. To see it, ask with
 OpenSSL 3.5 or later:

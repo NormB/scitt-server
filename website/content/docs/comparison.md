@@ -25,7 +25,7 @@ project. Each was read at its source on 22 December 2026, in the revision that t
 - Hashes only, checked by the program
 - The policy in the log, signed by an operator
 - A defined answer to a restored backup
-- Post-quantum receipts, required by default from 0.1.0-alpha.3
+- Post-quantum algorithms for receipts, checkpoints and TLS, required by default
 - One program and one file
 
 ## When to take another

@@ -48,9 +48,9 @@ Every command that works on the log runs as `scitt`, never as root: a file that
 root makes there is one that the service cannot open.
 
 ```sh
-scitt-client keygen --algorithm ml-dsa-65 --out issuer.pem >/dev/null
+scitt-client keygen --out issuer.pem >/dev/null
 sudo install -m 0644 issuer.pem.pub /etc/scitt-server/issuer.pub
-sudo -u scitt scitt-server init --algorithm ml-dsa-65 \
+sudo -u scitt scitt-server init \
   --data /var/lib/scitt-server/log --anchor /srv/scitt-anchor/log.anchor \
   --url https://log.example.com \
   --issuer https://issuer.example /etc/scitt-server/issuer.pub

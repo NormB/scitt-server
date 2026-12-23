@@ -19,19 +19,21 @@ An issuer is whoever signs statements. This one signs with ML-DSA-65, a
 [post-quantum](@/docs/post-quantum.md) algorithm:
 
 ```sh
-scitt-client keygen --algorithm ml-dsa-65 --out issuer.pem
+scitt-client keygen --out issuer.pem
 ```
 
 ```text
 {
   "command": "keygen",
   "key": {
+    "post_quantum": true,
     "thumbprint": "<thumbprint>",
     "type": "ml-dsa-65"
   },
   "private_key": "issuer.pem",
   "public_key": "issuer.pem.pub",
-  "result": "ok"
+  "result": "ok",
+  "warnings": []
 }
 ```
 
@@ -41,7 +43,7 @@ service needs `issuer.pem.pub`.
 ## Make a log
 
 ```sh
-scitt-server init --algorithm ml-dsa-65 --data ./log --url http://127.0.0.1:8080 \
+scitt-server init --data ./log --url http://127.0.0.1:8080 \
   --issuer https://issuer.example issuer.pem.pub
 ```
 
@@ -52,8 +54,8 @@ receipt key: <thumbprint>
 Start the service with: scitt-server serve --data ./log
 ```
 
-- `--algorithm ml-dsa-65` is for the receipts. Without it, this version signs
-  them with ES256.
+- The receipts are signed with ML-DSA-65. `--algorithm ml-dsa-87` takes the larger
+  one.
 - `--issuer` names who may register, and with which key. It can be repeated.
 - The URL is also the name of the log in its receipts, for ever. `--name` gives
   it another one.
@@ -65,7 +67,6 @@ ls log
 ```
 
 ```text
-checkpoint-key-ml-dsa-44.pem
 checkpoint-key.pem
 checkpoint-public-keys.txt
 lock

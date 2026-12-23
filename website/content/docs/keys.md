@@ -12,7 +12,7 @@ group = "concepts"
 | Key | File in the directory of the log | Signs | Where it belongs |
 |---|---|---|---|
 | Receipt key | `receipt-key.pem` | Receipts | On the server |
-| Checkpoint key | `checkpoint-key.pem`, and `checkpoint-key-ml-dsa-44.pem` in a log with ML-DSA receipts | Checkpoints | On the server |
+| Checkpoint key | `checkpoint-key.pem`, and `checkpoint-key-ed25519.pem` in a log made with `--classical-checkpoint-key` | Checkpoints | On the server |
 | Operator key | `operator-key.pem` | The policy and each change of it | **Not on the server** |
 | TLS key | Where you put it | The TLS handshake | On the server, or on the proxy |
 
@@ -21,14 +21,15 @@ refuses one that others than its owner can use. No key is ever printed.
 
 ## Algorithms
 
-| Key | With `--algorithm ml-dsa-65` | Without it |
+| Key | Default | With an option of `init` |
 |---|---|---|
-| Receipt | ML-DSA-65 | ES256 |
-| Operator | ML-DSA-65 | ES256 |
-| Checkpoint | Ed25519 and ML-DSA-44 | Ed25519 |
+| Receipt | ML-DSA-65 | ML-DSA-87, with `--algorithm ml-dsa-87` |
+| Operator | ML-DSA-65 | ML-DSA-87, with the same option |
+| Checkpoint | ML-DSA-44 | Ed25519 beside it, with `--classical-checkpoint-key` |
 
-ML-DSA-44 is the only ML-DSA in the checkpoint format of C2SP.
-[Post-quantum](@/docs/post-quantum.md) says what changes with 0.1.0-alpha.3.
+ML-DSA-44 is the only ML-DSA in the checkpoint format of C2SP. Whoever trusts the
+Ed25519 key trusts a classical signature: it is for readers that know nothing
+else. [Post-quantum](@/docs/post-quantum.md) has the reasons.
 
 ## What others need
 
