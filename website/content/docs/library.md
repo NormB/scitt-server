@@ -1,0 +1,93 @@
++++
+title = "Library"
+description = "The crates scitt, scitt-client and scitt-server in a program of your own."
+weight = 44
+
+[extra]
+group = "reference"
++++
+
+| Crate | For | Network and files |
+|---|---|---|
+| [`scitt`](https://docs.rs/scitt) | Making and checking statements, receipts, checkpoints and proofs | None: it opens no socket and no file |
+| [`scitt-client`](https://docs.rs/scitt-client) | Registering over HTTPS. It blocks the calling thread | HTTPS |
+| [`scitt-server`](https://docs.rs/scitt-server) | Running the service inside a program or a test | A directory, and a listener that you give |
+
+They are alphas: each version can change the interface, so depend on one exactly.
+
+```toml
+[dependencies]
+scitt = "=0.1.0-alpha.3"
+scitt-client = { version = "=0.1.0-alpha.2", default-features = false, features = ["aws-lc"] }
+```
+
+## Check a receipt
+
+The examples on this page are those of the crates, where the tests compile them.
+
+```rust
+use scitt::key::PublicKey;
+use scitt::receipt::{Receipt, TrustedLog};
+use scitt::statement::Statement;
+
+/// Checks that the issuer signed the statement and that the log registered
+/// it. Returns the time of registration, by the log's clock.
+fn check(
+    statement: &[u8],
+    receipt: &[u8],
+    issuer: &PublicKey,
+    log: &TrustedLog,
+) -> Result<Option<u64>, scitt::Error> {
+    let statement = Statement::read(statement)?;
+    let statement = statement.verify(issuer)?;
+    let receipt = Receipt::read(receipt)?;
+    let registered = receipt.verify_statement(&statement, log)?;
+    Ok(registered.receipt().registered_at())
+}
+```
+
+## Register a statement
+
+```rust
+use scitt::client::Options;
+use scitt::key::PublicKey;
+use scitt::receipt::TrustedLog;
+use scitt_client::{Client, Roots};
+
+let key = PublicKey::from_pem(&std::fs::read_to_string("service.pem")?)?;
+let log = TrustedLog::with_key(key);
+let client = Client::new("https://log.example", &Roots::Platform)?;
+let registered = client.register(std::fs::read("statement")?, &log, Options::default())?;
+std::fs::write("receipt", registered.receipt())?;
+```
+
+The receipt was checked before you get it. A program with another HTTP library, or
+an asynchronous one, takes the module `client` of `scitt`: it says which request
+to send next, and you send it.
+
+## Modules of scitt
+
+| Module | What it does |
+|---|---|
+| `statement` | Writes, reads and checks signed statements and hash envelopes |
+| `receipt` | Writes, reads and checks receipts |
+| `checkpoint` | Signed checkpoints and the cosignatures of witnesses |
+| `policy` | Which logs and witnesses a caller trusts, and how many are enough |
+| `log_proof` | One file that proves an entry and its position |
+| `client` | The rules of a registration, without a connection |
+| `tree`, `tile` | The Merkle tree, its proofs, and the files that a log serves |
+| `key` | Public keys and algorithms |
+| `signer` | Private keys. Only with the feature `signer` |
+| `ccf` | Receipts of Microsoft's scitt-ccf-ledger. Only with the feature `experimental-ccf` |
+
+## Features
+
+| Crate | Feature | Default | Effect |
+|---|---|---|---|
+| All | `aws-lc` | On | Cryptography from AWS-LC |
+| All | `openssl` | Off | Cryptography from the OpenSSL of the system. Needs the default features off |
+| `scitt` | `signer` | Off | Private keys |
+| `scitt` | `experimental-ccf` | Off | Receipts of scitt-ccf-ledger |
+| `scitt-client` | `cli` | On | The command. Without it the crate is the library alone |
+
+Minimum Rust: 1.85 for `scitt` and `scitt-client`, 1.99 for `scitt-server`.

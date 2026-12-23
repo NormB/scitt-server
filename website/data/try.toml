@@ -16,10 +16,10 @@ cargo install --locked scitt-server@{scitt-server}
 
 [[steps]]
 title = "Make your key, and a log that accepts what you sign with it"
-note = "The log is in the directory log, and its anchor file beside it. A log made with 0.1.0-alpha.1 does not open with this version."
+note = "Both keys are ML-DSA-65, a post-quantum algorithm; without the option, this version makes a log with ES256. The log is in the directory log, and its anchor file beside it. A log made with 0.1.0-alpha.1 does not open with this version."
 code = '''
-scitt-client keygen --algorithm es256 --out issuer.pem
-scitt-server init --data ./log --url http://127.0.0.1:8080 \
+scitt-client keygen --algorithm ml-dsa-65 --out issuer.pem
+scitt-server init --algorithm ml-dsa-65 --data ./log --url http://127.0.0.1:8080 \
   --issuer https://issuer.example issuer.pem.pub
 '''
 

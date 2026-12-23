@@ -15,6 +15,23 @@ A small transparency service that anyone can host, for
 Transparency and Trust. It records signed statements in a log that can only
 grow, and answers with receipts that anyone can check offline.
 
+**Post-quantum first.** Algorithms that are meant to resist quantum computers are
+there today, and required by default from 0.1.0-alpha.3:
+
+| Where | Today, 0.1.0-alpha.2 | From 0.1.0-alpha.3 |
+|---|---|---|
+| Connections | X25519MLKEM768 first; a classical exchange with a peer that does not have it | TLS 1.3 with ML-KEM only |
+| Receipts | ML-DSA-65 with `--algorithm ml-dsa-65`, else ES256 | ML-DSA always |
+| Checkpoints | ML-DSA-44 beside Ed25519, in a log with ML-DSA receipts | ML-DSA-44 always |
+| Issuers | ML-DSA-65 and ML-DSA-87 are accepted, and classical algorithms too | ML-DSA only, unless the signed policy admits a classical algorithm for an issuer |
+
+ML-KEM ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)) protects traffic
+that is recorded today. ML-DSA ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final))
+protects signatures for the years a log lives. The price: larger statements, and
+peers that do not know the algorithms yet.
+[Post-quantum](https://scitt-server.com/docs/post-quantum/) says how to use them
+now and how to serve older peers.
+
 > [!WARNING]
 > **Experimental: do not use it for anything real.** The programs and the format
 > of the log will change, nobody outside the project has reviewed them, and the
@@ -29,9 +46,9 @@ grow, and answers with receipts that anyone can check offline.
 
 | Crate | What it is | Version | Documentation |
 |---|---|---|---|
-| `scitt-server` | The service: one program and one SQLite file | [![crates.io](https://img.shields.io/crates/v/scitt-server)](https://crates.io/crates/scitt-server) | [README](crates/scitt-server/README.md) |
-| `scitt-client` | A command that signs, registers and checks | [![crates.io](https://img.shields.io/crates/v/scitt-client)](https://crates.io/crates/scitt-client) | [README](crates/scitt-client/README.md) |
-| `scitt` | The library under both | [![crates.io](https://img.shields.io/crates/v/scitt)](https://crates.io/crates/scitt) | [README](crates/scitt/README.md) |
+| `scitt-server` | The service: one program and one SQLite file | [![crates.io](https://img.shields.io/crates/v/scitt-server)](https://crates.io/crates/scitt-server) | [Server](https://scitt-server.com/docs/server/) |
+| `scitt-client` | A command that signs, registers and checks | [![crates.io](https://img.shields.io/crates/v/scitt-client)](https://crates.io/crates/scitt-client) | [Client](https://scitt-server.com/docs/client/) |
+| `scitt` | The library under both | [![crates.io](https://img.shields.io/crates/v/scitt)](https://crates.io/crates/scitt) | [Library](https://scitt-server.com/docs/library/) |
 
 **Known limitations:**
 
@@ -43,7 +60,7 @@ grow, and answers with receipts that anyone can check offline.
   start a successor.
 - One process for each log.
 
-The site is [scitt-server.com](https://scitt-server.com/).
+The documentation is at [scitt-server.com](https://scitt-server.com/docs/).
 
 ## What it is for
 
@@ -70,6 +87,8 @@ It is meant for any project that signs statements.
 
 ## What is built
 
+[Status](https://scitt-server.com/docs/status/) has the same with what is not built, and what comes next.
+
 | Part | Today |
 |---|---|
 | Interface | `POST /entries`, `GET /entries/{id}` and the keys, after [draft-ietf-scitt-scrapi-11](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11) |
@@ -90,11 +109,17 @@ Linux or another Unix, Rust 1.99 and a C compiler:
 cargo install --locked scitt-server@0.1.0-alpha.2 scitt-client@0.1.0-alpha.2
 ```
 
-[Try it](https://scitt-server.com/#try) then runs a service and a client on one
-machine. There are no ready-made programs to download.
+There are no ready-made programs to download. Then:
+
+1. [Start a service](https://scitt-server.com/docs/getting-started/) on your machine.
+2. [Register your first statement](https://scitt-server.com/docs/first-statement/) and check its receipt.
+3. [Run it under systemd](https://scitt-server.com/docs/systemd/), with TLS.
 
 ## Documents
 
+- [Documentation](https://scitt-server.com/docs/): guides, concepts and reference
+- [Threat model and limits](https://scitt-server.com/docs/threat-model/)
+- [Other services](https://scitt-server.com/docs/comparison/), and when to take one of them
 - [Design](docs/design.md): what is planned and why
 - [Decisions](docs/decisions.md): options, choices, what a change would cost
 - [Specification](docs/spec.md): the exact rules, with

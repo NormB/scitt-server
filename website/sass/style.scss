@@ -1,172 +1,361 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The scitt-server contributors
-// The one stylesheet. Layout and type follow vcon-server.com, a project of
-// the same family; the paper background and the copper accent are this
-// site's own. Colors follow the reader's system setting.
+// One stylesheet, no inline styles anywhere (the page policy forbids them).
+// Layout, type and surfaces are those of vcon-server.com and sipnab.com, the
+// related projects; the copper accent is this site's own. The colors follow the
+// reader's system setting.
 
-// Inter, one variable file with every weight, under the SIL OFL 1.1
-// (static/fonts/inter/OFL.txt). `optional`: a font that comes late is left
-// out for that view, so nothing on the screen moves.
+// -- Web fonts --
+// Both are files of this site, under the SIL OFL 1.1 beside them: Inter as one
+// variable file with every weight, and JetBrains Mono 400. `font-display:
+// optional`: a font that is late is not used for that page view, so nothing on
+// the screen moves when it lands; base.html preloads Inter.
 @font-face {
   font-family: "Inter";
   font-weight: 100 900;
   font-display: optional;
   src: url("fonts/inter/inter-latin-wght-normal.woff2") format("woff2");
 }
+@font-face {
+  font-family: "JetBrains Mono";
+  font-weight: 400;
+  font-display: optional;
+  src: url("fonts/jetbrains-mono/jetbrains-mono-latin-400-normal.woff2") format("woff2");
+}
 
-// Text colors have a contrast of at least 4.5:1 on --bg, --panel and
-// --code; --edge, the border of a control, at least 3:1.
 :root {
-  --bg: #fbf9f4;
-  --panel: #f3efe5;
-  --code: #f1ece0;
-  --fg: #1d2129;
-  --muted: #565b66;
-  --line: #ddd6c6;
-  --edge: #857c69;
+  --bg: #ffffff;
+  --fg: #0f172a;
+  --muted: #475569;
+  --line: #e2e8f0;
+  // The edge of a control (the search box, a button): 3:1 or more against
+  // the page, which --line, a divider, is not (WCAG 1.4.11).
+  --edge: #64748b;
+  --panel: #f6f8fa;
+  --raised: #ffffff;
   --accent: #93420c;
-  --accent-strong: #6f3008;
-  --on-accent: #ffffff;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --accent-hover: #6f3008;
+  --accent-fg: #ffffff;
+  --code-bg: #f1f5f9;
+  --frame-bar: #e2e8f0;
+  --wash: rgba(147, 66, 12, 0.07);
+  // A warning: that this is experimental. --fg on --warn-bg is 16:1,
+  // --warn-label on it 8:1, and --warn-edge 4.5:1 against it and the page.
+  --warn-bg: #fef3c7;
+  --warn-edge: #b45309;
+  --warn-label: #7c2d12;
+  --shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 4px 16px rgba(15, 23, 42, 0.06);
+  --radius: 10px;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
+// The dark theme: the background and surfaces of the related sites, with this
+// site's copper. Every text color is 4.5:1 or more on --bg, --panel and --raised.
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #12100d;
-    --panel: #1b1814;
-    --code: #1f1b16;
-    --fg: #ebe7df;
-    --muted: #b1a999;
-    --line: #38322a;
-    --edge: #8f8573;
+    --bg: #0a0e14;
+    --fg: #e6e8eb;
+    --muted: #a3adbb;
+    --line: #232b37;
+    --edge: #8a95a5;
+    --panel: #10161f;
+    --raised: #151c27;
     --accent: #f0ad72;
-    --accent-strong: #f8cda5;
-    --on-accent: #1a120a;
+    --accent-hover: #f8cda5;
+    --accent-fg: #0a0e14;
+    --code-bg: #0f151e;
+    --frame-bar: #1a2230;
+    --wash: rgba(240, 173, 114, 0.09);
+    --warn-bg: #2b2111;
+    --warn-edge: #f59e0b;
+    --warn-label: #fcd34d;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 6px 20px rgba(0, 0, 0, 0.35);
   }
 }
-
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
-body { margin: 0; background: var(--bg); color: var(--fg); font: 1rem/1.65 var(--sans); }
-h1, h2, h3 { line-height: 1.2; letter-spacing: -0.015em; text-wrap: balance; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.65 var(--sans); font-feature-settings: "cv11", "ss01"; -webkit-font-smoothing: antialiased; }
+h1, h2, h3, h4 { line-height: 1.25; letter-spacing: -0.015em; }
 a { color: var(--accent); text-underline-offset: 0.18em; }
-a:hover { color: var(--accent-strong); }
+a:hover { color: var(--accent-hover); }
+code, pre { font-family: var(--mono); font-size: 0.875em; }
+code { background: var(--code-bg); padding: 0.1em 0.35em; border-radius: 5px; border: 1px solid var(--line); }
+// A long name or token in running text wraps rather than widening the page
+// (WCAG 1.4.10 reflow at 320 px); code blocks and tables scroll instead.
+:not(pre) > code { overflow-wrap: anywhere; }
+pre { background: var(--code-bg); padding: 0.9rem 1rem; border: 1px solid var(--line); border-radius: var(--radius); overflow-x: auto; line-height: 1.55; }
+pre code { background: none; padding: 0; border: 0; font-size: inherit; }
+table { border-collapse: collapse; width: 100%; margin: 1.25rem 0; display: block; overflow-x: auto; font-size: 0.95rem; }
+th, td { text-align: left; vertical-align: top; padding: 0.5rem 0.7rem; border-bottom: 1px solid var(--line); }
+th { font-weight: 600; background: var(--panel); }
+td:first-child code { white-space: nowrap; }
+blockquote { margin: 1.25rem 0; padding: 0.75rem 1.1rem; border-left: 4px solid var(--accent); background: var(--panel); border-radius: 0 var(--radius) var(--radius) 0; }
+blockquote p { margin: 0.4rem 0; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-main:focus { outline: none; }
-code, pre { font-family: var(--mono); font-size: 0.9em; }
-code { background: var(--code); border-radius: 4px; padding: 0.1em 0.3em; overflow-wrap: anywhere; }
-pre { background: var(--code); border: 1px solid var(--line); border-radius: 8px; padding: 0.9rem 1rem; overflow-x: auto; line-height: 1.5; }
-pre code { background: none; padding: 0; overflow-wrap: normal; }
-
+pre:focus-visible, table:focus-visible { outline-offset: 0; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .skip { position: absolute; left: -999px; }
-.skip:focus { left: 1rem; top: 0.5rem; padding: 0.5rem 0.8rem; background: var(--bg); z-index: 1; }
+.skip:focus { left: 1rem; top: 1rem; background: var(--bg); padding: 0.5rem; z-index: 10; }
 
-.top { border-bottom: 1px solid var(--line); }
-.top-inner, .page, .foot-inner { max-width: 72rem; margin: 0 auto; padding: 0 1.25rem; }
-.top-inner { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1.5rem; padding-top: 0.6rem; padding-bottom: 0.6rem; }
-.name { display: inline-flex; align-items: center; gap: 0.55rem; min-height: 2.75rem; color: var(--fg); font-size: 1.1rem; font-weight: 700; text-decoration: none; }
-.top-nav { display: flex; flex-wrap: wrap; margin: 0 -0.6rem; }
-.top-nav a { display: inline-flex; align-items: center; min-height: 2.75rem; padding: 0 0.6rem; color: var(--muted); font-weight: 500; text-decoration: none; }
-.top-nav a:hover { color: var(--fg); text-decoration: underline; }
-.top-nav a[aria-current] { color: var(--fg); box-shadow: inset 0 -3px var(--accent); }
+// The header stays pinned only where it is one row. Where it wraps it would
+// cover a third of a phone screen, so it scrolls away with the page; where it
+// is pinned, scroll-padding keeps a focused element or a link target below it
+// (WCAG 2.4.11). Its name, six links and the search box did not fit one row
+// of 900 px in every system font, so it is pinned from 64rem (1024 px), and
+// site-tests holds it to one row there.
+.top { border-bottom: 1px solid var(--line); background: var(--bg); z-index: 5; }
+@media (min-width: 64rem) {
+  html { scroll-padding-top: 5rem; }
+  .top { position: sticky; top: 0; }
+}
+.top-inner { max-width: 80rem; margin: 0 auto; padding: 0.6rem 1rem; display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; align-items: center; }
+.name { display: flex; align-items: center; gap: 0.5rem; font-weight: 700; color: var(--fg); text-decoration: none; font-size: 1.1rem; letter-spacing: -0.01em; }
+.name:hover { color: var(--fg); }
+.top-nav { display: flex; flex-wrap: wrap; gap: 0.15rem; }
+.top-nav a { display: inline-flex; align-items: center; min-height: 2.25rem; padding: 0.25rem 0.65rem; border-radius: 6px; color: var(--muted); text-decoration: none; font-weight: 500; font-size: 0.95rem; }
+.top-nav a:hover { color: var(--fg); background: var(--panel); }
+// Shown only on a narrow screen with JavaScript (below); js/nav.js works it.
+.top-nav-toggle { display: none; }
+.search { position: relative; margin-left: auto; }
+.search input { font: inherit; font-size: 0.95rem; padding: 0.4rem 0.7rem; border: 1px solid var(--edge); border-radius: 8px; background: var(--panel); color: var(--fg); width: 14rem; max-width: 70vw; }
+.search-results { position: absolute; right: 0; top: 2.6rem; width: 26rem; max-width: 90vw; margin: 0; padding: 0.3rem; list-style: none; background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2); z-index: 6; }
+.search-results li { padding: 0.45rem 0.6rem; border-radius: 6px; }
+.search-results li:hover { background: var(--panel); }
+.search-results li span { display: block; color: var(--muted); font-size: 0.85rem; }
+.search-results .none { color: var(--muted); }
 
-.foot { margin-top: 5rem; border-top: 1px solid var(--line); background: var(--panel); color: var(--muted); font-size: 0.95rem; }
-.foot-inner { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1rem 3rem; padding-top: 1.75rem; padding-bottom: 2rem; }
-.foot p { margin: 0; max-width: 34rem; }
-.foot ul { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; margin: 0; padding: 0; list-style: none; }
+// The page's content, under the strip, which is as wide as the window.
+.page { max-width: 80rem; margin: 0 auto; padding: 1rem; }
+// Experimental, in the warning colors: the strip under the header on every page.
+// A link in it takes the text's color and is underlined: the accent on this background is too near 4.5:1.
+.warn-strip { background: var(--warn-bg); color: var(--fg); }
+.warn-strip a { color: inherit; font-weight: 600; }
+.warn-strip { display: flex; justify-content: center; gap: 0.5rem; margin: 0; padding: 0.5rem 1rem; border-bottom: 1px solid var(--warn-edge); font-size: 0.92rem; line-height: 1.45; }
+.warn-strip .icon { flex: none; width: 1.2rem; height: 1.2rem; margin-top: 0.05rem; color: var(--warn-label); }
+.warn-strip-label { color: var(--warn-label); font-weight: 700; }
 
-// The front page.
-.hero { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 2rem 4rem; align-items: center; padding: 4.5rem 0 1rem; }
-.status { margin: 0 0 1.5rem; padding: 0.6rem 0.9rem; border-left: 4px solid var(--accent); background: var(--panel); font-weight: 600; }
-.hero h1 { margin: 0 0 1.25rem; font-size: clamp(2.1rem, 5.5vw, 3.4rem); line-height: 1.08; letter-spacing: -0.03em; }
-.lead { margin: 0; color: var(--muted); font-size: 1.15rem; }
-.cta { display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 2rem 0 0; }
-.button { display: inline-flex; align-items: center; min-height: 2.75rem; padding: 0.4rem 1.2rem; border: 1px solid var(--edge); border-radius: 6px; color: var(--fg); font-weight: 600; text-decoration: none; }
-.button:hover { border-color: var(--accent); color: var(--fg); text-decoration: underline; }
-.button-primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
-.button-primary:hover { background: var(--accent-strong); color: var(--on-accent); }
+.foot { border-top: 1px solid var(--line); background: var(--panel); color: var(--muted); font-size: 0.94rem; padding: 3rem 1rem 1.5rem; margin-top: 5rem; }
+.foot-inner { max-width: 80rem; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr)); gap: 2rem; }
+.foot-brand p { margin: 0.6rem 0 0; max-width: 24rem; }
+.foot-group h2 { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--fg); margin: 0 0 0.6rem; }
+.foot-group ul { list-style: none; margin: 0; padding: 0; }
+.foot-group li { margin: 0; }
+.foot-group a { display: inline-block; padding: 0.28rem 0; color: var(--muted); text-decoration: none; }
+.foot-group a:hover { color: var(--fg); text-decoration: underline; }
+.foot-credit { max-width: 80rem; margin: 2rem auto 0; padding-top: 1rem; border-top: 1px solid var(--line); }
+.foot-credit a { color: var(--muted); }
+.narrow { max-width: 44rem; margin: 3rem auto; }
 
+// Buttons, used on the home page and the documentation's index.
+.button { display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; min-height: 2.75rem; padding: 0.55rem 1.3rem; border-radius: 8px; background: var(--raised); color: var(--fg); text-decoration: none; font-weight: 600; border: 1px solid var(--edge); }
+.button:hover { color: var(--fg); border-color: var(--accent); background: var(--wash); }
+.button-primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.button-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--accent-fg); box-shadow: var(--shadow); }
+
+// The home page.
+.hero { text-align: center; padding: 3.5rem 1rem 2.5rem; margin: 0 -1rem; background: radial-gradient(ellipse 70% 60% at 50% 0%, var(--wash) 0%, transparent 70%); }
+.hero-mark { display: block; margin: 0 auto 1.25rem; border-radius: 18px; box-shadow: 0 0 0 1px var(--line), var(--shadow); }
+.eyebrow { display: inline-flex; flex-wrap: wrap; justify-content: center; gap: 0.2rem 0.5rem; margin: 0 0 1rem; padding: 0.25rem 0.85rem; border: 1px solid var(--line); border-radius: 999px; background: var(--raised); color: var(--muted); font-size: 0.85rem; font-weight: 500; }
+.hero .notice strong { color: var(--fg); }
+.hero h1 { font-size: clamp(2rem, 5.5vw, 3.4rem); line-height: 1.08; letter-spacing: -0.03em; margin: 0 auto 1rem; max-width: 50rem; }
+.lead { font-size: 1.15rem; color: var(--muted); }
+.hero .lead { max-width: 42rem; margin: 0 auto; font-size: clamp(1.05rem, 2.2vw, 1.25rem); line-height: 1.55; }
+.hero .notice { max-width: 42rem; margin: 0.9rem auto 0; font-size: 0.92rem; color: var(--muted); }
+.cta { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0.75rem; margin: 2rem 0 0; }
+// One command, under the buttons.
+.quick { max-width: 34rem; margin: 1.75rem auto 0; text-align: left; }
+.quick-label { margin: 0 0 0.35rem; font-size: 0.85rem; font-weight: 600; color: var(--muted); }
+.quick pre { margin: 0; font-size: 0.95rem; box-shadow: var(--shadow); }
+.quick pre code::before { content: "$ "; color: var(--muted); }
+.quick-note { margin: 0.45rem 0 0; font-size: 0.88rem; color: var(--muted); }
+.badges { list-style: none; padding: 0; margin: 1.5rem 0 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; }
+.badges a { display: inline-flex; align-items: center; min-height: 2rem; padding: 0.25rem 0.85rem; border: 1px solid var(--line); border-radius: 999px; background: var(--raised); color: var(--fg); text-decoration: none; font-size: 0.86rem; font-weight: 500; }
+.badges a::before { content: ""; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--accent); margin-right: 0.5rem; }
+.badges a:hover { border-color: var(--accent); color: var(--fg); }
+.home-section { max-width: 68rem; margin: 5rem auto 0; }
+.home-section > h2 { font-size: clamp(1.5rem, 3.4vw, 2.1rem); letter-spacing: -0.025em; margin: 0 0 0.6rem; }
+.section-lead { margin: 0 0 1.5rem; max-width: 46rem; color: var(--muted); font-size: 1.08rem; }
+.intro > p, .intro > blockquote { max-width: 52rem; }
+.intro > h2 { font-size: clamp(1.4rem, 3vw, 1.8rem); margin: 2.5rem 0 0.75rem; }
+// Who it is for: the list under its heading, as four cards.
+.intro #who-it-is-for + ul { list-style: none; padding: 0; margin: 1rem 0 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.9rem; }
+.intro #who-it-is-for + ul > li { margin: 0; padding: 1rem 1.1rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); font-size: 0.96rem; }
+.intro #who-it-is-for + ul > li > strong:first-child { font-size: 1.02rem; }
+.feature-grid { list-style: none; padding: 0; margin: 1.5rem 0 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+.feature { display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 1.35rem; transition: border-color 0.15s; }
+.feature:hover { border-color: var(--accent); }
+.feature h3 { font-size: 1.06rem; margin: 0.85rem 0 0.4rem; }
+.feature p { margin: 0 0 0.9rem; color: var(--muted); font-size: 0.95rem; flex: 1; }
+.feature > a { font-weight: 600; text-decoration: none; }
+.feature > a::after { content: " \2192"; }
+.feature > a:hover { text-decoration: underline; }
+.feature-icon { display: inline-flex; align-items: center; justify-content: center; width: 2.6rem; height: 2.6rem; border-radius: 10px; background: var(--wash); color: var(--accent); }
+// Get started: three numbered steps, each a card that links its page.
+.path { list-style: none; padding: 0; margin: 1.5rem 0 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; counter-reset: path; }
+.path > li { counter-increment: path; display: flex; flex-direction: column; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 1.25rem; }
+.path h3, .path .path-name { display: flex; font-weight: 700; line-height: 1.25; align-items: center; gap: 0.6rem; margin: 0 0 0.5rem; font-size: 1.08rem; }
+.path h3::before, .path .path-name::before { content: counter(path); display: inline-flex; align-items: center; justify-content: center; flex: none; width: 1.9rem; height: 1.9rem; border-radius: 50%; background: var(--accent); color: var(--accent-fg); font-size: 0.95rem; }
+.path p { margin: 0 0 0.9rem; color: var(--muted); font-size: 0.95rem; }
+.path pre { margin: 0 0 0.9rem; font-size: 0.82rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.path > li > a:last-child { margin-top: auto; font-weight: 600; text-decoration: none; }
+.path > li > a:last-child::after { content: " \2192"; }
+.path > li > a:last-child:hover { text-decoration: underline; }
+.path-title { margin: 1.5rem 0 0; }
+.doc .path { margin-bottom: 1rem; }
+// Two panels side by side.
+.panels { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; margin-top: 1.5rem; }
+.panel { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 1.4rem 1.5rem; }
+.panel > h3 { font-size: 1.15rem; margin: 0 0 0.8rem; }
+.panel > p, .panel li { font-size: 0.96rem; }
+.panel ul { margin: 0; padding-left: 1.2rem; }
+.panel li { margin: 0 0 0.6rem; }
+// The proof that a receipt carries, drawn.
 .tree { margin: 0; }
-.tree svg { display: block; width: 100%; max-width: 26rem; margin: 0 auto; }
-.tree figcaption { max-width: 26rem; margin: 0.5rem auto 0; color: var(--muted); font-size: 0.92rem; }
+.tree svg { display: block; width: 100%; max-width: 24rem; margin: 0 auto; }
+.tree figcaption { margin: 0.5rem 0 0; color: var(--muted); font-size: 0.92rem; }
 .tree text { fill: var(--fg); font: 600 14px var(--sans); text-anchor: middle; }
-.tree .on-root { fill: var(--on-accent); }
+.tree .on-root { fill: var(--accent-fg); }
 .edge path { fill: none; stroke: var(--edge); stroke-width: 1.5; }
 .edge.on path { stroke: var(--accent); stroke-width: 4; stroke-linejoin: round; }
-.node rect { fill: var(--panel); stroke: var(--edge); stroke-width: 1.5; }
+.node rect { fill: var(--raised); stroke: var(--edge); stroke-width: 1.5; }
 .node .given { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 5 3; }
-.node .on { fill: var(--panel); stroke: var(--accent); stroke-width: 3; }
+.node .on { stroke: var(--accent); stroke-width: 3; }
 .node .root { fill: var(--accent); stroke: var(--accent); }
-
-.page > section, .split { margin-top: 4rem; }
-.page > .hero { margin-top: 0; }
-.page h2 { margin: 0 0 1rem; font-size: 1.6rem; }
-// One column for each crate. The circle fills from planned to released; the
-// words beside it say the same.
-.state { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.5rem 2.5rem; margin: 1.75rem 0 0; padding: 0; list-style: none; }
-.state li { padding-top: 1rem; border-top: 1px solid var(--line); }
-.state h3 { margin: 0; font-size: 1.15rem; }
-.state h3 code { font-size: 0.85em; }
-.state p { margin: 0.4rem 0 0; color: var(--muted); }
-.state .tag { display: flex; align-items: center; gap: 0.5rem; margin: 0.2rem 0 0; color: var(--fg); font-weight: 600; }
+// The state of each crate. The circle fills from planned to released; the words
+// beside it say the same.
+.feature .tag { display: flex; flex: none; align-items: center; gap: 0.5rem; margin: 0 0 0.6rem; color: var(--fg); font-weight: 600; }
 .tag::before { content: ""; flex: none; width: 0.85rem; height: 0.85rem; border: 2px solid var(--accent); border-radius: 50%; }
-.planned .tag::before { border-color: var(--edge); }
 .building .tag::before { background: conic-gradient(var(--accent) 25%, transparent 0); }
 .alpha .tag::before { background: conic-gradient(var(--accent) 50%, transparent 0); }
 .released .tag::before { background: var(--accent); }
-.try { max-width: 46rem; margin: 1.5rem 0; padding-left: 1.5rem; }
-.try li { margin: 0 0 1.5rem; padding-left: 0.25rem; }
-.try li::marker { font-weight: 700; }
-.try h3 { margin: 0 0 0.5rem; font-size: 1.05rem; }
-.try pre { margin: 0; }
-.try p { margin: 0.5rem 0 0; color: var(--muted); }
-.split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3rem 4rem; }
-.split h3 { margin: 1.75rem 0 0.5rem; font-size: 1.05rem; }
-.split ul:not(.links) { margin: 0; padding-left: 1.2rem; }
-.split ul:not(.links) li { margin: 0 0 0.9rem; }
-.links { margin: 0; padding: 0; list-style: none; }
-.links li { padding: 0.55rem 0; border-bottom: 1px solid var(--line); }
-.links a { font-weight: 600; }
-.links span { display: block; color: var(--muted); font-size: 0.95rem; }
-.today { max-width: 44rem; }
+.steps { list-style: none; padding: 0; margin: 1.25rem 0; display: grid; gap: 1rem; counter-reset: step; }
+.code-frame { counter-increment: step; border: 1px solid var(--line); border-radius: var(--radius); background: var(--code-bg); overflow: hidden; min-width: 0; }
+.code-title { margin: 0; padding: 0.5rem 1rem; font-size: 0.9rem; font-weight: 600; background: var(--frame-bar); }
+.code-title::before { content: counter(step) ". "; color: var(--muted); }
+.code-frame pre { margin: 0; border: 0; border-radius: 0; }
+// The frame clips what is drawn outside it (its rounded corners), so a
+// framed block draws its focus ring inside itself.
+.code-frame pre:focus-visible { outline-offset: -3px; }
+.code-note { margin: 0; padding: 0 1rem 0.9rem; color: var(--muted); font-size: 0.92rem; }
+// The closing call to action.
+.closing { text-align: center; padding: 2.5rem 1.5rem; background: radial-gradient(ellipse 80% 90% at 50% 100%, var(--wash) 0%, transparent 70%), var(--panel); border: 1px solid var(--line); border-radius: 16px; }
+.closing > h2 { margin: 0 0 0.5rem; }
+.closing > p { margin: 0 auto; max-width: 38rem; color: var(--muted); }
 
-// The documents.
-.doc { display: grid; grid-template-columns: minmax(0, 46rem) minmax(0, 15rem); justify-content: space-between; gap: 0 3rem; padding-top: 2.5rem; }
-.doc article { grid-column: 1; grid-row: 1; min-width: 0; }
-.doc h1 { margin: 0 0 1.5rem; font-size: clamp(1.9rem, 4.5vw, 2.6rem); letter-spacing: -0.025em; }
-.doc h2 { margin: 3rem 0 1rem; padding-top: 1rem; border-top: 1px solid var(--line); font-size: 1.5rem; }
-.doc h3 { margin: 2rem 0 0.75rem; font-size: 1.2rem; }
-.doc blockquote { margin: 1.25rem 0; padding: 0.1rem 1.25rem; border-left: 4px solid var(--line); }
-.toc-wide { grid-column: 2; grid-row: 1; position: sticky; top: 1.5rem; align-self: start; max-height: calc(100vh - 3rem); overflow-y: auto; font-size: 0.92rem; }
-.toc-wide p { margin: 0 0 0.4rem; font-weight: 600; }
-.toc-wide ul, .toc-narrow ul { margin: 0; padding: 0; list-style: none; }
-.toc-wide a { display: block; padding: 0.25rem 0; color: var(--muted); text-decoration: none; }
-.toc-wide a:hover { color: var(--accent); text-decoration: underline; }
-// The box scrolls and would cut a ring drawn outside a link.
-.toc-wide a:focus-visible { outline-offset: -3px; }
-.toc-narrow { display: none; margin: 0 0 1.75rem; border: 1px solid var(--edge); border-radius: 6px; }
-.toc-narrow summary { padding: 0.6rem 0.9rem; font-weight: 600; cursor: pointer; }
-.toc-narrow ul { padding: 0 0.9rem 0.6rem; }
-.toc-narrow a { display: block; padding: 0.4rem 0; }
-.table { margin: 1.25rem 0; overflow-x: auto; }
-table { width: 100%; border-collapse: collapse; font-size: 0.94rem; line-height: 1.5; }
-th, td { padding: 0.5rem 0.9rem 0.5rem 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
-th { border-bottom-color: var(--edge); font-weight: 600; }
-td code { overflow-wrap: normal; }
-.source { margin-top: 3.5rem; color: var(--muted); font-size: 0.92rem; }
-.missing { padding-top: 4rem; min-height: 40vh; }
+// The copy button js/copy.js adds to each code block.
+.code-wrap { position: relative; }
+// Room for the button at the end of the first line.
+.code-wrap > pre { padding-right: 4.75rem; }
+.copy { position: absolute; top: 0.45rem; right: 0.45rem; min-width: 3.6rem; min-height: 1.9rem; padding: 0.15rem 0.6rem; font: 500 0.78rem var(--sans); color: var(--fg); background: var(--raised); border: 1px solid var(--edge); border-radius: 6px; cursor: pointer; opacity: 0.85; }
+.copy:hover, .copy:focus-visible { opacity: 1; border-color: var(--accent); }
+.code-wrap:hover .copy { opacity: 1; }
+.code-frame .copy:focus-visible { outline-offset: -3px; }
 
-@media (max-width: 62rem) {
-  .doc { grid-template-columns: minmax(0, 46rem); justify-content: center; }
-  .doc article { grid-row: auto; }
-  .toc-wide { display: none; }
-  .toc-narrow { display: block; }
+// The documentation: the sidebar, the page, and on a wide screen the
+// headings of the page beside it.
+.doc-layout { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: 2.5rem; }
+.doc-sidebar { position: sticky; top: 1rem; align-self: start; max-height: calc(100vh - 2rem); overflow-y: auto; font-size: 0.93rem; padding-right: 0.25rem; }
+// Under the header, where the header is pinned.
+@media (min-width: 64rem) {
+  .doc-sidebar { top: 4.5rem; max-height: calc(100vh - 5rem); }
 }
-@media (max-width: 48rem) {
-  .hero, .split, .state { grid-template-columns: minmax(0, 1fr); }
+.doc-nav ul { list-style: none; padding: 0; margin: 0 0 1rem; }
+.doc-nav li a { display: block; padding: 0.22rem 0.6rem; border-radius: 6px; color: var(--muted); text-decoration: none; border-left: 2px solid transparent; }
+.doc-nav li a:hover { color: var(--fg); background: var(--panel); }
+.doc-nav li a[aria-current="page"] { color: var(--fg); background: var(--wash); border-left-color: var(--accent); font-weight: 600; }
+.doc-nav-title { font-weight: 600; margin: 0.5rem 0; }
+// Beside the page the sidebar scrolls, so its box cuts whatever is drawn
+// outside it; a link at its edge draws its focus ring inside itself.
+.doc-nav a:focus-visible { outline-offset: -3px; }
+// Shown only on a narrow screen with JavaScript (below); js/nav.js works it.
+.doc-nav-toggle { display: none; }
+.doc-nav-group { font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--fg); margin: 1.1rem 0 0.35rem; padding: 0 0.6rem; }
+.doc-nav-title a { color: var(--fg); text-decoration: none; }
+.doc { min-width: 0; }
+.doc > header, .doc > .toc, .doc-body, .doc-foot { max-width: 48rem; }
+.doc h1 { margin: 0.4rem 0 0.75rem; font-size: clamp(1.8rem, 4vw, 2.4rem); letter-spacing: -0.025em; }
+.doc-body { font-size: 1.02rem; }
+.doc-body h2 { margin-top: 2.6rem; padding-top: 0.6rem; border-top: 1px solid var(--line); font-size: 1.5rem; }
+.doc-body h3 { margin-top: 1.8rem; font-size: 1.2rem; }
+.doc-body li { margin: 0.25rem 0; }
+.crumbs { margin: 0.25rem 0 0; color: var(--muted); font-size: 0.88rem; }
+.crumbs a { color: var(--muted); text-decoration: none; }
+.crumbs a:hover { color: var(--accent); text-decoration: underline; }
+.crumbs span[aria-hidden] { margin: 0 0.35rem; }
+.toc { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 0.7rem 1rem; margin: 1rem 0 1.5rem; font-size: 0.92rem; }
+.toc p { margin: 0 0 0.3rem; font-weight: 600; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em; }
+.toc ul { margin: 0; padding-left: 1.1rem; columns: 2; column-gap: 2rem; }
+.toc li { break-inside: avoid; margin: 0.15rem 0; }
+.toc a { color: var(--muted); text-decoration: none; }
+.toc a:hover { color: var(--accent); text-decoration: underline; }
+// On a wide screen the headings sit beside the page, pinned under the
+// header as the page scrolls.
+@media (min-width: 84rem) {
+  .doc-with-toc { display: grid; grid-template-columns: minmax(0, 48rem) 14rem; column-gap: 3rem; align-items: start; }
+  .doc-with-toc > header, .doc-with-toc > .doc-body, .doc-with-toc > .doc-foot { grid-column: 1; }
+  .doc-with-toc > .toc { grid-column: 2; grid-row: 1 / span 3; position: sticky; top: 5rem; max-height: calc(100vh - 6rem); overflow-y: auto; margin: 0.5rem 0 0; background: none; border: 0; border-left: 1px solid var(--line); border-radius: 0; padding: 0 0 0 1rem; }
+  .doc-with-toc > .toc ul { columns: 1; padding-left: 0; list-style: none; }
+  .doc-with-toc > .toc a:focus-visible { outline-offset: -3px; }
+}
+.pager { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; margin-top: 3rem; }
+.pager a { display: block; padding: 0.8rem 1rem; border: 1px solid var(--line); border-radius: var(--radius); text-decoration: none; color: var(--fg); background: var(--panel); }
+.pager a:hover { border-color: var(--accent); color: var(--fg); }
+.pager span { display: block; color: var(--muted); font-size: 0.82rem; }
+.pager strong { color: var(--accent); }
+.pager-next { grid-column: 2; text-align: right; }
+.doc-source { margin-top: 2rem; color: var(--muted); font-size: 0.85rem; }
+.doc-source a { overflow-wrap: anywhere; }
+.cards { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: 0.8rem; }
+.cards a { display: block; height: 100%; padding: 0.95rem 1.05rem; border: 1px solid var(--line); border-radius: var(--radius); text-decoration: none; color: var(--fg); background: var(--panel); transition: border-color 0.15s; }
+.cards a:hover { border-color: var(--accent); color: var(--fg); }
+.cards strong { display: block; margin-bottom: 0.3rem; }
+.cards span { color: var(--muted); font-size: 0.92rem; }
+
+@media (prefers-reduced-motion: reduce) {
+  .feature, .cards a { transition: none; }
+}
+@media (max-width: 60rem) {
+  .feature-grid, .path { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .panels { grid-template-columns: minmax(0, 1fr); }
+  .foot-inner { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .foot-brand { grid-column: 1 / -1; }
+}
+@media (max-width: 40rem) {
+  .feature-grid, .path, .intro #who-it-is-for + ul { grid-template-columns: minmax(0, 1fr); }
+  .foot-inner { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; }
   .hero { padding-top: 2rem; }
-  .page > section, .split { margin-top: 3rem; }
-  .foot { margin-top: 3.5rem; }
-  // Columns stay wide enough to read; the box around the table scrolls.
-  th, td { min-width: 8.5rem; }
+  .hero-mark { width: 56px; height: 56px; border-radius: 12px; margin-bottom: 1rem; }
+  .eyebrow { font-size: 0.8rem; }
+  .home-section { margin-top: 3.5rem; }
+  // Columns stay wide enough to read; the table scrolls.
+  th, td { min-width: 9rem; }
+  .pager { grid-template-columns: minmax(0, 1fr); }
+  .pager-next { grid-column: 1; }
+}
+@media (max-width: 52rem) {
+  // The header's links folded behind one button, as the sidebar's are.
+  // Without JavaScript there is no .js class: the links show, the button
+  // does not.
+  .js .top-nav-toggle:not([hidden]) { display: inline-flex; align-items: center; gap: 0.45rem; order: 2; margin-left: auto; min-height: 2.5rem; padding: 0.3rem 0.8rem; font: inherit; font-weight: 600; color: var(--fg); background: var(--panel); border: 1px solid var(--edge); border-radius: 8px; cursor: pointer; }
+  .js .top-nav-toggle::after { content: "+"; font-family: var(--mono); color: var(--muted); }
+  .js .top-nav-toggle[aria-expanded="true"]::after { content: "\2212"; }
+  .js .top-nav { display: none; order: 3; width: 100%; }
+  .js .top-nav.is-open { display: flex; flex-direction: column; gap: 0; }
+  .js .top-nav.is-open a { min-height: 2.75rem; }
+  .js .search { order: 4; }
+  .doc-layout { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+  // overflow: visible, or the scrolling box the sidebar is beside the page
+  // would cut the focus ring of the button and of the links at its edge.
+  .doc-sidebar { position: static; max-height: none; overflow: visible; border-bottom: 1px solid var(--line); padding-bottom: 0.5rem; }
+  .doc-nav ul { display: flex; flex-wrap: wrap; gap: 0.2rem; margin-bottom: 0.4rem; }
+  // The sidebar's links folded behind one button, so the page comes first.
+  .js .doc-nav-toggle:not([hidden]) { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 2.75rem; padding: 0.4rem 0.8rem; font: inherit; font-weight: 600; color: var(--fg); background: var(--panel); border: 1px solid var(--edge); border-radius: 8px; cursor: pointer; }
+  .js .doc-nav-toggle::after { content: "+"; font-family: var(--mono); color: var(--muted); }
+  .js .doc-nav-toggle[aria-expanded="true"]::after { content: "\2212"; }
+  .js .doc-nav-links { display: none; }
+  .js .doc-nav-links.is-open { display: block; margin-top: 0.5rem; }
+  .doc-nav-group { margin-top: 0.5rem; }
+  .toc ul { columns: 1; }
+  .search { margin-left: 0; width: 100%; }
+  .search input { width: 100%; max-width: none; }
 }

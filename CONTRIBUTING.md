@@ -73,7 +73,7 @@ An entry is an outline for somebody who decides whether to take a new version:
   - Effect: `GET /tlog/1/checkpoint/{size}` answers with it.
   - Do: Nothing.
   - Limit: Only sizes that the log had after a registration.
-  - Docs: [Server](crates/scitt-server/README.md)
+  - Docs: [Checkpoints](https://scitt-server.com/docs/checkpoints/)
 ```
 
 - The lead is one bold sentence of at most 15 words, and names the crate.
@@ -88,9 +88,10 @@ in an older form stay as they are.
 ## The website
 
 `website/` holds the site scitt-server.com, built with
-[Zola](https://www.getzola.org/). Its pages for the specification, the design
-and the decisions are made from `docs/`, so change them there. To build and
-check it, then look at it:
+[Zola](https://www.getzola.org/). The guides and the reference are in
+`website/content/docs/`. The pages for the specification, the design, the decisions
+and the changelog are made from `docs/` and `CHANGELOG.md`, so change them there. To
+build and check it, then look at it:
 
 ```sh
 scripts/tools.sh ~/.local/bin zola
@@ -98,7 +99,13 @@ python3 -I scripts/website.py build
 zola --root website serve
 ```
 
-The site has no script, no inline style and nothing loaded from another site.
+The site has no inline script or style, and loads nothing from another site.
+
+The pages describe the published versions. Each command on them is run by
+`scripts/try_it.py`, which also compares what it prints, and the tables of options
+with `--help`; the script says how a page marks a command that is special. The
+workflow "Commands of the docs" runs it for each change of the pages. Say what a
+later version will do as "from" that version.
 
 ## Signing off commits
 

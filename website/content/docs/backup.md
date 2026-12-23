@@ -1,0 +1,145 @@
++++
+title = "Backup and the anchor file"
+description = "Copy the log while it runs, restore it, and why an older copy must never go on as the log."
+weight = 25
+
+[extra]
+group = "how-to"
++++
+
+**An older copy must never go on as the log.** It would give the places of lost
+entries to other statements, and contradict receipts that are out. The anchor
+file is there to notice that.
+
+This page goes on from [policy and issuers](@/docs/policy.md): the service runs.
+
+## Make a copy
+
+The service can run meanwhile. Check the copy at once:
+
+```sh
+scitt-server backup --data ./log --out ./copy
+scitt-server verify --data ./copy | head -n 1
+```
+
+```text
+copied to ./copy; the private keys are not in the copy
+ok: http://127.0.0.1:8080, 5 entries
+```
+
+Copy the private keys once, to another place, and keep them there:
+
+| File | Needed to |
+|---|---|
+| `receipt-key.pem` | Give receipts |
+| `checkpoint-key.pem`, `checkpoint-key-ml-dsa-44.pem` | Register anything |
+| `operator-key.pem` | Change the policy, or [override](#if-the-anchor-file-is-lost) |
+
+There is no way to replace a lost key in this version.
+
+## The anchor file
+
+It gets a line for each checkpoint: the size, the root and the time. Its place is
+chosen once, with `init --anchor FILE`; the default is beside the directory of the
+log.
+
+- Keep it on another disk, and out of what you restore.
+- One process has it for itself. A second service on a copied directory names the
+  same file and does not start.
+- If somebody else changes it, the service stops before it writes anything more.
+
+Each start compares the log with it:
+
+| The anchor file | Then the service |
+|---|---|
+| Ends with the newest checkpoint of the log | Works |
+| Is one line behind, as after a crash | Adds the line and works |
+| Knows more entries, or another tree | Gives receipts, registers nothing. **Nobody can override this** |
+| Is missing, empty or further behind | Gives receipts, registers nothing, until the operator overrides |
+
+## What a restored old copy does
+
+Somebody registers a statement after the backup:
+
+```sh
+echo "after the backup" > later.txt
+scitt-client sign --key issuer.pem --issuer https://issuer.example \
+  --subject urn:example:release:2.2 --out later.statement later.txt >/dev/null
+scitt-client register --url http://127.0.0.1:8080 \
+  --service-key log/receipt-public-key.pem --out later.receipt later.statement >/dev/null
+curl -s http://127.0.0.1:8080/tlog/1/checkpoint > kept.txt
+```
+
+Then the disk is lost. The copy goes in place, with the keys from their own
+backup:
+
+<!-- docs-test: stop -->
+```sh
+cp -a copy restored
+cp -a log/receipt-key.pem log/checkpoint-key*.pem restored/
+```
+
+<!-- docs-test: background listening on -->
+```sh
+scitt-server serve --data ./restored
+```
+
+```text
+READ-ONLY: <file> has a checkpoint of 6 entries, and the log has 5: entries are lost, this is an older copy. Receipts are given, and nothing is registered.
+…
+```
+
+Receipts of the entries that it has are still given. A checkpoint that somebody
+kept shows the same, with exit status 3:
+
+<!-- docs-test: exit 3 -->
+```sh
+scitt-server verify --data ./restored --checkpoint kept.txt
+```
+
+**If entries are lost for good**, this log can only be read. This version cannot
+repair one or start a successor. Restore a newer copy if there is one.
+
+Here the first directory is still there, so go back to it:
+
+<!-- docs-test: stop; background listening on -->
+```sh
+scitt-server serve --data ./log
+```
+
+```text
+log:         http://127.0.0.1:8080, 6 entries
+…
+```
+
+## Move the anchor file
+
+Stop the service, move the file, and name the new place with `--anchor` at each
+start. If there is still a file at the first place, it is compared too.
+
+## If the anchor file is lost
+
+Nothing then confirms that the log is the newest, so the service registers
+nothing. If you are **sure** that it is, the operator says so in three steps:
+
+<!-- docs-test: stop -->
+```sh
+mv log.anchor lost.anchor
+scitt-server override next --data ./log > override.json
+scitt-server override sign --key operator-key.pem --out override.cose override.json >/dev/null
+scitt-server override apply --data ./log override.cose
+```
+
+```text
+in the log as entry 6, and in force from the next one on
+```
+
+The log now has an entry about it, for everybody to see. If the log ever had more
+entries, it contradicts receipts that are out from now on.
+
+## What this does not find
+
+A copy of the log that runs on another machine with an anchor file of its own.
+Both then give the same places to different statements, and only two checkpoints
+of the same size with different roots show it. Witnesses could notice that by
+themselves; this version has none.

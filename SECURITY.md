@@ -34,6 +34,9 @@ about the code on `main` are welcome now, while changes are cheap.
 
 ## Scope
 
+[Threat model and limits](https://scitt-server.com/docs/threat-model/) says what a service protects against
+and what it does not.
+
 A report that somebody can do one of these is in scope:
 
 - **Receipts**: get a receipt accepted for a statement that was not recorded.
@@ -61,8 +64,9 @@ Out of scope, because they are known and documented:
 
 ## Post-quantum key exchange
 
-`scitt-server` and `scitt-client` agree on X25519MLKEM768 in TLS 1.3 when both
-ends have it. The groups, in their order:
+[Post-quantum](https://scitt-server.com/docs/post-quantum/) covers signatures too, and what 0.1.0-alpha.3
+changes. Today `scitt-server` and `scitt-client` agree on X25519MLKEM768 in TLS 1.3
+when both ends have it. The groups, in their order:
 
 | Built on | Groups of the server |
 |---|---|

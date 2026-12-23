@@ -1,28 +1,80 @@
 {% extends "base.html" %}
 {# SPDX-License-Identifier: MIT OR Apache-2.0 #}
 {# SPDX-FileCopyrightText: The scitt-server contributors #}
-{% block title %}scitt-server: {{ section.title | lower }}{% endblock title %}
-{% block og_title %}scitt-server: {{ section.title | lower }}{% endblock og_title %}
+{% block title %}{{ config.title }}: {{ section.title | lower }}{% endblock title %}
+{% block og_title %}{{ config.title }}: {{ section.title | lower }}{% endblock og_title %}
 {% block content %}
 {% set x = section.extra %}
 {# What each crate is today; website/data/crates.toml explains the states. #}
 {% set today = load_data(path="data/crates.toml") %}
 {% set labels = {"planned": "Not started", "building": "Being built", "alpha": "Experimental alpha", "released": "Released"} %}
-<div class="page">
-  <section class="hero">
-    <div>
-      <p class="status">{{ today.status }}</p>
-      <h1>{{ section.title }}</h1>
-      <p class="lead">Someone signs a statement: “this file is version 2”. A transparency service records it in a log that can only grow and returns a receipt. Anyone can check later that the statement was recorded and has not changed.</p>
-      <p class="cta">
-        {% for p in section.pages %}{% if loop.first %}<a class="button button-primary" href="{{ p.permalink }}">Read the {{ p.title | lower }}</a>{% endif %}{% endfor %}
-        <a class="button" href="{{ config.extra.repo | safe }}">Source on GitHub</a>
-      </p>
+<section class="hero">
+  <img class="hero-mark" src="{{ get_url(path='favicon.svg') }}" alt="" width="88" height="88">
+  <p class="eyebrow">{{ x.eyebrow }}</p>
+  <h1>{{ section.title }}</h1>
+  <p class="lead">{{ x.lead }}</p>
+  <p class="notice">{{ x.pq_line | markdown(inline=true) | safe }}</p>
+  <p class="cta">
+    <a class="button button-primary" href="{{ get_url(path=config.extra.start_link) }}">Get started <span aria-hidden="true">&rarr;</span></a>
+    <a class="button" href="{{ get_url(path='@/docs/_index.md') }}">Read the docs</a>
+    <a class="button" href="{{ config.extra.repo | safe }}">View on GitHub</a>
+  </p>
+  <div class="quick">
+    <p class="quick-label">Install with one command</p>
+    <pre tabindex="0"><code>cargo install --locked{% for c in today.crates %}{% if c.name != "scitt" and c.version is defined %} {{ c.name }}@{{ c.version }}{% endif %}{% endfor %}</code></pre>
+    <p class="quick-note">Needs Linux or another Unix, Rust 1.99 and a C compiler. <a href="{{ get_url(path=config.extra.start_link) }}">Other ways to install</a></p>
+  </div>
+  {# The README's badges, as text: the pages' policy loads no picture from
+     another site. #}
+  <ul class="badges" aria-label="Project checks">
+    <li><a href="{{ config.extra.repo | safe }}/actions/workflows/ci.yml">CI</a></li>
+    <li><a href="https://scorecard.dev/viewer/?uri=github.com/NormB/scitt-server">OpenSSF Scorecard</a></li>
+    <li><a href="https://crates.io/crates/scitt-server">crates.io</a></li>
+    <li><a href="https://docs.rs/scitt-server">docs.rs</a></li>
+    <li><a href="{{ get_url(path='@/docs/install.md') }}#check-where-a-crate-came-from">Attested releases</a></li>
+  </ul>
+</section>
+
+{# First after what the project is: post-quantum. #}
+<section class="home-section" id="post-quantum" aria-labelledby="post-quantum-title">
+  <h2 id="post-quantum-title">{{ x.pq_title }}</h2>
+  <p class="section-lead">{{ x.pq_intro }}</p>
+  <table tabindex="0">
+    <thead><tr><th>Where</th><th>Today, {{ x.pq_today }}</th><th>From {{ x.pq_from }}</th></tr></thead>
+    <tbody>
+    {% for r in x.pq %}
+      <tr><td><strong>{{ r.where }}</strong></td><td>{{ r.today }}</td><td>{{ r.next }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <div class="panels">
+    <div class="panel">
+      <h3>What it protects</h3>
+      <ul>{% for t in x.pq_protects %}<li>{{ t | markdown(inline=true) | safe }}</li>{% endfor %}</ul>
+    </div>
+    <div class="panel">
+      <h3>What it costs</h3>
+      <ul>{% for t in x.pq_costs %}<li>{{ t | markdown(inline=true) | safe }}</li>{% endfor %}</ul>
+    </div>
+  </div>
+  <p><a href="{{ get_url(path='@/docs/post-quantum.md') }}">Post-quantum</a> has the standards, how to use it today, and how to serve older peers.</p>
+</section>
+
+<section class="home-section" id="how-it-works" aria-labelledby="how-it-works-title">
+  <h2 id="how-it-works-title">How it works</h2>
+  <div class="panels">
+    <div class="panel">
+      <h3>Statement, log, receipt</h3>
+      <ul>
+        <li>Somebody signs a statement about a file: “this is version 2”. Only the digest of the file is in it.</li>
+        <li>The service checks it against its policy and records it in a log that can only grow.</li>
+        <li>It answers with a receipt. With it, anyone can check offline that the log recorded this very statement.</li>
+        <li>The whole log is public, so everybody can check that nothing in it was changed or removed.</li>
+      </ul>
     </div>
     {# The proof a receipt carries, drawn: the statement's own leaf, the two
-       hashes the receipt gives, and the root they lead to. Colors come from
-       style.scss. #}
-    <figure class="tree">
+       hashes the receipt gives, and the root they lead to. #}
+    <figure class="tree panel">
       <svg viewBox="0 0 360 250" role="img" aria-labelledby="tree-title">
         <title id="tree-title">A tree of hashes over four statements. The path from one statement to the root is highlighted.</title>
         <g class="edge">
@@ -44,80 +96,94 @@
         <text x="45" y="195">hash</text>
         <text x="270" y="130">hash</text>
       </svg>
-      <figcaption>A receipt holds the signed root and the two hashes marked “hash”. With your statement, they lead to the root, so the receipt can be checked offline.</figcaption>
+      <figcaption>A receipt holds the signed root and the two hashes marked “hash”. With your statement, they lead to the root.</figcaption>
     </figure>
-  </section>
-
-  <section aria-labelledby="state">
-    <h2 id="state">Where the project is</h2>
-    <p>The <a href="{{ get_url(path='@/spec.md') }}">specification</a> is written and can still change. Three crates follow it.</p>
-    <ul class="state">
-      {% for c in today.crates %}
-      {% set public = c.state == "alpha" or c.state == "released" %}
-      <li class="{{ c.state }}">
-        <h3>{{ c.what }} <code>{{ c.name }}</code></h3>
-        <p class="tag">{{ labels[c.state] }}</p>
-        <p>{{ c.text }}</p>
-        {% if public %}
-        <p><a href="https://crates.io/crates/{{ c.name }}/{{ c.version }}">Version {{ c.version }}</a>, <a href="https://docs.rs/{{ c.name }}/{{ c.version }}">documentation</a></p>
-        {% endif %}
-      </li>
-      {% endfor %}
-    </ul>
-  </section>
-
-  {# The commands of website/data/try.toml, which scripts/try_it.py runs. #}
-  {% set try = load_data(path="data/try.toml") %}
-  <section aria-labelledby="try">
-    <h2 id="try">Try it</h2>
-    <p>{{ try.intro }}</p>
-    <ol class="try">
-      {% for step in try.steps %}
-      {% set_global code = step.code | trim %}
-      {% for c in today.crates %}{% if c.version is defined %}{% set_global code = code | replace(from="{" ~ c.name ~ "}", to=c.version) %}{% endif %}{% endfor %}
-      <li>
-        <h3>{{ step.title }}</h3>
-        <pre tabindex="0"><code>{{ code }}</code></pre>
-        {% if step.note is defined %}<p>{{ step.note }}</p>{% endif %}
-      </li>
-      {% endfor %}
-    </ol>
-    <p>{{ try.outro }}</p>
-  </section>
-
-  <div class="split">
-    <section aria-labelledby="not">
-      <h2 id="not">What it will not do</h2>
-      <ul>
-        <li><strong>Store your content.</strong> A log is permanent, so by default it will take only the hash of what you sign.</li>
-        <li><strong>Tell you that a statement is true.</strong> A receipt shows who signed it, that it was recorded, and that it has not changed since.</li>
-        <li><strong>Prove on its own that everyone sees the same log.</strong> That takes independent witnesses, which the design includes.</li>
-      </ul>
-    </section>
-    <section aria-labelledby="read">
-      <h2 id="read">Read</h2>
-      <ul class="links">
-        {% for p in section.pages %}
-        <li><a href="{{ p.permalink }}">{{ p.title }}</a> <span>{{ p.description }}</span></li>
-        {% endfor %}
-      </ul>
-      <h3>The standards</h3>
-      <ul class="links">
-        {% for s in x.standards %}
-        <li><a href="{{ s.url | safe }}">{{ s.name }}</a> <span>{{ s.text }}</span></li>
-        {% endfor %}
-      </ul>
-    </section>
   </div>
+</section>
 
-  <section class="today" aria-labelledby="today">
-    <h2 id="today">Need something today?</h2>
-    <p>These exist now. They are other projects, not connected with this one.</p>
-    <ul class="links">
-      {% for o in x.others %}
-      <li><a href="{{ o.url | safe }}">{{ o.name }}</a> <span>{{ o.text }}</span></li>
-      {% endfor %}
-    </ul>
-  </section>
-</div>
+<section class="home-section" id="features" aria-labelledby="features-title">
+  <h2 id="features-title">What it does</h2>
+  <ul class="feature-grid">
+  {% for f in x.features %}
+    <li class="feature">
+      <span class="feature-icon">{{ <icon name={f.icon} /> }}</span>
+      <h3>{{ f.title }}</h3>
+      <p>{{ f.body }}</p>
+      <a href="{{ get_url(path=f.link) }}">{{ f.link_text }}</a>
+    </li>
+  {% endfor %}
+  </ul>
+</section>
+
+<section class="home-section" id="state" aria-labelledby="state-title">
+  <h2 id="state-title">Where the project is</h2>
+  <p class="section-lead">Three crates follow one <a href="{{ get_url(path='@/docs/spec.md') }}">specification</a>, which can still change.</p>
+  <ul class="feature-grid">
+    {% for c in today.crates %}
+    <li class="feature {{ c.state }}">
+      <h3>{{ c.what }} <code>{{ c.name }}</code></h3>
+      <p class="tag">{{ labels[c.state] }}{% if c.version is defined %} {{ c.version }}{% endif %}</p>
+      <p>{{ c.text }}</p>
+      {% if c.version is defined %}<a href="https://crates.io/crates/{{ c.name }}/{{ c.version }}">{{ c.name }} on crates.io</a>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+
+{# The page's markdown: known limitations, what it is for, who it is for. #}
+<section class="intro home-section">
+{{ <prose html={section.content} /> }}
+</section>
+
+<section class="home-section" id="get-started" aria-labelledby="get-started-title">
+  <h2 id="get-started-title">Get started in three steps</h2>
+  <p class="section-lead">Three pages, in order, with every command and what it prints. A test runs them with the published programs.</p>
+  <ol class="path">
+  {% for s in x.start %}
+    <li>
+      <h3>{{ s.title }}</h3>
+      <p>{{ s.body }}</p>
+      <a href="{{ get_url(path=s.link) }}">{{ s.link_text }}</a>
+    </li>
+  {% endfor %}
+  </ol>
+</section>
+
+{# The commands of website/data/try.toml, which scripts/try_it.py runs. #}
+{% set try = load_data(path="data/try.toml") %}
+<section class="home-section" id="try" aria-labelledby="try-title">
+  <h2 id="try-title">Try it</h2>
+  <p>{{ try.intro }}</p>
+  <ol class="steps">
+    {% for step in try.steps %}
+    {% set_global code = step.code | trim %}
+    {% for c in today.crates %}{% if c.version is defined %}{% set_global code = code | replace(from="{" ~ c.name ~ "}", to=c.version) %}{% endif %}{% endfor %}
+    <li class="code-frame">
+      <h3 class="code-title">{{ step.title }}</h3>
+      <pre tabindex="0"><code>{{ code }}</code></pre>
+      {% if step.note is defined %}<p class="code-note">{{ step.note }}</p>{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  <p>{{ try.outro }}</p>
+</section>
+
+<section class="home-section" id="how-to" aria-labelledby="how-to-title">
+  <h2 id="how-to-title">How-to guides</h2>
+  <ul class="cards">
+  {% set docs = get_section(path="docs/_index.md") %}
+  {% for p in docs.pages %}{% if p.extra.group == "how-to" %}
+    <li><a href="{{ p.permalink }}"><strong>{{ p.title }}</strong><span>{{ p.description }}</span></a></li>
+  {% endif %}{% endfor %}
+  </ul>
+</section>
+
+<section class="home-section closing" aria-labelledby="closing-title">
+  <h2 id="closing-title">Need something else, or today?</h2>
+  <p>Other projects do parts of this now. One page compares them with scitt-server.</p>
+  <p class="cta">
+    <a class="button button-primary" href="{{ get_url(path=config.extra.start_link) }}">Get started <span aria-hidden="true">&rarr;</span></a>
+    <a class="button" href="{{ get_url(path='@/docs/comparison.md') }}">Compare services</a>
+  </p>
+</section>
 {% endblock content %}

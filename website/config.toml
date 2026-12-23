@@ -1,13 +1,35 @@
 base_url = "https://scitt-server.com"
 title = "scitt-server"
-description = "A small transparency service that anyone can host. An experimental alpha of the library, the server and the client is published."
+description = "A small SCITT transparency service that anyone can host: signed statements in a log that can only grow, and receipts that anyone can check offline. An experimental alpha."
 default_language = "en"
 compile_sass = true
-build_search_index = false
+build_search_index = true
 generate_feeds = false
+
+[search]
+include_title = true
+include_description = true
+include_path = true
+include_content = true
+index_format = "elasticlunr_javascript"
+
+[markdown]
+smart_punctuation = false
 
 [link_checker]
 internal_level = "error"
 
 [extra]
 repo = "https://github.com/NormB/scitt-server"
+sponsors_url = "https://github.com/sponsors/NormB"
+# Where "Get started" leads: the first page of the first visit.
+start_link = "@/docs/install.md"
+# The groups of the documentation's sidebar and index, in the order shown: the
+# name a page gives as `[extra] group`, then the heading.
+docs_groups = [
+  ["start", "Start here"],
+  ["how-to", "How-to guides"],
+  ["concepts", "Concepts"],
+  ["reference", "Reference"],
+  ["project", "Project"],
+]
