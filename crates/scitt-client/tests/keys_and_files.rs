@@ -24,11 +24,17 @@ fn secret_lines(pem: &[u8]) -> Vec<String> {
 
 #[test]
 fn a_private_key_is_for_its_owner_only_and_in_no_output() {
-    for (algorithm, kind) in [("es256", KeyType::P256), ("ml-dsa-65", KeyType::MlDsa65)] {
+    for (algorithm, kind) in [
+        (&[][..], KeyType::MlDsa65),
+        (&["--algorithm", "ml-dsa-87"], KeyType::MlDsa87),
+        (&["--algorithm", "es256"], KeyType::P256),
+    ] {
         let place = Place::new();
-        let output = place.output(&["keygen", "--algorithm", algorithm, "--out", "key"]);
+        let output = place.output(&[&["keygen", "--out", "key"], algorithm].concat());
         assert!(output.status.success());
         assert_eq!(mode(&place, "key"), 0o600, "whatever the umask allows");
+        let warned = String::from_utf8_lossy(&output.stderr).contains("This key is classical");
+        assert_eq!(warned, kind == KeyType::P256, "a classical key is called one");
         let pem = place.read("key");
         for line in secret_lines(&pem) {
             let printed = [output.stdout.as_slice(), &output.stderr].concat();
@@ -193,8 +199,8 @@ fn verify_says_what_is_proven_and_what_is_not() {
 fn verify_fails_for_every_wrong_part_and_keeps_what_was_proven() {
     let place = Place::with_statement();
     place.write("other-file", b"the content, which stays hers");
-    place.ok(&["keygen", "--algorithm", "es256", "--out", "other"]);
-    let log = Log::new(KeyType::P256);
+    place.ok(&["keygen", "--out", "other"]);
+    let log = Log::new(KeyType::MlDsa65);
     let statement = place.read("statement");
     place.write("receipt", &log.receipt(&statement));
     place.write("service.pem", log.0.public_key().to_pem().as_bytes());
@@ -229,6 +235,65 @@ fn verify_fails_for_every_wrong_part_and_keeps_what_was_proven() {
 }
 
 #[test]
+fn verify_says_of_each_signature_whether_it_is_post_quantum() {
+    for (issuer, issuer_name) in [("ml-dsa-65", "ML-DSA-65"), ("es256", "ES256")] {
+        for (service, service_name) in [(KeyType::MlDsa87, "ML-DSA-87"), (KeyType::P256, "ES256")] {
+            let place = Place::new();
+            place.write("file", b"content");
+            place.ok(&["keygen", "--algorithm", issuer, "--out", "key"]);
+            let sign = ["--issuer", "i", "--subject", "s", "--out", "statement", "file"];
+            place.ok(&[&["sign", "--key", "key"], &sign[..]].concat());
+            let log = Log::new(service);
+            place.write("receipt", &log.receipt(&place.read("statement")));
+            place.write("service.pem", log.0.public_key().to_pem().as_bytes());
+
+            let alone = place.run(&verify(&["--require-post-quantum"]));
+            assert_eq!(alone.status, if issuer == "es256" { 11 } else { 0 }, "{alone:?}");
+
+            let all = verify(&["--receipt", "receipt", "--service-key", "service.pem"]);
+            let json = place.ok(&all);
+            assert_eq!(json.get("post_quantum"), None, "one word for two signatures");
+            let found: Vec<_> = json["signatures"].as_array().expect("a list").iter().collect();
+            let expected = [("statement", issuer_name), ("receipt", service_name)];
+            assert_eq!(found.len(), expected.len());
+            for (found, (part, name)) in found.iter().zip(expected) {
+                assert_eq!(
+                    (found["part"].as_str(), found["algorithm"].as_str()),
+                    (Some(part), Some(name))
+                );
+                assert_eq!(found["post_quantum"], name != "ES256");
+            }
+
+            let ended = place.run(&[&all[..], &["--require-post-quantum"]].concat());
+            let message = ended.json["message"].as_str().unwrap_or_default();
+            for (part, name) in expected {
+                let named = message.contains(&format!("{part} ({name})"));
+                assert_eq!(named, name == "ES256", "{message}");
+            }
+            let every = issuer_name != "ES256" && service_name != "ES256";
+            assert_eq!(ended.status, if every { 0 } else { 11 }, "{ended:?}");
+            let error = (!every).then_some("classical-signature");
+            assert_eq!(ended.json["error"].as_str(), error);
+            assert_eq!(ended.json["signatures"], json["signatures"]);
+            assert_eq!(ended.json.get("post_quantum"), None);
+            assert_eq!(words(&ended.json, "proven"), ["issuer-signature", "registered"]);
+        }
+    }
+    // A signature that does not verify is another failure.
+    let place = Place::with_statement();
+    place.ok(&["keygen", "--out", "other"]);
+    let ended = place.run(&[
+        "verify",
+        "--statement",
+        "statement",
+        "--issuer-key",
+        "other.pub",
+        "--require-post-quantum",
+    ]);
+    assert_eq!(ended.status, 4);
+}
+
+#[test]
 fn a_file_with_several_service_keys_chooses_by_the_receipt() {
     let place = Place::with_statement();
     let (old, new) = (Log::new(KeyType::P256), Log::new(KeyType::P256));
@@ -253,12 +318,16 @@ fn inspect_shows_and_says_that_it_checks_nothing() {
     );
     assert_eq!(json["issuer"], "https://issuer.example");
     assert_eq!(json["hash_only_profile"], "ok");
+    assert_eq!(json["algorithm"], "ML-DSA-65");
+    assert_eq!(json["algorithm_number"], -49);
+    assert_eq!(json["post_quantum"], true);
     let json = place.ok(&["inspect", "receipt"]);
     assert_eq!((json["kind"].as_str(), json["checked"].as_bool()), (Some("receipt"), Some(false)));
     assert_eq!(json["protected"]["15"]["1"], NAME);
     let made = place.ok(&["inspect", "key.pub"]);
     assert_eq!(made["kind"], "public-key");
-    assert_eq!(made["keys"][0]["type"], "p-256");
+    assert_eq!(made["keys"][0]["type"], "ml-dsa-65");
+    assert_eq!(made["keys"][0]["post_quantum"], true);
 
     // A private key by mistake: an error, and nothing of it in the output.
     let output = place.output(&["inspect", "key"]);
@@ -285,7 +354,7 @@ fn the_output_cannot_control_a_terminal() {
     let key = key.expect("a private key");
     let hash = HashAlgorithm::Sha256;
     let statement = scitt::statement::Draft::hash_envelope("i", subject, hash, &[1; 32])
-        .and_then(|draft| draft.key(key.public_key()).prepare(scitt::key::Algorithm::Es256))
+        .and_then(|draft| draft.key(key.public_key()).prepare(scitt::key::Algorithm::MlDsa65))
         .and_then(|unsigned| unsigned.sign(&key))
         .expect("a statement");
     place.write("odd", &statement);
@@ -301,7 +370,6 @@ fn a_wrong_command_line_ends_with_2_and_the_help_says_the_rest() {
     let place = Place::with_statement();
     for arguments in [
         &["keygen", "--algorithm", "rs256", "--out", "k"][..],
-        &["keygen", "--out", "k"],
         &verify(&["--receipt", "statement"]),
         &verify(&["--service-key", "key.pub"]),
         &[],
@@ -310,7 +378,9 @@ fn a_wrong_command_line_ends_with_2_and_the_help_says_the_rest() {
     }
     let help = command(&place.path("")).arg("--help").output().expect("the help").stdout;
     let help = String::from_utf8(help).expect("a text");
-    for word in ["Experimental", "Not in this version", "Exit status", "\n  10  "] {
+    for word in
+        ["Experimental", "Not in this version", "Exit status", "\n  12  ", "FIPS 203", "FIPS 204"]
+    {
         assert!(help.contains(word), "{word:?} is in the help");
     }
 }

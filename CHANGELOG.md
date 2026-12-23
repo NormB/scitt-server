@@ -28,9 +28,36 @@ where to read more; sections up to 23 December 2026 have an older, shorter form.
     trusted log shows its keys.
   - Do: Nothing.
   - Docs: [Library](crates/scitt/README.md)
+- **`scitt-client verify`: each signature is named, and whether it is post-quantum.**
+  - Effect: `signatures` in the output lists statement and receipt; `--require-post-quantum` ends with status 11 if one is not ML-DSA (FIPS 204).
+  - Docs: [Post-quantum](crates/scitt-client/README.md#post-quantum)
+- **`scitt-client keygen`: `--algorithm ml-dsa-87` makes a key of that kind.**
+  - Effect: Statements can be signed with ML-DSA-87 (FIPS 204).
+- **`scitt-client`: `signs_post_quantum_receipts` says whether a key can sign a post-quantum receipt.**
+  - Effect: In the library it is true for ML-DSA-65 and ML-DSA-87 (FIPS 204), and not for ML-DSA-44, which signs checkpoints only.
 
 ### Changed
 
+- **`scitt-client`: a service without post-quantum TLS is refused.**
+  - Was: The key exchange with ML-KEM (FIPS 203) was tried first, and a classical one was taken.
+  - Effect: Over `https` nothing is sent without TLS 1.3 and ML-KEM, with `--resume` and `fetch-keys` too. The status is 7, with `--resume` 8.
+  - Do: For an older service add `--allow-classical-tls` to the call.
+  - Limit: `http`, which is for an address of this machine only, has no TLS and gives no warning.
+  - Docs: [Post-quantum](crates/scitt-client/README.md#post-quantum)
+- **`scitt-client register`: the receipt has to be a post-quantum one.**
+  - Effect: Without the service's ML-DSA key (FIPS 204) nothing is sent. A classical receipt that comes alone and verifies is saved, with status 12.
+  - Do: Give the service's ML-DSA-65 or ML-DSA-87 key, or add `--allow-classical-receipt`.
+  - Limit: Many services have no ML-DSA key yet, and `scitt-server` gives no second receipt yet.
+  - Docs: [Post-quantum](crates/scitt-client/README.md#post-quantum)
+- **`scitt-client keygen`: the default is ML-DSA-65.**
+  - Was: `--algorithm` had to be given.
+  - Do: Name `--algorithm es256` for a service that knows no ML-DSA. A warning says that the key is classical.
+- **`scitt-client`: the output has another form in two places.**
+  - Effect: `algorithm` is a name, with `algorithm_number` beside it, and `post_quantum` in `sign` and `inspect`. `warnings` is a list and replaces `warning`.
+  - Do: Adapt programs that read it.
+- **`scitt-client`: the library takes `Settings`.**
+  - Effect: `Client::new` takes `&Settings` in place of `&Roots`, and `register` and `resume` take `&Options`.
+  - Do: Put `Roots` into `Settings::roots`.
 - **`scitt-server`: TLS needs a post-quantum key exchange.**
   - Effect: TLS 1.3 with ML-KEM (FIPS 203) only. A client without it is refused,
     and standard error says why.
@@ -58,6 +85,11 @@ where to read more; sections up to 23 December 2026 have an older, shorter form.
 
 ### Fixed
 
+- **`scitt-client register --resume`: without an answer nothing is said to be accepted.**
+  - Was: The status was 6, as if the service had accepted the statement.
+  - Effect: The status is 8 and `error` is `no-answer`. `location` is for the next try.
+- **`scitt-client register`: a receipt that cannot be saved leaves its location.**
+  - Effect: The output has `location`, `entry` and the warnings, so that `--resume` can fetch the receipt again.
 - **`scitt-server`: the time of an entry never goes back.**
   - Effect: with a clock that is behind, new entries get the time of the newest
     one. The start and the metrics say so.

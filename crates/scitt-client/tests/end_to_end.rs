@@ -22,8 +22,7 @@ fn a_statement_goes_to_the_service_and_its_receipt_comes_back() {
         let issuer = PublicKey::from_pem(&issuer).expect("a public key");
         let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
         let url = format!("http://{}", listener.local_addr().expect("an address"));
-        let setup = Setup::new(&url).algorithm(algorithm).name(NAME);
-        let setup = setup.classical_issuer(ISSUER, issuer);
+        let setup = Setup::new(&url).algorithm(algorithm).name(NAME).issuer(ISSUER, issuer);
         scitt_server::init(&place.path("log"), &setup).expect("a log");
         let service = Service::open(&place.path("log")).expect("a service");
         let operator_says = service.receipt_key().to_pem();
@@ -59,11 +58,10 @@ fn a_statement_goes_to_the_service_and_its_receipt_comes_back() {
         let again = register("again", &["--resume", &location, "statement"]);
         assert_eq!(again.status, 0, "{again:?}");
         // A service with one key has receipts under one algorithm.
-        for asked in ["es256", "ml-dsa-65"] {
+        for (asked, its) in [("ml-dsa-65", Algorithm::MlDsa65), ("ml-dsa-87", Algorithm::MlDsa87)] {
             let more = ["--resume", &location, "--algorithm", asked, "statement"];
             let ended = register(asked, &more);
-            let has_it = asked == "ml-dsa-65" && algorithm == Algorithm::MlDsa65;
-            assert_eq!(ended.status, if has_it { 0 } else { 10 }, "{ended:?}");
+            assert_eq!(ended.status, if its == algorithm { 0 } else { 10 }, "{ended:?}");
         }
         // And the same statement twice is one entry.
         let twice = register("twice", &["statement"]);

@@ -8,15 +8,17 @@ use std::io::{self, BufRead as _, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use rustls::crypto::SupportedKxGroup;
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-use rustls::{NamedGroup, ServerConfig, ServerConnection, StreamOwned};
+use rustls::{NamedGroup, ServerConfig, ServerConnection, StreamOwned, SupportedProtocolVersion};
 use scitt::key::{Algorithm, KeyType};
 use scitt::receipt::{InclusionProof, LogClaims, UnsignedReceipt};
 use scitt::signer::SigningKey;
@@ -48,13 +50,14 @@ pub fn answer(status: &str, headers: &[&str], body: &[u8]) -> Vec<u8> {
 pub struct Server {
     pub address: SocketAddr,
     pub requests: Arc<Mutex<Vec<Request>>>,
+    connections: Arc<AtomicUsize>,
     groups: Receiver<NamedGroup>,
 }
 
 impl Server {
     /// Plain HTTP. `handler` gets each request and its number, from 0.
     pub fn start(handler: impl Fn(&Request, usize) -> Vec<u8> + Send + 'static) -> Self {
-        Self::run(None, handler)
+        Self::run(Vec::new(), handler)
     }
 
     /// HTTPS with this configuration.
@@ -62,25 +65,40 @@ impl Server {
         config: ServerConfig,
         handler: impl Fn(&Request, usize) -> Vec<u8> + Send + 'static,
     ) -> Self {
-        Self::run(Some(Arc::new(config)), handler)
+        Self::run(vec![config], handler)
     }
 
+    /// HTTPS with `first` for the first connection, and `then` for the others.
+    pub fn start_changing_tls(
+        first: ServerConfig,
+        then: ServerConfig,
+        handler: impl Fn(&Request, usize) -> Vec<u8> + Send + 'static,
+    ) -> Self {
+        Self::run(vec![first, then], handler)
+    }
+
+    /// Each connection takes the next of the configurations, and the last one
+    /// is for all that follow. Without any it is plain HTTP.
     fn run(
-        tls: Option<Arc<ServerConfig>>,
+        tls: Vec<ServerConfig>,
         handler: impl Fn(&Request, usize) -> Vec<u8> + Send + 'static,
     ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
         let address = listener.local_addr().expect("an address");
         let requests = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&requests);
+        let connections = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&connections);
         let (send_group, groups) = channel();
+        let tls: Vec<_> = tls.into_iter().map(Arc::new).collect();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
+                let number = count.fetch_add(1, Ordering::SeqCst);
                 let limit = Some(Duration::from_secs(20));
                 stream.set_read_timeout(limit).expect("a time limit");
                 // A client that goes away in the middle is not the server's
                 // fault; the test looks at the client.
-                let _ = if let Some(config) = &tls {
+                let _ = if let Some(config) = tls.get(number).or(tls.last()) {
                     let connection = ServerConnection::new(Arc::clone(config)).expect("TLS");
                     let mut stream = StreamOwned::new(connection, stream);
                     let served = serve(&mut stream, &seen, &handler);
@@ -95,7 +113,7 @@ impl Server {
                 };
             }
         });
-        Self { address, requests, groups }
+        Self { address, requests, connections, groups }
     }
 
     pub fn url(&self) -> String {
@@ -104,6 +122,11 @@ impl Server {
 
     pub fn requests(&self) -> Vec<Request> {
         self.requests.lock().expect("the requests").clone()
+    }
+
+    /// How many connections came, with those that ended in the handshake.
+    pub fn connections(&self) -> usize {
+        self.connections.load(Ordering::SeqCst)
     }
 
     /// The key exchange of the next connection that got that far.
@@ -190,7 +213,15 @@ fn certificate(key: &SigningKey) -> Vec<u8> {
 
 /// A certificate for 127.0.0.1, in PEM, and a server configuration with it
 /// that has only these key exchanges, or every one.
-pub fn tls(groups: &[&'static dyn rustls::crypto::SupportedKxGroup]) -> (String, ServerConfig) {
+pub fn tls(groups: &[&'static dyn SupportedKxGroup]) -> (String, ServerConfig) {
+    tls_of(groups, rustls::ALL_VERSIONS)
+}
+
+/// [`tls`] with these versions.
+pub fn tls_of(
+    groups: &[&'static dyn SupportedKxGroup],
+    versions: &[&'static SupportedProtocolVersion],
+) -> (String, ServerConfig) {
     let key = SigningKey::generate(KeyType::Ed25519).expect("a key");
     let certificate = certificate(&key);
     let pem = format!(
@@ -204,7 +235,7 @@ pub fn tls(groups: &[&'static dyn rustls::crypto::SupportedKxGroup]) -> (String,
         provider.kx_groups = groups.to_vec();
     }
     let config = ServerConfig::builder_with_provider(Arc::new(provider))
-        .with_safe_default_protocol_versions()
+        .with_protocol_versions(versions)
         .expect("the versions")
         .with_no_client_auth()
         .with_single_cert(vec![CertificateDer::from(certificate)], private)
@@ -229,6 +260,7 @@ impl Log {
         let algorithm = match self.0.public_key().key_type() {
             KeyType::P256 => Algorithm::Es256,
             KeyType::MlDsa65 => Algorithm::MlDsa65,
+            KeyType::MlDsa87 => Algorithm::MlDsa87,
             other => panic!("no service has a key of the type {other:?} here"),
         };
         let proof = InclusionProof::new(1, 2, vec![[7; 32]]);
@@ -272,7 +304,7 @@ impl Place {
     pub fn with_statement() -> Self {
         let place = Self::new();
         place.write("file", b"the content, which stays here");
-        place.ok(&["keygen", "--algorithm", "es256", "--out", "key"]);
+        place.ok(&["keygen", "--out", "key"]);
         place.ok(&[
             "sign",
             "--key",

@@ -5,6 +5,8 @@ use std::fmt;
 
 use scitt::client::{Outcome, StatementError, Unavailable};
 
+use crate::Registered;
+
 /// Why there is no checked receipt, or no key.
 ///
 /// Texts in it can come from the service or from the network.
@@ -24,6 +26,41 @@ pub enum Error {
     /// There was no connection, so the statement was not sent.
     NoConnection {
         /// What went wrong.
+        cause: String,
+    },
+    /// TLS 1.3 with a key exchange that has ML-KEM
+    /// ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)) could not be
+    /// agreed on, probably because the service has none. Nothing was sent.
+    /// After [`resume`](crate::Client::resume) this **says nothing about
+    /// whether the statement is registered**.
+    /// [`Settings::allow_classical_tls`](crate::Settings) allows others.
+    NoPostQuantumTls {
+        /// What the two sides said.
+        cause: String,
+        /// Where to ask again, after [`resume`](crate::Client::resume).
+        location: Option<String>,
+    },
+    /// After [`resume`](crate::Client::resume): the service gave no answer that
+    /// says anything about the entry. **Whether the statement is registered is
+    /// unknown.**
+    Unanswered {
+        /// Where to ask again.
+        location: String,
+        /// What went wrong with the last request.
+        cause: String,
+    },
+    /// The trusted log has no key for ML-DSA-65 or ML-DSA-87
+    /// ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)), or a classical
+    /// receipt was asked for. Nothing was sent, because an entry cannot be
+    /// taken back. [`Settings::allow_classical_receipts`](crate::Settings)
+    /// allows it.
+    NoPostQuantumKey,
+    /// **The statement is registered**, and the service gave a classical
+    /// receipt only.
+    ClassicalReceipt {
+        /// The receipt that came. It is checked.
+        registered: Registered,
+        /// Why there is no post-quantum one.
         cause: String,
     },
     /// The registration ended without a receipt.
@@ -65,12 +102,40 @@ impl fmt::Display for Error {
             Self::NoConnection { cause } => {
                 write!(f, "no connection, so the statement was not sent: {cause}")
             }
+            Self::NoPostQuantumTls { cause, location } => {
+                let state =
+                    if location.is_some() { ", and the state of the entry is unknown" } else { "" };
+                write!(
+                    f,
+                    "TLS 1.3 with ML-KEM (FIPS 203) could not be agreed on, so nothing was sent on \
+                     this connection{state}: {cause}. Probably the service has no ML-KEM, but TLS \
+                     does not say so"
+                )
+            }
+            Self::Unanswered { cause, .. } => write!(
+                f,
+                "this run got no answer about the entry from the service, so the state of the \
+                 entry is unknown: {cause}"
+            ),
+            Self::NoPostQuantumKey => f.write_str(
+                "a post-quantum receipt needs an ML-DSA-65 or ML-DSA-87 key (FIPS 204) of the \
+                 service, and such an algorithm if one is named, so nothing was sent",
+            ),
+            Self::ClassicalReceipt { cause, .. } => write!(
+                f,
+                "the statement is registered, but the service gave no post-quantum receipt \
+                 (ML-DSA, FIPS 204): {cause}"
+            ),
             Self::Ended { outcome, cause } => {
                 write_outcome(f, outcome)?;
                 cause.as_ref().map_or(Ok(()), |cause| write!(f, " ({cause})"))
             }
             Self::Receipt { error, .. } => {
-                write!(f, "the service sent a receipt that is not valid here: {error}")
+                write!(
+                    f,
+                    "the service sent a receipt that is not valid here, so nothing is proven, but \
+                     there may be an entry: {error}"
+                )
             }
             Self::NoAnswer { cause } => write!(f, "the service did not send its keys: {cause}"),
             Self::KeysStatus(status) => {
@@ -94,7 +159,7 @@ fn write_outcome(f: &mut fmt::Formatter<'_>, outcome: &Outcome) -> fmt::Result {
         }
         Outcome::Refused { problem } => write!(f, "the service refused the statement: {problem}"),
         Outcome::Failed { problem, .. } => {
-            write!(f, "the service accepted the statement and then failed: {problem}")
+            write!(f, "the service refused to give a receipt: {problem}")
         }
         Outcome::NotRegistered { last_problem } => {
             f.write_str("the service was too busy to register the statement")?;

@@ -6,18 +6,25 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use scitt::client::Options;
+use scitt::client::Options as Limits;
 use scitt::key::{Algorithm, KeyType, PublicKey};
+use scitt::post_quantum::{Part, SignatureCheck};
 use scitt::receipt::{Receipt, TrustedLog, VerifiedReceipt};
 use scitt::signer::SigningKey;
 use scitt::statement::{
     self, CoseStatement, Draft, HashAlgorithm, HashOnlyProfile, ProfileError, Statement,
 };
-use scitt_client::{Client, Roots};
+use scitt_client::{Client, Error, Roots, Settings, signs_post_quantum_receipts};
 use serde_json::{Value, json};
 
 use crate::files::{self, NewFile};
 use crate::report::{Exit, Failure, Members, hex, map_to_json, members};
+
+const CLASSICAL_TLS: &str = "--allow-classical-tls: the connection may be without ML-KEM \
+    (FIPS 203), and then who records it may read it one day with a quantum computer.";
+
+const CLASSICAL_KEY: &str = "This key is classical: its signatures are not post-quantum \
+    (ML-DSA, FIPS 204), and a service can refuse them.";
 
 const AFTER_HELP: &str = "\
 Every command prints one JSON object. If it fails, a sentence goes to standard error, too.
@@ -28,20 +35,28 @@ Exit status:
    2  The command line is wrong (no JSON)
    3  An input is malformed or breaks a rule
    4  A check failed: signature, receipt or file
-   5  The service refused the statement
+   5  The service refused the statement, or a receipt for it
    6  The service accepted the statement, and no receipt came in time
-   7  Not registered: no connection, or the service is too busy
-   8  Unknown whether it is registered: the answer was lost
+   7  Nothing was registered now: no connection, none with ML-KEM, or the service is
+      too busy
+   8  Unknown whether it is registered: the answer was lost, or --resume got none
    9  The service does not keep to the protocol
   10  No receipt under the algorithm of --algorithm. This says nothing about whether
       the statement is registered
+  11  Everything verifies, and a signature is not post-quantum (--require-post-quantum)
+  12  The statement IS registered, and only a classical receipt came. It is saved
+
+Post-quantum is ML-KEM (FIPS 203) for the connection and ML-DSA (FIPS 204) for
+signatures. Both are needed unless an option that starts with --allow-classical
+says otherwise. Many services have neither yet.
 
 Experimental: options, output and files can change with every version, and nobody
 independent has reviewed the program. Not in this version: certificates, proxies,
 access tokens, checkpoints and witnesses, statements with receipts inside.";
 
 /// Signs statements about files, registers them with a SCITT transparency
-/// service, and checks the receipts. Experimental
+/// service, and checks the receipts. Post-quantum by default: ML-KEM (FIPS 203)
+/// and ML-DSA (FIPS 204). Experimental
 #[derive(Parser)]
 #[command(version, after_help = AFTER_HELP)]
 pub(crate) struct Cli {
@@ -71,8 +86,9 @@ pub(crate) enum Command {
 
 #[derive(Args)]
 pub(crate) struct Keygen {
-    /// The kind of key. ml-dsa-65 is meant to resist quantum computers
-    #[arg(long)]
+    /// The kind of key. es256 is classical: its signatures are not post-quantum
+    /// (ML-DSA, FIPS 204)
+    #[arg(long, default_value = "ml-dsa-65")]
     algorithm: NewKey,
     /// The file for the private key
     #[arg(long, value_name = "FILE")]
@@ -81,9 +97,11 @@ pub(crate) struct Keygen {
 
 #[derive(Clone, Copy, ValueEnum)]
 enum NewKey {
-    Es256,
     #[value(name = "ml-dsa-65")]
     MlDsa65,
+    #[value(name = "ml-dsa-87")]
+    MlDsa87,
+    Es256,
 }
 
 #[derive(Args)]
@@ -138,15 +156,25 @@ struct Service {
     /// connection, and not those of the system
     #[arg(long, value_name = "PEM")]
     ca: Option<PathBuf>,
+    /// Allow TLS without ML-KEM, and TLS 1.2. Who records such a connection
+    /// may read it one day with a quantum computer
+    #[arg(long)]
+    allow_classical_tls: bool,
 }
 
 impl Service {
-    fn client(&self) -> Result<Client, Failure> {
-        let roots = match &self.ca {
-            Some(path) => Roots::Pem(files::read_text(path)?),
-            None => Roots::Platform,
-        };
-        Ok(Client::new(&self.url, &roots)?)
+    fn client(&self, allow_classical_receipts: bool) -> Result<Client, Failure> {
+        let mut settings = Settings::default();
+        if let Some(path) = &self.ca {
+            settings.roots = Roots::Pem(files::read_text(path)?);
+        }
+        settings.allow_classical_tls = self.allow_classical_tls;
+        settings.allow_classical_receipts = allow_classical_receipts;
+        Ok(Client::new(&self.url, &settings)?)
+    }
+
+    fn warnings(&self) -> Vec<&'static str> {
+        if self.allow_classical_tls { vec![CLASSICAL_TLS] } else { Vec::new() }
     }
 }
 
@@ -209,6 +237,9 @@ pub(crate) struct Register {
     /// keys. The key for it has to be in the file of --service-key
     #[arg(long, requires = "resume")]
     algorithm: Option<ReceiptAlgorithm>,
+    /// Take a receipt whose signature is not post-quantum (ML-DSA, FIPS 204)
+    #[arg(long)]
+    allow_classical_receipt: bool,
     /// The file for the receipt
     #[arg(long, value_name = "RECEIPT")]
     out: PathBuf,
@@ -261,6 +292,9 @@ pub(crate) struct Verify {
     /// Require that the receipt names this service (iss)
     #[arg(long, value_name = "NAME", requires = "receipt")]
     service_name: Option<String>,
+    /// Fail if any signature is not post-quantum (ML-DSA, FIPS 204)
+    #[arg(long)]
+    require_post_quantum: bool,
 }
 
 #[derive(Args)]
@@ -303,8 +337,9 @@ fn keygen(options: &Keygen) -> Result<Members, Failure> {
     let mut public_file = NewFile::create(&public_path)?;
 
     let key_type = match options.algorithm {
-        NewKey::Es256 => KeyType::P256,
         NewKey::MlDsa65 => KeyType::MlDsa65,
+        NewKey::MlDsa87 => KeyType::MlDsa87,
+        NewKey::Es256 => KeyType::P256,
     };
     let no_key = |error| Failure::input("the key", error);
     let key = SigningKey::generate(key_type).map_err(no_key)?;
@@ -317,7 +352,13 @@ fn keygen(options: &Keygen) -> Result<Members, Failure> {
         "private_key": shown(&options.out),
         "public_key": shown(&public_path),
         "key": key_to_json(key.public_key()),
+        "warnings": key_warnings(key.public_key()),
     })))
+}
+
+/// What to say about a key with which somebody will sign.
+fn key_warnings(key: &PublicKey) -> Vec<&'static str> {
+    if key.key_type().is_post_quantum() { Vec::new() } else { vec![CLASSICAL_KEY] }
 }
 
 fn sign(options: &Sign) -> Result<Members, Failure> {
@@ -359,6 +400,7 @@ fn sign(options: &Sign) -> Result<Members, Failure> {
     let mut out = statement_to_json(&statement);
     out.insert("statement".to_owned(), shown(&options.out));
     out.insert("key".to_owned(), key_to_json(key.public_key()));
+    out.insert("warnings".to_owned(), json!(key_warnings(key.public_key())));
     Ok(out)
 }
 
@@ -366,23 +408,29 @@ fn fetch_keys(options: &FetchKeys) -> Result<Members, Failure> {
     const NOT_CHECKED: &str = "These keys were NOT checked. Whoever could forge a receipt could \
         also have sent them. Compare each thumbprint with one that the operator of the service \
         gave you another way, before you use the file as --service-key.";
-    let client = options.service.client()?;
+    const NO_ML_DSA: &str = "This service has no ML-DSA-65 or ML-DSA-87 key (FIPS 204), so it can \
+        give no post-quantum receipt. register refuses it without --allow-classical-receipt.";
+    let client = options.service.client(false)?;
     let mut file = NewFile::create(&options.out)?;
-    let fetched = client.fetch_keys()?;
+    let warned = |failure: Failure| failure.with("warnings", json!(options.service.warnings()));
+    let fetched = client.fetch_keys().map_err(|error| warned(error.into()))?;
     let keys = fetched.untrusted();
     if keys.is_empty() {
         let message = "the service has no key of a type that this program knows";
-        return Err(
-            Failure::new(Exit::Protocol, "no-keys", message).with("skipped", fetched.skipped())
-        );
+        let failure = Failure::new(Exit::Protocol, "no-keys", message);
+        return Err(warned(failure).with("skipped", fetched.skipped()));
     }
     let pem: String = keys.iter().map(PublicKey::to_pem).collect();
-    file.write(pem.as_bytes())?;
-    file.keep()?;
-    eprintln!("scitt-client fetch-keys: {NOT_CHECKED}");
+    file.write(pem.as_bytes()).map_err(warned)?;
+    file.keep().map_err(warned)?;
+    let mut warnings = options.service.warnings();
+    warnings.push(NOT_CHECKED);
+    if !keys.iter().any(signs_post_quantum_receipts) {
+        warnings.push(NO_ML_DSA);
+    }
     Ok(members(json!({
         "checked": false,
-        "warning": NOT_CHECKED,
+        "warnings": warnings,
         "service_key": shown(&options.out),
         "keys": keys.iter().map(key_to_json).collect::<Value>(),
         "skipped": fetched.skipped(),
@@ -392,7 +440,7 @@ fn fetch_keys(options: &FetchKeys) -> Result<Members, Failure> {
 fn register(options: &Register) -> Result<Members, Failure> {
     let log = options.log.trusted()?;
     let statement = files::read(&options.statement, statement::MAX_LEN)?;
-    let client = options.service.client()?;
+    let client = options.service.client(options.allow_classical_receipt)?;
     // Before the request, so that a registration does not end without a place
     // for its receipt.
     let mut file = NewFile::create(&options.out)?;
@@ -400,36 +448,59 @@ fn register(options: &Register) -> Result<Members, Failure> {
     let read = Statement::read(&statement)
         .map_err(|error| Failure::input(&options.statement.display().to_string(), error))?;
     let entry = read.cose().entry();
-    let mut limits = Options::default();
+    let mut limits = Limits::default();
     limits.deadline = Duration::from_secs(options.timeout);
-    let registered = match (&options.resume, options.algorithm) {
-        (None, _) => client.register(statement, &log, limits),
-        (Some(location), None) => client.resume(&statement, location, &log, limits),
+    let ended = match (&options.resume, options.algorithm) {
+        (None, _) => client.register(statement, &log, &limits),
+        (Some(location), None) => client.resume(&statement, location, &log, &limits),
         (Some(location), Some(algorithm)) => {
-            client.resume_with_algorithm(&statement, location, algorithm.into(), &log, limits)
+            client.resume_with_algorithm(&statement, location, algorithm.into(), &log, &limits)
         }
     };
-    let registered = registered.map_err(|error| {
-        let not_saved = matches!(error, scitt_client::Error::Receipt { .. });
-        let failure = Failure::from(error).with("entry", hex(&entry));
-        if not_saved { failure.with("saved", false) } else { failure }
-    })?;
+    let warned = |failure: Failure| failure.with("warnings", json!(options.service.warnings()));
+    let (registered, failure) = match ended {
+        Ok(registered) => (registered, None),
+        Err(Error::ClassicalReceipt { registered, cause }) => {
+            let error = Error::ClassicalReceipt { registered: registered.clone(), cause };
+            (registered, Some(Failure::from(error)))
+        }
+        Err(error) => {
+            let not_saved = matches!(error, Error::Receipt { .. });
+            let failure = warned(Failure::from(error)).with("entry", hex(&entry));
+            return Err(if not_saved { failure.with("saved", false) } else { failure });
+        }
+    };
 
-    let wrong = |error| Failure::check("the receipt", error);
+    let wrong = |error| warned(Failure::check("the receipt", error));
     let receipt = Receipt::read(registered.receipt()).map_err(wrong)?;
     let receipt = receipt.verify(&entry, &log).map_err(wrong)?;
-    file.write(registered.receipt())?;
-    file.keep()?;
+    // The statement is registered, and the receipt can be fetched again.
+    let unsaved = |failure: Failure| {
+        warned(failure)
+            .with("saved", false)
+            .with("entry", hex(&entry))
+            .with("location", registered.location())
+    };
+    file.write(registered.receipt()).map_err(unsaved)?;
+    file.keep().map_err(unsaved)?;
 
     let mut claims = Claims::default();
     claims.not_proven("issuer-signature", "Not checked here: verify does it.");
     claims.registered(&receipt, read.subject());
+    claims.signed(Part::Receipt, receipt.algorithm());
     let mut out = claims.into_members();
     out.insert("receipt".to_owned(), shown(&options.out));
     out.insert("entry".to_owned(), hex(&entry).into());
     out.insert("location".to_owned(), registered.location().into());
     out.insert("service".to_owned(), service_to_json(&receipt));
-    Ok(out)
+    out.insert("warnings".to_owned(), json!(options.service.warnings()));
+    match failure {
+        None => Ok(out),
+        Some(mut failure) => {
+            failure.members.append(&mut out);
+            Err(failure.with("saved", true))
+        }
+    }
 }
 
 fn verify(options: &Verify) -> Result<Members, Failure> {
@@ -453,12 +524,24 @@ fn verify(options: &Verify) -> Result<Members, Failure> {
 
     let mut claims = Claims::default();
     let checked = check(options, &statement, &issuer_key, receipt.as_ref(), &mut claims);
+    let classical = checked.as_ref().map(|(_, check)| claims.classical(check)).unwrap_or_default();
     let mut out = claims.into_members();
     match checked {
-        Ok(more) => {
-            out.append(&mut statement_to_json(&statement));
+        Ok((more, _)) => {
+            let mut said = statement_to_json(&statement);
+            // `signatures` says it of each. Here it would look like the answer
+            // for all of them.
+            said.remove("post_quantum");
+            out.append(&mut said);
             out.extend(more);
-            Ok(out)
+            if classical.is_empty() || !options.require_post_quantum {
+                return Ok(out);
+            }
+            let message =
+                format!("every check passed, and not post-quantum (ML-DSA, FIPS 204): {classical}");
+            let mut failure = Failure::new(Exit::Classical, "classical-signature", message);
+            failure.members = out;
+            Err(failure)
         }
         // What was proven before the failure stays true, and is said.
         Err(mut failure) => {
@@ -475,7 +558,7 @@ fn check(
     issuer_key: &PublicKey,
     receipt: Option<&(Receipt, TrustedLog)>,
     claims: &mut Claims,
-) -> Result<Members, Failure> {
+) -> Result<(Members, SignatureCheck), Failure> {
     let mut out = Members::new();
     let verified = statement
         .verify(issuer_key)
@@ -484,6 +567,7 @@ fn check(
         "issuer-signature",
         "The holder of the issuer key that you gave signed this statement.",
     );
+    claims.signed(Part::Statement, verified.algorithm());
     claims.not_proven(
         "issuer-identity",
         "That this key belongs to the issuer that the statement names. You say so by giving it.",
@@ -512,11 +596,13 @@ fn check(
             .verify_statement(&verified, log)
             .map_err(|error| Failure::check("the receipt", error))?;
         claims.registered(registered.receipt(), statement.subject());
+        claims.signed(Part::Receipt, registered.receipt().algorithm());
         out.insert("service".to_owned(), service_to_json(registered.receipt()));
+        Ok((out, SignatureCheck::of_registered(&registered)))
     } else {
         claims.not_proven("registered", "No receipt was given, so none was checked.");
+        Ok((out, SignatureCheck::of_statement(&verified)))
     }
-    Ok(out)
 }
 
 /// What is proven and what is not, each with a word for programs.
@@ -524,6 +610,8 @@ fn check(
 struct Claims {
     proven: Vec<Value>,
     not_proven: Vec<Value>,
+    /// The signatures that verify.
+    signatures: Vec<(Part, Algorithm)>,
 }
 
 impl Claims {
@@ -533,6 +621,28 @@ impl Claims {
 
     fn not_proven(&mut self, what: &str, text: &str) {
         self.not_proven.push(json!({ "what": what, "text": text }));
+    }
+
+    /// Notes a signature that verifies, and what it cannot stand.
+    fn signed(&mut self, part: Part, algorithm: Algorithm) {
+        self.signatures.push((part, algorithm));
+        if !algorithm.is_post_quantum() {
+            let name = algorithm_name(algorithm);
+            self.not_proven(
+                "post-quantum",
+                &format!(
+                    "That the signature of the {part} holds once there are large quantum \
+                     computers: {name} is classical, not ML-DSA (FIPS 204)."
+                ),
+            );
+        }
+    }
+
+    /// The parts that `check` names, with their algorithms, for people.
+    fn classical(&self, check: &SignatureCheck) -> String {
+        let named = self.signatures.iter().filter(|(part, _)| check.classical().contains(part));
+        let named = named.map(|(part, found)| format!("{part} ({})", algorithm_name(*found)));
+        named.collect::<Vec<_>>().join(", ")
     }
 
     /// What a valid receipt shows and does not show.
@@ -569,7 +679,19 @@ impl Claims {
     }
 
     fn into_members(self) -> Members {
-        members(json!({ "proven": self.proven, "not_proven": self.not_proven }))
+        let signature = |(part, algorithm): &(Part, Algorithm)| {
+            json!({
+                "part": part.as_str(),
+                "algorithm": algorithm_name(*algorithm),
+                "number": algorithm.number(),
+                "post_quantum": algorithm.is_post_quantum(),
+            })
+        };
+        members(json!({
+            "proven": self.proven,
+            "not_proven": self.not_proven,
+            "signatures": self.signatures.iter().map(signature).collect::<Value>(),
+        }))
     }
 }
 
@@ -629,11 +751,15 @@ fn statement_to_json(statement: &Statement) -> Members {
         _ => Value::Null,
     };
     let number = statement.cose().algorithm_number();
+    // One that is not known here has a number only.
+    let algorithm = Algorithm::from_number(number);
     members(json!({
         "issuer": statement.issuer(),
         "subject": statement.subject(),
         "issued_at": statement.issued_at(),
-        "algorithm": number,
+        "algorithm": algorithm.map(algorithm_name),
+        "algorithm_number": number,
+        "post_quantum": algorithm.map(Algorithm::is_post_quantum),
         "digest": digest,
         "entry": hex(&statement.cose().entry()),
     }))
@@ -665,7 +791,27 @@ fn key_to_json(key: &PublicKey) -> Value {
         KeyType::Rsa => "rsa",
         _ => "other",
     };
-    json!({ "type": kind, "thumbprint": hex(&key.thumbprint()) })
+    json!({
+        "type": kind,
+        "thumbprint": hex(&key.thumbprint()),
+        "post_quantum": key.key_type().is_post_quantum(),
+    })
+}
+
+const fn algorithm_name(algorithm: Algorithm) -> &'static str {
+    match algorithm {
+        Algorithm::Es256 => "ES256",
+        Algorithm::Esp256 => "ESP256",
+        Algorithm::Es384 => "ES384",
+        Algorithm::Esp384 => "ESP384",
+        Algorithm::Ed25519 => "Ed25519",
+        Algorithm::EdDsa => "EdDSA",
+        Algorithm::MlDsa65 => "ML-DSA-65",
+        Algorithm::MlDsa87 => "ML-DSA-87",
+        Algorithm::Ps256 => "PS256",
+        Algorithm::Rs256 => "RS256",
+        _ => "another algorithm",
+    }
 }
 
 const fn hash_name(hash: HashAlgorithm) -> &'static str {

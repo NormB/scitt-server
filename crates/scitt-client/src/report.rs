@@ -11,7 +11,8 @@ use scitt::{Category, cbor};
 use scitt_client::Error;
 use serde_json::{Map, Value, json};
 
-/// The members of the JSON object that a command prints.
+/// The members of the JSON object that a command prints. The texts of the
+/// member `warnings` go to standard error, too.
 pub(crate) type Members = Map<String, Value>;
 
 /// The members of an object that [`json!`] made.
@@ -35,6 +36,8 @@ pub(crate) enum Exit {
     Unknown = 8,
     Protocol = 9,
     NotAvailable = 10,
+    Classical = 11,
+    ClassicalReceipt = 12,
 }
 
 pub(crate) struct Failure {
@@ -75,6 +78,19 @@ impl From<Error> for Failure {
             Error::Url(_) | Error::PlainHttp => (Exit::Input, Category::Url.as_str(), None),
             Error::Roots(_) => (Exit::Input, "certificate-authority", None),
             Error::Statement(_) => (Exit::Input, "statement", None),
+            Error::NoPostQuantumTls { location: None, .. } => {
+                (Exit::NotRegistered, "no-post-quantum-tls", None)
+            }
+            Error::NoPostQuantumTls { location, .. } => {
+                (Exit::Unknown, "no-post-quantum-tls", location)
+            }
+            Error::Unanswered { location, .. } => (Exit::Unknown, "no-answer", Some(location)),
+            Error::NoPostQuantumKey => (Exit::Input, "no-post-quantum-key", None),
+            Error::ClassicalReceipt { registered, .. } => (
+                Exit::ClassicalReceipt,
+                "classical-receipt",
+                registered.location().map(str::to_owned),
+            ),
             Error::NoConnection { .. } | Error::NoAnswer { .. } => {
                 (Exit::NotRegistered, "no-connection", None)
             }
@@ -97,6 +113,12 @@ impl From<Error> for Failure {
             },
             _ => (Exit::Unknown, "unknown", None),
         };
+        // The option by which the user can choose the weaker way.
+        let message = match word {
+            "no-post-quantum-tls" => message + " (--allow-classical-tls allows TLS without it)",
+            "no-post-quantum-key" => message + " (--allow-classical-receipt allows it)",
+            _ => message,
+        };
         let failure = Self::new(exit, word, message);
         match location {
             Some(location) => failure.with("location", location),
@@ -107,6 +129,16 @@ impl From<Error> for Failure {
 
 /// Prints one JSON object, and the message of a failure on standard error.
 pub(crate) fn print(command: &str, result: Result<Members, Failure>) -> ExitCode {
+    let warnings = match &result {
+        Ok(members) => members.get("warnings"),
+        Err(failure) => failure.members.get("warnings"),
+    };
+    for warning in warnings.and_then(Value::as_array).into_iter().flatten() {
+        eprintln!(
+            "scitt-client {command}: warning: {}",
+            ascii(warning.as_str().unwrap_or_default())
+        );
+    }
     let (mut members, status) = match result {
         Ok(mut members) => {
             members.insert("result".to_owned(), "ok".into());
