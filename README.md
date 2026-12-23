@@ -57,8 +57,9 @@ Three crates are on crates.io:
 - Whether the certificate of an issuer was revoked is not checked.
 - The limits for clients are for each address and each issuer. They do not stop a flood from
   many addresses.
-- No way to repair a log that lost entries, to start a successor, or to remove a
-  statement.
+- Lost entries of a log come back only if somebody has a copy or an export of it, with
+  [`restore`](crates/scitt-server/README.md#get-lost-entries-back).
+- No way to start a successor, or to remove a statement.
 - One process for each log.
 
 No independent audit has been made. A log made with 0.1.0 opens in every later version
