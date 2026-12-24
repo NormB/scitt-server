@@ -1,7 +1,7 @@
 [package]
 name = "scitt-client"
 description = "Signs statements about files, registers them with a SCITT transparency service, and checks the receipts offline. A command and a library."
-version = "0.2.0"
+version = "0.2.1"
 edition.workspace = true
 rust-version = "1.85"
 license.workspace = true
