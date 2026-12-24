@@ -60,7 +60,7 @@ not listed.
   entries only, because `verify` repeats every decision.
 - **Libraries and commands** follow the rules of
   [Cargo](https://doc.rust-lang.org/cargo/reference/semver.html) for 0.x: a change that
-  breaks a caller needs 0.2.0. For a command, that is a change of an option, of the
+  breaks a caller needs the next 0.x version. For a command, that is a change of an option, of the
   meaning of an exit status, or of a member of the JSON output. New ones may come, and
   text for people may change. The feature `ccf` of `scitt` is an exception, because a
   draft defines its format.
@@ -133,8 +133,11 @@ the crate publishes the first version by hand:
    Run the commands of the pages with the new programs too: `cargo build --release
    --workspace`, then `python3 -I scripts/try_it.py --bin target/release`. A default
    that changed breaks them, and step 5 is then the time to publish new pages.
-2. Merge it when CI passes. If `scitt` and `scitt-server` are both released,
-   `scitt` goes first.
+2. Merge it when CI passes. `scitt-server` and `scitt-client` each name one exact
+   version of `scitt`. If that is new too, its tag goes first, alone: wait until its run
+   has ended and the version is on crates.io. The runs of the other two can go at the
+   same time then. A run that was too early fails before it uploads anything, and can be
+   started again.
 3. Tag that commit and push the tag:
 
    ```sh

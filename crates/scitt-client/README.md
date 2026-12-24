@@ -21,7 +21,7 @@ signatures for years. Many services do not know ML-DSA yet:
 [Post-quantum](https://scitt-server.com/docs/post-quantum/) has more.
 
 ```sh
-cargo install --locked scitt-client@0.1.0
+cargo install --locked scitt-client@0.2.0
 ```
 
 The command is for Unix. Building it needs a C compiler, for the cryptographic
@@ -112,9 +112,9 @@ random bits then.
 | Receipt | ML-DSA-65 or ML-DSA-87. Without such a key in the file of `--service-key` nothing is sent, because an entry cannot be taken back | `--allow-classical-receipt`, for one call |
 | `verify` | A classical signature does not count, of the issuer or of a service. If it is needed, the status is 11 | `--allow-classical-signatures`, for one call. The output says of each signature what it is |
 
-Two things are not refused, and `register` gives no warning of them: a statement
-that is signed with a classical key, and plain `http` to an address of the same
-machine, which has no TLS.
+`register` does not refuse a statement that is signed with a classical key, and gives no
+warning of it. Plain `http`, which has no TLS, is refused without `--allow-http`, and with
+it each call [gives a warning](#on-the-network).
 
 If the first receipt that comes is classical, and the service said where the
 receipt is, `register` asks there for one under each ML-DSA key that you gave. If
@@ -454,7 +454,7 @@ keys. Only the command reads what the statement says.
 
 ```toml
 [dependencies]
-scitt-client = { version = "0.1.0", default-features = false, features = ["aws-lc"] }
+scitt-client = { version = "0.2.0", default-features = false, features = ["aws-lc"] }
 ```
 
 Without the default features `cli` and `mcp` the command and its dependencies are left
@@ -477,7 +477,7 @@ A build has one cryptographic library, for the signatures and for TLS:
   the feature `openssl`:
 
   ```sh
-  cargo install --locked scitt-client@0.1.0 \
+  cargo install --locked scitt-client@0.2.0 \
     --no-default-features --features mcp,openssl
   ```
 
@@ -490,7 +490,7 @@ validated: it is not, under FIPS 140-3 or anything else.
 ## Standing
 
 The library, the options, the exit statuses and the JSON output follow Cargo's rules for
-0.x: a change that breaks a caller needs 0.2.0. New members of the output and new
+0.x: a change that breaks a caller needs the next 0.x version. New members of the output and new
 statuses can come before that. No independent audit has been made.
 
 Independent open-source software, not a product of the IETF. The rules that it

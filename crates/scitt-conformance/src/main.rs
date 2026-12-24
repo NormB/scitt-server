@@ -88,12 +88,14 @@ struct Cli {
     /// those that vouch for it
     #[arg(long)]
     require_post_quantum_certificate: bool,
-    /// Allow http, without any protection, to a loopback address only
+    /// Allow http, without any protection, to a service on this machine: only to a
+    /// loopback address
     #[arg(long)]
     allow_http: bool,
-    /// Allow http to another machine. The check transport then fails
+    /// Allow http to another machine, where whoever is on the way can read and change
+    /// everything. The check transport then fails
     #[arg(long)]
-    insecure_plain_http_on_network: bool,
+    allow_http_on_network: bool,
 
     /// How the log makes the entry from a statement, for a tree of RFC 9162: no
     /// document says it
@@ -193,8 +195,8 @@ fn test(cli: &Cli, url: &str) -> Result<Report, Failure> {
         let (allowed, message) = if settings.on_this_machine {
             (cli.allow_http, "http to this machine needs --allow-http")
         } else {
-            let message = "http to another machine needs --insecure-plain-http-on-network";
-            (cli.insecure_plain_http_on_network, message)
+            let message = "http to another machine needs --allow-http-on-network";
+            (cli.allow_http_on_network, message)
         };
         if !allowed {
             return Err(Failure::File(message.to_owned()));

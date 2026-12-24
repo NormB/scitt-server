@@ -165,7 +165,8 @@ enum Command {
     Search(SearchOptions),
     /// Write a log, or a copy that `follow` keeps, as files that any web server
     /// can serve. The service can run meanwhile. Run it again for the entries
-    /// that came since.
+    /// that came since. If the policy of the log names witnesses, entries that
+    /// too few of them have signed are left out.
     Export {
         /// The directory of the log or of the copy.
         #[arg(long)]
@@ -877,7 +878,7 @@ const WATCHED: u8 = 5;
 static IS_READY: AtomicBool = AtomicBool::new(false);
 
 /// Ends the program at SIGINT and SIGTERM until the service is ready, which can take
-/// long: each start checks the whole log. The first process of a container gets
+/// long: the first start of a backup checks the whole log. The first process of a container gets
 /// neither signal without a handler. If a service is started, a SIGHUP does nothing
 /// meanwhile: the certificate is read after the check.
 fn watch_signals(starts_service: bool) -> std::io::Result<()> {

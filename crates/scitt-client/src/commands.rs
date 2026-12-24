@@ -344,7 +344,8 @@ pub(crate) struct Register {
     /// keys. The key for it has to be in the file of --service-key
     #[arg(long, requires = "resume")]
     algorithm: Option<ReceiptAlgorithm>,
-    /// Take a receipt whose signature is not post-quantum (ML-DSA, FIPS 204)
+    /// Take a receipt whose signature is not post-quantum (ML-DSA, FIPS 204), as
+    /// `verify` does with --allow-classical-signatures
     #[arg(long)]
     allow_classical_receipt: bool,
     /// The file for the receipt
@@ -419,7 +420,7 @@ pub(crate) struct Verify {
     /// subject, or with its time in a CBOR tag. The output names the rule
     #[arg(long, conflicts_with = "issuer_root")]
     allow_nonconforming: bool,
-    /// Does nothing: this is the default now
+    /// Does nothing. It asked for ML-DSA (FIPS 204) in 0.1.0, which is the default now
     #[arg(long, conflicts_with = "allow_classical_signatures")]
     require_post_quantum: bool,
 }

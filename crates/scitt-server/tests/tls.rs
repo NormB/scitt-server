@@ -367,7 +367,7 @@ fn the_operator_hears_that_the_certificate_ends() {
     let end = || {
         common::witness::metric(
             &server,
-            "scitt_tls_certificate_end_seconds{certificate=\"classical\"}",
+            "scitt_tls_certificate_end_timestamp_seconds{certificate=\"classical\"}",
         )
     };
     let now = std::time::SystemTime::UNIX_EPOCH.elapsed().expect("a time").as_secs_f64();

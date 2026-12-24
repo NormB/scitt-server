@@ -8,12 +8,15 @@
 //! keys in it are for these tests alone.
 
 mod common;
+#[path = "common/certificates.rs"]
+#[expect(dead_code, reason = "each file of tests uses a part of it")]
+mod vectors;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use common::witness::{TestLog, ask, last};
+use common::witness::{TestLog, ask, last, wait_until};
 use common::{Directory, ISSUER, LOG, Server, draft, mode, program, sign};
 use scitt::checkpoint::KeyLine;
 use scitt::key::KeyType;
@@ -22,6 +25,7 @@ use scitt::signer::SigningKey;
 use scitt::statement::Statement;
 use scitt::tree;
 use scitt_server::{KeyState, Service};
+use vectors::Vectors;
 
 const CLASSICAL_ISSUER: &str = "https://old.example";
 /// The private keys: the name of a file, a space, PKCS #8 in base64.
@@ -111,10 +115,14 @@ impl Place {
     }
 
     fn witness(&self) -> Server {
+        self.witness_at("127.0.0.1:0")
+    }
+
+    fn witness_at(&self, address: &str) -> Server {
         let logs = self.at("logs");
         fs::write(&logs, format!("log {}\n", self.as_log().line)).expect("a file");
         let mut command = program();
-        command.args(["witness", "serve", "--plain-http", "--listen", "127.0.0.1:0", "--data"]);
+        command.args(["witness", "serve", "--plain-http", "--listen", address, "--data"]);
         command.arg(self.at("witness")).arg("--logs").arg(&logs);
         Server::run(command).expect("the witness starts")
     }
@@ -367,6 +375,65 @@ fn the_files_of_every_released_version_open() {
     assert!(versions > 0, "no log");
 }
 
+/// The entries of the second log, and those under its newest checkpoint with a
+/// quorum. The last entry waits for its receipt.
+const WITNESSED_SIZE: u64 = 6;
+const WITNESSED: u64 = 5;
+
+/// A log since format 7 can have witnesses, receipts that wait for them, issuers with
+/// certificates, and entries that `restore` gave back.
+#[test]
+fn the_witnessed_logs_of_every_released_version_open() {
+    let mut versions = 0;
+    for version in logs().read_dir().expect("the logs") {
+        let version = version.expect("a directory").path();
+        let name = version.display();
+        let files = version.join("witnessed");
+        if !files.is_dir() {
+            assert!(version.ends_with("0.1.0"), "{name}: 0.1.0 had none of it");
+            continue;
+        }
+        let (_directory, place) = copy(&files);
+        let size = || scitt_server::verify(&place.at("log"), &[]).expect("a good log").size();
+        assert_eq!(size(), WITNESSED_SIZE, "{name}");
+
+        let mut command = serving(&place);
+        command.arg("--allow-http-to-witnesses");
+        let server = Server::run(command).expect("it starts");
+        let signed = server.get("/tlog/1/checkpoint");
+        let signed = scitt::checkpoint::SignedCheckpoint::read(&signed.body);
+        let signed = signed.expect("a checkpoint with a quorum");
+        assert_eq!(signed.checkpoint().size(), WITNESSED, "{name}");
+        assert_eq!(server.get("/tlog/1/checkpoint/newest").status, 200, "{name}");
+        // The receipt from then, and one of now for the same statement.
+        let service_key = fs::read_to_string(place.at("log/receipt-public-key.pem"));
+        let key = scitt::key::PublicKey::from_pem(&service_key.expect("the key")).expect("a key");
+        let trusted = TrustedLog::with_key(key).named(LOG);
+        for file in ["key", "certificate", "restored"] {
+            let statement = fs::read(files.join(format!("{file}.statement"))).expect("a statement");
+            let id = Statement::read(&statement).expect("a statement").cose().entry();
+            let then = fs::read(files.join(format!("{file}.receipt"))).expect("a receipt");
+            let reply = server.post(&statement);
+            assert_eq!(reply.status, 201, "{name}: {file}: {}", reply.head);
+            let times = [&then, &reply.body].map(|receipt| {
+                let receipt = Receipt::read(receipt).expect("a receipt");
+                receipt.verify(&id, &trusted).expect("a good receipt").registered_at()
+            });
+            assert!(times[0].is_some() && times[0] == times[1], "{name}: {file}: {times:?}");
+        }
+        let waits = fs::read(files.join("waits.statement")).expect("a statement");
+        assert_eq!(server.post(&waits).status, 202, "{name}: no witness signed it");
+        // It goes on.
+        let key = place.key("issuer.pem");
+        let new = sign(&key, draft(ISSUER, "urn:example:new").key(key.public_key()));
+        assert_eq!(server.post(&new).status, 202, "{name}: a new entry");
+        drop(server);
+        assert_eq!(size(), WITNESSED_SIZE + 1, "{name}");
+        versions += 1;
+    }
+    assert!(versions > 0, "no log");
+}
+
 /// Makes the files of this version, once, right before its release:
 /// `cargo test -p scitt-server --test old_logs -- --ignored`.
 #[test]
@@ -431,6 +498,97 @@ fn write_the_files() {
 
     fs::write(version.join("statement.cose"), statement).expect("a file");
     fs::write(version.join("receipt.cose"), receipt).expect("a file");
+    store(&place, &version);
+    write_the_witnessed_log(&version.join("witnessed"));
+}
+
+/// The second log. It ends with an entry that no witness has signed.
+fn write_the_witnessed_log(to: &Path) {
+    fs::create_dir(to).expect("a new directory");
+    let place = Place(PathBuf::from("/tmp/scitt-server-example"));
+    fs::create_dir(&place.0).expect("a new directory");
+    let mut init = program();
+    init.args(["witness", "init", "--name", "witness.example/1", "--data"]);
+    let line = run(init.arg(place.at("witness")));
+    let line = line.split_whitespace().find(|word| word.parse::<KeyLine>().is_ok());
+    let line = line.expect("the key of the witness");
+    let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|port| port.local_addr());
+    let address = port.expect("a port").to_string();
+    let policy = place.at("witnesses.txt");
+    fs::write(&policy, format!("witness w {line} http://{address}\nquorum w\n")).expect("a file");
+
+    let vectors = Vectors::load();
+    let root = place.at("root.txt");
+    let bytes = vectors.certificate("root-long");
+    let text = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes);
+    let text = format!("-----BEGIN CERTIFICATE-----\n{text}\n-----END CERTIFICATE-----\n");
+    fs::write(&root, text).expect("a file");
+    let key = SigningKey::generate(KeyType::MlDsa65).expect("a key");
+    let pem = key.to_pkcs8_pem().expect("a PEM text");
+    fs::write(place.at("issuer.pem"), pem.as_str()).expect("a file");
+    mode(&place.at("issuer.pem"), 0o600);
+    let public = place.at("issuer.pem.pub");
+    fs::write(&public, key.public_key().to_pem()).expect("a file");
+    let mut init = place.command(&["init", "--url", LOG, "--receipt-after-quorum", "true"]);
+    init.arg("--issuer").arg(ISSUER).arg(public).arg("--issuer-root").arg(ISSUER).arg(root);
+    run(init.arg("--witnesses").arg(policy));
+
+    let start = || {
+        let mut command = serving(&place);
+        command.args(["--allow-http-to-witnesses", "--witness-interval", "1"]);
+        Server::run(command).expect("it starts")
+    };
+    let register = |server: &Server, name: &str, statement: &[u8]| {
+        fs::write(to.join(format!("{name}.statement")), statement).expect("a file");
+        let mut reply = None;
+        wait_until("the receipt", || {
+            let answer = server.post(statement);
+            let done = matches!(answer.status, 200 | 201);
+            reply = Some(answer);
+            done
+        });
+        let receipt = reply.expect("an answer").body;
+        fs::write(to.join(format!("{name}.receipt")), receipt).expect("a file");
+    };
+    let by_key = |subject: &str| sign(&key, draft(ISSUER, subject).key(key.public_key()));
+    let database = place.at("log/log.sqlite");
+    let older = place.at("older");
+
+    let witness = place.witness_at(&address);
+    let server = start();
+    register(&server, "key", &by_key("urn:example:key"));
+    drop(server);
+    run(place.command(&["backup"]).arg("--out").arg(&older));
+    let server = start();
+    register(&server, "certificate", &vectors.statement("long"));
+    drop(server);
+    // The last entry is lost, and comes back.
+    run(place.command(&["export"]).arg("--out").arg(place.at("export")));
+    for end in ["", "-wal", "-shm"] {
+        let _ = fs::remove_file(place.at(&format!("log/log.sqlite{end}")));
+    }
+    fs::copy(older.join("log.sqlite"), &database).expect("a copy");
+    run(place.command(&["restore"]).arg("--from").arg(place.at("export")));
+    let server = start();
+    register(&server, "restored", &by_key("urn:example:restored"));
+    drop(witness);
+    let waits = by_key("urn:example:waits");
+    assert_eq!(server.post(&waits).status, 202, "it waits");
+    fs::write(to.join("waits.statement"), waits).expect("a file");
+    drop(server);
+
+    let db = rusqlite::Connection::open(&database).expect("the database");
+    let count = |table: &str| {
+        let sql = format!("SELECT count(*) FROM {table}");
+        db.query_row(&sql, [], |row| row.get::<_, u64>(0)).expect("a number")
+    };
+    assert_eq!(["cosigned", "quorum", "restored", "state"].map(count), [1; 4], "all of it");
+    drop(db);
+    store(&place, to);
+}
+
+/// Stores the files of `place`, with its private keys in a list, and removes it.
+fn store(place: &Place, version: &Path) {
     let (mut files, mut keys) = (Vec::new(), Vec::new());
     for part in ["", "log/", "witness/"] {
         if !part.is_empty() {

@@ -1,6 +1,6 @@
 # Design of scitt-server
 
-State: 23 December 2026, with 0.1.0. This document gives the reasons. The exact
+State: 23 December 2026, with 0.2.0. This document gives the reasons. The exact
 rules are in [spec.md](spec.md); where the two differ, the
 specification holds. The names D1, D2 and so on are the decisions in
 [decisions.md](decisions.md).

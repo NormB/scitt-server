@@ -33,18 +33,23 @@ const PROGRESS: &str = "export.progress";
 /// what is new is written then. A run that was cut off goes on where it was; what
 /// is there stays an export of the older state until all is written.
 ///
+/// Of a log whose policy names witnesses it is the newest checkpoint that enough of
+/// them have signed, as the service gives it at the same path. A copy does not know
+/// which one that is: its export has the newest checkpoint of the copy.
+///
 /// # Errors
 ///
-/// [`Error`] if `to` has something else, and [`ErrorKind::Fork`] if it has
+/// [`Error`] if `to` has something else, or if no checkpoint of the log has the
+/// signatures of enough witnesses yet, and [`ErrorKind::Fork`] if it has
 /// another version of this log. [`Error`] too if a file cannot be read or
 /// written; what is there stays an export of an older state.
 pub fn export(directory: &Path, to: &Path) -> Result<u64, Error> {
     let copied = directory.join(files::COPY);
-    let (db, newest, key) = if copied.is_file() {
+    let (db, newest, shown, key) = if copied.is_file() {
         let db = copy::open_to_read(&copied)?;
         let newest = search::newest(&db)?;
         let key = copy::key(&db)?.ok_or_else(|| Error::new("the copy has no key"))?;
-        (db, newest, key)
+        (db, newest, None, key)
     } else {
         let db = store::open_to_read(&directory.join(files::DATABASE))?;
         let rules = store::rules(&db)?;
@@ -53,23 +58,33 @@ pub fn export(directory: &Path, to: &Path) -> Result<u64, Error> {
         let note = store::checkpoint_of(&db, None)?;
         let note = note.ok_or_else(|| Error::new("the log has no checkpoint"))?;
         let newest = Signed::read(note, &key)?;
-        (db, newest, key)
+        let shown = store::shown_checkpoint(&db, &rules)?.ok_or_else(|| {
+            Error::new(
+                "no checkpoint of the log has the signatures of enough witnesses yet, so the \
+                 service has none at /tlog/1/checkpoint either. Export it when there is one",
+            )
+        })?;
+        let shown = Signed::read(shown, &key)?;
+        (db, newest, Some(shown), key)
     };
+    let shown = shown.as_ref().unwrap_or(&newest);
     check_directory(to)?;
     let _lock = WriteLock::take(to)?;
     let log = to.join(LOG);
     std::fs::create_dir_all(&log).map_err(Error::file(&log))?;
     let progress = to.join(PROGRESS);
-    let mut size = older(&db, &log, &newest, &key)?;
-    if size < newest.size {
-        size = size.max(read_progress(&db, &progress, &newest)?);
+    let mut size = older(&db, &log, &newest, shown, &key)?;
+    let stage = (part(STAGE) as u64 / HASHES).max(1) * HASHES;
+    let is_new = size < shown.size;
+    if is_new {
+        // Before the policy named witnesses, a run can have come further.
+        let there = read_progress(&db, &progress, &newest)?.min(shown.size / stage * stage);
+        size = size.max(there);
     }
     let source = Source::Database(db);
-    let stage = (part(STAGE) as u64 / HASHES).max(1) * HASHES;
-    let is_new = size < newest.size;
-    while size < newest.size {
+    while size < shown.size {
         let next = (size / stage + 1) * stage;
-        if next < newest.size {
+        if next < shown.size {
             write_stage(&source, &log, size, next, true)?;
             let Source::Database(db) = &source else { break };
             let root = Tree::new(db, next).root()?;
@@ -77,12 +92,12 @@ pub fn export(directory: &Path, to: &Path) -> Result<u64, Error> {
             files::sync_directory(to)?;
             size = next;
         } else {
-            write_stage(&source, &log, size, newest.size, false)?;
-            size = newest.size;
+            write_stage(&source, &log, size, shown.size, false)?;
+            size = shown.size;
         }
     }
     if is_new {
-        write(&log.join("checkpoint"), &newest.note)?;
+        write(&log.join("checkpoint"), &shown.note)?;
         files::sync_directory(&log)?;
     }
     match std::fs::remove_file(&progress) {
@@ -141,8 +156,14 @@ fn read_progress(db: &Connection, path: &Path, newest: &Signed) -> Result<u64, E
 }
 
 /// The size of the export that is there, 0 if there is none. It must be a part
-/// of the log.
-fn older(db: &Connection, log: &Path, newest: &Signed, key: &KeyLine) -> Result<u64, Error> {
+/// of the log, whose newest checkpoint is `newest`. `shown` is the one to export.
+fn older(
+    db: &Connection,
+    log: &Path,
+    newest: &Signed,
+    shown: &Signed,
+    key: &KeyLine,
+) -> Result<u64, Error> {
     let path = log.join("checkpoint");
     let note = match std::fs::read(&path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
@@ -160,11 +181,11 @@ fn older(db: &Connection, log: &Path, newest: &Signed, key: &KeyLine) -> Result<
         );
         return Err(Error::of(ErrorKind::Fork, text));
     }
-    if there.size == newest.size && there.note != newest.note {
+    if there.size == shown.size && there.note != shown.note {
         // More signatures of witnesses.
         let replay = copy::replay(db)?;
-        if replay.size() == newest.size && replay.is_better(newest, &there) {
-            write(&path, &newest.note)?;
+        if replay.is_better(shown, &there) {
+            write(&path, &shown.note)?;
             files::sync_directory(log)?;
         }
     }

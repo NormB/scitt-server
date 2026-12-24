@@ -460,7 +460,10 @@ fn a_quorum_is_reached_lost_and_reached_again() {
     assert!(of_witness(&server, "cosignature_failures_total", key) >= 1.0);
     // An `f64` holds the seconds exactly.
     let now = Duration::from_secs(seconds()).as_secs_f64();
-    assert!((now - of_witness(&server, "cosignature_seconds", key)).abs() < 60.0, "a time");
+    assert!(
+        (now - of_witness(&server, "cosignature_timestamp_seconds", key)).abs() < 60.0,
+        "a time"
+    );
     assert!(is(metric(&server, "scitt_quorum_size"), 3.0));
 
     // All of that is on the disk.
@@ -1459,6 +1462,39 @@ fn a_receipt_waits_for_the_quorum() {
     assert_eq!(scitt_server::verify(log.path(), &[]).expect("a good log").size(), 5);
 }
 
+/// SRV-736, SRV-737: an export ends with the checkpoint that the service shows at the
+/// same path.
+#[test]
+fn an_export_ends_with_a_checkpoint_that_enough_have_signed() {
+    let stub = Stub::new(Mode::Status(500, ""));
+    let log = stub.log();
+    let server = start(&log, &[]);
+    let files = log.beside("export");
+    let export = || scitt_server::export(log.path(), &files);
+    let error = export().expect_err("nobody has signed").to_string();
+    assert!(error.contains("enough witnesses") && !files.exists(), "{error}");
+    let has = |size: u64| served(&server, "").is_some_and(|found| found.0 == size);
+    let is_the_same = || {
+        let written = std::fs::read(files.join("tlog/1/checkpoint")).expect("a checkpoint");
+        assert_eq!(written, server.get("/tlog/1/checkpoint").body);
+        let from = scitt_server::PublicLog::new(files.to_str().expect("a text"));
+        scitt_server::verify_public(&from, &[]).expect("a good export").size()
+    };
+    stub.state().mode = Mode::Sign;
+    register(&log, &server, "urn:example:1");
+    wait_until("the quorum", || has(3));
+    stub.state().mode = Mode::Status(500, "");
+    register(&log, &server, "urn:example:2");
+    for _ in 0..2 {
+        assert_eq!(export(), Ok(3), "and not the newest entry");
+        assert_eq!(is_the_same(), 3);
+    }
+    stub.state().mode = Mode::Sign;
+    wait_until("the quorum", || has(4));
+    assert_eq!(export(), Ok(4));
+    assert_eq!(is_the_same(), 4);
+}
+
 /// SRV-514: those who wait take no place in the queue, and nobody waits for them.
 #[test]
 fn many_receipts_wait_for_one_checkpoint() {
@@ -1714,11 +1750,11 @@ fn a_metric_that_cannot_be_read_is_counted() {
     let log = Log::with(|setup| setup.witnesses(&stub.policy()).receipt_after_quorum());
     let server = start(&log, &[]);
     wait_for_receipt(&log, &server, &log.statement("urn:example:1"));
-    assert!(is(metric(&server, "scitt_errors_total"), 0.0));
+    assert!(is(metric(&server, "scitt_metrics_read_errors_total"), 0.0));
     let db = rusqlite::Connection::open(log.database()).expect("the database");
     db.execute_batch("PRAGMA foreign_keys = OFF; DELETE FROM entry WHERE number = 0")
         .expect("a damaged log");
-    wait_until("it is counted", || metric(&server, "scitt_errors_total") >= 1.0);
+    wait_until("it is counted", || metric(&server, "scitt_metrics_read_errors_total") >= 1.0);
     assert!(said(&log).contains("METRICS: the waiting receipts: "), "{}", said(&log));
 }
 

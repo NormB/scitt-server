@@ -136,7 +136,10 @@ fn a_client_gets_the_post_quantum_certificate_if_it_can_check_it() {
         assert_eq!(shown(tls_12), Some(read(&old)), "TLS 1.2 has no ML-DSA");
         for kind in ["ml-dsa", "classical"] {
             assert!((metric(&server, &of_kind("chosen_total", kind)) - 2.0).abs() < 0.1, "{kind}");
-            assert!(metric(&server, &of_kind("end_seconds", kind)) > 1_700_000_000.0, "{kind}");
+            assert!(
+                metric(&server, &of_kind("end_timestamp_seconds", kind)) > 1_700_000_000.0,
+                "{kind}"
+            );
         }
     }
 }

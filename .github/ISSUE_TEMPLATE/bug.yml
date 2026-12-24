@@ -14,7 +14,7 @@ body:
       description: >-
         What `scitt-server --version` or `scitt-client --version` prints, the
         version in Cargo.lock, or the commit you used.
-      placeholder: scitt-server 0.1.0
+      placeholder: scitt-server 0.2.0
     validations:
       required: true
   - type: textarea

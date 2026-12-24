@@ -219,7 +219,9 @@ impl Kept {
             );
         };
         let Some((bytes, tag)) = stored else {
-            return nothing("the log has no record of this version of scitt-server yet");
+            return nothing(
+                "the log has no record of an earlier check. A backup has none, nor has a log of 0.1.0",
+            );
         };
         if !seal.fits(&bytes, &tag) {
             return nothing("this service did not write the record of the log");
