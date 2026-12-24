@@ -290,7 +290,7 @@ impl Cosigners {
     pub(crate) fn set_access(&mut self, access: &WitnessAccess) -> Result<(), Error> {
         for (submission, monitoring) in &access.monitoring {
             let read = |url: &str| {
-                Address::read(url).map_err(|why| Error::new(why).within(&format!("{url:?}")))
+                Address::read(url).map_err(|why| Error::new(why).within("--witness-monitoring"))
             };
             let (submission_address, monitoring) = (read(submission)?, read(monitoring)?);
             let mut peers = self.peers.iter_mut().filter_map(Arc::get_mut);

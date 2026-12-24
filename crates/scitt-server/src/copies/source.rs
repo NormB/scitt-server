@@ -17,6 +17,7 @@ use serde::{Deserialize, Deserializer};
 use super::http::{Answer, Service};
 use super::replay::Public;
 use super::{LOG, Network};
+use crate::outgoing::Address;
 use crate::tiles::{self, HASHES, root_of};
 use crate::{Error, files, store};
 
@@ -49,9 +50,11 @@ pub(crate) struct Bundle {
 impl Source {
     /// `from` is the address of a service, or a directory.
     pub(crate) fn open(from: &str, network: &Network) -> Result<Self, Error> {
-        if from.starts_with("https://") || from.starts_with("http://") {
-            let service = Service::new(&format!("{}/{LOG}", from.trim_end_matches('/')), network);
-            return service.map(Self::Service).map_err(|error| error.within(from));
+        if from.contains("://") {
+            let url = format!("{}/{LOG}", from.trim_end_matches('/'));
+            let place = if Address::read(&url).is_ok() { from } else { "the address of the log" };
+            let service = Service::new(&url, network);
+            return service.map(Self::Service).map_err(|error| error.within(place));
         }
         let directory = Path::new(from);
         let copy = directory.join(files::COPY);

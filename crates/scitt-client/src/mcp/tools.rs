@@ -31,6 +31,7 @@ use crate::commands::{
 use crate::digest::{GivenDigest, hash_name};
 use crate::files::{self, NewFile};
 use crate::issuer::Issuer;
+use crate::json_error;
 use crate::keys::KeysStatement;
 use crate::proof;
 use crate::receipts::{Checked, Outcome, Service, Source, check_count};
@@ -203,7 +204,7 @@ struct RegisterArguments {
 fn read<A: DeserializeOwned>(arguments: Map<String, Value>) -> Result<A, ToolError> {
     serde_json::from_value(Value::Object(arguments)).map_err(|error| {
         let text = "The arguments do not fit the schema of this tool.";
-        ToolError { said: Some(error.to_string()), ..ToolError::new("arguments", text) }
+        ToolError { said: Some(json_error::problem(&error)), ..ToolError::new("arguments", text) }
     })
 }
 

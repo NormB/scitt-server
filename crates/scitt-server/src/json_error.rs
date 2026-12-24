@@ -1,0 +1,1 @@
+../../scitt-client/src/json_error.rs

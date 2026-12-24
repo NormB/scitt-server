@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: The scitt-server contributors
 //! The program `scitt-conformance`. The README of the crate describes it.
 
+mod arguments;
 mod cbor;
 mod checks;
 mod http;
@@ -135,7 +136,7 @@ enum Failure {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli: Cli = arguments::read();
     if cli.list {
         return print(&report::list(), 0);
     }

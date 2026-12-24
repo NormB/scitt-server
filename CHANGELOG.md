@@ -11,8 +11,8 @@ an older, shorter form.
 
 ### Changed
 
-- **`scitt-server`, `scitt-client`: messages name the file and the kind of fault.**
-  - Effect: A PEM file that cannot be read is named.
+- **`scitt-server`, `scitt-client`: messages name the file or option and the kind of fault.**
+  - Effect: A PEM file that cannot be read is named, and a fault in JSON has its line and column.
 
 ### Added
 

@@ -54,6 +54,7 @@ mod cosigners;
 mod error;
 mod files;
 mod http;
+mod json_error;
 mod metrics;
 mod outgoing;
 mod pem;

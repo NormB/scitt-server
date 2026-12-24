@@ -38,9 +38,9 @@ pub(crate) struct Base {
 
 impl Base {
     pub(crate) fn read(text: &str) -> Result<Self, String> {
-        let uri: Uri = text.parse().map_err(|error| format!("{text}: {error}"))?;
+        let uri: Uri = text.parse().map_err(|error| format!("a URL: {error}"))?;
         let Some((base, None)) = Self::split(&uri) else {
-            return Err(format!("{text}: it has to be https://HOST, without a user or a query"));
+            return Err("a URL has to be https://HOST, without a user or a query".to_owned());
         };
         Ok(base)
     }

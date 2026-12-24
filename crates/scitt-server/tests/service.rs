@@ -643,7 +643,7 @@ fn a_wrong_setting_stops_the_start() {
         (&["--metrics", "9090"], "--metrics"),
         (&["--insecure-plain-http-on-network=maybe"], "--insecure-plain-http-on-network"),
         (&["--allow-classical-tls"], "--tls-cert"),
-        (&["something"], "something"),
+        (&["something"], "unexpected argument"),
     ] {
         let (started, errors) = start(options);
         assert!(!started, "{options:?}");
