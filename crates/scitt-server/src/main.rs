@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: The scitt-server contributors
 //! The program `scitt-server`: see the README of the crate.
 
+mod arguments;
 mod signer_command;
 
 use std::collections::HashSet;
@@ -920,7 +921,7 @@ fn say_ready() {
 }
 
 fn main() -> ExitCode {
-    let arguments = Arguments::parse();
+    let arguments: Arguments = arguments::read();
     let starts_service =
         matches!(arguments.command, Command::Serve(_) | Command::Witness(WitnessCommand::Serve(_)));
     if let Err(error) = watch_signals(starts_service) {

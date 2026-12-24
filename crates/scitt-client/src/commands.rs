@@ -258,7 +258,13 @@ impl Connection {
         settings.allow_http = self.allow_http;
         settings.allow_classical_receipts = allow_classical_receipts;
         settings.withdrawn_keys = withdrawn_keys;
-        Ok(Client::new(url, &settings)?)
+        let client = Client::new(url, &settings).map_err(|error| match (error, &self.ca) {
+            (Error::Roots(cause), Some(path)) => {
+                Error::Roots(format!("{}: {cause}", path.display()))
+            }
+            (error, _) => error,
+        });
+        Ok(client?)
     }
 
     pub(crate) fn warnings(&self, url: &str) -> Vec<&'static str> {

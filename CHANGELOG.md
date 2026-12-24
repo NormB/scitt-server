@@ -17,6 +17,20 @@ an older, shorter form.
   - Limit: That RFC waits for its publication. The program is not on crates.io: `cargo install --git` takes it. An `http` URL needs `--allow-http`.
   - Docs: [Conformance](crates/scitt-conformance/README.md)
 
+## [scitt-server 0.2.1] - 2026-12-24
+
+### Changed
+
+- **`scitt-server`: messages name the file or option and the kind of fault.**
+  - Effect: A PEM file that cannot be read is named, and a fault in JSON has its line and column.
+
+## [scitt-client 0.2.1] - 2026-12-24
+
+### Changed
+
+- **`scitt-client`: messages name the file or option and the kind of fault.**
+  - Effect: A PEM file that cannot be read is named, and a fault in JSON has its line and column.
+
 ## [scitt-server 0.2.0] - 2026-12-24
 
 ### Changed

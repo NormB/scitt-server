@@ -7,7 +7,7 @@ use std::sync::Arc;
 use rustls::crypto::tls13::Hkdf;
 use rustls::crypto::{CryptoProvider, SupportedKxGroup};
 use rustls::pki_types::CertificateDer;
-use rustls::pki_types::pem::PemObject as _;
+use rustls::pki_types::pem::{self, PemObject as _};
 use rustls::server::{Acceptor, ClientHello};
 use rustls::sign::CertifiedKey;
 use rustls::{
@@ -18,6 +18,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_rustls::LazyConfigAcceptor;
 use tokio_rustls::server::TlsStream;
 
+use crate::pem::Problem;
 use crate::{Error, certificate, files};
 
 mod signatures;
@@ -132,12 +133,7 @@ impl Tls {
         for (certificates, key) in &self.pairs {
             let of_file =
                 |error: String| Error::new(error).within(&certificates.display().to_string());
-            let chain = CertificateDer::pem_file_iter(certificates)
-                .and_then(Iterator::collect::<Result<Vec<_>, _>>)
-                .map_err(|error| of_file(error.to_string()))?;
-            if chain.is_empty() {
-                return Err(of_file("there is no certificate in it".to_owned()));
-            }
+            let chain = read_certificates(certificates)?;
             let pem = files::read_private(key)?;
             let (kind, certified) = certified(chain, &pem, &provider).map_err(|error| {
                 let key = key.display();
@@ -178,6 +174,18 @@ const fn versions(allow_classical: bool) -> &'static [&'static SupportedProtocol
     if allow_classical { rustls::ALL_VERSIONS } else { NEW_ONLY }
 }
 
+/// The certificates in a PEM file, at least one.
+fn read_certificates(path: &Path) -> Result<Vec<CertificateDer<'static>>, Error> {
+    let found = CertificateDer::pem_file_iter(path).and_then(Iterator::collect::<Result<_, _>>);
+    let problem = match found {
+        Ok(found) if !Vec::is_empty(&found) => return Ok(found),
+        Ok(_) => Problem::NoCertificate,
+        Err(pem::Error::Io(error)) => return Err(Error::file(path)(error)),
+        Err(_) => Problem::Unreadable,
+    };
+    Err(Error::new(problem.as_str()).within(&path.display().to_string()))
+}
+
 /// What this program asks of a server that it connects to.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Demands {
@@ -197,13 +205,8 @@ pub(crate) fn client(
     let mut roots = RootCertStore::empty();
     if let Some(path) = authorities {
         let of_file = |error: String| Error::new(error).within(&path.display().to_string());
-        let found = CertificateDer::pem_file_iter(path).map_err(|error| of_file(error.to_string()));
-        for certificate in found? {
-            let certificate = certificate.map_err(|error| of_file(error.to_string()))?;
+        for certificate in read_certificates(path)? {
             roots.add(certificate).map_err(|error| of_file(error.to_string()))?;
-        }
-        if roots.is_empty() {
-            return Err(of_file("there is no certificate in it".to_owned()));
         }
     } else {
         let found = rustls_native_certs::load_native_certs();

@@ -9,9 +9,9 @@ use scitt::statement::Statement;
 use scitt_client::MAX_KEYS_STATEMENT_LEN;
 use serde::Deserialize;
 
-use crate::files;
 use crate::keys::Newness;
 use crate::report::{Exit, Failure, hex};
+use crate::{files, json_error};
 
 const PERHAPS_OLD: &str = "It is not known whether this is the newest policy of the log. An old one \
     can name witnesses that the operator has taken out since. --known-policy compares it with one \
@@ -52,9 +52,8 @@ impl PolicyStatement {
     pub(crate) fn read(bytes: Vec<u8>) -> Result<Self, String> {
         let statement = Statement::read_within(&bytes, MAX_KEYS_STATEMENT_LEN)
             .map_err(|error| error.to_string())?;
-        // The text of this error can have parts of the input in it.
         let text: Text = serde_json::from_slice(statement.cose().payload().unwrap_or_default())
-            .map_err(|error| format!("JSON: {}", error.to_string().escape_debug()))?;
+            .map_err(|error| format!("JSON: {}", json_error::problem(&error)))?;
         if text.r#type != "policy" {
             return Err("it is not a policy".to_owned());
         }

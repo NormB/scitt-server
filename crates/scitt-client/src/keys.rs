@@ -17,8 +17,8 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 
 use crate::commands::{algorithm_name, key_to_json};
-use crate::files;
 use crate::report::{Exit, Failure, hex, members};
+use crate::{files, json_error};
 
 /// The longest reason for which a key is withdrawn, in characters.
 const MAX_REASON_CHARS: usize = 256;
@@ -154,9 +154,8 @@ struct Content {
 impl Content {
     /// Reads the JSON. The error says which rule it breaks.
     fn read(json: &[u8]) -> Result<Self, String> {
-        // The text of this error can have parts of the input in it.
         let text: Text = serde_json::from_slice(json)
-            .map_err(|error| format!("JSON: {}", error.to_string().escape_debug()))?;
+            .map_err(|error| format!("JSON: {}", json_error::problem(&error)))?;
         if text.r#type != "keys" || text.version != 1 {
             return Err("it is not a keys statement of version 1".to_owned());
         }

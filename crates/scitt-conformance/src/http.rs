@@ -19,6 +19,8 @@ use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver
 use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 use ureq::{Agent, RequestBuilder};
 
+use crate::pem::Problem;
+
 /// The longest wait for one answer.
 const TIME: Duration = Duration::from_secs(30);
 
@@ -36,9 +38,9 @@ pub(crate) struct Base {
 
 impl Base {
     pub(crate) fn read(text: &str) -> Result<Self, String> {
-        let uri: Uri = text.parse().map_err(|error| format!("{text}: {error}"))?;
+        let uri: Uri = text.parse().map_err(|error| format!("a URL: {error}"))?;
         let Some((base, None)) = Self::split(&uri) else {
-            return Err(format!("{text}: it has to be https://HOST, without a user or a query"));
+            return Err("a URL has to be https://HOST, without a user or a query".to_owned());
         };
         Ok(base)
     }
@@ -317,11 +319,11 @@ pub(crate) fn certificates(path: &Path) -> Result<Vec<Certificate<'static>>, Str
         match item {
             Ok(PemItem::Certificate(certificate)) => found.push(certificate),
             Ok(_) => return Err(of_file("it has other things than certificates".to_owned())),
-            Err(error) => return Err(of_file(error.to_string())),
+            Err(_) => return Err(of_file(Problem::Unreadable.as_str().to_owned())),
         }
     }
     if found.is_empty() {
-        return Err(of_file("there is no certificate in it".to_owned()));
+        return Err(of_file(Problem::NoCertificate.as_str().to_owned()));
     }
     Ok(found)
 }

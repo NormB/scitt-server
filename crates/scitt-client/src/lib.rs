@@ -45,8 +45,9 @@
 
 mod error;
 mod http;
+mod pem;
 
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 use std::hash::{BuildHasher as _, RandomState};
 use std::net::IpAddr;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -112,7 +113,7 @@ pub fn signs_post_quantum_receipts(key: &PublicKey) -> bool {
 }
 
 /// Which certificate authorities may vouch for the service.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Roots {
     /// Those that the operating system trusts. The variables `SSL_CERT_FILE`
@@ -120,6 +121,15 @@ pub enum Roots {
     Platform,
     /// Only the certificates in this PEM text.
     Pem(String),
+}
+
+impl fmt::Debug for Roots {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Platform => "Platform",
+            Self::Pem(_) => "Pem(..)",
+        })
+    }
 }
 
 /// Something public that a service can have. The first is in RFC 10103, and the

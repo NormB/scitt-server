@@ -18,6 +18,7 @@ use scitt::statement::{self, ContentType, Draft, HashAlgorithm, HashOnlyProfile,
 use scitt::tree::Hash;
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::json_error;
 use crate::outgoing::Address;
 use crate::roots::{self, Roots, Table};
 use crate::store::read_stored;
@@ -338,7 +339,8 @@ fn check_number(kind: &str, number: u64, previous: Option<&String>) -> Result<()
 }
 
 fn from_json<'a, T: Deserialize<'a>>(json: &'a [u8]) -> Result<T, Error> {
-    serde_json::from_slice(json).map_err(|error| Error::new(format!("JSON: {error}")))
+    serde_json::from_slice(json)
+        .map_err(|error| Error::new(format!("JSON: {}", json_error::problem(&error))))
 }
 
 fn to_json(value: &impl Serialize) -> Result<Vec<u8>, Error> {

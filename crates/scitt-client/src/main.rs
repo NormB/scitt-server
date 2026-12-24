@@ -8,11 +8,13 @@ compile_error!(
      the library builds with --no-default-features"
 );
 
+mod arguments;
 mod attach;
 mod commands;
 mod digest;
 mod files;
 mod issuer;
+mod json_error;
 mod keys;
 mod log_policy;
 #[cfg(feature = "mcp")]
@@ -24,10 +26,8 @@ mod signer_command;
 
 use std::process::ExitCode;
 
-use clap::Parser as _;
-
 fn main() -> ExitCode {
-    let command = commands::Cli::parse().command;
+    let command = arguments::read::<commands::Cli>().command;
     let name = command.name();
     let ended = command.run();
     // Its standard output has the messages of the protocol, and nothing else.
