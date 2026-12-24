@@ -19,6 +19,8 @@ use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver
 use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 use ureq::{Agent, RequestBuilder};
 
+use crate::pem::Problem;
+
 /// The longest wait for one answer.
 const TIME: Duration = Duration::from_secs(30);
 
@@ -317,11 +319,11 @@ pub(crate) fn certificates(path: &Path) -> Result<Vec<Certificate<'static>>, Str
         match item {
             Ok(PemItem::Certificate(certificate)) => found.push(certificate),
             Ok(_) => return Err(of_file("it has other things than certificates".to_owned())),
-            Err(error) => return Err(of_file(error.to_string())),
+            Err(_) => return Err(of_file(Problem::Unreadable.as_str().to_owned())),
         }
     }
     if found.is_empty() {
-        return Err(of_file("there is no certificate in it".to_owned()));
+        return Err(of_file(Problem::NoCertificate.as_str().to_owned()));
     }
     Ok(found)
 }

@@ -9,6 +9,11 @@ an older, shorter form.
 
 ## [Unreleased]
 
+### Changed
+
+- **`scitt-server`, `scitt-client`: messages name the file and the kind of fault.**
+  - Effect: A PEM file that cannot be read is named.
+
 ### Added
 
 - **`scitt-conformance`: a new program tests any transparency service against RFC 10103.**

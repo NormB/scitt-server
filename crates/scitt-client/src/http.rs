@@ -19,6 +19,7 @@ use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver
 use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 use ureq::{Agent, Body, Timeout};
 
+use crate::pem::Problem;
 use crate::{Error, Roots, Settings};
 
 /// The longest wait for a connection, TLS included.
@@ -264,22 +265,27 @@ fn certificates(roots: &Roots) -> Result<RootCerts, Error> {
         Roots::Platform => {
             let found = rustls_native_certs::load_native_certs();
             if found.certs.is_empty() {
-                let cause = found.errors.first().map(ToString::to_string);
+                let cause = found.errors.first().map(|error| match error.kind {
+                    rustls_native_certs::ErrorKind::Pem(_) => {
+                        format!("those of this system: {}", Problem::Unreadable.as_str())
+                    }
+                    _ => error.to_string(),
+                });
                 return Err(Error::Roots(cause.unwrap_or("this system has none".to_owned())));
             }
             found.certs.iter().map(|found| Certificate::from_der(found).to_owned()).collect()
         }
-        Roots::Pem(pem) => {
+        Roots::Pem(text) => {
             let mut found = Vec::new();
-            for item in parse_pem(pem.as_bytes()) {
+            for item in parse_pem(text.as_bytes()) {
                 match item {
                     Ok(PemItem::Certificate(certificate)) => found.push(certificate),
                     Ok(_) => return Err(Error::Roots("the PEM text has other things".to_owned())),
-                    Err(error) => return Err(Error::Roots(error.to_string())),
+                    Err(_) => return Err(Error::Roots(Problem::Unreadable.as_str().to_owned())),
                 }
             }
             if found.is_empty() {
-                return Err(Error::Roots("the PEM text has no certificate".to_owned()));
+                return Err(Error::Roots(Problem::NoCertificate.as_str().to_owned()));
             }
             // The library below would leave out a damaged one without a word.
             let mut store = RootCertStore::empty();

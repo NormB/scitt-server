@@ -6,6 +6,7 @@ mod cbor;
 mod checks;
 mod http;
 mod keys;
+mod pem;
 mod report;
 mod run;
 mod statement;

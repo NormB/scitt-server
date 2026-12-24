@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock};
 
 use rustls::crypto::{CryptoProvider, WebPkiSupportedAlgorithms};
-use rustls::pki_types::pem::PemObject as _;
+use rustls::pki_types::pem::{self, PemObject as _};
 use rustls::pki_types::{
     CertificateDer, PrivateKeyDer, SignatureVerificationAlgorithm, SubjectPublicKeyInfoDer,
 };
@@ -21,6 +21,8 @@ use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::{CertifiedKey, Signer, SigningKey};
 use rustls::{SignatureAlgorithm, SignatureScheme};
 use scitt::key::KeyType;
+
+use crate::pem::Problem;
 
 const ML_DSA: [SignatureScheme; 3] =
     [SignatureScheme::ML_DSA_44, SignatureScheme::ML_DSA_65, SignatureScheme::ML_DSA_87];
@@ -142,8 +144,17 @@ pub(super) fn certified(
     let (kind, key) = if let Some(key) = MlDsaKey::read(pem) {
         (Kind::MlDsa, Arc::new(key) as Arc<dyn SigningKey>)
     } else {
-        let key = PrivateKeyDer::from_pem_slice(pem.as_bytes()).map_err(|e| e.to_string())?;
-        let key = provider.key_provider.load_private_key(key).map_err(|e| e.to_string())?;
+        let key = PrivateKeyDer::from_pem_slice(pem.as_bytes()).map_err(|error| {
+            let problem = match error {
+                pem::Error::NoItemsFound => Problem::NoPrivateKey,
+                _ => Problem::Unreadable,
+            };
+            problem.as_str()
+        })?;
+        let key = provider
+            .key_provider
+            .load_private_key(key)
+            .map_err(|_| "no private key that TLS can use")?;
         let is_ml_dsa = key.choose_scheme(&ML_DSA).is_some();
         (if is_ml_dsa { Kind::MlDsa } else { Kind::Classical }, key)
     };
