@@ -93,10 +93,17 @@ class Tree(unittest.TestCase):
 class Examples(unittest.TestCase):
     def published(self, crate, path):
         """A file of the crate as it was in the version that the site names. The
-        code on main can be newer."""
+        code on main can be newer. A site for the next version is written before that
+        has a tag: then it is the file of this commit. `website.py published` keeps
+        such a site from being published."""
         version = next(one["version"] for one in website.read_crates() if one["name"] == crate)
-        command = ["git", "show", f"{crate}-v{version}:crates/{crate}/{path}"]
-        return subprocess.run(command, cwd=website.ROOT, check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout
+        tags = self.git("tag", "--list", f"{crate}-v*").split()
+        self.assertTrue(tags, "this clone has no tags")
+        commit = f"{crate}-v{version}" if f"{crate}-v{version}" in tags else "HEAD"
+        return self.git("show", f"{commit}:crates/{crate}/{path}")
+
+    def git(self, *command):
+        return subprocess.run(["git", *command], cwd=website.ROOT, check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout
 
     def test_the_rust_examples_are_those_that_the_published_crates_compile(self):
         page = (website.ROOT / "website/content/docs/library.md").read_text(encoding="utf-8")

@@ -1,7 +1,7 @@
 +++
 title = "HTTP interface"
 description = "Every address of a service, what it answers, and each error with its first word."
-weight = 43
+weight = 53
 
 [extra]
 group = "reference"
@@ -13,14 +13,16 @@ The others are read-only additions, for those who check the whole log.
 
 | Request | Answer |
 |---|---|
-| `POST /entries` | Registers a statement: 201 with the receipt, and its address in `Location` |
-| `GET /entries/{id}` | A new receipt for an entry. With `?alg=-7`, for example, under the active key with this COSE algorithm, or 404 |
+| `POST /entries` | Registers a statement: 201 with the receipt, and its address in `Location`. 202 without one if receipts [wait for witnesses](@/docs/witnesses.md#let-receipts-wait) |
+| `GET /entries/{id}` | A new receipt for an entry. With `?alg=-7`, for example, under the active key with this COSE algorithm, or 404. 204 with `Retry-After` while the receipt waits |
 | `GET /.well-known/scitt-keys` | The keys that verify the receipts, a COSE Key Set |
 | `GET /.well-known/scitt-keys/{kid}` | One of them, by its thumbprint in base64url |
 | `GET /entries/{id}/statement` | The statement as it is registered |
+| `GET /entries/{id}/tlog-proof` | A [proof](@/docs/proofs.md) that the statement is in the log that the witnesses signed. 204 with `Retry-After` until they have |
 | `GET /policy`, `GET /tlog/1/policy` | The signed [policy](@/docs/policy.md) in force, as COSE |
 | `GET /keys`, `GET /tlog/1/keys` | The signed [statement about the keys](@/docs/change-keys.md) in force, as COSE. Only this says which keys were withdrawn |
-| `GET /tlog/1/checkpoint` | The newest signed [checkpoint](@/docs/checkpoints.md) |
+| `GET /tlog/1/checkpoint` | The newest signed [checkpoint](@/docs/checkpoints.md). With witnesses in the policy, the newest that enough of them signed |
+| `GET /tlog/1/checkpoint/newest` | The newest of all |
 | `GET /tlog/1/checkpoint/{size}` | The one of a size |
 | `GET /tlog/1/tile/...` | The tree as [tiles](https://c2sp.org/tlog-tiles) |
 | `GET /tlog/1/statements/{n}` | 256 statements with their times |
@@ -40,7 +42,7 @@ register it too:
 ```sh
 curl -s -o again.receipt -w '%{http_code} %{content_type}\n' \
   -H 'Content-Type: application/cose' --data-binary @release.statement \
-  --cacert tls/cert.pem https://localhost:8443/entries
+  --cacert tls/ca.pem https://localhost:8443/entries
 ```
 
 ```text
@@ -48,6 +50,9 @@ curl -s -o again.receipt -w '%{http_code} %{content_type}\n' \
 ```
 
 `curl` checks nothing. `scitt-client` does.
+
+To test a service, this one or another, against the RFC of the interface, there is the
+program [scitt-conformance](https://github.com/NormB/scitt-server/blob/main/crates/scitt-conformance/README.md).
 
 **Each independent log needs a host name of its own.** Clients fetch the set of keys at the
 root of the host, `/.well-known/scitt-keys`, so two logs behind one name would answer for
@@ -67,7 +72,7 @@ detail:
 
 ```sh
 curl -s -o problem.cbor -w '%{http_code} %{content_type}\n' \
-  --cacert tls/cert.pem https://localhost:8443/entries/1
+  --cacert tls/ca.pem https://localhost:8443/entries/1
 ```
 
 ```text
@@ -90,7 +95,9 @@ after it can change. No error repeats a part of the request.
 | `subject` | 400 | Rejected | This issuer may not use the subject |
 | `key` | 400 | Rejected | The issuer has no key with this `kid`, or it is not one for the algorithm |
 | `signature` | 400 | Rejected | The signature does not verify |
-| `chain` | 400 | Rejected | This version takes no certificates |
+| `chain` | 400 | Rejected | The [certificates](@/docs/issuer-certificates.md) do not lead to one that the policy names, or one of them is not for this |
+| `certificate-time` | 400 | Rejected | A certificate is not valid now |
+| `certificate-name` | 400 | Rejected | The certificate does not have the name of the issuer |
 | `query` | 400 | Malformed request | `alg` is one number in decimal |
 | `locator` | 400 | Invalid locator | An entry is named by 64 lowercase hexadecimal digits |
 | `entry`, `checkpoint`, `tile`, `statements`, `path` | 404 | Not Found | There is no such thing |
@@ -98,6 +105,7 @@ after it can change. No error repeats a part of the request.
 | `key` | 404 | No such key | There is no key with this identifier |
 | `method` | 405 | Method Not Allowed | `Allow` names the right one |
 | `time` | 408 | Request Timeout | The statement did not arrive within 10 seconds |
+| `rate` | 429 | Too Many Requests | This address or this issuer is over its [limit](@/docs/limits.md). Try again after `Retry-After` |
 | `storage` | 500 | Internal Server Error | The log failed, and the statement may or may not be in it. The service stops |
 | `queue` | 503 | Service Unavailable | Too many requests wait. Try again after `Retry-After` |
 | `read-only` | 503 | Service Unavailable | The disk is almost full, or the [anchor file](@/docs/backup.md) does not confirm the log |
@@ -107,5 +115,5 @@ Other rules of the hash-only form are 400 `Rejected` too: `hash-algorithm`,
 `claim-length`, `claim-character`, `unprotected-not-allowed`, `certificates` and
 `statement-length`. The [specification](@/docs/spec.md) has them.
 
-A 503 means that the statement was not registered. After a 500 nobody knows: ask
+A 429 and a 503 mean that the statement was not registered. After a 500 nobody knows: ask
 for `GET /entries/{id}` once the service runs again.

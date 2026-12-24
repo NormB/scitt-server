@@ -29,7 +29,7 @@ The policy does not know it, so the service refuses:
 
 <!-- docs-test: exit 5 -->
 ```sh
-scitt-client register --url https://localhost:8443 --ca tls/cert.pem \
+scitt-client register --url https://localhost:8443 --ca tls/ca.pem \
   --service-key log/receipt-public-key.pem --out new.receipt new.statement
 ```
 
@@ -78,12 +78,12 @@ Start the service again, and the new issuer can register:
 
 <!-- docs-test: background listening on -->
 ```sh
-scitt-server serve --data ./log --listen 127.0.0.1:8443 \
-  --tls-cert tls/cert.pem --tls-key tls/key.pem
+scitt-server serve --data ./log \
+  --tls-cert tls/ml-dsa-cert.pem --tls-key tls/ml-dsa-key.pem
 ```
 
 ```sh
-scitt-client register --url https://localhost:8443 --ca tls/cert.pem \
+scitt-client register --url https://localhost:8443 --ca tls/ca.pem \
   --service-key log/receipt-public-key.pem --out new.receipt new.statement | jq .result
 ```
 
@@ -123,6 +123,16 @@ Apply it as in step 3. The policy is in the log, so everybody sees the exception
 Each start names the issuer, and `scitt-server verify` says how many such entries it
 has. `init` takes `--classical-issuer` too.
 
+## An issuer with a certificate
+
+The policy can name a certificate authority in place of a key, so that an issuer can renew
+its key without a change of the policy: [allow a certificate authority](@/docs/issuer-certificates.md).
+
+## Witnesses
+
+`policy next --witnesses FILE` names the witnesses that sign the checkpoints of the log:
+[ask witnesses](@/docs/witnesses.md).
+
 ## Removal
 
 This version cannot remove a statement. If a law or a court could one day ask for it,
@@ -152,6 +162,8 @@ true
 | `algorithms` of an issuer | -49, -50 | What it may sign with, by COSE number: ML-DSA-65 and ML-DSA-87. `--classical-issuer` adds those of its key |
 | `hash_algorithms` | -16, -43, -44 | SHA-256, SHA-384 and SHA-512 |
 | `limits` | 49,152 bytes; 512; 256; 4 | Length of a statement, characters of issuer and of subject, certificates |
+| `roots`, `purposes` and `name_in_certificate` of an issuer | None | [Certificates](@/docs/issuer-certificates.md) in place of keys |
+| `witnesses` | None | Who signs the [checkpoints](@/docs/witnesses.md) of the log, and how many have to |
 | `operator_keys` | The one of `init` | Who may sign the next change |
 | `runs_until` | None | How long the operator means to run the log. A day such as `"2036-12-31"`, or `null`; any other text is refused. The program does not act on it |
 | `removal` | `false` | Whether statements may be [removed](#removal) one day. `true` only with `init --allow-removal` |
@@ -159,8 +171,7 @@ true
 | `name`, `origin` | From `init` | The identity of the log. They cannot change |
 
 These members are there for later versions, and this one refuses any other value
-than the default: `extra_headers`, `witnesses`, `receipt_after_quorum`, `order`, and
-`roots` of an issuer.
+than the default: `extra_headers`, `receipt_after_quorum` and `order`.
 
 ## Rules that no policy changes
 

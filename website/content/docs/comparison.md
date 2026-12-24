@@ -1,7 +1,7 @@
 +++
 title = "Other services"
 description = "What other transparency services do, as read on 22 December 2026, and when to take one of them."
-weight = 52
+weight = 62
 
 [extra]
 group = "project"
@@ -26,7 +26,8 @@ project. Each was read at its source on 22 December 2026, in the revision that t
 - The policy in the log, signed by an operator
 - A defined answer to a restored backup
 - Keys that can be replaced and withdrawn, in the log
-- A witness for other logs in the same program
+- Witnesses named in the policy, and a witness for other logs in the same program
+- Copies that check every decision of the operator, and give lost entries back
 - Post-quantum algorithms for receipts, checkpoints and TLS, required by default
 - No database server and no queue beside it
 

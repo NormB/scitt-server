@@ -41,7 +41,7 @@ whoever tries. Sign a file that also holds 128 random bits then.
 ## Register it
 
 ```sh
-scitt-client register --url https://localhost:8443 --ca tls/cert.pem \
+scitt-client register --url https://localhost:8443 --ca tls/ca.pem \
   --service-key log/receipt-public-key.pem --out release.receipt release.statement
 ```
 
@@ -85,6 +85,7 @@ scitt-client verify --statement release.statement --issuer-key issuer.pem.pub \
 ```text
 …
   "error": "file-digest",
+…
   "message": "release.txt is not the file of this statement",
 …
 ```
@@ -109,7 +110,10 @@ root: <root>
 
 ## Where to go next
 
+- [One file with its receipts](@/docs/receipts.md): hand out a statement that others can
+  check, also for a container image.
 - [Post-quantum](@/docs/post-quantum.md): what the algorithms here protect.
 - [Policy and issuers](@/docs/policy.md): let somebody else register.
-- [Run it under systemd](@/docs/systemd.md), with [TLS](@/docs/tls.md).
+- [Run it under systemd](@/docs/systemd.md) or [in a container](@/docs/container.md), with
+  [TLS](@/docs/tls.md).
 - [Threat model and limits](@/docs/threat-model.md), before you rely on anything.

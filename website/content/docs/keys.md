@@ -1,7 +1,7 @@
 +++
 title = "Keys"
 description = "Which keys a service has, what a thief of each could do, and what has to reach those who check."
-weight = 31
+weight = 41
 
 [extra]
 group = "concepts"
@@ -16,7 +16,9 @@ group = "concepts"
 | Operator key | `operator-key.pem` | The policy, the list of the keys, and each change of them | **Not on the server** |
 | TLS key | Where you put it | The TLS handshake | On the server, or on the proxy |
 
-Private keys are PKCS #8 in PEM, not encrypted, with the mode 0600. A program
+The operator key and the keys of issuers can also be in a KMS, an HSM or a smart card:
+[keep a key in a device](@/docs/signers.md). The others are PKCS #8 in PEM, not encrypted,
+with the mode 0600. A program
 refuses one that others than its owner can use. No key is ever printed.
 
 ## Algorithms
@@ -37,7 +39,8 @@ nothing else. The ES256 key signs only if a client asks for it, with
 | Who | Needs | File |
 |---|---|---|
 | Who checks receipts | The public receipt keys | `receipt-public-key.pem`, and for ES256 `receipt-public-key-classical.pem` |
-| Who follows the log | The public checkpoint keys | `checkpoint-public-keys.txt` |
+| Who follows the log, and its witnesses | The public checkpoint keys | `checkpoint-public-keys.txt` |
+| Who checks which receipt keys are withdrawn | The public operator keys | `operator-public-key.pem` |
 
 **Give them by another way than the service itself**, for example on your web site
 or in the package of a program. A key that is fetched from the service that signs
@@ -64,14 +67,15 @@ statement in force.
 
 `init --operator-key` takes the public key of one more operator, and can be repeated.
 Each operator can sign the next policy and the next keys alone. **With one key only,
-nobody can change them any more if it is lost**, and `init` warns.
+nobody can change them any more if it is lost**, and `init` warns. In a large service, give
+each operator a key of their own.
 
 ## If a key is stolen
 
 | Stolen | The thief can | The thief cannot |
 |---|---|---|
 | Receipt key | Sign receipts for statements that were never logged | Change the log |
-| Checkpoint key | Sign a second version of the log | Change the one that you serve |
+| Checkpoint key | Sign a second version of the log. [Witnesses](@/docs/witnesses.md) that are honest do not sign it | Change the one that you serve |
 | Operator key | Admit any issuer, once it is applied on the server | Do it unseen: it is in the log |
 | TLS key | Pose as the service on the network | Forge receipts |
 | Key of an issuer | Register in its name | Change what is registered |
