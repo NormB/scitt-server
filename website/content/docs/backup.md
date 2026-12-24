@@ -60,7 +60,7 @@ Each start compares the log with it:
 | The anchor file | Then the service |
 |---|---|
 | Ends with the newest checkpoint of the log | Works |
-| Is one line behind, as after a crash | Adds the line and works |
+| Is one line behind, as after a crash | Adds the line and works. A copy that `backup` made registers nothing, until enough witnesses confirm it or the operator overrides |
 | Knows more entries, or another tree | Gives receipts, registers nothing. **Nobody can override this** |
 | Is missing, empty or further behind | Gives receipts, registers nothing, until enough witnesses confirm the log or the operator overrides |
 
@@ -97,8 +97,15 @@ READ-ONLY: <file> has a checkpoint of 6 entries, and the log has 5: entries are 
 …
 ```
 
-The first start of a copy compares every entry before it answers, which can take
-minutes for a long log.
+**`READ-ONLY` with more entries in the anchor file than in the log** means that statements were
+registered after the backup. An override is refused then. The way out is to
+[get those entries back](@/docs/copies.md#get-lost-entries-back) from somebody who has them, with
+`scitt-server restore --data ./restored --from SOURCE`. The next start goes on.
+
+A copy that `backup` made compares every entry before it answers, at each start until the log is
+confirmed. That can take minutes for a long log. It has the signatures of the
+[witnesses](@/docs/witnesses.md) from before the backup. If the policy has named others since those,
+`/tlog/1/checkpoint` is 404 until enough of them have signed.
 
 Receipts of the entries that it has are still given. A checkpoint that somebody
 kept shows the same, with exit status 3:
