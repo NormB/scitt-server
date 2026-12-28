@@ -55,6 +55,18 @@ pub(crate) fn is_lock(name: &std::ffi::OsStr) -> bool {
     name == LOCK
 }
 
+/// Whether there is a file at `path`. If nobody may look, that is an error and no
+/// answer: the file can be there.
+pub(crate) fn is_file(path: &Path) -> Result<bool, Error> {
+    match path.metadata() {
+        Ok(found) => Ok(found.is_file()),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            Ok(false)
+        }
+        Err(error) => Err(Error::file(path)(error)),
+    }
+}
+
 /// Makes a directory that only this user can enter. One that is there must be
 /// empty, and is made private too.
 pub(crate) fn create_directory(path: &Path) -> Result<(), Error> {

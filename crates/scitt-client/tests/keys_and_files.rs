@@ -105,6 +105,29 @@ fn a_public_key_in_the_place_of_the_private_one_is_called_one() {
     }
 }
 
+/// CLI-159.
+#[test]
+fn a_personal_subject_is_signed_only_if_that_is_allowed() {
+    let place = Place::with_statement();
+    for (at, subject) in
+        ["tel:+15550100199", "urn:example:alice@example.org", "sip:alice@example.org"]
+            .into_iter()
+            .enumerate()
+    {
+        let out = format!("personal-{at}");
+        let sign =
+            ["sign", "--key", "key", "--issuer", "i", "--subject", subject, "--out", &out, "file"];
+        let ended = place.run(&sign);
+        assert_eq!((ended.status, &ended.json["error"]), (3, &"personal-subject".into()));
+        let message = ended.json["message"].as_str().expect("a message");
+        assert!(message.contains("--allow-personal-subject"), "{message}");
+        assert!(!message.contains("alice") && !message.contains("555"), "{message}");
+        assert!(!place.path(&out).exists(), "{subject}");
+        let json = place.ok(&[&sign[..], &["--allow-personal-subject"]].concat());
+        assert_eq!(json["subject"], subject);
+    }
+}
+
 #[test]
 fn a_statement_holds_the_digest_and_not_the_file() {
     let content: Vec<u8> = (0..200_000_u32).flat_map(u32::to_be_bytes).collect();

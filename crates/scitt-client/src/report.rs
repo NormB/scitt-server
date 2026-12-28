@@ -3,7 +3,7 @@
 //! What the command prints and with which status it ends.
 
 use std::fmt::Write as _;
-use std::io::Write as _;
+use std::io::{IsTerminal as _, Write as _};
 use std::process::ExitCode;
 
 use scitt::client::Outcome;
@@ -12,6 +12,10 @@ use scitt_client::Error;
 use serde_json::{Map, Value, json};
 
 use crate::signer_command::SignerError;
+
+/// What to do, a part for each status. The site keeps the addresses: programs that
+/// are out print them.
+const HELP: &str = "https://scitt-server.com/docs/errors/#status-";
 
 /// The members of the JSON object that a command prints. The texts of the
 /// member `warnings` go to standard error, too.
@@ -42,6 +46,22 @@ pub(crate) enum Exit {
     ClassicalReceipt = 12,
     WithdrawnKey = 13,
     Quorum = 14,
+}
+
+impl Exit {
+    /// The address of the page that says what to do.
+    fn help(self) -> String {
+        format!("{HELP}{}", self as u8)
+    }
+}
+
+/// How a command prints what it found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Form {
+    /// One JSON object, for programs.
+    Json,
+    /// A few lines for people, with less in them.
+    Text,
 }
 
 #[derive(Debug)]
@@ -92,6 +112,15 @@ impl Failure {
     /// The same, of a command that ended before its first request.
     pub(crate) fn nothing_sent(self) -> Self {
         self.and("Nothing was sent")
+    }
+
+    /// Says it on standard error. Only somebody at a terminal gets the address there,
+    /// so for a script the sentence stays the last line. The JSON object always has it.
+    fn tell(&self, command: &str) {
+        eprintln!("scitt-client {command}: {}", ascii(&self.message));
+        if std::io::stderr().is_terminal() {
+            eprintln!("help: {}", self.exit.help());
+        }
     }
 
     pub(crate) fn with(mut self, name: &str, value: impl Into<Value>) -> Self {
@@ -187,8 +216,8 @@ impl From<Error> for Failure {
     }
 }
 
-/// Prints one JSON object, and the message of a failure on standard error.
-pub(crate) fn print(command: &str, result: Result<Members, Failure>) -> ExitCode {
+/// Prints what a command found, and the message of a failure on standard error.
+pub(crate) fn print(command: &str, form: Form, result: Result<Members, Failure>) -> ExitCode {
     let warnings = match &result {
         Ok(members) => members.get("warnings"),
         Err(failure) => failure.members.get("warnings"),
@@ -204,20 +233,96 @@ pub(crate) fn print(command: &str, result: Result<Members, Failure>) -> ExitCode
             members.insert("result".to_owned(), "ok".into());
             (members, 0)
         }
-        Err(Failure { exit, error, message, mut members }) => {
-            eprintln!("scitt-client {command}: {}", ascii(&message));
+        Err(failure) => {
+            failure.tell(command);
+            let Failure { exit, error, message, mut members } = failure;
             members.insert("result".to_owned(), "error".into());
             members.insert("error".to_owned(), error.into());
             members.insert("message".to_owned(), message.into());
+            members.insert("help".to_owned(), exit.help().into());
             (members, exit as u8)
         }
     };
     members.insert("command".to_owned(), command.into());
-    let text = ascii(&format!("{:#}", Value::Object(members)));
+    let text = match form {
+        Form::Json => ascii(&format!("{:#}", Value::Object(members))),
+        Form::Text => for_people(&members),
+    };
     match writeln!(std::io::stdout(), "{text}") {
         Ok(()) => ExitCode::from(status),
         Err(_) => ExitCode::from(Exit::File as u8),
     }
+}
+
+/// The lines for people. All of them come from the members of the JSON object, so
+/// they never say more than it does. Warnings and the message of a failure are on
+/// standard error already.
+fn for_people(members: &Members) -> String {
+    let text = |name: &str| members.get(name).and_then(Value::as_str);
+    let list =
+        |name: &str| members.get(name).and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    let mut lines = vec![match text("error") {
+        None => verdict(list("proven"), list("not_proven")),
+        Some(error) => format!("NOT OK: {error}"),
+    }];
+    let named = ["issuer", "subject", "entry", "location", "receipt"];
+    lines.extend(named.iter().filter_map(|name| Some(format!("{name}: {}", text(name)?))));
+    let several = list("receipts").len() > 1;
+    for (name, title) in [("proven", "Proven:"), ("not_proven", "Not proven:")] {
+        let claims = list(name);
+        if !claims.is_empty() {
+            lines.push(title.to_owned());
+        }
+        for claim in claims {
+            let text = claim["text"].as_str().unwrap_or_default();
+            lines.push(match claim["receipt"].as_u64() {
+                Some(receipt) if several => format!("  - Receipt {receipt}: {text}"),
+                _ => format!("  - {text}"),
+            });
+        }
+    }
+    // A name in a statement can have a line feed, and what follows it would look
+    // like a line of this program.
+    let lines = lines.iter().map(|line| ascii(line).replace('\n', "\\u000a"));
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// The first line if nothing failed: what is proven, and what nobody looked at. A
+/// check without a receipt must not read like one with it.
+fn verdict(proven: &[Value], not_proven: &[Value]) -> String {
+    let has = |claims: &[Value], what: &str| claims.iter().any(|claim| claim["what"] == what);
+    let registered = has(proven, "registered") || has(proven, "in-log");
+    let mut words = Vec::new();
+    if has(proven, "issuer-signature") {
+        words.push("signed");
+    }
+    if registered {
+        words.push("registered");
+    }
+    if has(proven, "file") {
+        words.push("not changed");
+    }
+    let mut line = words.join(", ");
+    if let Some(at) = line.rfind(", ") {
+        line.replace_range(at..at + 2, " and ");
+    }
+    if let Some(first) = line.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    line.push('.');
+    if has(not_proven, "issuer-signature") {
+        line.push_str(" The signature of the statement was NOT checked: verify does it.");
+    }
+    if !registered {
+        line.push_str(" Registration was NOT checked: no receipt was given.");
+    }
+    if has(not_proven, "file") {
+        line.push_str(" The file was NOT checked: ");
+        let given = if has(proven, "digest") { "only its digest" } else { "no file" };
+        line.push_str(given);
+        line.push_str(" was given.");
+    }
+    line
 }
 
 /// The end of a server: a failure goes to standard error only.
@@ -226,7 +331,7 @@ pub(crate) fn end_of_server(command: &str, result: Result<Members, Failure>) -> 
     match result {
         Ok(_) => ExitCode::SUCCESS,
         Err(failure) => {
-            eprintln!("scitt-client {command}: {}", ascii(&failure.message));
+            failure.tell(command);
             ExitCode::from(failure.exit as u8)
         }
     }
@@ -279,4 +384,31 @@ pub(crate) fn map_to_json(map: &cbor::Map) -> Value {
         _ => "?".to_owned(),
     };
     map.iter().map(|(name, value)| (label(name), cbor_to_json(value))).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_in_a_statement_makes_no_line_of_its_own() {
+        let found = members(json!({
+            "error": "file-digest",
+            "subject": "x\nSigned, registered and not changed.\u{1b}[2J\u{202e}",
+        }));
+        assert_eq!(
+            for_people(&found),
+            "NOT OK: file-digest\n\
+             subject: x\\u000aSigned, registered and not changed.\\u001b[2J\\u202e"
+        );
+    }
+
+    #[test]
+    fn of_several_receipts_each_claim_has_its_number() {
+        let claims = json!([{ "text": "A." }, { "text": "B.", "receipt": 2 }]);
+        let mut found = members(json!({ "receipts": [{}, {}], "proven": claims }));
+        assert!(for_people(&found).ends_with("\nProven:\n  - A.\n  - Receipt 2: B."));
+        found.insert("receipts".to_owned(), json!([{}]));
+        assert!(for_people(&found).ends_with("\nProven:\n  - A.\n  - B."));
+    }
 }

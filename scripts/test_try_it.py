@@ -112,6 +112,13 @@ class Run(unittest.TestCase):
 
 
 class Options(unittest.TestCase):
+    def test_the_example_of_a_help_text(self):
+        helped = "Options:\n  --a  b\n\nExample:\n  tool a \\\n    --b c\n\nExit status: 0 done\n"
+        guide = "```sh\ntool a \\\n  --b {}\n```\n"
+        self.assertEqual(list(try_it.compare_example("tool a", helped, guide.format("c"))), [])
+        self.assertEqual(len(list(try_it.compare_example("tool a", helped, guide.format("d")))), 1)
+        self.assertEqual(list(try_it.compare_example("tool a", "Options:\n  --a  b\n", "")), [])
+
     def test_a_right_table(self):
         self.assertEqual(list(try_it.compare_options("tool serve", "\n" + PAGE, HELP)), [])
 

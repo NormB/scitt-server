@@ -37,6 +37,7 @@ use crate::proof;
 use crate::receipts::{Checked, Outcome, Service, Source, check_count};
 use crate::report::{Exit, Failure, ascii, hex, members};
 use crate::signer_command::Key;
+use crate::subject;
 
 /// The most files of 256 statements that one search reads.
 const MAX_FILES: u32 = 8;
@@ -80,6 +81,8 @@ pub(super) struct Writer {
     pub(super) issuer: String,
     /// How a subject has to begin.
     pub(super) subjects: Vec<String>,
+    /// Also one that looks like the number or the address of a person.
+    pub(super) allow_personal_subject: bool,
     pub(super) directory: PathBuf,
     /// How many statements can still be sent.
     pub(super) left: u64,
@@ -114,6 +117,22 @@ impl Writer {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
         let mut all = self.certificates.iter().flatten();
         all.all(|found| certificate::is_valid_at(found, now))
+    }
+
+    /// Refuses a subject that the user did not allow.
+    fn check_subject(&self, subject: &str) -> Result<(), ToolError> {
+        if !self.subjects.iter().any(|prefix| subject.starts_with(prefix.as_str())) {
+            let text = "The user did not allow this subject. scitt_about_service shows how it has \
+                        to begin.";
+            return Err(ToolError::new("subject", text));
+        }
+        if !self.allow_personal_subject && subject::find(subject).is_some() {
+            let text = "The subject looks like a telephone number, an email address or a SIP \
+                        address, and an entry is public for ever. Take one that says nothing about \
+                        a person, such as a random UUID.";
+            return Err(ToolError::new(subject::PERSONAL, text));
+        }
+        Ok(())
     }
 
     /// The draft with what says whose it is.
@@ -825,11 +844,7 @@ impl Server {
         if let Some(content_type) = &arguments.content_type {
             check_public_text(content_type, "content type", CONTENT_TYPE)?;
         }
-        if !writer.subjects.iter().any(|prefix| subject.starts_with(prefix.as_str())) {
-            let text = "The user did not allow this subject. scitt_about_service shows how it has \
-                        to begin.";
-            return Err(ToolError::new("subject", text));
-        }
+        writer.check_subject(subject)?;
         // A client that waited too long calls again, and a second entry would be for
         // ever, too.
         let is_same = |sent: &&Sent| sent.subject == subject && sent.digest == digest;

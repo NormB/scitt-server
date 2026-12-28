@@ -4,6 +4,7 @@
 use std::borrow::Cow;
 use std::fmt;
 use std::io;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::Path;
 use std::time::Duration;
 
@@ -50,15 +51,48 @@ impl Error {
         self.kind
     }
 
-    /// An error of the file system at `path`.
-    pub(crate) fn file(path: &Path) -> impl FnOnce(io::Error) -> Self {
-        move |error| Self::of(ErrorKind::Unreadable, format!("{}: {error}", path.display()))
+    /// An error of the file system at `path`. If the file may not be used, the text also
+    /// says whose it is, and which user this process has.
+    pub fn file(path: &Path) -> impl FnOnce(io::Error) -> Self {
+        move |error| {
+            let mut text = format!("{}: {error}", path.display());
+            if error.kind() == io::ErrorKind::PermissionDenied
+                && let Some(why) = who_may(path)
+            {
+                text = format!("{text}: {why}");
+            }
+            Self::of(ErrorKind::Unreadable, text)
+        }
     }
 
     /// Says where the error was.
     pub(crate) fn within(self, place: &str) -> Self {
         Self { text: format!("{place}: {}", self.text), kind: self.kind }
     }
+}
+
+/// Whose the file is, or the last directory on the way to it that can be looked at: that
+/// one lets nobody further, or no new file in.
+fn who_may(path: &Path) -> Option<String> {
+    let (place, found) = path.ancestors().find_map(|place| {
+        let place = if place == Path::new("") { Path::new(".") } else { place };
+        Some((place, place.metadata().ok()?))
+    })?;
+    let what = if place == path { "it".to_owned() } else { place.display().to_string() };
+    let (owner, mode) = (user(found.uid()), found.mode() & 0o7777);
+    let own = user(rustix::process::geteuid().as_raw());
+    Some(format!("{what} belongs to {owner} with the mode {mode:04o}, and this runs as {own}"))
+}
+
+/// The name of a user, if this machine has one for the number, and the number.
+fn user(id: u32) -> String {
+    let users = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+    let name = users.lines().find_map(|line| {
+        let mut parts = line.split(':');
+        let name = parts.next()?;
+        (parts.nth(1)?.parse() == Ok(id)).then_some(name)
+    });
+    name.map_or_else(|| format!("user {id}"), |name| format!("{name} (user {id})"))
 }
 
 impl fmt::Display for Error {

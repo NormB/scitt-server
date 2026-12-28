@@ -45,7 +45,7 @@ const PROGRESS: &str = "export.progress";
 /// written; what is there stays an export of an older state.
 pub fn export(directory: &Path, to: &Path) -> Result<u64, Error> {
     let copied = directory.join(files::COPY);
-    let (db, newest, shown, key) = if copied.is_file() {
+    let (db, newest, shown, key) = if files::is_file(&copied)? {
         let db = copy::open_to_read(&copied)?;
         let newest = search::newest(&db)?;
         let key = copy::key(&db)?.ok_or_else(|| Error::new("the copy has no key"))?;

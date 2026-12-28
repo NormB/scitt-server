@@ -746,6 +746,7 @@ fn an_agent_registers_finds_and_checks_an_entry() {
     // What the start does not allow is not signed.
     for (arguments, word) in [
         (json!({ "subject": "urn:other:1", "file": "file" }), "subject"),
+        (json!({ "subject": "urn:agent:tel:+15550100199", "file": "file" }), "personal-subject"),
         (json!({ "subject": "", "file": "file" }), "arguments"),
         (json!({ "subject": "urn:agent:\n", "file": "file" }), "arguments"),
         (json!({ "subject": subject }), "arguments"),
@@ -837,6 +838,19 @@ fn an_agent_registers_finds_and_checks_an_entry() {
     // How an issuer is known, which is no name of a file.
     let seen = seen.replace("\"by\":\"key\"", "");
     assert!(!seen.contains(&path) && !seen.contains("\"key\""), "{seen}");
+}
+
+/// MCP-149: the user can allow it, and only below the start of `--allow-subject`.
+#[test]
+fn an_agent_registers_a_personal_subject_if_the_user_allows_it() {
+    let place = Place::with_statement();
+    let url = real_service(&place);
+    let mut session = Session::start(&place, &writer(&url, &["--allow-personal-subject"]));
+    let tool = "scitt_register_statement";
+    let outside = json!({ "subject": "tel:+15550100199", "file": "file" });
+    assert_eq!(session.error(tool, outside), "subject");
+    let found = session.good(tool, json!({ "subject": "urn:agent:a@example.org", "file": "file" }));
+    is(&words(&found), "verified", "registered");
 }
 
 /// MCP-133.

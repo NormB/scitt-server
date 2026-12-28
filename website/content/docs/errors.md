@@ -442,6 +442,7 @@ Nothing was sent. A file or an option breaks a rule:
 | `chain`, `certificate-time` | A file with [certificates](@/docs/issuer-certificates.md#what-has-to-hold) cannot be used |
 | `proof`, `critical` | A part of the statement or the receipt breaks a rule that the message names. Get the file again |
 | `claim-length`, `claim-character`, `header-length`, `certificates` | `sign` wrote nothing: a name is too long or has a control character, or there are too many certificates |
+| `personal-subject` | `sign` wrote nothing: the subject looks like a telephone number, an email address or a SIP address. Take one that [says nothing about a person](@/docs/personal-data.md#what-to-keep-out). From version 0.3 on, which also has `--allow-personal-subject` |
 | `entry` | The address of `--resume` is not one of an entry: `/entries/` and 64 characters |
 | `limit` | A file, a name or a list is longer than allowed. The message says how much is allowed |
 | `unsupported` | The file uses something that this version does not know |

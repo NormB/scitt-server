@@ -87,6 +87,10 @@ pub(crate) struct Mcp {
     #[arg(long = "allow-subject", value_name = "PREFIX", requires = "allow_register",
           value_parser = clap::builder::NonEmptyStringValueParser::new())]
     subjects: Vec<String>,
+    /// Let the agent take a subject that looks like a telephone number, an email
+    /// address or a SIP address. It is public for ever, too
+    #[arg(long, requires = "allow_register")]
+    allow_personal_subject: bool,
     /// Where the registered statements are kept, each with its receipt
     #[arg(long, value_name = "DIR", requires = "allow_register")]
     statements_dir: Option<PathBuf>,
@@ -237,6 +241,7 @@ impl Mcp {
             warnings,
             issuer,
             subjects: self.subjects.clone(),
+            allow_personal_subject: self.allow_personal_subject,
             directory,
             left: self.max_entries.into(),
             sent: Vec::new(),

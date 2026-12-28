@@ -125,11 +125,10 @@ fn a_client_registers_with_ml_dsa_65_receipts() {
 
 /// Lets the issuer of `log` use subjects with this start only. That is entry 2.
 fn limit_subjects(log: &Log, prefix: &str) {
-    let json = next_policy(log.path(), &PolicyChanges::default()).expect("the policy");
-    let mut policy: serde_json::Value = serde_json::from_str(&json).expect("JSON");
-    policy["issuers"][0]["sub_prefixes"] = serde_json::json!([prefix]);
+    let changes = PolicyChanges::default().subject_prefix(ISSUER, prefix);
+    let policy = next_policy(log.path(), &changes).expect("the policy");
     let key = read_private_key(&log.path().join("operator-key.pem")).expect("the operator key");
-    let signed = sign_change(Change::Policy, policy.to_string().as_bytes(), &key);
+    let signed = sign_change(Change::Policy, policy.as_bytes(), &key);
     let signed = signed.expect("a policy");
     scitt_server::apply(
         log.path(),

@@ -44,6 +44,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -251,9 +252,17 @@ def compare_options(command, text, helped):
             yield f"{command} {name}: the default is {actual[name]}, not {documented[name]}"
 
 
+def compare_example(command, helped, guide):
+    """What is wrong with the example at the end of a help text, a line each."""
+    example = helped.partition("\nExample:\n")[2].partition("\n\n")[0]
+    if example and textwrap.dedent(example).strip() not in guide:
+        yield f"{command}: getting-started.md does not have the example of its help"
+
+
 def compare_help(env):
     """Compares the pages `server` and `client` with the programs."""
     wrong = []
+    guide = (DOCS / "getting-started.md").read_text(encoding="utf-8")
 
     def helped(command):
         done = subprocess.run([*shlex.split(command), "--help"], env=env, stdout=subprocess.PIPE, text=True, check=True)
@@ -274,6 +283,7 @@ def compare_help(env):
             wrong.append(f"{page}.md has {documented}, and the program {actual}")
         for command in set(actual) & set(documented):
             wrong += compare_options(command, text, helped(command))
+            wrong += compare_example(command, helped(command), guide)
     status = re.findall(r"^ +(\d+)  ", helped("scitt-client").partition("Exit status:")[2], re.M)
     rows = [row[0] for row in table_rows(text, "Exit status")]
     if not status or status != rows:

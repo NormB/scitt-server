@@ -17,6 +17,45 @@ an older, shorter form.
   - Limit: That RFC waits for its publication. The program is not on crates.io: `cargo install --git` takes it. An `http` URL needs `--allow-http`.
   - Docs: [Conformance](crates/scitt-conformance/README.md)
 
+## [scitt-server 0.3.0] - 2026-12-28
+
+### Added
+
+- **`scitt-server`: `--subject-prefix NAME PREFIX` says which subjects an issuer may use.**
+  - Was: The policy could say it, but only if you edited its JSON by hand.
+  - Effect: `init` and `policy next` write it. Another subject of that issuer gets 400 and `subject`, as before.
+  - Limit: A policy without it means what it meant: every subject. `policy next` only adds; to take one away, edit `sub_prefixes`.
+  - Docs: [Subjects of an issuer](crates/scitt-server/README.md#subjects-of-an-issuer)
+
+### Fixed
+
+- **`scitt-server`: a log that this user may not read is no longer called missing.**
+  - Was: It said "there is no log here", or only that the database cannot be opened.
+  - Effect: The message names the file or directory, its owner and mode, and the user of the program. Also for keys and certificates.
+
+## [scitt-client 0.3.0] - 2026-12-28
+
+### Added
+
+- **`scitt-client`: `register` and `verify` have `--text`, a few lines for people.**
+  - Effect: The first line says what is proven, such as `Signed, registered and not changed.`, and names what was not checked.
+  - Limit: A script should read the JSON: a later version can word these lines in another way.
+  - Docs: [Output and exit status](crates/scitt-client/README.md#output-and-exit-status)
+- **`scitt-client`: an error says where its help is.**
+  - Effect: The JSON of an error has `help`, the address of a page. At a terminal it is also a line after the sentence.
+  - Docs: [Output and exit status](crates/scitt-client/README.md#output-and-exit-status)
+- **`scitt-client`: the help of `sign`, `register` and `verify` ends with an example.**
+  - Effect: It also has the exit statuses that matter for the command.
+
+### Changed
+
+- **`scitt-client`: breaking: `sign` refuses subjects that look like personal numbers or addresses.**
+  - Was: A telephone number, an email or a SIP address as the subject was signed without a word.
+  - Effect: `sign` ends with status 3 and `personal-subject`. The tool of `mcp` that registers refuses it, too.
+  - Do: Look for such subjects first: [Before you upgrade](crates/scitt-client/README.md#before-you-upgrade-to-03). Take others, or give `--allow-personal-subject` to `sign` and to `mcp`.
+  - Limit: This is a guess by the form. It finds no names, and refuses some harmless ones, such as a bare number of 10 digits.
+  - Docs: [Commands](crates/scitt-client/README.md#commands)
+
 ## [scitt-server 0.2.2] - 2026-12-28
 
 ### Security

@@ -354,6 +354,7 @@ impl Policy {
         origin: &str,
         operators: &[PublicKey],
         issuers: &[NewIssuer],
+        subject_prefixes: &[(String, String)],
         removal: bool,
         (witnesses, receipt_after_quorum): (Option<&str>, bool),
     ) -> Result<Vec<u8>, Error> {
@@ -386,6 +387,9 @@ impl Policy {
         };
         for issuer in issuers {
             text.add_issuer(issuer)?;
+        }
+        for (name, prefix) in subject_prefixes {
+            text.add_subject_prefix(name, prefix)?;
         }
         let json = to_json(&text)?;
         Self::read(&json)?;
@@ -1490,6 +1494,22 @@ impl PolicyText {
         Ok(())
     }
 
+    /// Lets this issuer use subjects that start with `prefix`, beside those that
+    /// it is kept to already. An issuer without any may use every subject.
+    pub(crate) fn add_subject_prefix(&mut self, name: &str, prefix: &str) -> Result<(), Error> {
+        if prefix.is_empty() {
+            let what = "every subject starts with an empty text, so it limits nothing";
+            return Err(Error::new(format!("issuer {name:?}: {what}")));
+        }
+        let row = self.issuers.iter_mut().find(|row| row.iss == name);
+        let row =
+            row.ok_or_else(|| Error::new(format!("{name}: the policy has no such issuer")))?;
+        if !row.sub_prefixes.iter().any(|known| known == prefix) {
+            row.sub_prefixes.push(prefix.to_owned());
+        }
+        Ok(())
+    }
+
     /// Has checkpoints signed by the witnesses in `text`, a file in the format
     /// of tlog-policy.
     pub(crate) fn set_witnesses(&mut self, text: &str) -> Result<(), Error> {
@@ -1607,6 +1627,7 @@ mod tests {
             "log.example/tlog/1",
             operators,
             &issuers,
+            &[],
             false,
             (None, false),
         );
@@ -1624,6 +1645,7 @@ mod tests {
                 origin,
                 std::slice::from_ref(operator),
                 issuers,
+                &[],
                 false,
                 (None, false),
             )
@@ -1934,7 +1956,7 @@ mod tests {
         let (name, origin) = ("https://log.example", "log.example/tlog/1");
         let issuers = [issuer(operator.public_key().clone(), false)];
         let operators = std::slice::from_ref(operator.public_key());
-        let policy = Policy::first(name, origin, operators, &issuers, false, (None, false));
+        let policy = Policy::first(name, origin, operators, &issuers, &[], false, (None, false));
         let policy = Policy::read(&policy.expect("a policy")).expect("a policy");
         let receipt = key(KeyType::MlDsa87);
         let read = |receipt: &PublicKey, stated_name: &str, stated_origin: &str| {
@@ -1956,7 +1978,7 @@ mod tests {
         }
     }
 
-    /// The prefixes of a row, which only a policy made by hand has so far.
+    /// One of several prefixes is enough.
     #[test]
     fn a_subject_outside_the_prefixes_is_refused() {
         let issuer = SigningKey::generate(KeyType::MlDsa65).expect("a key");

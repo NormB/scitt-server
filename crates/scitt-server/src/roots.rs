@@ -220,6 +220,7 @@ mod tests {
             "log.example/tlog/1",
             operators,
             &[],
+            &[],
             false,
             (None, false),
         );

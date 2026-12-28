@@ -53,6 +53,8 @@ pub struct Setup {
     name: Option<String>,
     algorithm: Algorithm,
     issuers: Vec<NewIssuer>,
+    /// Each with the name of its issuer.
+    subject_prefixes: Vec<(String, String)>,
     anchor: Option<PathBuf>,
     /// Beside the one that is made with the log.
     operators: Vec<PublicKey>,
@@ -75,6 +77,7 @@ impl Setup {
             name: None,
             algorithm: Algorithm::MlDsa65,
             issuers: Vec::new(),
+            subject_prefixes: Vec::new(),
             anchor: None,
             operators: Vec::new(),
             classical_receipt_key: false,
@@ -144,6 +147,14 @@ impl Setup {
 
     fn add(mut self, name: &str, known_by: KnownBy, classical: bool) -> Self {
         self.issuers.push(NewIssuer { name: name.to_owned(), known_by, classical });
+        self
+    }
+
+    /// Lets the issuer `name` use only subjects that start with `prefix`, or with
+    /// another one that is given for it. Without any it may use every subject.
+    #[must_use]
+    pub fn subject_prefix(mut self, name: &str, prefix: &str) -> Self {
+        self.subject_prefixes.push((name.to_owned(), prefix.to_owned()));
         self
     }
 
@@ -263,7 +274,8 @@ pub fn init(directory: &Path, setup: &Setup) -> Result<(), Error> {
     };
     let (removal, witnesses) = (setup.removal, setup.witnesses.as_deref());
     let witnesses = (witnesses, setup.receipt_after_quorum);
-    let first = Policy::first(name, &origin, &operators, &setup.issuers, removal, witnesses)?;
+    let (issuers, prefixes) = (&setup.issuers, &setup.subject_prefixes);
+    let first = Policy::first(name, &origin, &operators, issuers, prefixes, removal, witnesses)?;
     let first = own(first)?;
     let mut keys = vec![ReceiptKey::active(receipt.public_key().clone(), algorithm)];
     if let Some(classical) = &classical {
@@ -375,6 +387,9 @@ pub fn next_policy(directory: &Path, changes: &PolicyChanges) -> Result<String, 
     for issuer in &changes.added {
         draft.add_issuer(issuer)?;
     }
+    for (name, prefix) in &changes.subject_prefixes {
+        draft.add_subject_prefix(name, prefix)?;
+    }
     if let Some(witnesses) = &changes.witnesses {
         draft.set_witnesses(witnesses)?;
     }
@@ -397,6 +412,7 @@ pub fn classical_issuers(policy: &[u8]) -> Result<Vec<String>, Error> {
 #[derive(Debug, Clone, Default)]
 pub struct PolicyChanges {
     added: Vec<NewIssuer>,
+    subject_prefixes: Vec<(String, String)>,
     removed: Vec<String>,
     witnesses: Option<String>,
     receipt_after_quorum: Option<bool>,
@@ -429,6 +445,14 @@ impl PolicyChanges {
 
     fn add(mut self, name: &str, known_by: KnownBy, classical: bool) -> Self {
         self.added.push(NewIssuer { name: name.to_owned(), known_by, classical });
+        self
+    }
+
+    /// As [`Setup::subject_prefix`], beside those that the policy has for this
+    /// issuer. **The first one ends its right to every other subject.**
+    #[must_use]
+    pub fn subject_prefix(mut self, name: &str, prefix: &str) -> Self {
+        self.subject_prefixes.push((name.to_owned(), prefix.to_owned()));
         self
     }
 
@@ -790,7 +814,7 @@ impl OpenLog {
     /// earlier service found something.
     fn open(directory: &Path, anchor: Option<&Path>, most: u64) -> Result<Self, Error> {
         let database = directory.join(files::DATABASE);
-        if !database.is_file() {
+        if !files::is_file(&database)? {
             let text = format!("{}: there is no log here", directory.display());
             return Err(Error::new(text));
         }

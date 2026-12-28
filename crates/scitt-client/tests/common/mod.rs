@@ -465,6 +465,19 @@ pub struct Ended {
 /// A directory with files, in which the command runs.
 pub struct Place(tempfile::TempDir);
 
+/// The address in an error leads to the part of the page about its status, and that
+/// part has its word.
+fn has_help(status: i32, json: &Value) {
+    let page = concat!(env!("CARGO_MANIFEST_DIR"), "/../../website/content/docs/errors.md");
+    let page = std::fs::read_to_string(page).expect("the page");
+    let anchor = format!("#status-{status}");
+    assert_eq!(json["help"], format!("https://scitt-server.com/docs/errors/{anchor}"));
+    let (_, part) = page.split_once(&format!("{{{anchor}}}\n")).expect("a part of the page");
+    let part = part.split("\n##").next().unwrap_or_default();
+    let word = json["error"].as_str().expect("a word");
+    assert!(part.contains(&format!("`{word}`")), "errors.md: {anchor} does not have {word}");
+}
+
 impl Place {
     pub fn new() -> Self {
         Self(tempfile::tempdir().expect("a directory"))
@@ -529,7 +542,30 @@ impl Place {
         let stderr = String::from_utf8(output.stderr).expect("UTF-8");
         let json = serde_json::from_str(&stdout)
             .unwrap_or_else(|error| panic!("{error}: {stdout:?} {stderr:?}"));
-        Ended { status: output.status.code().expect("a status"), json, stderr }
+        let status = output.status.code().expect("a status");
+        if status != 0 {
+            has_help(status, &json);
+        }
+        Ended { status, json, stderr }
+    }
+
+    /// Runs `verify` twice, for programs and with `--text`, and expects the same end
+    /// and that the text has all claims of the JSON. Returns the JSON and the text.
+    pub fn verify_for_people(&self, arguments: &[&str]) -> (Ended, String) {
+        let ended = self.run(arguments);
+        let output = self.output(&[arguments, &["--text"]].concat());
+        assert_eq!(output.status.code(), Some(ended.status), "{output:?}");
+        assert_eq!(String::from_utf8(output.stderr).expect("UTF-8"), ended.stderr);
+        let text = String::from_utf8(output.stdout).expect("UTF-8");
+        let (_, claims) = text.split_once("\nProven:\n").expect("what is proven");
+        let (proven, not_proven) = claims.split_once("\nNot proven:\n").expect("and what is not");
+        for (list, shown) in [("proven", proven), ("not_proven", not_proven)] {
+            let claims = ended.json[list].as_array().expect("a list");
+            let claims = claims.iter().map(|claim| claim["text"].as_str().expect("a text"));
+            let shown = shown.lines().map(|line| line.strip_prefix("  - ").expect("a claim"));
+            assert!(claims.eq(shown), "{list}: {text}");
+        }
+        (ended, text)
     }
 
     /// Runs a command that has to end well.

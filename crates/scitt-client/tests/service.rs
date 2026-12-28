@@ -86,6 +86,73 @@ fn a_checked_receipt_is_saved_and_the_file_is_never_sent() {
 }
 
 #[test]
+fn verify_and_register_say_it_to_people() {
+    let log = Log::new(KeyType::MlDsa65);
+    let place = place(&log);
+    let server = Server::start(move |request, _| log.created(&request.body));
+    let url = server.url();
+    let register = ["register", "--url", &url, "--service-key", "service.pem", "--text"];
+    let output = place.output(&[&register[..], &["--out", "receipt", "statement"]].concat());
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let text = String::from_utf8(output.stdout).expect("UTF-8");
+    let (start, claims) = text.split_once("\nProven:\n").expect("what is proven");
+    let start: Vec<&str> = start.lines().collect();
+    // It is not a check of the statement, and does not look like one.
+    assert_eq!(
+        start[0],
+        "Registered. The signature of the statement was NOT checked: verify does it."
+    );
+    assert!(start[1].starts_with("entry: ") && start[2].starts_with("location: http"), "{text}");
+    assert_eq!(start[3..], ["receipt: receipt"]);
+    assert!(claims.contains("Not checked here: verify does it."), "{text}");
+
+    let verify = ["verify", "--statement", "statement", "--issuer-key", "key.pub"];
+    let trusted = [&verify[..], &["--service-key", "service.pem"]].concat();
+    let checked = [&trusted[..], &["--receipt", "receipt"]].concat();
+    let (ended, text) = place.verify_for_people(&[&checked[..], &["--file", "file"]].concat());
+    assert_eq!(ended.status, 0, "{ended:?}");
+    let entry = ended.json["entry"].as_str().expect("an entry");
+    let start = format!(
+        "Signed, registered and not changed.\nissuer: https://issuer.example\n\
+         subject: urn:example:1\nentry: {entry}\nProven:\n"
+    );
+    assert!(text.starts_with(&start), "{text}");
+
+    // Whatever was not given is named in the first line.
+    let digest = ended.json["digest"]["hex"].as_str().expect("a digest");
+    let digest = format!("sha256:{digest}");
+    for (more, first) in [
+        (
+            &["--file", "file"][..],
+            "Signed and not changed. Registration was NOT checked: no receipt was given.",
+        ),
+        (
+            &["--receipt", "receipt", "--service-key", "service.pem"],
+            "Signed and registered. The file was NOT checked: no file was given.",
+        ),
+        (
+            &["--digest", &digest],
+            "Signed. Registration was NOT checked: no receipt was given. The file was NOT \
+             checked: only its digest was given.",
+        ),
+    ] {
+        let (ended, text) = place.verify_for_people(&[&verify[..], more].concat());
+        assert_eq!(ended.status, 0, "{ended:?}");
+        assert_eq!(text.lines().next(), Some(first), "{text}");
+    }
+
+    place.write("changed", b"another content");
+    let (ended, text) = place.verify_for_people(&[&checked[..], &["--file", "changed"]].concat());
+    assert_eq!(ended.status, 4, "{ended:?}");
+    assert!(text.starts_with("NOT OK: file-digest\nProven:\n"), "{text}");
+    assert!(!text.contains("byte for byte"), "{text}");
+
+    let (ended, text) = place.verify_for_people(&trusted);
+    assert_eq!(ended.status, 4, "{ended:?}");
+    assert!(text.starts_with("NOT OK: not-registered\n"), "{text}");
+}
+
+#[test]
 fn a_receipt_that_does_not_verify_is_not_saved() {
     // Signed with a key that is not the one given, then for another statement,
     // then from a log with another name.

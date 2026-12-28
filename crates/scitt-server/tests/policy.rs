@@ -90,6 +90,55 @@ fn a_policy_is_in_force_from_the_next_entry_on() {
     assert!(error.contains("the list"), "a start does not take the old policy: {error}");
 }
 
+/// SRV-242: by the library and by the commands.
+#[test]
+fn an_issuer_is_kept_to_its_subjects() {
+    let log = Log::with(|setup| setup.subject_prefix(ISSUER, "urn:a:"));
+    let service = Service::open(log.path()).expect("the log");
+    service.register(&log.statement("urn:a:1")).expect("a subject of the issuer");
+    assert_eq!(refused(&service, &log.statement("urn:b:1")), "subject");
+    drop(service);
+
+    // One more, and one that is there already.
+    let changes = PolicyChanges::default();
+    let changes = changes.subject_prefix(ISSUER, "urn:b:").subject_prefix(ISSUER, "urn:a:");
+    assert_eq!(change(&log, &changes, |json| json, &operator(&log)), Ok(3));
+    let service = Service::open(log.path()).expect("the log, with the new policy");
+    for subject in ["urn:a:2", "urn:b:1"] {
+        service.register(&log.statement(subject)).expect(subject);
+    }
+    assert_eq!(refused(&service, &log.statement("urn:c:1")), "subject");
+    drop(service);
+
+    for (name, prefix, says) in
+        [(NEW, "urn:a:", "no such issuer"), (ISSUER, "", "it limits nothing")]
+    {
+        let changes = PolicyChanges::default().subject_prefix(name, prefix);
+        let error = next_policy(log.path(), &changes).expect_err(says).to_string();
+        assert!(error.contains(says), "{error}");
+    }
+
+    let prefixes = |json: &[u8]| {
+        let json: serde_json::Value = serde_json::from_slice(json).expect("JSON");
+        json["issuers"][0]["sub_prefixes"].clone()
+    };
+    let mut command = program();
+    command.args(["policy", "next", "--data"]).arg(log.path());
+    let next = command.args(["--subject-prefix", ISSUER, "urn:d:"]).output().expect("it ends");
+    assert_eq!(prefixes(&next.stdout), serde_json::json!(["urn:a:", "urn:b:", "urn:d:"]));
+
+    let directory = Directory::new();
+    let (key, data) = (directory.path().join("key.pub"), directory.path().join("log"));
+    std::fs::write(&key, log.issuer.public_key().to_pem()).expect("a file");
+    let mut command = program();
+    command.args(["init", "--url", LOG, "--data"]).arg(&data);
+    command.args(["--subject-prefix", ISSUER, "urn:a:", "--issuer", ISSUER]).arg(&key);
+    let made = command.output().expect("it ends");
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    let json = next_policy(&data, &PolicyChanges::default()).expect("the policy");
+    assert_eq!(prefixes(json.as_bytes()), serde_json::json!(["urn:a:"]));
+}
+
 /// SRV-202, SRV-206, SRV-216.
 #[test]
 fn only_the_operator_makes_the_next_policy() {

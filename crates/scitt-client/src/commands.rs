@@ -29,7 +29,7 @@ use crate::issuer::{Issuer, Signed};
 use crate::keys::{self, KeyStates, KeysStatement, Newness, State, StatesOptions};
 use crate::proof::{self, FetchProof, FetchWitnessPolicy, ProofFile, ProofOptions, Proven};
 use crate::receipts::{self, Checked, MAX_RECEIPTS, Outcome, ReceiptOptions, Registration, Source};
-use crate::report::{Exit, Failure, Members, cbor_to_json, hex, map_to_json, members};
+use crate::report::{Exit, Failure, Form, Members, cbor_to_json, hex, map_to_json, members};
 use crate::signer_command::{Key, KeyOptions};
 
 const CLASSICAL_TLS: &str = "--allow-classical-tls: the connection may be without ML-KEM \
@@ -48,7 +48,9 @@ const NOT_IN_CERTIFICATE: &str = "Your certificate does not have the issuer as a
     alternative names, so a service or a reader refuses the statement unless told otherwise.";
 
 const AFTER_HELP: &str = "\
-Every command prints one JSON object. If it fails, a sentence goes to standard error, too.
+Every command prints one JSON object, and register and verify with --text a few lines for
+people. If it fails, a sentence goes to standard error, too, and `help` in the JSON has the
+address of what to do.
 
 Exit status:
    0  Done. For register and verify: everything that was asked for is proven
@@ -78,6 +80,34 @@ signatures. Both are needed unless an option that starts with --allow-classical
 says otherwise. Many services and issuers have neither yet.
 
 Not in this version: proxies and access tokens.";
+
+// The examples are those of website/content/docs/getting-started.md, and
+// scripts/try_it.py compares them.
+const AFTER_SIGN: &str = "\
+Example:
+  scitt-client sign --key issuer.pem --issuer https://issuer.example \\
+    --subject urn:example:release:2.1 --out release.statement release.txt
+
+Exit status: 0 done, 1 a file cannot be read or written, 3 an input breaks a rule, 4 the
+signature of --signer-command does not verify. More: https://scitt-server.com/docs/errors/";
+
+const AFTER_REGISTER: &str = "\
+Example:
+  scitt-client register --url https://localhost:8443 --ca tls/ca.pem \\
+    --service-key log/receipt-public-key.pem --out release.receipt release.statement
+
+Exit status: 0 registered, 5 refused, 6 not yet, 7 not registered now, 8 unknown whether it is
+registered. All of them: scitt-client --help and https://scitt-server.com/docs/errors/";
+
+const AFTER_VERIFY: &str = "\
+Example:
+  scitt-client verify --text --statement release.statement --issuer-key issuer.pem.pub \\
+    --file release.txt --receipt release.receipt \\
+    --service-key log/receipt-public-key.pem
+
+Exit status: 0 everything that you gave is proven, 3 an input breaks a rule, 4 a check failed,
+11 a signature is not post-quantum, 13 the key of the service is withdrawn, 14 too few witnesses.
+All of them: scitt-client --help and https://scitt-server.com/docs/errors/";
 
 /// Signs statements about files, registers them with a SCITT transparency
 /// service, and checks the receipts. Post-quantum by default: ML-KEM (FIPS 203)
@@ -144,6 +174,7 @@ enum NewKey {
 }
 
 #[derive(Args)]
+#[command(after_help = AFTER_SIGN)]
 pub(crate) struct Sign {
     #[command(flatten)]
     key: KeyOptions,
@@ -153,6 +184,10 @@ pub(crate) struct Sign {
     /// What it is about, for example urn:example:release:2.1. Public for ever
     #[arg(long)]
     subject: String,
+    /// Take a subject that looks like a telephone number, an email address or a SIP
+    /// address. It is public for ever, too
+    #[arg(long)]
+    allow_personal_subject: bool,
     /// The hash of the file that goes into the statement
     #[arg(long, default_value = "sha-256", conflicts_with = "digest")]
     hash: Hash,
@@ -202,6 +237,20 @@ pub(crate) struct Service {
     url: String,
     #[command(flatten)]
     connection: Connection,
+}
+
+#[derive(Args)]
+struct Print {
+    /// Print a few lines for people in place of JSON. A script should read the
+    /// JSON: a later version can word these lines in another way
+    #[arg(long)]
+    text: bool,
+}
+
+impl Print {
+    const fn form(&self) -> Form {
+        if self.text { Form::Text } else { Form::Json }
+    }
 }
 
 /// How to reach a service.
@@ -331,6 +380,7 @@ pub(crate) fn trusted_log(
 }
 
 #[derive(Args)]
+#[command(after_help = AFTER_REGISTER)]
 pub(crate) struct Register {
     #[command(flatten)]
     service: Service,
@@ -354,6 +404,8 @@ pub(crate) struct Register {
     /// `verify` does with --allow-classical-signatures
     #[arg(long)]
     allow_classical_receipt: bool,
+    #[command(flatten)]
+    print: Print,
     /// The file for the receipt
     #[arg(long, value_name = "RECEIPT")]
     out: PathBuf,
@@ -385,6 +437,7 @@ impl From<ReceiptAlgorithm> for Algorithm {
 }
 
 #[derive(Args)]
+#[command(after_help = AFTER_VERIFY)]
 pub(crate) struct Verify {
     /// The statement. It can be left out if the file of --proof has it
     #[arg(long, value_name = "FILE", required_unless_present = "proof")]
@@ -429,6 +482,8 @@ pub(crate) struct Verify {
     /// Does nothing. It asked for ML-DSA (FIPS 204) in 0.1.0, which is the default now
     #[arg(long, conflicts_with = "allow_classical_signatures")]
     require_post_quantum: bool,
+    #[command(flatten)]
+    print: Print,
 }
 
 #[derive(Args)]
@@ -451,6 +506,15 @@ impl Command {
             Self::Inspect(_) => "inspect",
             #[cfg(feature = "mcp")]
             Self::Mcp(_) => "mcp",
+        }
+    }
+
+    /// How it prints what it found.
+    pub(crate) const fn form(&self) -> Form {
+        match self {
+            Self::Register(options) => options.print.form(),
+            Self::Verify(options) => options.print.form(),
+            _ => Form::Json,
         }
     }
 
@@ -506,6 +570,7 @@ fn key_warnings(key: &PublicKey) -> Vec<&'static str> {
 }
 
 fn sign(options: &Sign) -> Result<Members, Failure> {
+    crate::subject::check(&options.subject, options.allow_personal_subject)?;
     let key = options.key.open(files::read_private_key, files::read_public_key)?;
     let algorithm = signing_algorithm(key.public_key())?;
     let digest = match (&options.digest, &options.file) {

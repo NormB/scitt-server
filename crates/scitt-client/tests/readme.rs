@@ -22,6 +22,14 @@ fn blocks(language: &str) -> Vec<&'static str> {
     blocks.map(|rest| rest.split("```").next().expect("an end")).collect()
 }
 
+/// The one block of commands that begins with this.
+fn commands(start: &str) -> &'static str {
+    let mut found = blocks("sh").into_iter().filter(|block| block.starts_with(start));
+    let block = found.next().expect("a block that begins so");
+    assert_eq!(found.next(), None, "one block alone begins so");
+    block
+}
+
 /// Runs lines of a shell, up to the first command that fails. Returns its
 /// status and what the commands printed.
 fn run(place: &Place, server: &Server, script: &str) -> (Option<i32>, Vec<Value>) {
@@ -58,7 +66,7 @@ fn the_commands_for_several_receipts_work() {
         place.write(&format!("{name}.receipt"), &receipt);
         place.write(&format!("{name}.pem"), log.0.public_key().to_pem().as_bytes());
     }
-    let (status, printed) = run(&place, &server, blocks("sh")[2]);
+    let (status, printed) = run(&place, &server, commands("scitt-client attach"));
     assert_eq!(status, Some(0), "{printed:?}");
     let receipts = printed[1]["receipts"].as_array().expect("a list");
     let results: Vec<_> = receipts.iter().map(|receipt| receipt["result"].as_str()).collect();
@@ -88,14 +96,14 @@ fn the_commands_for_later_say_that_a_key_was_withdrawn() {
             _ => old.created(&request.body),
         }
     });
-    let example = blocks("sh")[1].replace("SERVICE=https://log.example\n", "");
+    let example = commands("SERVICE=").replace("SERVICE=https://log.example\n", "");
     let (status, printed) = run(&place, &server, &example);
     assert_eq!(status, Some(0), "{printed:?}");
     later.store(true, Ordering::SeqCst);
 
-    let (status, printed) = run(&place, &server, blocks("sh")[3]);
-    let commands: Vec<&str> = printed.iter().filter_map(|json| json["command"].as_str()).collect();
-    assert_eq!(commands, ["fetch-keys", "verify"]);
+    let (status, printed) = run(&place, &server, commands("scitt-client fetch-keys"));
+    let ran: Vec<&str> = printed.iter().filter_map(|json| json["command"].as_str()).collect();
+    assert_eq!(ran, ["fetch-keys", "verify"]);
     let last = &printed[1];
     assert_eq!((status, last["error"].as_str()), (Some(13), Some("withdrawn-key")), "{last}");
     assert_eq!(last["receipts"][0]["service"]["key_state"]["in_doubt_since"], 1_700_000_000);
@@ -118,14 +126,14 @@ fn the_example_works_and_its_output_is_the_one_shown() {
     });
     place.write("release.tar.gz", b"a release");
 
-    let example = blocks("sh")[1];
+    let example = commands("SERVICE=");
     let service = "SERVICE=https://log.example\n";
     assert!(example.contains(service), "the one line that a reader changes");
     let script = example.replace(service, &format!("SERVICE={}\n", server.https_url()));
     let (status, printed) = run(&place, &server, &script);
     assert_eq!(status, Some(0), "{printed:?}");
-    let commands: Vec<&str> = printed.iter().filter_map(|json| json["command"].as_str()).collect();
-    assert_eq!(commands, ["keygen", "fetch-keys", "sign", "register", "verify"]);
+    let ran: Vec<&str> = printed.iter().filter_map(|json| json["command"].as_str()).collect();
+    assert_eq!(ran, ["keygen", "fetch-keys", "sign", "register", "verify"]);
     let shown: Value = serde_json::from_str(blocks("json")[0]).expect("JSON");
     let last = printed.last().expect("the last command");
     for list in ["proven", "not_proven"] {

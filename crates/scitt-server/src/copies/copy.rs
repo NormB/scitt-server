@@ -68,7 +68,7 @@ impl Copy {
             files::create_directory(directory)?;
         }
         let path = directory.join(files::COPY);
-        if !path.is_file() {
+        if !files::is_file(&path)? {
             // A run that was killed at its start can have left the lock.
             for file in directory.read_dir().map_err(Error::file(directory))? {
                 let name = file.map_err(Error::file(directory))?.file_name();
@@ -267,8 +267,7 @@ pub(crate) fn key(db: &Connection) -> Result<Option<KeyLine>, Error> {
 
 /// Opens a copy to read it only. `follow` can run meanwhile.
 pub(crate) fn open_to_read(path: &Path) -> Result<Connection, Error> {
-    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let db = Connection::open_with_flags(path, flags)?;
+    let db = store::open_file(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     check_format(&db)?;
     Ok(db)
 }
