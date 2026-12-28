@@ -7,9 +7,14 @@ weight = 40
 group = "how-to"
 +++
 
-You need this page only if you have a log or a program from version 0.1.0. `scitt-server --version` shows it.
-From 0.2.0 or 0.2.1 to 0.2.2 it is enough to [install the new program](@/docs/install.md) and to start the
-service again.
+**From 0.2 to 0.3.0**, read this paragraph only: it is enough to
+[install the new program](@/docs/install.md) and to start the service again.
+One change can stop a script: `scitt-client sign` refuses a subject that looks like a telephone number, an email
+address or a SIP address.
+[Look beforehand](https://github.com/NormB/scitt-server/blob/main/crates/scitt-client/README.md#before-you-upgrade-to-03)
+whether you have such subjects.
+
+The rest of this page is for a log or a program from version 0.1.0. `scitt-server --version` shows it.
 
 A log made with 0.1.0 opens in 0.2.0. Some options and outputs are different, so read the first
 two tables before you replace the program.

@@ -12,8 +12,7 @@ This page shows the whole idea on one machine. You sign a
 [log](@/docs/glossary.md#log) and gives you a [receipt](@/docs/glossary.md#receipt), and then
 you check the file. Do this once before you read anything else.
 
-You need Linux on x86_64 or aarch64 with `curl` and `jq`, `sudo` for the first step, and two terminals. `jq` picks
-parts out of JSON. On Debian and Ubuntu, `sudo apt-get update && sudo apt-get install jq` installs it.
+You need Linux on x86_64 or aarch64 with `curl`, `sudo` for the first step, and two terminals.
 Make a new, empty directory and run every command in it.
 
 After each command you see what it prints. There, `<words>` stand for text that is different on
@@ -29,15 +28,15 @@ Download both, and compare them with their checksums:
 ```sh
 url=https://github.com/NormB/scitt-server/releases/download
 cpu=$(uname -m)-unknown-linux-musl
-curl -fsSLO $url/scitt-server-v0.2.2/scitt-server-0.2.2-$cpu.tar.gz
-curl -fsSLO $url/scitt-client-v0.2.2/scitt-client-0.2.2-$cpu.tar.gz
-curl -fsSL $url/scitt-server-v0.2.2/SHA256SUMS $url/scitt-client-v0.2.2/SHA256SUMS \
+curl -fsSLO $url/scitt-server-v0.3.0/scitt-server-0.3.0-$cpu.tar.gz
+curl -fsSLO $url/scitt-client-v0.3.0/scitt-client-0.3.0-$cpu.tar.gz
+curl -fsSL $url/scitt-server-v0.3.0/SHA256SUMS $url/scitt-client-v0.3.0/SHA256SUMS \
   | sha256sum -c --ignore-missing
 ```
 
 ```text
-scitt-server-0.2.2-<cpu>-unknown-linux-musl.tar.gz: OK
-scitt-client-0.2.2-<cpu>-unknown-linux-musl.tar.gz: OK
+scitt-server-0.3.0-<cpu>-unknown-linux-musl.tar.gz: OK
+scitt-client-0.3.0-<cpu>-unknown-linux-musl.tar.gz: OK
 ```
 
 `OK` means that the download is complete. It does not show who made the programs, because the list
@@ -56,8 +55,8 @@ done
 ```
 
 ```text
-scitt-client-0.2.2-<cpu>-unknown-linux-musl.tar.gz: made by the project
-scitt-server-0.2.2-<cpu>-unknown-linux-musl.tar.gz: made by the project
+scitt-client-0.3.0-<cpu>-unknown-linux-musl.tar.gz: made by the project
+scitt-server-0.3.0-<cpu>-unknown-linux-musl.tar.gz: made by the project
 ```
 
 Now unpack and install them:
@@ -65,17 +64,17 @@ Now unpack and install them:
 <!-- docs-test: system -->
 ```sh
 cpu=$(uname -m)-unknown-linux-musl
-tar -xzf scitt-server-0.2.2-$cpu.tar.gz
-tar -xzf scitt-client-0.2.2-$cpu.tar.gz
-sudo install scitt-server-0.2.2-$cpu/scitt-server \
-  scitt-client-0.2.2-$cpu/scitt-client /usr/local/bin/
+tar -xzf scitt-server-0.3.0-$cpu.tar.gz
+tar -xzf scitt-client-0.3.0-$cpu.tar.gz
+sudo install scitt-server-0.3.0-$cpu/scitt-server \
+  scitt-client-0.3.0-$cpu/scitt-client /usr/local/bin/
 scitt-server --version
 scitt-client --version
 ```
 
 ```text
-scitt-server 0.2.2
-scitt-client 0.2.2
+scitt-server 0.3.0
+scitt-client 0.3.0
 ```
 
 The two archives and the two directories that `tar` made can go now. On another system, or to build
@@ -255,43 +254,51 @@ This needs the file, the statement, the receipt and two public keys: yours, and 
 network:
 
 ```sh
-scitt-client verify --statement release.statement --issuer-key issuer.pem.pub \
+scitt-client verify --text --statement release.statement --issuer-key issuer.pem.pub \
   --file release.txt --receipt release.receipt \
-  --service-key log/receipt-public-key.pem > check.json \
-  && jq -r '.proven[].text' check.json
+  --service-key log/receipt-public-key.pem
 ```
 
 ```text
-The holder of the issuer key that you gave signed this statement.
-The file is, byte for byte, the one that the statement is about.
-The holder of the service key that you gave signed a log with this statement in it.
+Signed, registered and not changed.
+issuer: https://issuer.example
+subject: urn:example:release:2.1
+entry: <entry>
+Proven:
+…
+Not proven:
+…
 ```
 
-`verify` writes a long answer in JSON, here into `check.json`, and `jq` shows what it has proven. The first line
-is about the signature, the second about the file, and the third about the log.
+**The first line is the answer.** Under it are what the statement is about, and what is proven and what is not.
 
-**It checks only what you give it.** Without `--receipt` and `--service-key` the third line is missing. The exit
-status is still 0, because everything that you asked for is proven. So a script always has to give all of
-these options, and then the exit status is enough.
+**It checks only what you give it, and says so.** Without `--receipt` and `--service-key` the first line is
+`Signed and not changed. Registration was NOT checked: no receipt was given.` The exit status is still 0, because
+everything that you asked for is proven. So a script always has to give all of these options, and then the exit
+status is enough. Without `--text` the answer is JSON, for programs.
 
 ## 7. Change the file, and check again
 
 <!-- docs-test: both -->
 ```sh
 echo "one more line" >> release.txt
-scitt-client verify --statement release.statement --issuer-key issuer.pem.pub \
+scitt-client verify --text --statement release.statement --issuer-key issuer.pem.pub \
   --file release.txt --receipt release.receipt \
-  --service-key log/receipt-public-key.pem > check.json \
-  && jq -r '.proven[].text' check.json
-echo "exit status: $?"
+  --service-key log/receipt-public-key.pem \
+  || echo "exit status: $?"
 ```
 
 ```text
 scitt-client verify: release.txt is not the file of this statement
+NOT OK: file-digest
+Proven:
+…
 exit status: 4
 ```
 
-Nothing is proven, and the exit status is not 0. One changed byte is enough. For the program a changed file
+The answer is `NOT OK`, and the exit status is not 0. Under `Proven` is only that your key
+signed the statement, and nothing about this file. In a terminal you also see a line `help:` with the address of
+the page that says what to do. One changed byte is enough. For the program a changed file
 and a wrong file are the same: it knows only that this file has another fingerprint than the one that was
 signed. If you ever see this message, do not use the file, and get it again.
 
@@ -303,16 +310,20 @@ Put the old content back, and the check is good again:
 
 ```sh
 echo "the content of version 2.1" > release.txt
-scitt-client verify --statement release.statement --issuer-key issuer.pem.pub \
+scitt-client verify --text --statement release.statement --issuer-key issuer.pem.pub \
   --file release.txt --receipt release.receipt \
-  --service-key log/receipt-public-key.pem > check.json \
-  && jq -r '.proven[].text' check.json
+  --service-key log/receipt-public-key.pem
 ```
 
 ```text
-The holder of the issuer key that you gave signed this statement.
-The file is, byte for byte, the one that the statement is about.
-The holder of the service key that you gave signed a log with this statement in it.
+Signed, registered and not changed.
+issuer: https://issuer.example
+subject: urn:example:release:2.1
+entry: <entry>
+Proven:
+…
+Not proven:
+…
 ```
 
 ## Give the file to others

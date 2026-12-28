@@ -37,7 +37,7 @@ A test runs the commands of this page on Ubuntu, in this order.
 ```
 
 ```text
-scitt-server 0.2.2
+scitt-server 0.3.0
 ```
 
 If you built it with cargo, copy it there first:
@@ -112,7 +112,7 @@ again when you let another issuer in.
 Save this as `/etc/systemd/system/scitt-server.service`, for example with
 `sudoedit /etc/systemd/system/scitt-server.service`. The archive that you
 [downloaded](@/docs/install.md#take-the-program) has the same file. If you still have it, this is
-enough: `sudo install -m 0644 scitt-server-0.2.2-*/systemd/scitt-server.service /etc/systemd/system/`.
+enough: `sudo install -m 0644 scitt-server-0.3.0-*/systemd/scitt-server.service /etc/systemd/system/`.
 If you used other directories, change them in these lines:
 
 | Line | What it says |
@@ -405,7 +405,7 @@ GitHub tells you of a new one if you choose Watch, Custom, Releases at the
 <!-- docs-test: skip there is no newer version in the test -->
 ```sh
 sudo systemctl start scitt-backup.service
-sudo install scitt-server-0.2.2-*/scitt-server /usr/local/bin/
+sudo install scitt-server-0.3.0-*/scitt-server /usr/local/bin/
 sudo systemctl restart scitt-server
 ```
 
@@ -493,7 +493,8 @@ sudo systemctl start scitt-server
 |---|---|
 | `0.0.0.0:443: Address in use` | Another program has the port, often a web server. `sudo ss -ltnp` names it. Stop it, or put the service [behind it](@/docs/tls.md#behind-a-proxy) |
 | `tls-key.pem: Permission denied` | The key does not belong to `scitt`: install it as in step 2 |
-| `there is no log here` | The files do not belong to `scitt`, for example after a restore: `sudo chown -R scitt:scitt /var/lib/scitt-server/log`. Or `--data` in the unit is not the directory of `init` |
+| `there is no log here` | `--data` in the unit is not the directory of `init` |
+| `Permission denied ... belongs to`, about the log | The files do not belong to `scitt`, for example after a restore: `sudo chown -R scitt:scitt /var/lib/scitt-server/log` |
 | `another process uses this directory` | A second service, or a command that still runs |
 | `READ-ONLY: there is no anchor file at ...` | The service runs and registers nothing. The disk of `/srv/scitt-anchor` is not mounted: mount it, then `sudo systemctl restart scitt-server` |
 | `READ-ONLY: ... entries are lost` | The service runs with an older copy and registers nothing: [the backup is too old](@/docs/backup.md#if-the-backup-is-too-old) |

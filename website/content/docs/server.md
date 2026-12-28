@@ -48,6 +48,7 @@ Makes a new log: database, keys, and a policy that names the issuers.
 | `--classical-issuer` | None | The same for an issuer that [cannot use ML-DSA yet](@/docs/policy.md#an-issuer-without-ml-dsa) |
 | `--issuer-root` | None | An issuer by certificate: a name and a file with the [certificate](@/docs/issuer-certificates.md) that its own has to lead to. Can be repeated |
 | `--classical-issuer-root` | None | The same with a classical root, and with classical keys of the issuer |
+| `--subject-prefix` | None: every subject | How the [subjects of an issuer](@/docs/policy.md#limit-an-issuer) have to begin: its name and the start. Can be repeated, and one of them is enough |
 | `--witnesses` | None | A file with the [witnesses](@/docs/witnesses.md) of the log, and how many of them have to sign |
 | `--receipt-after-quorum` | `false` | `true`: a statement gets its receipt only once [enough witnesses](@/docs/witnesses.md#let-receipts-wait) have signed |
 
@@ -206,6 +207,7 @@ Prints the policy in force as JSON, with the number of the next one, to be edite
 | `--classical-issuer` | None | The same for an issuer that [cannot use ML-DSA yet](@/docs/policy.md#an-issuer-without-ml-dsa) |
 | `--issuer-root` | None | An issuer by certificate: a name and a file with the [certificate](@/docs/issuer-certificates.md) that its own has to lead to. Can be repeated |
 | `--classical-issuer-root` | None | The same with a classical root, and with classical keys of the issuer |
+| `--subject-prefix` | None: every subject | How the [subjects of an issuer](@/docs/policy.md#limit-an-issuer) have to begin: its name and the start. Can be repeated, and one of them is enough |
 | `--remove-issuer` | None | Takes an issuer out, with all its keys |
 | `--witnesses` | Those of the policy in force | A file with the [witnesses](@/docs/witnesses.md) of the log. `quorum none` alone in it takes all out |
 | `--receipt-after-quorum` | As in the policy in force | `true` or `false`: whether receipts [wait for the witnesses](@/docs/witnesses.md#let-receipts-wait) |

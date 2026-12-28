@@ -16,11 +16,11 @@ text = "Makes and checks statements, receipts, checkpoints and proofs. Opens no 
 [[crates]]
 name = "scitt-server"
 state = "released"
-version = "0.2.2"
+version = "0.3.0"
 text = "The transparency service, with TLS. It has its checkpoints signed by witnesses, and can be one for the logs of others."
 
 [[crates]]
 name = "scitt-client"
 state = "released"
-version = "0.2.2"
+version = "0.3.0"
 text = "A command that signs a statement about a file, registers it and checks the receipt. The file stays where it is. It also gives these tools to an AI agent."

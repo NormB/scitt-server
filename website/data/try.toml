@@ -21,26 +21,32 @@ scitt-client register --url https://localhost:8443 --ca tls/ca.pem \
 [[steps]]
 title = "Check the file, without a network"
 code = '''
-scitt-client verify --statement release.statement --issuer-key issuer.pem.pub \
+scitt-client verify --text --statement release.statement --issuer-key issuer.pem.pub \
   --file release.txt --receipt release.receipt \
-  --service-key log/receipt-public-key.pem > check.json \
-  && jq -r '.proven[].text' check.json
+  --service-key log/receipt-public-key.pem
 '''
 output = '''
-The holder of the issuer key that you gave signed this statement.
-The file is, byte for byte, the one that the statement is about.
-The holder of the service key that you gave signed a log with this statement in it.'''
+Signed, registered and not changed.
+issuer: https://issuer.example
+subject: urn:example:release:2.1
+entry: <entry>
+Proven:
+…
+Not proven:
+…'''
 
 [[steps]]
 title = "Change the file, and check it again"
 code = '''
 echo "one more line" >> release.txt
-scitt-client verify --statement release.statement --issuer-key issuer.pem.pub \
+scitt-client verify --text --statement release.statement --issuer-key issuer.pem.pub \
   --file release.txt --receipt release.receipt \
-  --service-key log/receipt-public-key.pem > check.json \
-  && jq -r '.proven[].text' check.json
-echo "exit status: $?"
+  --service-key log/receipt-public-key.pem \
+  || echo "exit status: $?"
 '''
 output = '''
 scitt-client verify: release.txt is not the file of this statement
+NOT OK: file-digest
+Proven:
+…
 exit status: 4'''
