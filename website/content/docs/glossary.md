@@ -33,7 +33,8 @@ with which keys.
 
 ### Subject
 
-What a statement is about, as a name that the issuer chooses, such as `urn:example:release:2.1`.
+What a statement is about, as a name that the issuer chooses, such as `urn:example:release:2.1`. A `urn:` is
+a name in the form of an address that leads nowhere, and `example` stands for your own word.
 Several statements can have the same subject.
 
 ### Service

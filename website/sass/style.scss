@@ -72,6 +72,19 @@
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 6px 20px rgba(0, 0, 0, 0.35);
   }
 }
+// What is wider than its box scrolls. A bar that is always there shows it, and where
+// a system hides it, the shade at the side where there is more.
+@mixin shade($back) {
+  background:
+    linear-gradient(to right, $back 40%, transparent) left / 2.5rem 100% no-repeat local,
+    linear-gradient(to left, $back 40%, transparent) right / 2.5rem 100% no-repeat local,
+    linear-gradient(to right, var(--shade), transparent) left / 0.8rem 100% no-repeat scroll,
+    linear-gradient(to left, var(--shade), transparent) right / 0.8rem 100% no-repeat scroll,
+    $back;
+  &::-webkit-scrollbar { height: 0.5rem; }
+  &::-webkit-scrollbar-thumb { background: var(--edge); border-radius: 0.25rem; }
+  @supports not selector(::-webkit-scrollbar) { scrollbar-width: thin; scrollbar-color: var(--edge) transparent; }
+}
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.65 var(--sans); font-feature-settings: "cv11", "ss01"; -webkit-font-smoothing: antialiased; }
@@ -83,10 +96,13 @@ code, pre { font-family: var(--mono); font-size: 0.875em; font-variant-ligatures
 code { background: var(--code-bg); padding: 0.1em 0.35em; border-radius: 5px; border: 1px solid var(--line); }
 // A long name or token in running text wraps rather than widening the page
 // (WCAG 1.4.10 reflow at 320 px); code blocks and tables scroll instead.
+// The mark of components.html for code of 22 characters or less: `Retry-After` does
+// not break at its hyphen.
 :not(pre) > code { overflow-wrap: anywhere; }
+:not(pre) > .short { white-space: nowrap; }
 pre { background: var(--code-bg); padding: 0.9rem 1rem; border: 1px solid var(--line); border-radius: var(--radius); overflow-x: auto; line-height: 1.55; }
 pre code { background: none; padding: 0; border: 0; font-size: inherit; }
-table { border-collapse: collapse; width: 100%; margin: 1.25rem 0; display: block; overflow-x: auto; font-size: 0.95rem; }
+table { border-collapse: collapse; width: 100%; margin: 1.25rem 0; display: block; overflow-x: auto; font-size: 0.95rem; @include shade(var(--bg)); }
 th, td { text-align: left; vertical-align: top; padding: 0.5rem 0.7rem; border-bottom: 1px solid var(--line); }
 th { font-weight: 600; background: var(--panel); }
 td:first-child code { white-space: nowrap; }
@@ -230,21 +246,10 @@ pre:focus-visible, table:focus-visible { outline-offset: 0; }
 .copy { min-width: 3.6rem; min-height: 1.75rem; margin-left: auto; padding: 0.1rem 0.6rem; font: 500 0.78rem var(--sans); color: var(--fg); background: var(--raised); border: 1px solid var(--edge); border-radius: 6px; cursor: pointer; }
 .copy:hover, .copy:focus-visible { border-color: var(--accent); }
 .code pre:focus-visible, .copy:focus-visible { outline-offset: -3px; }
-// A command keeps its lines and scrolls. A bar that is always there shows it, and
-// where a system hides it, the shade at the side where there is more.
+// A command keeps its lines and scrolls.
 .code pre {
   margin: 0; border: 0; border-radius: 0;
-  background:
-    linear-gradient(to right, var(--code-bg) 40%, transparent) left / 2.5rem 100% no-repeat local,
-    linear-gradient(to left, var(--code-bg) 40%, transparent) right / 2.5rem 100% no-repeat local,
-    linear-gradient(to right, var(--shade), transparent) left / 0.8rem 100% no-repeat scroll,
-    linear-gradient(to left, var(--shade), transparent) right / 0.8rem 100% no-repeat scroll,
-    var(--code-bg);
-}
-.code pre::-webkit-scrollbar { height: 0.5rem; }
-.code pre::-webkit-scrollbar-thumb { background: var(--edge); border-radius: 0.25rem; }
-@supports not selector(::-webkit-scrollbar) {
-  .code pre { scrollbar-width: thin; scrollbar-color: var(--edge) transparent; }
+  @include shade(var(--code-bg));
 }
 // What a command prints has no color behind it, and wraps: nobody copies it.
 .run + .output { margin-top: -0.4rem; }

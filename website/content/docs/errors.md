@@ -484,7 +484,7 @@ The word is `pending`. The service has the statement, and its receipt comes late
 | `no-connection` | [Nothing listens](#connection-refused), the [name](#no-such-host) does not exist, or the [certificate](#unknown-issuer) is not trusted |
 | `no-post-quantum-tls` | The service has no [ML-KEM](@/docs/glossary.md#ml-kem). `--allow-classical-tls` lets it be |
 | `no-post-quantum-certificate` | You demanded one with `--require-post-quantum-certificate`, and the service has none |
-| `busy` | Too many requests. Try again later |
+| `busy` | Too many requests. Try again later. If the message has `read-only` in it, waiting does not help: the service [registers nothing](@/docs/systemd.md#if-it-does-not-work), so tell its operator |
 
 ### 8: nobody knows {#status-8}
 
