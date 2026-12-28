@@ -7,18 +7,52 @@ weight = 52
 group = "reference"
 +++
 
-`scitt-client` signs statements about files, registers them and checks receipts.
+`scitt-client` signs statements about files, registers them and checks receipts. Look here for an
+option or an exit status. To learn it, [get started](@/docs/getting-started.md) is better.
+
+| You want to | Command |
+|---|---|
+| Make your key | [`keygen`](#scitt-client-keygen) |
+| Sign a statement about a file | [`sign`](#scitt-client-sign) |
+| Register it and get a receipt | [`register`](#scitt-client-register) |
+| Get a lost receipt again | [`register --resume`](#scitt-client-register) |
+| Check a file, its statement and its receipt | [`verify`](#scitt-client-verify) |
+| See what is in a file | [`inspect`](#scitt-client-inspect) |
+| Get the keys of a service | [`fetch-keys`](#scitt-client-fetch-keys) |
+| Hand out one file with everything | [`attach`](#scitt-client-attach) |
+| Prove it with [witnesses](@/docs/proofs.md) | [`fetch-proof`](#scitt-client-fetch-proof), [`fetch-witness-policy`](#scitt-client-fetch-witness-policy) |
+| Give an AI agent these tools | [`mcp`](#scitt-client-mcp) |
+| Find statements in a log | [`scitt-server search`](@/docs/copies.md#search), in a copy |
+
 It works with any service that follows
-[SCRAPI](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11), not
-only with scitt-server. A test compares the tables with
-`scitt-client <command> --help`.
+[SCRAPI](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11), not only with
+scitt-server. The examples go on from [your first statement](@/docs/first-statement.md): the service
+runs. A test runs them, and compares the tables with `scitt-client <command> --help`.
 
-Every command prints one JSON object with `result`, which is `ok` or `error`. An
-error also has `error`, a word for programs, and `message`, a sentence. No command
-writes over a file.
+## In a script
 
-Post-quantum algorithms are the default: ML-KEM for the connection, ML-DSA for the
-key and the receipt. What is weaker is an option that says so.
+Every command prints one JSON object. `result` is `ok` or `error`. An error also has `error`, a word
+for programs, and `message`, a sentence that goes to standard error too. Warnings are in `warnings`.
+The [exit status](#exit-status) says the same as a number, so a script needs no JSON to decide:
+
+```sh
+echo "some notes" > notes.txt
+scitt-client sign --key issuer.pem --issuer https://issuer.example \
+  --subject urn:example:notes:1 --out notes.statement notes.txt >/dev/null
+if scitt-client verify --statement notes.statement --issuer-key issuer.pem.pub \
+     --file notes.txt > result.json; then
+  echo "good, signed by $(jq -r .issuer result.json)"
+else
+  jq -r .message result.json
+fi
+```
+
+```text
+good, signed by https://issuer.example
+```
+
+No command writes over a file. What is weaker than the default, such as a classical key, is an option
+that says so.
 
 ## scitt-client keygen
 
@@ -29,6 +63,14 @@ encrypted, and the public key beside it with `.pub` added.
 |---|---|---|
 | `--algorithm` | `ml-dsa-65` | `ml-dsa-65` or `ml-dsa-87`, which are [post-quantum](@/docs/post-quantum.md), or `es256`, with a warning |
 | `--out` | Required | The file for the private key |
+
+```sh
+scitt-client keygen --out second.pem | jq -c '[.private_key, .public_key, .key.type]'
+```
+
+```text
+["second.pem","second.pem.pub","ml-dsa-65"]
+```
 
 ## scitt-client sign
 
@@ -48,6 +90,16 @@ is sent.
 | `--certificates` | None | Your [certificate](@/docs/issuer-certificates.md) and those between it and the root, in one file. All are public for ever |
 | `--content-type` | None | The media type of the file |
 | `--out` | Required | The file for the statement |
+
+```sh
+scitt-client sign --key issuer.pem --issuer https://issuer.example \
+  --subject urn:example:notes:1 --content-type text/plain --hash sha-512 \
+  --out more.statement notes.txt | jq -c '[.statement, .digest.algorithm]'
+```
+
+```text
+["more.statement","sha-512"]
+```
 
 ## scitt-client fetch-keys
 
@@ -98,6 +150,32 @@ Registers a statement, checks the receipt, and only then saves it.
 | `--algorithm` | None | With `--resume`: ask for a receipt under this algorithm, of a service that has several keys |
 | `--allow-classical-receipt` | Off | Take a receipt that is not signed with ML-DSA. Without it, nothing is sent unless `--service-key` has a key for ML-DSA |
 | `--out` | Required | The file for the receipt |
+
+A statement that is in the log already gets no second entry, so this does no harm twice:
+
+```sh
+scitt-client register --url https://localhost:8443 --ca tls/ca.pem \
+  --service-key log/receipt-public-key.pem --out again.receipt release.statement |
+  jq -r .location
+```
+
+```text
+https://localhost:8443/entries/<entry>
+```
+
+To fetch a lost receipt and send nothing, use `--resume` with the name of the entry. For a statement
+without receipts in it, `sha256sum` prints that name:
+
+```sh
+entry=$(sha256sum release.statement | cut -d ' ' -f 1)
+scitt-client register --url https://localhost:8443 --ca tls/ca.pem \
+  --service-key log/receipt-public-key.pem --resume "/entries/$entry" \
+  --out resumed.receipt release.statement | jq .result
+```
+
+```text
+"ok"
+```
 
 ## scitt-client fetch-proof
 
@@ -157,6 +235,21 @@ prints what is proven and what is not.
 | `--allow-nonconforming` | Off | Take a statement that breaks a rule of RFC 9943. The output names the rule |
 | `--require-post-quantum` | Off | Does nothing: this is the default now |
 
+A statement with its receipt, and what is proven:
+
+```sh
+scitt-client verify --statement release.statement --issuer-key issuer.pem.pub \
+  --receipt release.receipt --service-key log/receipt-public-key.pem |
+  jq -r '.proven[].text'
+```
+
+```text
+The holder of the issuer key that you gave signed this statement.
+The holder of the service key that you gave signed a log with this statement in it.
+```
+
+`not_proven` is the other half: [the receipt](@/docs/first-statement.md#the-receipt) explains it.
+
 The key comes from you, also if a statement names one itself. In the output, `receipts`
 has one object for each receipt, with its `result`:
 [one file with its receipts](@/docs/receipts.md#what-each-receipt-shows).
@@ -170,6 +263,15 @@ Puts receipts into a statement, so that one file has all of it. It checks nothin
 | `--statement` | Required | The statement. The receipts that it has stay in it |
 | `--receipt` | Required | A receipt. Can be repeated |
 | `--out` | Required | The file for the statement with its receipts |
+
+```sh
+scitt-client attach --statement release.statement --receipt release.receipt \
+  --out whole.scitt | jq .result
+```
+
+```text
+"ok"
+```
 
 ## scitt-client inspect
 
@@ -252,6 +354,19 @@ output. Or send the statement again: the same one never gets a second entry ther
 - At most 4 requests send the statement, and 16 ask for the receipt.
 - An answer is read up to 65,537 bytes, a set of keys and the statement about them up to
   4,194,305.
+
+## The same thing under other names
+
+The three ways to the service do not use the same words:
+
+| Thing | `scitt-client` | [HTTP](@/docs/http-api.md) | [MCP](@/docs/agents.md) |
+|---|---|---|---|
+| Name of an entry | `entry` in the output, `/entries/ID` for `--resume`, `search --entry` of `scitt-server` | `{id}` in the address | `entry` |
+| A receipt beside the statement | `--receipt`, once for each | The body of the answer | `receipts`, a list |
+| An issuer that you trust | `verify --issuer-key FILE` | | `--trust-issuer NAME FILE` at the start |
+| Beginning of a subject | `'urn:example:*'`, with a star, for `search` | | `subject_prefix`, without a star |
+| It went well | `result` is `ok`, exit status 0 | 200, or 201 for a new receipt | `verdict` is `verified` |
+| It did not | `error`, exit status | Status and `title` | `verdict` and `reason` |
 
 ## Not in this version
 

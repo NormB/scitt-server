@@ -7,7 +7,82 @@ weight = 53
 group = "reference"
 +++
 
-The first four addresses are those of
+Use this page to talk to a service without `scitt-client`: from `curl`, from another language, or through a
+gateway. The bodies are in COSE and CBOR, which are binary formats. **`curl` checks nothing**: to know that a
+receipt is good, use [`scitt-client verify`](@/docs/client.md#scitt-client-verify) or the
+[library](@/docs/library.md).
+
+The examples go on from [your first statement](@/docs/first-statement.md): the service runs at
+`https://localhost:8443`. `curl` needs [OpenSSL 3.5 or later](@/docs/errors.md#handshake-failure).
+
+## The five that you need most
+
+**Is it there?** The answer is a text with all addresses:
+
+```sh
+curl -sS --cacert tls/ca.pem https://localhost:8443/ | grep '^POST'
+```
+
+```text
+POST /entries                       register a signed statement
+```
+
+**Register** a statement. The answer is the receipt, and `Location` names the entry:
+
+```sh
+curl -sS --cacert tls/ca.pem -H 'Content-Type: application/cose' \
+  --data-binary @release.statement -D headers.txt -o again-2.receipt \
+  -w '%{http_code}\n' https://localhost:8443/entries
+grep -i '^location' headers.txt
+```
+
+```text
+201
+<name>: https://localhost:8443/entries/<entry>
+```
+
+**Get a receipt** for a statement that is in the log. The name of the entry is the SHA-256 of the statement:
+
+```sh
+entry=$(sha256sum release.statement | cut -d ' ' -f 1)
+curl -sS --cacert tls/ca.pem -o fresh.receipt -w '%{http_code}\n' \
+  "https://localhost:8443/entries/$entry"
+```
+
+```text
+200
+```
+
+That name is right for a file that you got from `scitt-client sign`. If a file has
+[receipts in it](@/docs/receipts.md), take `entry` from `scitt-client inspect`.
+
+**Get the statement** of an entry, and look into it:
+
+```sh
+entry=$(sha256sum release.statement | cut -d ' ' -f 1)
+curl -sS --cacert tls/ca.pem -o fetched.statement \
+  "https://localhost:8443/entries/$entry/statement"
+scitt-client inspect fetched.statement | jq -r .subject
+```
+
+```text
+urn:example:release:2.1
+```
+
+**See how far the log is.** The second line is the number of entries:
+
+```sh
+curl -sS --cacert tls/ca.pem https://localhost:8443/tlog/1/checkpoint | head -n 2
+```
+
+```text
+localhost:8443/tlog/1
+<number>
+```
+
+## All addresses
+
+The first four are those of
 [draft-ietf-scitt-scrapi-11](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11).
 The others are read-only additions, for those who check the whole log.
 
@@ -36,21 +111,6 @@ The others are read-only additions, for those who check the whole log.
 - The same statement again gives the same entry and a new receipt.
 - No request needs a token. The signature of the statement decides.
 
-With the service of [your first statement](@/docs/first-statement.md), `curl` can
-register it too:
-
-```sh
-curl -s -o again.receipt -w '%{http_code} %{content_type}\n' \
-  -H 'Content-Type: application/cose' --data-binary @release.statement \
-  --cacert tls/ca.pem https://localhost:8443/entries
-```
-
-```text
-201 application/cose
-```
-
-`curl` checks nothing. `scitt-client` does.
-
 To test a service, this one or another, against the RFC of the interface, there is the
 program [scitt-conformance](https://github.com/NormB/scitt-server/blob/main/crates/scitt-conformance/README.md).
 
@@ -66,17 +126,18 @@ A [witness](@/docs/witness.md) has two addresses of its own, those of
 
 ## Errors
 
-Every 4xx and 5xx has a body of
-[RFC 9290](https://www.rfc-editor.org/rfc/rfc9290.html), CBOR with a title and a
-detail:
+Every 4xx and 5xx has a body of [RFC 9290](https://www.rfc-editor.org/rfc/rfc9290.html): CBOR with a title and
+a detail. You can read it without a program for CBOR, because both are plain text:
 
 ```sh
-curl -s -o problem.cbor -w '%{http_code} %{content_type}\n' \
-  --cacert tls/ca.pem https://localhost:8443/entries/1
+curl -sS --cacert tls/ca.pem -o problem.cbor -w '%{http_code} %{content_type}\n' \
+  https://localhost:8443/entries/1
+tr -c '[:print:]' ' ' < problem.cbor
 ```
 
 ```text
 400 application/concise-problem-details+cbor
+<cbor>Invalid locator<cbor>locator: an entry is named by 64 lowercase hexadecimal digits
 ```
 
 The detail starts with a word and a colon. **Act on the status and that word**,
@@ -117,3 +178,9 @@ Other rules of the hash-only form are 400 `Rejected` too: `hash-algorithm`,
 
 A 429 and a 503 mean that the statement was not registered. After a 500 nobody knows: ask
 for `GET /entries/{id}` once the service runs again.
+
+## Next
+
+- [When something goes wrong](@/docs/errors.md): the messages of the programs.
+- [Limits](@/docs/limits.md): how often you can ask.
+- [Specification](@/docs/spec.md): the exact rules.

@@ -7,9 +7,35 @@ weight = 42
 group = "concepts"
 +++
 
-The log is a Merkle tree over the statements, that of
-[RFC 9162](https://www.rfc-editor.org/rfc/rfc9162.html) with SHA-256. Its root
-changes with every entry, and depends on all of them.
+Everybody can check that nothing in a log was changed or taken out, without trusting its operator for that.
+This page explains how: read it if you want to understand the checks, or to write a program that does them. To
+use them, [keep a copy](@/docs/copies.md) is enough.
+
+The log joins the hashes of all statements, two by two, until one hash is left, the *root*. If one statement
+changes, the root changes. This is a Merkle tree, that of
+[RFC 9162](https://www.rfc-editor.org/rfc/rfc9162.html) with SHA-256.
+
+<figure class="tree">
+<svg viewBox="0 0 360 250" role="img" aria-labelledby="tree-title">
+<title id="tree-title">A tree of hashes over four statements. The path from one statement to the root is highlighted.</title>
+<g class="edge"><path d="M45 190 90 125M225 190 270 125M315 190 270 125"/><path d="M270 125 180 60"/></g>
+<g class="edge on"><path d="M135 190 90 125 180 60"/></g>
+<g class="node">
+<rect x="17" y="174" width="56" height="32" rx="6" class="given"/>
+<rect x="197" y="174" width="56" height="32" rx="6"/>
+<rect x="287" y="174" width="56" height="32" rx="6"/>
+<rect x="242" y="109" width="56" height="32" rx="6" class="given"/>
+<rect x="107" y="174" width="56" height="32" rx="6" class="on"/>
+<rect x="62" y="109" width="56" height="32" rx="6" class="on"/>
+<rect x="145" y="40" width="70" height="38" rx="6" class="root"/>
+</g>
+<text x="180" y="64" class="on-root">root</text>
+<text x="135" y="230">yours</text>
+<text x="45" y="195">hash</text>
+<text x="270" y="130">hash</text>
+</svg>
+<figcaption>A receipt holds the signed root and the two hashes marked “hash”. With your statement, they lead to the root.</figcaption>
+</figure>
 
 | Thing | What it is | Who needs it |
 |---|---|---|
@@ -106,3 +132,8 @@ the one that they saw before. A log [names its witnesses](@/docs/witnesses.md) i
 policy and sends them each new checkpoint, and a [proof](@/docs/proofs.md) shows their
 signatures to whoever checks a statement. scitt-server can also
 [be a witness](@/docs/witness.md) for other logs.
+
+## Next
+
+- [Keep a copy of a log](@/docs/copies.md): the command that does all these checks.
+- [Prove what witnesses saw](@/docs/proofs.md).

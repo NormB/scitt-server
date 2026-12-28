@@ -7,6 +7,11 @@ weight = 54
 group = "reference"
 +++
 
+Use the crates if your program is in Rust and should check or register statements by itself. For a script or
+another language, [the command](@/docs/client.md) with its JSON is simpler.
+
+**Which one?** To check statements and receipts, `scitt` is enough. To register them, add `scitt-client`.
+
 | Crate | For | Network and files |
 |---|---|---|
 | [`scitt`](https://docs.rs/scitt) | Making and checking statements, receipts, checkpoints and proofs | None: it opens no socket and no file |
@@ -19,7 +24,7 @@ version. The feature `ccf` is an exception, because a draft without an assigned 
 ```toml
 [dependencies]
 scitt = "0.2.0"
-scitt-client = { version = "0.2.0", default-features = false, features = ["aws-lc"] }
+scitt-client = { version = "0.2.2", default-features = false, features = ["aws-lc"] }
 ```
 
 ## Check a receipt
@@ -97,3 +102,8 @@ to send next, and you send it.
 | `scitt-client` | `mcp` | On | The command `mcp`, with [tools for an AI agent](@/docs/agents.md) |
 
 Minimum Rust: 1.85 for `scitt` and `scitt-client`, 1.99 for `scitt-server`.
+
+## Next
+
+- [docs.rs/scitt](https://docs.rs/scitt): every type and function, with examples.
+- [Cryptography](@/docs/cryptography.md): AWS-LC or OpenSSL.

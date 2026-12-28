@@ -7,8 +7,43 @@ weight = 21
 group = "how-to"
 +++
 
-Post-quantum algorithms are required by default. A weaker one is an explicit choice
-that has a name and can be seen. The reasons are in
+A large quantum computer could one day break the signatures and the key exchange that most programs use
+today. A log lives for many years, so scitt-server uses algorithms that are made to withstand that, and
+refuses others unless you allow them. [Post-quantum](@/docs/glossary.md#post-quantum) is the word for these
+algorithms, and *classical* for the older ones.
+
+If you use `scitt-client` and `scitt-server` with each other, you have nothing to do. You notice it when
+something older connects:
+
+| You have | What happens | What to do |
+|---|---|---|
+| `curl` or a browser with OpenSSL before 3.5, or another client without ML-KEM | `handshake failure` | [Use a newer one, or let it in](#older-peers-and-what-they-cost) |
+| An issuer with an ECDSA or RSA key | The service refuses its statements | [Allow this one issuer](@/docs/policy.md#an-issuer-without-ml-dsa) |
+| A receipt of another service with a classical signature | `verify` ends with status 11 | `--allow-classical-signatures`, if you accept it |
+
+## Test a connection
+
+This shows which key exchange and which signature a service uses. It needs OpenSSL 3.5 or later, and goes on
+from [your first statement](@/docs/first-statement.md):
+
+```sh
+openssl s_client -connect localhost:8443 -CAfile tls/ca.pem </dev/null 2>/dev/null \
+  | grep -E 'Negotiated TLS1.3 group|Peer signature type'
+```
+
+```text
+Peer signature type: mldsa65
+Negotiated TLS1.3 group: X25519MLKEM768
+```
+
+`MLKEM` in the group means that traffic which somebody records now is protected from a later quantum computer.
+For a service with a
+certificate of a public authority, the signature type is a classical one. That is
+[normal today](#what-it-does-not-protect).
+
+## What the programs require
+
+A weaker algorithm is always an option with a name that says so. The reasons are in
 [decision D19](@/docs/decisions.md).
 
 | Where | Default | The weaker choice |
@@ -86,16 +121,6 @@ of the checkpoints is always ML-DSA-44.
 | An issuer that signs with ES256, for example | Refused | [`--classical-issuer`](@/docs/policy.md#an-issuer-without-ml-dsa). The policy is in the log, so everybody sees it |
 | A service without ML-KEM or ML-DSA | `scitt-client` sends it nothing | `--allow-classical-tls` and `--allow-classical-receipt`, for one call |
 
-What a client does not say is which exchange and which signature a connection had. To see
-them, ask with
-OpenSSL 3.5 or later:
-
-<!-- docs-test: skip it needs OpenSSL 3.5 and a service with TLS -->
-```sh
-openssl s_client -connect log.example.com:443 -groups X25519MLKEM768 </dev/null 2>/dev/null \
-  | grep -E 'Negotiated TLS1.3 group|Peer signature type'
-```
-
 **Behind a proxy** the connection of the client ends at the proxy. The proxy then
 has to have ML-KEM, and `scitt-server` cannot check that.
 
@@ -104,3 +129,8 @@ has to have ML-KEM, and `scitt-server` cannot check that.
 - **Size.** A statement with ML-DSA-65 has about 3.5 KB, one with ES256 0.25 KB.
   A receipt has about 4 KB in place of 0.9 KB.
 - **Interoperability.** Many SCITT services and clients do not know ML-DSA yet.
+
+## Next
+
+- [TLS](@/docs/tls.md): certificates with ML-DSA, and older clients.
+- [Cryptography](@/docs/cryptography.md): every algorithm with its standard.

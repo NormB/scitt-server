@@ -1,22 +1,19 @@
 +++
-title = "Backup and the anchor file"
-description = "Copy the log while it runs, restore it, and why an older copy must never go on as the log."
+title = "Backup and restore"
+description = "Copy the log while it runs, get it back after a broken disk, and what to do when the backup is too old."
 weight = 28
 
 [extra]
 group = "how-to"
 +++
 
-A backup is what the operator needs to go on. A [copy](@/docs/copies.md) is what everybody
-can make, and check.
+A log is meant to live for years, so plan for a broken disk on the first day. You need two
+things: a copy of the log, made often, and a copy of its private keys, made once.
 
-**An older copy must never go on as the log.** It would give the places of lost
-entries to other statements, and contradict receipts that are out. The anchor
-file is there to notice that.
+This page goes on from [policy and issuers](@/docs/policy.md): the service runs, and
+`operator-key.pem` is outside the directory of the log.
 
-This page goes on from [policy and issuers](@/docs/policy.md): the service runs.
-
-## Make a copy
+## Make a backup
 
 The service can run meanwhile. Check the copy at once:
 
@@ -30,41 +27,65 @@ copied to ./copy; the private keys are not in the copy
 ok: https://localhost:8443, 5 entries
 ```
 
-Copy the private keys once, to another place, and keep them there:
+`--out` is a new directory each time. Move it to another machine.
+[Run it under systemd](@/docs/systemd.md#back-it-up-every-night) has a timer that does this every
+night.
 
-| File | Needed to |
+## Save the keys once
+
+The keys are not in the copy, so that a copy can lie where others can read it. Save them in a
+place of their own:
+
+```sh
+mkdir -m 700 key-backup
+cp -a log/*.pem log/checkpoint-public-keys.txt key-backup/
+```
+
+| File | Without it |
 |---|---|
-| `receipt-key.pem`, and each other receipt key in use | Give receipts |
-| `checkpoint-key.pem`, and `checkpoint-key-ed25519.pem` if there is one | Register anything |
-| `operator-key.pem` | Change the policy, or [override](#if-the-anchor-file-is-lost) |
+| `checkpoint-key.pem` | **The log cannot go on.** The service does not start, and nothing can replace this key |
+| `receipt-key.pem` | The service does not start. The operator can [name a new one](@/docs/change-keys.md) |
+| `operator-key.pem`, which you [took off the server](@/docs/first-statement.md#put-the-operator-key-away) | Nobody can change who may register, unless the log has [several operators](@/docs/keys.md#several-operators) |
 
-A lost receipt key can be [replaced](@/docs/change-keys.md). Without
-`checkpoint-key.pem` the service does not start, and nothing can replace it. A lost operator key is lost for good,
-unless the log has [several operators](@/docs/keys.md#several-operators).
+Save them again after each [change of the keys](@/docs/change-keys.md).
 
-After each change of the keys, copy the new private keys too.
+## Restore it
 
-## The anchor file
+Say that the disk of the log is broken. Here, stop the service and move the log away:
 
-It gets a line for each checkpoint: the size, the root and the time. Its place is
-chosen once, with `init --anchor FILE`; the default is beside the directory of the
-log.
+<!-- docs-test: stop -->
+```sh
+mv log broken
+```
 
-- Keep it on another disk, and out of what you restore.
-- One process has it for itself. A second service on a copied directory names the
-  same file and does not start.
-- If somebody else changes it, the service stops before it writes anything more.
+Put the copy in its place, add the keys and start the service as always:
 
-Each start compares the log with it:
+```sh
+cp -a copy log
+cp -a key-backup/* log/
+```
 
-| The anchor file | Then the service |
-|---|---|
-| Ends with the newest checkpoint of the log | Works |
-| Is one line behind, as after a crash | Adds the line and works. A copy that `backup` made registers nothing, until enough witnesses confirm it or the operator overrides |
-| Knows more entries, or another tree | Gives receipts, registers nothing. **Nobody can override this** |
-| Is missing, empty or further behind | Gives receipts, registers nothing, until enough witnesses confirm the log or the operator overrides |
+<!-- docs-test: background listening on -->
+```sh
+scitt-server serve --data ./log \
+  --tls-cert tls/ml-dsa-cert.pem --tls-key tls/ml-dsa-key.pem
+```
 
-## What a restored old copy does
+```text
+log:         https://localhost:8443, 5 entries
+…
+listening on 127.0.0.1:8443, https
+```
+
+That is all if nothing was registered after the backup. How does the service know? Beside the
+log is the [anchor file](@/docs/glossary.md#anchor-file), here `log.anchor`. It has a line for each
+state of the log, and its last line is the state of this copy.
+
+**So keep the anchor file on another disk than the log,** with `init --anchor FILE`. If one disk
+takes both away, the service cannot know whether the copy is the newest. Then
+[you have to say it](#if-the-anchor-file-is-lost).
+
+## If the backup is too old
 
 Somebody registers a statement after the backup:
 
@@ -77,13 +98,13 @@ scitt-client register --url https://localhost:8443 --ca tls/ca.pem \
 curl -s --cacert tls/ca.pem https://localhost:8443/tlog/1/checkpoint > kept.txt
 ```
 
-Then the disk is lost. The copy goes in place, with the keys from their own
-backup:
+(The last command keeps a [checkpoint](@/docs/glossary.md#checkpoint), which is used below.) Now
+start the service from the old copy:
 
 <!-- docs-test: stop -->
 ```sh
 cp -a copy restored
-cp -a log/receipt-key.pem log/checkpoint-key*.pem restored/
+cp -a key-backup/* restored/
 ```
 
 <!-- docs-test: background listening on -->
@@ -97,29 +118,27 @@ READ-ONLY: <file> has a checkpoint of 6 entries, and the log has 5: entries are 
 …
 ```
 
-**`READ-ONLY` with more entries in the anchor file than in the log** means that statements were
-registered after the backup. An override is refused then. The way out is to
-[get those entries back](@/docs/copies.md#get-lost-entries-back) from somebody who has them, with
-`scitt-server restore --data ./restored --from SOURCE`. The next start goes on.
+`READ-ONLY` means: the service runs and gives receipts for the entries that it has, and it takes no
+new ones. If it did, a new statement would get the place of the lost one, and the log would
+contradict a receipt that somebody has.
 
-A copy that `backup` made compares every entry before it answers, at each start until the log is
-confirmed. That can take minutes for a long log. It has the signatures of the
-[witnesses](@/docs/witnesses.md) from before the backup. If the policy has named others since those,
-`/tlog/1/checkpoint` is 404 until enough of them have signed.
+The checkpoint shows the same, without the anchor file:
 
-Receipts of the entries that it has are still given. A checkpoint that somebody
-kept shows the same, with exit status 3:
-
-<!-- docs-test: exit 3 -->
+<!-- docs-test: stderr; exit 3 -->
 ```sh
 scitt-server verify --data ./restored --checkpoint kept.txt
 ```
 
-**If the first disk is gone**, somebody else may have the lost entries: the operator of a
-[copy](@/docs/copies.md), or you, if you keep one. `scitt-server restore` gives them back:
-[get lost entries back](@/docs/copies.md#get-lost-entries-back).
+```text
+scitt-server: the log has 5 entries, and a checkpoint that was given has 6: entries are lost
+```
 
-Here the first directory is still there, so go back to it:
+**The way out is to get the lost entries back** from somebody who has them: the operator of a
+[copy](@/docs/copies.md), or you, if you keep one.
+[Get lost entries back](@/docs/restore.md) has the command. Nobody can
+override this case.
+
+Here the newer log is still there, so go back to it:
 
 <!-- docs-test: stop; background listening on -->
 ```sh
@@ -132,15 +151,22 @@ log:         https://localhost:8443, 6 entries
 …
 ```
 
-## Move the anchor file
+It registers again. This statement is in the log already, so it gets a new receipt and no new entry:
 
-Stop the service, move the file, and name the new place with `--anchor` at each
-start. If there is still a file at the first place, it is compared too.
+```sh
+scitt-client register --url https://localhost:8443 --ca tls/ca.pem \
+  --service-key log/receipt-public-key.pem --out later-again.receipt later.statement | jq .result
+```
+
+```text
+"ok"
+```
 
 ## If the anchor file is lost
 
-Nothing then confirms that the log is the newest, so the service registers
-nothing. If you are **sure** that it is, the operator says so in three steps:
+Then nothing confirms that the log is the newest, and the service says
+`READ-ONLY: there is no anchor file at ...`. If you are **sure** that nothing is missing, the
+operator says so in three steps, with the service stopped:
 
 <!-- docs-test: stop -->
 ```sh
@@ -154,8 +180,31 @@ scitt-server override apply --data ./log override.cose
 in the log as entry 6, and in force from the next one on
 ```
 
-The log now has an entry about it, for everybody to see. If the log ever had more
-entries, it contradicts receipts that are out from now on.
+The first command only makes the loss here. The log now has an entry about the override, for
+everybody to see. If the log ever had more entries, it contradicts receipts that are out from now
+on.
+
+## What the anchor file does {#the-anchor-file}
+
+It gets a line for each checkpoint: the size, the root and the time.
+
+- One process has it for itself. A second service on a copied directory names the same file and
+  does not start.
+- If somebody else changes it, the service stops before it writes anything more.
+- To move it, stop the service, move the file, and name the new place with `--anchor` at each
+  start. If there is still a file at the first place, it is compared too.
+
+Each start compares the log with it:
+
+| The anchor file | Then the service |
+|---|---|
+| Ends with the newest checkpoint of the log | Works |
+| Is one line behind, as after a crash | Adds the line and works. A copy that `backup` made registers nothing, until enough witnesses confirm it or the operator overrides |
+| Knows more entries, or another tree | Gives receipts, registers nothing. **Nobody can override this** |
+| Is missing, empty or further behind | Gives receipts, registers nothing, until enough witnesses confirm the log or the operator overrides |
+
+A copy that `backup` made compares every entry before it answers, at each start until the log is
+confirmed. That can take minutes for a long log.
 
 ## Witnesses find an old copy too
 
@@ -166,8 +215,25 @@ override this.** If the anchor file is lost, and enough witnesses for the quorum
 show that the newest checkpoint is the last that they signed, the log goes on with a new one.
 No override is needed then. With `quorum none` every witness with a URL has to show it.
 
+A copy has the signatures of the witnesses from before the backup. If the policy has named others
+since those, `/tlog/1/checkpoint` is 404 until enough of them have signed.
+
 ## What this does not find
 
 A copy of the log that runs on another machine with an anchor file of its own. Both then
 give the same places to different statements. Witnesses sign only one of the two. Without
 witnesses, only two checkpoints of the same size with different roots show it.
+
+## If it does not work
+
+- `the private key of ... is missing`: the keys are not in the directory of the restored log. Copy
+  them from your backup of the keys.
+- `READ-ONLY: ... entries are lost`: [the backup is too old](#if-the-backup-is-too-old).
+- `READ-ONLY: there is no anchor file`: [the anchor file is lost](#if-the-anchor-file-is-lost), or
+  its disk is not mounted. Mount it and start again before you override anything.
+- [`another process uses this directory`](@/docs/errors.md#in-use): the service still runs.
+
+## Next
+
+- [Keep a copy on another machine](@/docs/copies.md), which can give lost entries back.
+- [Watch the service](@/docs/monitoring.md), so that you learn of `READ-ONLY` at once.

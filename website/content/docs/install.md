@@ -1,38 +1,82 @@
 +++
 title = "Install"
-description = "Ready-made programs for Linux, cargo, or a container image, and how to check where they came from."
-weight = 11
+description = "Ready-made programs for Linux, a container image, or cargo, and how to check where they came from."
+weight = 13
 
 [extra]
 group = "start"
 +++
 
-Three ways: a program that is ready to run, cargo, or a
-[container image](@/docs/container.md).
+There are three ways to install the programs. Take the first one if you run Linux on x86_64 or
+aarch64: it needs nothing else.
 
 | Way | Needs |
 |---|---|
 | [Program](#take-the-program) | Linux on x86_64 or aarch64, of any age |
-| [Container](@/docs/container.md) | Docker or another program for containers |
+| [Container](@/docs/container.md) | Docker or another program for containers. It has the service only |
 | [cargo](#install-with-cargo) | Linux or another Unix, Rust and a C compiler |
+
+`scitt-server` is the service that keeps the log. `scitt-client` signs, registers and checks. You
+need only the client if somebody else runs the service.
+
+## Take the program
+
+Download both programs and compare them with their checksums:
+
+```sh
+url=https://github.com/NormB/scitt-server/releases/download
+cpu=$(uname -m)-unknown-linux-musl
+curl -fsSLO $url/scitt-server-v0.2.2/scitt-server-0.2.2-$cpu.tar.gz
+curl -fsSLO $url/scitt-client-v0.2.2/scitt-client-0.2.2-$cpu.tar.gz
+curl -fsSL $url/scitt-server-v0.2.2/SHA256SUMS $url/scitt-client-v0.2.2/SHA256SUMS \
+  | sha256sum -c --ignore-missing
+```
+
+```text
+scitt-server-0.2.2-<cpu>-unknown-linux-musl.tar.gz: OK
+scitt-client-0.2.2-<cpu>-unknown-linux-musl.tar.gz: OK
+```
+
+If a line does not say `OK`, the download is broken: delete the file and get it again. Now
+unpack and install them:
+
+<!-- docs-test: system -->
+```sh
+tar -xzf scitt-server-0.2.2-*.tar.gz
+tar -xzf scitt-client-0.2.2-*.tar.gz
+sudo install scitt-server-0.2.2-*/scitt-server \
+  scitt-client-0.2.2-*/scitt-client /usr/local/bin/
+scitt-server --version
+scitt-client --version
+```
+
+```text
+scitt-server 0.2.2
+scitt-client 0.2.2
+```
+
+You can delete the archives and the directories now. The programs are static, so they need no library of the system. The archive of the server also has
+[systemd units](@/docs/systemd.md). Beside each archive on the
+[page of the releases](https://github.com/NormB/scitt-server/releases) is a list of the crates in
+the program (SBOM).
 
 ## Install with cargo
 
-You need Rust 1.99 for `scitt-server`, or 1.85 for `scitt-client`, which
-[rustup](https://rustup.rs/) installs, and a C compiler. On Debian or Ubuntu, the compiler
-and what the guides use:
+This builds the programs from their source. You need Rust 1.99 for `scitt-server`, or 1.85 for
+`scitt-client`, which [rustup](https://rustup.rs/) installs, and a C compiler. On Debian or
+Ubuntu, the compiler and what the guides use:
 
 ```sh
-sudo apt-get update -qq
+sudo apt-get update -qq >/dev/null
 sudo apt-get install -y -qq build-essential curl jq openssl >/dev/null
 ```
 
 ```sh
-cargo install --quiet --locked scitt-server@0.2.0
-cargo install --quiet --locked scitt-client@0.2.0
+cargo install --quiet --locked scitt-server@0.2.2
+cargo install --quiet --locked scitt-client@0.2.2
 ```
 
-These are the versions that the pages describe. Check the result:
+Both print nothing if all went well. The programs are in `~/.cargo/bin`. Check the result:
 
 ```sh
 scitt-server --version
@@ -40,31 +84,9 @@ scitt-client --version
 ```
 
 ```text
-scitt-server 0.2.0
-scitt-client 0.2.0
+scitt-server 0.2.2
+scitt-client 0.2.2
 ```
-
-Next: [getting started](@/docs/getting-started.md).
-
-## Take the program
-
-Each [release](https://github.com/NormB/scitt-server/releases) has both programs for Linux on
-x86_64 and aarch64. They are static, so they need no library of the system. With the
-[GitHub CLI](https://cli.github.com/):
-
-```sh
-target=$(uname -m)-unknown-linux-musl
-mkdir -p programs ~/.local/bin
-for name in scitt-server scitt-client; do
-  gh release download $name-v0.2.0 --repo NormB/scitt-server --dir programs/$name
-  (cd programs/$name && sha256sum -c --quiet --ignore-missing SHA256SUMS)
-  tar -xzf programs/$name/$name-0.2.0-$target.tar.gz -C programs
-  install programs/$name-0.2.0-$target/$name ~/.local/bin/
-done
-```
-
-The archive of the server also has [systemd units](@/docs/systemd.md). Beside each archive is a
-list of the crates in the program (SBOM).
 
 ## Build on OpenSSL
 
@@ -75,33 +97,71 @@ as in Debian 13:
 <!-- docs-test: skip it needs OpenSSL 3.5, and the CI job openssl builds and tests this -->
 ```sh
 sudo apt-get install -y -qq libssl-dev pkg-config
-cargo install --locked scitt-server@0.2.0 --no-default-features --features openssl
-cargo install --locked scitt-client@0.2.0 --no-default-features --features cli,openssl
+cargo install --locked scitt-server@0.2.2 --no-default-features --features openssl
+cargo install --locked scitt-client@0.2.2 --no-default-features --features cli,openssl
 ```
 
 [Cryptography](@/docs/cryptography.md) has the differences.
 
 ## Check where a release came from
 
-Each release on GitHub has the crate file, the programs, their checksums and a signed
-statement of the commit and the workflow that made them:
+A checksum shows that a download is complete. It does not show who made it. So each release on
+GitHub also has a signed statement of the commit and the workflow that made its files. The
+[GitHub CLI](https://cli.github.com/) checks it, and needs `gh auth login` first:
 
 ```sh
-gh release download scitt-server-v0.2.0 --repo NormB/scitt-server --dir release
+gh release download scitt-server-v0.2.2 --repo NormB/scitt-server --dir release
 cd release
 sha256sum -c SHA256SUMS
-gh attestation verify scitt-server-0.2.0.crate --repo NormB/scitt-server \
-  --bundle scitt-server-0.2.0.intoto.jsonl \
+gh attestation verify scitt-server-0.2.2.crate --repo NormB/scitt-server \
+  --bundle scitt-server-0.2.2.intoto.jsonl \
   --signer-workflow NormB/scitt-server/.github/workflows/release.yml
 ```
 
 ```text
-scitt-server-0.2.0.crate: OK
+scitt-server-0.2.2.crate: OK
 …
 ```
 
-The crate file that cargo downloads is the same one. For a program, put the name of its archive
-in the place of the crate file.
+This is for the crate file, the same one that cargo downloads. For a program, put the name of its
+archive in the place of `scitt-server-0.2.2.crate`.
+
+### Check without an account
+
+[cosign](https://docs.sigstore.dev/cosign/) is a program of the Sigstore project that checks the same signature. It
+needs no account. If you have version 3 of it, leave out the first three commands:
+
+<!-- docs-test: system -->
+```sh
+cosign=https://github.com/sigstore/cosign/releases/download/v3.1.7
+curl -fsSLO $cosign/cosign-linux-amd64
+curl -fsSL $cosign/cosign_checksums.txt | sha256sum -c --ignore-missing
+sudo install cosign-linux-amd64 /usr/local/bin/cosign
+```
+
+```text
+cosign-linux-amd64: OK
+```
+
+This is for x86_64. On aarch64 the name of the file ends in `arm64`. Now check the archive of the server:
+
+<!-- docs-test: system -->
+```sh
+url=https://github.com/NormB/scitt-server/releases/download/scitt-server-v0.2.2
+curl -fsSLO $url/scitt-server-0.2.2.intoto.jsonl
+curl -fsSLO $url/scitt-server-0.2.2-x86_64-unknown-linux-musl.tar.gz
+cosign verify-blob-attestation --bundle scitt-server-0.2.2.intoto.jsonl --type slsaprovenance1 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/NormB/scitt-server/.github/workflows/release.yml@refs/tags/scitt-server-v0.2.2 \
+  scitt-server-0.2.2-x86_64-unknown-linux-musl.tar.gz 2>&1
+```
+
+```text
+Verified OK
+```
+
+The long address names the project, the workflow and the version that made the file. For the client, put
+`scitt-client` in the place of `scitt-server` everywhere except in `NormB/scitt-server`.
 
 ## Upgrade
 
@@ -115,9 +175,29 @@ version:
 
 ## Uninstall
 
+If you took the programs:
+
+<!-- docs-test: skip the next guides need the programs -->
+```sh
+sudo rm /usr/local/bin/scitt-server /usr/local/bin/scitt-client
+```
+
+If you used cargo:
+
 <!-- docs-test: skip the next guides need the programs -->
 ```sh
 cargo uninstall scitt-server scitt-client
 ```
 
 The directory of a log stays, and so does its anchor file.
+
+## If it does not work
+
+- [`command not found`, `Exec format error`](@/docs/errors.md#command-not-found)
+- `curl: (22) The requested URL returned error: 404`: there is no program for your processor.
+  `uname -m` has to print `x86_64` or `aarch64`. Use cargo on any other.
+
+## Next
+
+- [Get started](@/docs/getting-started.md): register a file and check it, on your machine.
+- [Run it under systemd](@/docs/systemd.md): a service that others can use.

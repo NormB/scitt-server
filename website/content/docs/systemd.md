@@ -1,38 +1,57 @@
 +++
 title = "Run it under systemd"
-description = "A user of its own, a hardened unit, TLS on port 443, and how to check that all of it holds."
+description = "A service that others can use: a user of its own, TLS on port 443, a start at boot and a backup every night."
 weight = 26
 
 [extra]
 group = "how-to"
 +++
 
-This page sets up a service on a Linux host with systemd. A test runs it from top
-to bottom on Ubuntu. It needs `sudo` and
-[both programs](@/docs/install.md), and uses the name `log.example.com`: write
-your own. Each independent log needs a host name of its own, because clients fetch the
-keys at the root of the host.
+This page makes a service that others can reach and that comes back after a restart of the
+machine. Do [get started](@/docs/getting-started.md) first: there you see on your own machine what
+each part does.
 
-## A user and its directories
+You need
+
+- a Linux machine with systemd, and `sudo`,
+- both programs in `/usr/local/bin`, where [install](@/docs/install.md#take-the-program) puts them,
+- a host name for the service. The page uses `log.example.com`: **write your own in every
+  command.** A second log needs a second name.
+
+A test runs all commands of this page on Ubuntu, in this order.
+
+## 1. A user and its directories
 
 ```sh
-sudo install -m 0755 "$(command -v scitt-server)" /usr/local/bin/scitt-server
+/usr/local/bin/scitt-server --version
+```
+
+```text
+scitt-server 0.2.2
+```
+
+If you built it with cargo, copy it there first:
+`sudo install ~/.cargo/bin/scitt-server /usr/local/bin/`.
+
+```sh
 sudo useradd --system --user-group --no-create-home --home-dir /var/lib/scitt-server \
   --shell /usr/sbin/nologin scitt
 sudo install -d -m 0700 -o scitt -g scitt /var/lib/scitt-server /srv/scitt-anchor
 sudo install -d -m 0755 /etc/scitt-server
 ```
 
+The commands print nothing.
+
 | Directory | Holds |
 |---|---|
-| `/var/lib/scitt-server` | The log and the keys that the service signs with |
-| `/srv/scitt-anchor` | The [anchor file](@/docs/backup.md#the-anchor-file). In real use this is a mount of **another disk**, outside the backup of the first |
+| `/var/lib/scitt-server` | The log, and the keys that the service signs with |
+| `/srv/scitt-anchor` | The [anchor file](@/docs/glossary.md#anchor-file), which shows after a restore whether the log is the newest. In real use this is a mount of **another disk** |
 | `/etc/scitt-server` | The certificate and its key |
 
-## A certificate
+## 2. A certificate
 
-To try it, make one yourself. For a real service install the files of a public
-authority in the same way:
+To try it, make one yourself. [TLS](@/docs/tls.md#a-certificate-from-a-public-authority) says how
+to get one that every client trusts, and you can change to it later:
 
 ```sh
 scitt-server cert create --name log.example.com --dir ./tls >/dev/null
@@ -40,10 +59,9 @@ sudo install -m 0644 tls/cert.pem /etc/scitt-server/cert.pem
 sudo install -m 0400 -o scitt -g scitt tls/key.pem /etc/scitt-server/tls-key.pem
 ```
 
-## The log
+## 3. The log
 
-Every command that works on the log runs as `scitt`, never as root: a file that
-root makes there is one that the service cannot open.
+Make a key for the first [issuer](@/docs/glossary.md#issuer), then the log:
 
 ```sh
 scitt-client keygen --out issuer.pem >/dev/null
@@ -59,7 +77,14 @@ log:         https://log.example.com
 …
 ```
 
-Take the operator key off this machine. Here it goes to your own directory first:
+**The address after `--url` can never be changed.** It is in the answers of the service for ever.
+
+Every command that works on the log runs as `scitt`, never as root: a file that root makes there is
+one that the service cannot open.
+
+Now take the [operator key](@/docs/glossary.md#operator-key) off this machine, because whoever has
+it can change who may register. Here it goes to your own directory first. `service.pem` is the
+public key for those who check receipts:
 
 ```sh
 sudo install -m 0600 -o "$(id -un)" /var/lib/scitt-server/log/operator-key.pem operator-key.pem
@@ -67,10 +92,19 @@ sudo rm /var/lib/scitt-server/log/operator-key.pem
 sudo install -m 0644 /var/lib/scitt-server/log/receipt-public-key.pem service.pem
 ```
 
-## The unit
+## 4. The unit
 
-The archive of each [release](@/docs/install.md#take-the-program) has this unit as
-`systemd/scitt-server.service`. Save it as `/etc/systemd/system/scitt-server.service`:
+Save this as `/etc/systemd/system/scitt-server.service`. The archive of each
+[release](https://github.com/NormB/scitt-server/releases) has the same file in `systemd/`. If you
+used other directories, change them in these lines:
+
+| Line | What it says |
+|---|---|
+| `ExecStart` | The log, the address, and the two files for TLS |
+| `ReadWritePaths` | The only directories that the service can write to |
+| `RequiresMountsFor`, `After` | What has to be mounted before the start |
+
+Everything else takes rights away from the service, and fits every machine:
 
 <!-- docs-test: file /etc/systemd/system/scitt-server.service -->
 ```ini
@@ -145,16 +179,11 @@ SystemCallErrorNumber=EPERM
 WantedBy=multi-user.target
 ```
 
-After a failed write the service stops, because nobody knows then what is on the
-disk. `Restart=on-failure` starts it again, and each start checks the
-newest entries before it answers.
-
-## Start it
+## 5. Start it
 
 ```sh
 sudo systemctl daemon-reload
 sudo systemctl enable --quiet --now scitt-server
-sleep 2
 systemctl is-active scitt-server
 ```
 
@@ -162,7 +191,7 @@ systemctl is-active scitt-server
 active
 ```
 
-What it said is in the journal:
+What it says is in the journal:
 
 ```sh
 sudo journalctl -u scitt-server --no-pager -o cat | grep listening
@@ -170,6 +199,103 @@ sudo journalctl -u scitt-server --no-pager -o cat | grep listening
 
 ```text
 listening on 0.0.0.0:443, https
+```
+
+## 6. Register with it
+
+If the name is not in the DNS yet, tell your machine where the service is:
+
+```sh
+echo "127.0.0.1 log.example.com" | sudo tee -a /etc/hosts
+```
+
+```text
+127.0.0.1 log.example.com
+```
+
+```sh
+echo "a file" > release.txt
+scitt-client sign --key issuer.pem --issuer https://issuer.example \
+  --subject urn:example:release:1 --out release.statement release.txt >/dev/null
+scitt-client register --url https://log.example.com --ca tls/ca.pem \
+  --service-key service.pem --out release.receipt release.statement | jq .result
+```
+
+```text
+"ok"
+```
+
+Leave `--ca` out once you have a certificate of a public authority.
+
+## Back it up every night
+
+A service for the copy, and a timer that starts it. Save this as
+`/etc/systemd/system/scitt-backup.service`:
+
+<!-- docs-test: file /etc/systemd/system/scitt-backup.service -->
+```ini
+[Unit]
+Description=Copy of the log of scitt-server
+
+[Service]
+Type=oneshot
+User=scitt
+UMask=0077
+ExecStart=/bin/sh -c 'exec /usr/local/bin/scitt-server backup \
+  --data /var/lib/scitt-server/log --out /var/lib/scitt-server/backup-$$(date +%%Y%%m%%d-%%H%%M%%S)'
+```
+
+And this as `/etc/systemd/system/scitt-backup.timer`:
+
+<!-- docs-test: file /etc/systemd/system/scitt-backup.timer -->
+```ini
+[Unit]
+Description=Copy of the log of scitt-server, every night
+
+[Timer]
+OnCalendar=*-*-* 02:30
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+Start the timer, and make a first copy now:
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --quiet --now scitt-backup.timer
+sudo systemctl start scitt-backup.service
+sudo sh -c 'ls -d /var/lib/scitt-server/backup-*'
+```
+
+```text
+/var/lib/scitt-server/backup-<time>
+```
+
+Each copy is a whole log on the same disk. Move it to another machine and delete it here. The
+private keys are not in it: [save them once](@/docs/backup.md#save-the-keys-once).
+
+## Later
+
+| Task | Command |
+|---|---|
+| See what it said last | `sudo journalctl -u scitt-server -n 20 --no-pager` |
+| Check the whole log | `sudo -u scitt scitt-server verify --data /var/lib/scitt-server/log` |
+| Use a new certificate | Install the two files as in step 2, then `sudo systemctl reload scitt-server` |
+| Let another issuer in | [`policy next`](@/docs/policy.md#admit-a-new-issuer) as `scitt`, then stop the service, `policy apply` as `scitt`, and start it |
+| Take a new version | Make a backup, install the new program in `/usr/local/bin`, `sudo systemctl restart scitt-server` |
+
+```sh
+sudo systemctl reload scitt-server
+sudo systemctl restart scitt-server
+systemctl is-active scitt-server
+sudo -u scitt scitt-server verify --data /var/lib/scitt-server/log | head -n 1
+```
+
+```text
+active
+ok: https://log.example.com, 3 entries
 ```
 
 ## Check that it is confined
@@ -196,58 +322,6 @@ systemd-analyze security --no-pager --threshold=25 scitt-server | tail -n 1
 <arrow> Overall exposure level for scitt-server.service: <rating>
 ```
 
-## Register with it
-
-Without a name in the DNS, tell your machine where the service is:
-
-```sh
-echo "127.0.0.1 log.example.com" | sudo tee -a /etc/hosts
-```
-
-```text
-127.0.0.1 log.example.com
-```
-
-```sh
-echo "a file" > release.txt
-scitt-client sign --key issuer.pem --issuer https://issuer.example \
-  --subject urn:example:release:1 --out release.statement release.txt >/dev/null
-scitt-client register --url https://log.example.com --ca tls/ca.pem \
-  --service-key service.pem --out release.receipt release.statement | jq .result
-```
-
-```text
-"ok"
-```
-
-`--ca` is for a certificate that you made yourself.
-
-## Later
-
-| Task | Command |
-|---|---|
-| Renew the certificate | Install the new files, then `sudo systemctl reload scitt-server` |
-| Change the policy | [`policy next`](@/docs/policy.md), then `sudo systemctl stop scitt-server`, `policy apply` as `scitt`, and start |
-| Back up | [`backup`](@/docs/backup.md) as `scitt`, to a directory that `scitt` can write |
-| Check the log | `sudo -u scitt scitt-server verify --data /var/lib/scitt-server/log` |
-
-```sh
-sudo systemctl reload scitt-server
-sudo systemctl restart scitt-server
-sleep 2
-systemctl is-active scitt-server
-sudo -u scitt scitt-server verify --data /var/lib/scitt-server/log | head -n 1
-```
-
-```text
-active
-ok: https://log.example.com, 3 entries
-```
-
-If `/srv/scitt-anchor` is a mount that is missing at a start, the service finds
-no anchor file. It then gives receipts, registers nothing and says so: mount the
-disk and restart it.
-
 ## A witness
 
 The archive has a unit for a [witness](@/docs/witness.md) too, `systemd/scitt-witness.service`.
@@ -264,3 +338,27 @@ sudo -u scitt-witness scitt-server witness init --data /var/lib/scitt-witness/st
 ```
 
 `/etc/scitt-witness` gets the file `logs`, `cert.pem` and `tls-key.pem`.
+
+## If it does not work
+
+`systemctl is-active` prints `failed` or `activating`: the reason is the last line of
+`sudo journalctl -u scitt-server -n 20 --no-pager`.
+
+| Last line | What to do |
+|---|---|
+| `0.0.0.0:443: Address in use` | Another program has the port, often a web server. `sudo ss -ltnp` names it. Stop it, or put the service [behind it](@/docs/tls.md#behind-a-proxy) |
+| `tls-key.pem: Permission denied` | The key does not belong to `scitt`: install it as in step 2 |
+| `there is no log here` | `--data` in the unit is not the directory of `init` |
+| `another process uses this directory` | A second service, or a command that still runs |
+| `READ-ONLY: there is no anchor file at ...` | The service runs and registers nothing. The disk of `/srv/scitt-anchor` is not mounted: mount it, then `sudo systemctl restart scitt-server` |
+
+[When something goes wrong](@/docs/errors.md) has the messages of the client.
+
+After a failed write the service stops, because nobody knows then what is on the disk. systemd
+starts it again, and each start checks the newest entries before it answers.
+
+## Next
+
+- [TLS](@/docs/tls.md): a certificate that every client trusts, and its renewal.
+- [Watch the service](@/docs/monitoring.md): numbers for Prometheus are at `127.0.0.1:9090`.
+- [Let somebody else register](@/docs/policy.md).

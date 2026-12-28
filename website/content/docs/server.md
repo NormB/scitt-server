@@ -7,9 +7,26 @@ weight = 51
 group = "reference"
 +++
 
+Look here for an option of `scitt-server` or an exit status. To learn it,
+[get started](@/docs/getting-started.md) is better.
+
+| You want to | Command |
+|---|---|
+| Make a log | [`init`](#scitt-server-init), and [`cert create`](#scitt-server-cert-create) for a certificate to try it |
+| Run the service | [`serve`](#scitt-server-serve) |
+| Check the log | [`verify`](#scitt-server-verify) |
+| Copy it, or give it lost entries back | [`backup`](#scitt-server-backup), [`restore`](#scitt-server-restore) |
+| Let somebody register, or stop it | [`policy next`](#scitt-server-policy-next), [`policy sign`](#scitt-server-policy-sign), [`policy apply`](#scitt-server-policy-apply) |
+| Change a key | [`keys make`](#scitt-server-keys-make), [`keys next`](#scitt-server-keys-next), [`keys sign`](#scitt-server-keys-sign), [`keys apply`](#scitt-server-keys-apply) |
+| Go on without the anchor file | [`override next`](#scitt-server-override-next), [`override sign`](#scitt-server-override-sign), [`override apply`](#scitt-server-override-apply) |
+| Follow the log of somebody else | [`follow`](#scitt-server-follow), [`search`](#scitt-server-search), [`export`](#scitt-server-export) |
+| Be a witness | [`witness init`](#scitt-server-witness-init), [`witness serve`](#scitt-server-witness-serve), [`witness evidence`](#scitt-server-witness-evidence) |
+
 There is no configuration file. What concerns one machine is an option; what
-decides who may register is the [policy](@/docs/policy.md) in the log. A test
-compares the tables with `scitt-server <command> --help`.
+decides who may register is the [policy](@/docs/policy.md) in the log.
+
+The examples go on from [your first statement](@/docs/first-statement.md): the service runs. A test runs
+them, and compares the tables with `scitt-server <command> --help`.
 
 ## scitt-server init
 
@@ -33,6 +50,15 @@ Makes a new log: database, keys, and a policy that names the issuers.
 | `--classical-issuer-root` | None | The same with a classical root, and with classical keys of the issuer |
 | `--witnesses` | None | A file with the [witnesses](@/docs/witnesses.md) of the log, and how many of them have to sign |
 | `--receipt-after-quorum` | `false` | `true`: a statement gets its receipt only once [enough witnesses](@/docs/witnesses.md#let-receipts-wait) have signed |
+
+```sh
+scitt-server init --data ./second-log --url https://second.example \
+  --name https://second.example/log --issuer https://issuer.example issuer.pem.pub | head -n 1
+```
+
+```text
+log:         https://second.example/log
+```
 
 ## scitt-server serve
 
@@ -66,6 +92,9 @@ again.
 | `--witness-interval` | `10` | The shortest time between two checkpoints to one witness, in seconds |
 | `--quorum-warning` | `600` | Warn if too few witnesses signed for this long while the log grew, in seconds |
 
+The [first start](@/docs/getting-started.md#4-start-the-service), a [service for others](@/docs/systemd.md) and
+the one [behind a proxy](@/docs/tls.md#behind-a-proxy) have pages of their own.
+
 ## scitt-server verify
 
 Checks every entry of a log, its tree and its checkpoints: with `--data` your own log,
@@ -83,6 +112,15 @@ without a network and also while the service runs. With `--from` the
 | `--allow-http-to-log` | Off | Ask a log with an `http` URL too, on a loopback address only |
 | `--checkpoint` | None | A file with a checkpoint that you kept. The log must continue it. Can be repeated |
 
+```sh
+scitt-server verify --data ./log | head -n 2
+```
+
+```text
+ok: https://localhost:8443, 3 entries
+checkpoints: <number>, all signed by the log
+```
+
 ## scitt-server backup
 
 Copies the log to a new directory while the service runs, without the private
@@ -92,6 +130,14 @@ keys.
 |---|---|---|
 | `--data` | Required | The directory of the log |
 | `--out` | Required | The directory of the copy. It must be empty or not exist |
+
+```sh
+scitt-server backup --data ./log --out ./second-copy
+```
+
+```text
+copied to ./second-copy; the private keys are not in the copy
+```
 
 ## scitt-server follow
 
@@ -133,7 +179,7 @@ what is new.
 
 ## scitt-server restore
 
-Gives a log its [lost entries](@/docs/copies.md#get-lost-entries-back) back. The service
+Gives a log its [lost entries](@/docs/restore.md) back. The service
 must be stopped.
 
 | Option | Default | Meaning |

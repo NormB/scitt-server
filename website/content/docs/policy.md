@@ -7,10 +7,20 @@ weight = 22
 group = "how-to"
 +++
 
-The policy says who may register what. It is entry 0 of the log, signed by the
-operator, and each change is a further entry. So everybody can see which rules
-held when a statement was registered, and `scitt-server verify` judges each entry
-by the policy before it.
+Only the issuers that you name can register with your service. The list of them is the
+[policy](@/docs/glossary.md#policy), and this page shows how to change it: let one in, take one out, or
+say what it may write about.
+
+| You want to | Go to |
+|---|---|
+| Let somebody register | [Admit a new issuer](#admit-a-new-issuer) |
+| Allow only some subjects | [Limit an issuer](#limit-an-issuer) |
+| Stop somebody | [Remove an issuer](#remove-an-issuer) |
+| Let in a system that cannot sign with ML-DSA yet | [An issuer without ML-DSA](#an-issuer-without-ml-dsa) |
+
+The policy is entry 0 of the log, signed with the [operator key](@/docs/glossary.md#operator-key), and
+each change is a further entry. So everybody can see which rules held when a statement was registered.
+A change takes three steps, because the operator key should not be on the server.
 
 This page goes on from [your first statement](@/docs/first-statement.md): the
 service runs, and `operator-key.pem` is outside the directory of the log.
@@ -40,6 +50,8 @@ scitt-client register --url https://localhost:8443 --ca tls/ca.pem \
 ```
 
 ## Admit a new issuer
+
+The issuer gives you its name and its public key, here `new.pem.pub`, and never the private one.
 
 **1. On the server**, print the policy in force with the new issuer in it:
 
@@ -91,6 +103,23 @@ scitt-client register --url https://localhost:8443 --ca tls/ca.pem \
 "ok"
 ```
 
+## Limit an issuer
+
+A team that builds one product does not need to write about others. `sub_prefixes` says how the subject of
+each of its statements has to begin. There is no option for it, so change the JSON:
+
+```sh
+scitt-server policy next --data ./log |
+  jq '(.issuers[] | select(.iss == "https://new.example")).sub_prefixes = ["urn:example:build:"]' > limited.json
+scitt-server policy sign --key operator-key.pem --out limited.cose limited.json | grep subjects
+```
+
+```text
+    subjects that start with ["urn:example:build:"]
+```
+
+Then apply it as in step 3. End the text with a separator such as `:` or `/`.
+
 ## Remove an issuer
 
 `--remove-issuer` takes one out with all its keys. Its entries stay in the log.
@@ -100,7 +129,7 @@ scitt-server policy next --data ./log \
   --remove-issuer https://new.example > without.json
 ```
 
-Then sign and apply it as above.
+Then sign and apply it as above. If a key was stolen, admit the issuer again with its new one.
 
 ## An issuer without ML-DSA
 
@@ -164,14 +193,15 @@ true
 | `limits` | 49,152 bytes; 512; 256; 4 | Length of a statement, characters of issuer and of subject, certificates |
 | `roots`, `purposes` and `name_in_certificate` of an issuer | None | [Certificates](@/docs/issuer-certificates.md) in place of keys |
 | `witnesses` | None | Who signs the [checkpoints](@/docs/witnesses.md) of the log, and how many have to |
+| `receipt_after_quorum` | `false` | Whether receipts [wait for witnesses](@/docs/witnesses.md#let-receipts-wait) |
 | `operator_keys` | The one of `init` | Who may sign the next change |
 | `runs_until` | None | How long the operator means to run the log. A day such as `"2036-12-31"`, or `null`; any other text is refused. The program does not act on it |
 | `removal` | `false` | Whether statements may be [removed](#removal) one day. `true` only with `init --allow-removal` |
 | `entry_rule`, `receipt_profile` | One value each | How to check a receipt of this log: how an entry is made from a statement, and the tree. They cannot change |
 | `name`, `origin` | From `init` | The identity of the log. They cannot change |
 
-These members are there for later versions, and this one refuses any other value
-than the default: `extra_headers`, `receipt_after_quorum` and `order`.
+`extra_headers` and `order` are there for later versions, and this one refuses any other value
+than the default.
 
 ## Rules that no policy changes
 
@@ -179,3 +209,16 @@ than the default: `extra_headers`, `receipt_after_quorum` and `order`.
 - Protected headers with free text are refused, and so is every unprotected
   header but receipts, which are dropped.
 - An issuer cannot have the name of the log.
+
+## If it does not work
+
+- **Still `refused` after the change:** the service was not started again, or the name after
+  `sign --issuer` is not the one in the policy, letter by letter.
+  [Two messages](@/docs/errors.md#unknown-name) tell a wrong name from a wrong key.
+- `another process uses this directory`: stop the service before `policy apply`.
+- `policy: the next one has number ... and previous ...`: the policy changed since `policy next`. Begin again with step 1.
+
+## Next
+
+- [Allow a certificate authority](@/docs/issuer-certificates.md), if you have many issuers.
+- [Keep the operator key in a device](@/docs/signers.md).

@@ -1,14 +1,17 @@
 +++
-title = "Other services"
-description = "What other transparency services do, as read on 22 December 2026, and when to take one of them."
+title = "Compare"
+description = "Signed checksums and other transparency services: what each of them shows, and when to take one of them."
 weight = 62
 
 [extra]
 group = "project"
 +++
 
-scitt-server is not the first. These exist, and are not connected with this
-project. Each was read at its source on 22 December 2026, in the revision that the
+The first two tables are about other services. If you publish `SHA256SUMS` today, go to
+[signed checksums](#signed-checksums).
+
+If you look for a transparency service, compare these. [When to take another](#when-to-take-another) says when another
+one fits better. None of them is connected with this project. Each was read at its source on 22 December 2026, in the revision that the
 [design](@/docs/design.md#sources) names; they may have changed since.
 
 | Project | What it is | License | Differs from scitt-server in |
@@ -38,6 +41,28 @@ project. Each was read at its source on 22 December 2026, in the revision that t
 | Proof by hardware of what the service runs | scitt-ccf-ledger |
 | A public instance to try | capsule-anchor |
 | Signatures of software that others can look up | Rekor, with Sigstore |
+
+## Signed checksums
+
+Many projects publish a file `SHA256SUMS` and sign it with GPG. That is simpler, and often enough.
+
+| Question | `SHA256SUMS` with a GPG signature | Statement and receipt |
+|---|---|---|
+| Is this the file that was signed? | Yes | Yes |
+| Who signed it? | The holder of the key | The same |
+| Did they sign another file under the same name? | Nobody can see it | Whoever reads the log can see it |
+| When was it signed? | What the signer's clock said, and the signer can set it | When the service recorded it, by the clock of the service |
+| Somebody stole the key. What do you see? | Nothing | Each statement that the thief registers is in the log |
+| What does it need? | GPG, and the public key of the signer | A service, and its public key too |
+
+**Take signed checksums** if people trust you and only want to know that a download is whole and yours.
+**Take a log** if they should also be able to see that everybody got the same file, or if you want to show years
+later what was signed and in which order. It helps only if those who check ask for the receipt, and it is worth
+most if somebody independent of you runs the service.
+
+In both cases the public keys have to come [another way than the file](@/docs/first-statement.md#keys-for-others).
+
+## Receipts of other services
 
 The crate [`scitt`](https://docs.rs/scitt) checks receipts of any service that
 uses the tree of RFC 9162, and with a feature those of scitt-ccf-ledger.

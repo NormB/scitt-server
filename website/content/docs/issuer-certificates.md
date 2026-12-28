@@ -7,9 +7,11 @@ weight = 23
 group = "how-to"
 +++
 
-The [policy](@/docs/policy.md) lists each issuer with its keys, so a new key needs a change by
-the operator. It can name a certificate instead: a root, or an authority below it. Whoever has
-a certificate under it with the name of the issuer can then register.
+Use this if your organisation has a certificate authority, or if you have many issuers. The
+[policy](@/docs/policy.md) then names a certificate of the authority in place of the keys of an issuer,
+and the issuer can renew its key without you.
+
+For a few issuers, [their keys in the policy](@/docs/policy.md#admit-a-new-issuer) are simpler.
 
 The example makes its own authority. It needs OpenSSL 3.5 or later, which has ML-DSA. In real
 use the authority is there already, and gives you its certificate.
@@ -79,7 +81,9 @@ scitt-client verify --statement release.statement --issuer-root root.pem \
 The certificates have to be valid at the time of the registration, which the receipt shows.
 So a statement stays good when its certificates expire. Without a receipt the time is now.
 
-## What has to hold
+## What has to hold {#what-has-to-hold}
+
+If the service refuses the statement, its answer starts with one of these words.
 
 | Rule | If not, the word is |
 |---|---|
@@ -102,3 +106,17 @@ So a statement stays good when its certificates expire. Without a receipt the ti
 - Two members of the policy have no option. `purposes` of the issuer asks for another purpose
   than code signing. `"name_in_certificate": false` does not compare the name: everybody with
   a certificate under the root can then speak as this issuer.
+
+## If it does not work
+
+- **Status 5 and `chain`, `certificate-time` or `certificate-name`:** the table
+  [above](#what-has-to-hold) says what is wrong. `openssl x509 -in chain.pem -noout -text` shows what is
+  in the certificate.
+- **`the first certificate in chain.pem is not one for your key`:** the order in the file is wrong, or the
+  certificate is for an older key.
+- **`openssl` does not know `ml-dsa-65`:** it is older than 3.5. `openssl version` shows it.
+
+## Next
+
+- [Policy and issuers](@/docs/policy.md): how to apply it to a log that is there.
+- [Every option of `sign`](@/docs/client.md#scitt-client-sign).

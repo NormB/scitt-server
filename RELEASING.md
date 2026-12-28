@@ -148,9 +148,10 @@ the crate publishes the first version by hand:
 
 4. Watch the workflow to the end. Nothing asks before the upload.
 
-5. In a pull request, change the state and the version of the crate in
-   `website/data/crates.toml`. `scripts/website.py build` then names each place on
-   the site and in README.md that has the old version. Update the pages for what
+5. `python3 -I scripts/website.py newest` lists each line of the site and of README.md
+   that has the old version. The workflow "Commands of the docs" runs it once a week, and
+   fails until this step is done. In a pull request, change these lines, and the state
+   and the version of the crate in `website/data/crates.toml`. Update the pages for what
    changed, above all `status.md`, `post-quantum.md` and what they say about later
    versions, and SECURITY.md. The workflow "Commands of the docs" installs the
    published programs, runs the commands of the pages and compares the options.

@@ -7,6 +7,9 @@ weight = 43
 group = "concepts"
 +++
 
+This page is for a review: which algorithm is used where, with its standard, and what the project does not
+claim. You do not need it to use the programs.
+
 All of it comes from a cryptographic library. The project has no code of its own
 for signatures, hashes or key exchange.
 
@@ -69,3 +72,8 @@ give the same answer to the same input.
 - The [test vectors](https://github.com/NormB/scitt-server/tree/main/docs/vectors)
   are written from the specification alone, by a program that shares no code with
   the crates.
+
+## Next
+
+- [Post-quantum](@/docs/post-quantum.md): what these algorithms protect.
+- [Threat model](@/docs/threat-model.md): what they do not protect from.

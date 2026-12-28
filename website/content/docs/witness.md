@@ -1,34 +1,26 @@
 +++
 title = "Be a witness"
-description = "Sign the checkpoints of the logs of other operators, so that none of them can show two versions of itself unseen."
-weight = 33
+description = "Sign the checkpoints of other operators' logs, so that none of them can show two versions of itself unseen."
+weight = 34
 
 [extra]
 group = "how-to"
 +++
 
-An operator could show different logs to different people. A witness stands against that:
-it signs a [checkpoint](@/docs/checkpoints.md) of a log only if that extends the last one
-that it signed for the same log. Whoever asks for checkpoints with its signature then sees
-one log, as long as the witness is honest.
+An operator could show you one log, and somebody else another one. A witness makes that hard: it
+signs each state of a log, called a [checkpoint](@/docs/glossary.md#checkpoint), only if the log
+just grew since the last time. Run one if another operator asks you to. It needs little, and it
+never sees what is in the log.
 
-`scitt-server witness` is such a witness, by
-[tlog-witness](https://c2sp.org/tlog-witness@v1.1.0). It works with every log that speaks
-this protocol. For your own log, [ask witnesses](@/docs/witnesses.md).
+If you look for witnesses for your own log, read [ask witnesses](@/docs/witnesses.md).
 
-This page goes on from [change the keys](@/docs/change-keys.md): the service runs, and is
-the log that the witness watches.
+**A witness that the operator of the log runs adds nothing.** Here you run both on one machine to
+try it. In real use the witness is somebody else, on another machine.
 
-## What it is worth
+This page goes on from [change the keys](@/docs/change-keys.md): the service runs at
+`https://localhost:8443`, and is the log that the witness watches.
 
-- **A witness that the operator of the log runs adds nothing.** It has to be somebody
-  else.
-- If two operators witness each other, each log has one witness, the other operator. That
-  one alone can then help to hide a second version. More witnesses that know nothing of
-  each other are worth more.
-- A witness does not judge what is in a log. It does not even see it.
-
-## Make a witness
+## 1. Make a witness
 
 The name is for ever: a domain name of yours, without `https://`.
 
@@ -40,23 +32,22 @@ scitt-server witness init --data ./witness --name witness.example/w1 | tail -n 1
 scitt-server witness serve --data ./witness --logs FILE --tls-cert cert.pem --tls-key key.pem
 ```
 
-Give `witness/witness-public-keys.txt` to the logs, and to those who check their
+Give `witness/witness-public-keys.txt` to the operators of the logs, and to those who check their
 checkpoints.
 
-## Name the logs
+## 2. Name the logs
 
-One line for each log, 32 at most: the word `log`, its key line and its URL. The operator
-of the log gives you the key line. It is the first one of `checkpoint-public-keys.txt`:
+One line for each log, 32 at most: the word `log`, its key line and its URL. The operator of the log
+gives you the key line. It is the first one of `checkpoint-public-keys.txt`:
 
 ```sh
 key=$(head -n 1 log/checkpoint-public-keys.txt)
 echo "log $key https://localhost:8443/tlog/1" > logs.txt
 ```
 
-Never give the checkpoint key of a log to somebody else, not even to a witness: this file
-has public keys only.
+This file has public keys only. No operator should ever give you another one.
 
-## Run it
+## 3. Run it
 
 <!-- docs-test: background listening on -->
 ```sh
@@ -71,19 +62,18 @@ log: localhost:8443/tlog/1, not signed yet
 listening on 127.0.0.1:8444, https
 ```
 
-For others to reach it, it needs a certificate of a public authority or a proxy with one, as
-the [service](@/docs/tls.md) does. The [limit of connections](@/docs/limits.md) for each
-address holds here too. `--metrics` serves numbers for each log: the size and the
-time of the last signature, how many forks it saw, and why it signs nothing.
+At each start the witness asks every log for its checkpoint, and signs nothing for a log that has
+not answered. It says so on standard error and asks again.
 
-At each start the witness asks every log that has a URL for its checkpoint, and signs
-nothing for a log that has not answered. It says so on standard error and asks again.
+For others to reach it, it needs a [certificate](@/docs/tls.md#a-certificate-from-a-public-authority)
+that they trust. The release has a [unit for systemd](@/docs/systemd.md#a-witness), and
+`--metrics` serves [numbers](@/docs/monitoring.md) for each log.
 
-## Ask for a signature
+## 4. See it sign
 
-That is the work of the [log](@/docs/witnesses.md). To see what it does, ask by hand. The
-first request needs no proof: the size 0, an empty line and the checkpoint. The answer is the
-signature of the witness, or 503 while it has not asked the log yet:
+The log sends its checkpoints by itself, once [it names you](@/docs/witnesses.md). To see one
+signature now, do the work of the log by hand. The first request has the size 0, an empty line and
+the checkpoint:
 
 ```sh
 curl -s --cacert tls/ca.pem https://localhost:8443/tlog/1/checkpoint > signed.txt
@@ -96,9 +86,8 @@ curl -sf --retry 10 --retry-delay 1 --cacert tls/ca.pem --data-binary @request.t
 <dash> witness.example/w1
 ```
 
-Each later request needs a proof that the log only grew. The crate
-[`scitt`](https://docs.rs/scitt) writes these requests, and its module `witness` answers
-them.
+That line is the signature. While the witness has not asked the log yet, the answer is 503, and `curl`
+tries again. Each later request needs a proof that the log only grew.
 
 Everybody can read the last checkpoint that the witness signed. The address has the
 SHA-256 of the name of the log:
@@ -116,7 +105,7 @@ curl -s --cacert tls/ca.pem "https://localhost:8444/$hash/checkpoint" | grep -c 
 ## If a log shows two versions
 
 The witness signs only one of them. It keeps the first two checkpoints that contradict
-each other for good, both signed by the log:
+each other for good, both signed by the log. Look now and then, or watch the metrics:
 
 ```sh
 scitt-server witness evidence --data ./witness
@@ -129,7 +118,7 @@ nothing is kept
 - `FORK` is a proof that the log has two versions. Publish it.
 - `NO PROOF` is not one: a checkpoint came with a wrong proof. Anybody can send that.
 
-## What an operator of a witness must never do
+## What you must never do
 
 - **Never start it from a backup or an older copy of its directory.** It has forgotten
   what it signed since, and could sign a second version of a log. Make a new witness with
@@ -141,4 +130,25 @@ nothing is kept
 - **Never use `--confirm-clock` without looking at the clock.** It is for one start, after
   a log was silent for more than 366 days.
 
-A log that is taken out of the file and put back keeps its state.
+A log that is taken out of `logs.txt` and put back keeps its state.
+
+## What it is worth
+
+If two operators witness each other, each log has one witness, the other operator. That one alone can
+then help to hide a second version. More witnesses that know nothing of each other are worth more.
+
+The protocol is [tlog-witness](https://c2sp.org/tlog-witness@v1.1.0), so this witness works with other
+logs that speak it. The crate [`scitt`](https://docs.rs/scitt) has both sides in its module
+`witness`.
+
+## If it does not work
+
+- **`not signed yet` does not go away:** the witness does not reach the log. Its standard error has the
+  reason. For a log with a certificate that its operator made, give `--ca`.
+- **The log says that the witness does not know it:** the key line in `logs.txt` is not the one of the
+  log, or the witness was not started again after a change.
+- Everything about the connection: [when something goes wrong](@/docs/errors.md).
+
+## Next
+
+- [Ask witnesses](@/docs/witnesses.md): the other side, which goes on from here.

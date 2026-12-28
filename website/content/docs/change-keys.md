@@ -1,14 +1,23 @@
 +++
 title = "Change the keys"
 description = "Replace the key that signs the receipts, withdraw one that was stolen, and what the users of the service do then."
-weight = 31
+weight = 32
 
 [extra]
 group = "how-to"
 +++
 
-Which keys sign is an entry of the log, signed by the operator, like the
-[policy](@/docs/policy.md). [Keys](@/docs/keys.md) says what each key is for.
+Change the key that signs your [receipts](@/docs/glossary.md#receipt) in two cases:
+
+| Case | What happens to old receipts | Go to |
+|---|---|---|
+| Planned, for example once in some years | They stay good | [Replace the receipt key](#replace-the-receipt-key) |
+| **Stolen**, or perhaps stolen | They prove nothing until somebody fetches a new one | [If a receipt key was stolen](#if-a-receipt-key-was-stolen) |
+
+If you use a service of somebody else, read [what users do](#what-users-of-the-service-do).
+
+Which keys sign is an entry of the log, signed with the [operator key](@/docs/glossary.md#operator-key),
+like the [policy](@/docs/policy.md). [Keys](@/docs/keys.md) says what each key is for.
 
 This page goes on from [monitoring](@/docs/monitoring.md): the service is stopped, and
 `operator-key.pem` is outside the directory of the log.
@@ -186,3 +195,18 @@ trusts a classical signature.
 - **A withdrawal**, and the list itself: every receipt key stays in it.
 - **Anything, without an operator key.** Name [several
   operators](@/docs/keys.md#several-operators) when you make the log.
+
+## If it does not work
+
+- **A user gets status 13 or `withdrawn-key`:** the receipt is under the stolen key. Fetch a new one with
+  `register --resume`, as above.
+- **A user gets `the receipt: signature: the signature does not verify`:** perhaps the receipt is under the
+  new key, and the file with the keys is the old one. Fetch the keys again and compare them.
+- `another process uses this directory`: stop the service before `keys apply`.
+- **The service does not start after the change:** the new private key has to be in the directory of the
+  log, with a name such as `receipt-key-2.pem`.
+
+## Next
+
+- [Save the new key](@/docs/backup.md#save-the-keys-once).
+- [Keys](@/docs/keys.md): what a thief of each could do.

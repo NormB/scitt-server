@@ -25,7 +25,7 @@ sponsors_url = "https://github.com/sponsors/NormB"
 author = "Norm Brandinger"
 linkedin_url = "https://www.linkedin.com/in/nbrandinger"
 # Where "Get started" leads: the first page of the first visit.
-start_link = "@/docs/install.md"
+start_link = "@/docs/getting-started.md"
 # The groups of the documentation's sidebar and index, in the order shown: the
 # name a page gives as `[extra] group`, then the heading.
 docs_groups = [

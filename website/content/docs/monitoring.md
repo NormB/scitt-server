@@ -1,11 +1,14 @@
 +++
 title = "Monitoring"
 description = "Numbers for Prometheus, what to watch, and what the service says on standard error."
-weight = 30
+weight = 31
 
 [extra]
 group = "how-to"
 +++
+
+A service that still answers can have stopped registering, for example because the disk is full. Turn on the
+metrics, and let a program such as [Prometheus](https://prometheus.io/) tell you.
 
 This page goes on from [backup](@/docs/backup.md): the service is stopped.
 
@@ -20,40 +23,64 @@ scitt-server serve --data ./log --metrics 127.0.0.1:9090 \
   --tls-cert tls/ml-dsa-cert.pem --tls-key tls/ml-dsa-key.pem
 ```
 
+Is it registering? 0 means yes:
+
 ```sh
-curl -s http://127.0.0.1:9090/metrics | grep '^# TYPE'
+curl -s http://127.0.0.1:9090/metrics | grep '^scitt_read_only'
 ```
 
 ```text
-# TYPE scitt_build_info gauge
-# TYPE scitt_entries gauge
-# TYPE scitt_unchecked_entries gauge
-# TYPE scitt_last_complete_check_timestamp_seconds gauge
-# TYPE scitt_entries_by_signature gauge
-# TYPE scitt_tls_handshakes_total counter
-# TYPE scitt_classical_tls_allowed gauge
-# TYPE scitt_tls_certificate_end_timestamp_seconds gauge
-# TYPE scitt_tls_certificate_chosen_total counter
-# TYPE scitt_commit_seconds histogram
-# TYPE scitt_refusals_total counter
-# TYPE scitt_connections_per_address gauge
-# TYPE scitt_connections_refused_total counter
-# TYPE scitt_rate_limit_per_minute gauge
-# TYPE scitt_rate_limit_exceptions gauge
-# TYPE scitt_rate_limited_total counter
-# TYPE scitt_rate_forgotten_addresses_total counter
-# TYPE scitt_clock_behind_seconds gauge
-# TYPE scitt_queue gauge
-# TYPE scitt_disk_free_bytes gauge
-# TYPE scitt_read_only gauge
-# TYPE scitt_metrics_read_errors_total counter
+scitt_read_only{reason="disk"} 0
+scitt_read_only{reason="anchor"} 0
 ```
 
-A log with [witnesses](@/docs/witnesses.md) has five more, and two more if its receipts wait for
-them. No issuer, subject or address is
-in them.
+No issuer, subject or address is in the numbers.
 
-## What to watch
+## Four alarms to begin with
+
+Tell Prometheus where the service is:
+
+```yaml
+scrape_configs:
+  - job_name: scitt-server
+    static_configs:
+      - targets: ["127.0.0.1:9090"]
+rule_files: ["scitt.yml"]
+```
+
+And save these rules as `scitt.yml` beside its configuration:
+
+```yaml
+groups:
+  - name: scitt
+    rules:
+      - alert: ScittDown
+        expr: up{job="scitt-server"} == 0
+        for: 5m
+      - alert: ScittRegistersNothing
+        expr: max by (instance, reason) (scitt_read_only) == 1
+        for: 2m
+      - alert: ScittDiskGetsFull
+        expr: scitt_disk_free_bytes{disk="log"} < 2e9
+      - alert: ScittCertificateEnds
+        expr: scitt_tls_certificate_end_timestamp_seconds - time() < 14 * 86400
+```
+
+If one of them comes, the table says what to do. With [witnesses](@/docs/witnesses.md), add
+`scitt_quorum_missing_seconds > 600`.
+
+## All numbers
+
+A log with [witnesses](@/docs/witnesses.md) has five more than another one, and two more if its receipts
+wait for them. This lists those of your service:
+
+```sh
+curl -s http://127.0.0.1:9090/metrics | grep -c '^# TYPE'
+```
+
+```text
+23
+```
 
 | Metric | Meaning | Look when |
 |---|---|---|
@@ -81,15 +108,6 @@ in them.
 | `scitt_classical_tls_allowed` | 1 with `serve --allow-classical-tls` | It is 1 and should not be |
 | `scitt_clock_behind_seconds` | How far the newest entry is ahead of the clock | It is over 0: the clock went back, and new entries get the time of the newest |
 | `scitt_build_info` | The version | After an upgrade |
-
-For Prometheus:
-
-```yaml
-scrape_configs:
-  - job_name: scitt-server
-    static_configs:
-      - targets: ["127.0.0.1:9090"]
-```
 
 ## What it says
 
@@ -138,3 +156,15 @@ scitt-server verify --data ./log --checkpoint kept.txt | tail -n 1
 ```text
 The log continues each of the 1 checkpoints given.
 ```
+
+## If it does not work
+
+- **`curl` gets no connection on port 9090:** the service was started without `--metrics`, or with another
+  address. The numbers are on this machine only, so a Prometheus elsewhere needs a tunnel or an agent here.
+- `127.0.0.1:9090: Address in use`: a Prometheus on the same machine has that port too. Take
+  `--metrics 127.0.0.1:9095`.
+
+## Next
+
+- [Backup and restore](@/docs/backup.md): what `READ-ONLY` means.
+- [Sizing](@/docs/sizing.md): how fast the disk fills.

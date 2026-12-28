@@ -4,22 +4,31 @@
 what they print with what the pages say.
 
   try_it.py                 installs the programs as docs/install.md says, then
-                            runs the front page and the guides
+                            runs the guides
   try_it.py --bin DIR       leaves out the installation and uses those in DIR
-  try_it.py --system        also the guide that sets up a systemd service. It
-                            uses sudo and changes this machine: for CI only
+  try_it.py --system        also the steps that install a program for everybody,
+                            and the guides that set up a systemd service and a
+                            container. They use sudo and Docker, and change this
+                            machine: for CI only. The guides then run with the
+                            programs that the first one installs, as for a reader
 
 A guide is a page in website/content/docs. Each ```sh block is a step. It runs in
 a bash of its own, in one directory for all pages of a guide, so a step cannot use
 a variable of another one. A ```text block after a step is what it prints on
 standard output: `<words>` stands for any text on a line, and a line with only `…`
-for any number of lines. A comment before a block says what is special:
+for any number of lines. A step without one must print nothing there, so a page
+cannot leave out what its reader will see. A comment before a block says what is
+special:
 
   <!-- docs-test: skip REASON -->        never run
+  <!-- docs-test: system -->             it uses sudo: run only with --system
   <!-- docs-test: exit 4 -->             the step ends with this status
+  <!-- docs-test: stderr -->             the text is what it prints on standard error
+  <!-- docs-test: both -->               the text is what it prints on both
   <!-- docs-test: background WORDS -->   keeps running; wait until it prints WORDS
   <!-- docs-test: stop -->               stop all that runs in the background first
-  <!-- docs-test: file PATH -->          save the block as PATH, with sudo
+  <!-- docs-test: file PATH -->          save the block as PATH, with sudo. It is in
+                                         the directory of the guide unless it is whole
 
 They combine with `;`. The tables of options and of exit statuses are compared
 with `--help`. Exits 0 when all is as the pages say.
@@ -36,21 +45,22 @@ import subprocess
 import sys
 import tempfile
 import time
-import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DOCS = ROOT / "website/content/docs"
 
 # The guides: pages that go on from each other, in their order.
 GUIDES = [
-    ["getting-started", "first-statement", "receipts", "client", "http-api", "checkpoints", "policy", "backup",
-     "monitoring", "change-keys", "witness", "witnesses", "proofs", "copies", "limits"],
+    ["getting-started", "first-statement", "errors", "keys", "receipts", "client", "server", "agents", "http-api",
+     "checkpoints", "post-quantum", "policy", "backup", "monitoring", "change-keys", "witness", "witnesses", "proofs", "copies", "restore", "limits"],
     ["tls"],
     ["issuer-certificates"],
+    ["signers"],
+    ["personal-data"],
 ]
-SYSTEM = [["systemd"]]
+SYSTEM = [["systemd"], ["container"]]
 # Pages whose commands all have a reason not to run.
-UNTESTED = ["agents", "container", "post-quantum", "signers", "upgrade"]
+UNTESTED = ["upgrade"]
 INSTALL = "install"
 
 BLOCK = re.compile(r"^(?:<!-- docs-test: (?P<marker>.*?) -->\n)?```(?P<language>\w*)\n(?P<code>.*?)^```$", re.M | re.S)
@@ -66,7 +76,10 @@ class Step:
     place: str
     code: str
     skip: bool = False
+    system: bool = False
     stop: bool = False
+    stderr: bool = False
+    both: bool = False
     exit: int = 0
     background: str | None = None
     path: str | None = None
@@ -90,8 +103,8 @@ def read_steps(name, text):
             match word, rest:
                 case "skip", _ if rest:
                     step.skip = True
-                case "stop", "":
-                    step.stop = True
+                case ("stop" | "stderr" | "both" | "system"), "":
+                    setattr(step, word, True)
                 case "exit", _ if rest.isdigit():
                     step.exit = int(rest)
                 case "background", _ if rest:
@@ -167,16 +180,21 @@ class Reader:
         if step.stop:
             self.stop()
         if step.path:
-            subprocess.run(["sudo", "tee", step.path], input=step.code + "\n", stdout=subprocess.DEVNULL, text=True, check=True)
+            subprocess.run(["sudo", "tee", step.path], cwd=self.work, input=step.code + "\n", stdout=subprocess.DEVNULL, text=True, check=True)
         elif step.background:
             self.start(step)
         else:
-            process = self.bash(step.code, stdout=subprocess.PIPE)
-            printed, _ = process.communicate(timeout=1800)
-            print(printed, flush=True)
+            errors = subprocess.PIPE if step.stderr else subprocess.STDOUT if step.both else None
+            process = self.bash(step.code, stdout=subprocess.PIPE, stderr=errors)
+            printed, errors = process.communicate(timeout=1800)
+            print(printed, errors or "", flush=True)
+            if step.stderr:
+                printed = errors
             if process.returncode != step.exit:
                 raise Wrong(f"{step.place}: ended with status {process.returncode}, not {step.exit}")
-            if step.expected and not matches(step.expected, printed):
+            if step.expected is None and printed.strip():
+                self.wrong.append(f"{step.place}: the page does not show that it prints\n{printed}")
+            if step.expected is not None and not matches(step.expected, printed):
                 self.wrong.append(f"{step.place}: expected\n{step.expected}\nand it printed\n{printed}")
 
 
@@ -185,7 +203,6 @@ def run_all(steps, env):
     with tempfile.TemporaryDirectory() as directory:
         work = pathlib.Path(directory, "work")
         work.mkdir()
-        (work / "release.tar.gz").write_bytes(os.urandom(1000))
         reader = Reader(work, env)
         try:
             for step in steps:
@@ -197,25 +214,10 @@ def run_all(steps, env):
         return reader.wrong
 
 
-def page_steps(names):
-    return [step for name in names for step in read_steps(name, (DOCS / f"{name}.md").read_text(encoding="utf-8"))]
-
-
-def front_page():
-    """The steps of the front page, with the versions filled in, and one that
-    changes the file, which `verify` then refuses."""
-    data = ROOT / "website/data"
-    crates = tomllib.loads((data / "crates.toml").read_text(encoding="utf-8"))["crates"]
-    steps = []
-    for number, step in enumerate(tomllib.loads((data / "try.toml").read_text(encoding="utf-8"))["steps"], 1):
-        code = step["code"].strip()
-        for crate in crates:
-            code = code.replace("{" + crate["name"] + "}", crate.get("version", "none"))
-        serves = "listening on" if step.get("serves") else None
-        # The page about the installation runs the same commands.
-        steps.append(Step(f"front page, step {number}", code, skip=code.startswith("cargo install"), background=serves))
-    verify = next(line for line in code.replace("\\\n", " ").splitlines() if line.startswith("scitt-client verify"))
-    steps.append(Step("front page, a changed file", f"echo x >> release.tar.gz\n{verify}", exit=4))
+def page_steps(names, system=False):
+    steps = [step for name in names for step in read_steps(name, (DOCS / f"{name}.md").read_text(encoding="utf-8"))]
+    for step in steps:
+        step.skip |= step.system and not system
     return steps
 
 
@@ -287,11 +289,14 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         programs = options.bin.absolute() if options.bin else pathlib.Path(directory, "bin")
         env = os.environ | {"PATH": f"{programs}:{os.environ['PATH']}", "CARGO_INSTALL_ROOT": str(programs.parent)}
-        wrong = [] if options.bin else run_all(page_steps([INSTALL]), env)
+        wrong = [] if options.bin else run_all(page_steps([INSTALL], options.system), env)
         if not wrong:
-            wrong = compare_help(env) + run_all(front_page(), env)
+            wrong = compare_help(env)
+            if options.system and not options.bin:
+                # Not those of cargo: a reader has only what the pages install.
+                env = dict(os.environ)
             for guide in GUIDES + (SYSTEM if options.system else []):
-                wrong += run_all(page_steps(guide), env)
+                wrong += run_all(page_steps(guide, options.system), env)
     for problem in wrong:
         print(f"\ntry_it: WRONG: {problem}", file=sys.stderr)
     if not wrong:
