@@ -116,7 +116,7 @@ It is meant for any project that signs statements.
 Linux or another Unix, Rust 1.99 and a C compiler:
 
 ```sh
-cargo install --locked scitt-server@0.2.0 scitt-client@0.2.0
+cargo install --locked scitt-server@0.2.2 scitt-client@0.2.2
 ```
 
 From 0.2.0 on, each [release](https://github.com/NormB/scitt-server/releases) also has
@@ -126,8 +126,8 @@ is a container image too, `ghcr.io/normb/scitt-server`.
 
 Then:
 
-1. [Start a service](https://scitt-server.com/docs/getting-started/) on your machine.
-2. [Register your first statement](https://scitt-server.com/docs/first-statement/) and check its receipt.
+1. [Get started](https://scitt-server.com/docs/getting-started/): start a service on your machine, register a file and check it.
+2. [Look inside your first statement](https://scitt-server.com/docs/first-statement/): what it proves, and what not.
 3. [Run it under systemd](https://scitt-server.com/docs/systemd/), with TLS.
 
 ## Documents

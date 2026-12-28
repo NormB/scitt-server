@@ -1,11 +1,14 @@
 +++
 title = "Sizing"
 description = "How much disk and processor time a service needs, and what to set for a large one."
-weight = 38
+weight = 39
 
 [extra]
 group = "how-to"
 +++
+
+For a team, any machine does: a service that gets 100 statements a day needs about 0.3 GB of disk in a year.
+Read this page if you expect many more, or a log that lives for years.
 
 One process serves one log. Plan for the disk first, because a log only grows.
 [Capacity](@/docs/capacity.md) has what was measured, on which machine and with which commands.
@@ -72,3 +75,8 @@ then has only the registrations and the receipts.
 - If an entry is wrong, the service stops, and the reason is in `damage.txt` in the directory of
   the log.
 - `scitt-server verify` checks every signature, and uses all processors.
+
+## Next
+
+- [Monitoring](@/docs/monitoring.md): see what your service really needs.
+- [Limits and proxies](@/docs/limits.md).

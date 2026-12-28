@@ -31,22 +31,15 @@
    Both scroll sideways when wider than the page (style.scss), and a region
    that scrolls must take focus so a keyboard can scroll it (WCAG 2.1.1, axe
    rule scrollable-region-focusable). Every template that prints markdown
-   goes through this one rule. #}
+   goes through this one rule.
+   A block of commands is labeled "Run", and the text block right after another
+   block is what that prints: "Output". Any other block has no label. #}
 {% component prose(html) %}
-{{ html | replace(from="<pre>", to='<pre tabindex="0">') | replace(from="<table>", to='<table tabindex="0">') | safe }}
+{{ html | replace(from="</code></pre>", to="</code></pre></div>")
+  | replace(from='</div>
+<pre><code data-lang="text">', to='</div>
+<div class="code output"><p class="code-bar">Output</p><pre tabindex="0"><code data-lang="text">')
+  | replace(from='<pre><code data-lang="sh">', to='<div class="code run"><p class="code-bar">Run</p><pre tabindex="0"><code data-lang="sh">')
+  | replace(from="<pre>", to='<div class="code"><pre tabindex="0">')
+  | replace(from="<table>", to='<table tabindex="0">') | safe }}
 {% endcomponent prose %}
-
-{# The home page's feature icons: 24-unit line drawings in the text color,
-   decorative (the card's heading says what each means). #}
-{% component icon(name) %}
-<svg class="icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-{%- if name == "receipt" %}<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>
-{%- elif name == "log" %}<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>
-{%- elif name == "hash" %}<path d="M9 4 7 20M17 4l-2 16M4 9h16M3 15h16"/>
-{%- elif name == "policy" %}<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5"/><path d="M9 14l2 2 4-4"/>
-{%- elif name == "anchor" %}<circle cx="12" cy="5" r="2"/><path d="M12 7v14M8 11h8M5 14a7 7 0 0 0 14 0"/>
-{%- elif name == "program" %}<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/>
-{%- else %}{{ throw(message="no icon named " ~ name) }}
-{%- endif %}
-</svg>
-{% endcomponent icon %}

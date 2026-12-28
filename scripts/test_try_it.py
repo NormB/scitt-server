@@ -55,6 +55,12 @@ class Pages(unittest.TestCase):
         self.assertEqual((second.stop, second.exit, second.expected), (True, 4, None))
         self.assertEqual((third.path, third.code), ("/etc/x", "c"))
 
+    def test_a_step_with_sudo_needs_the_option(self):
+        for system in [False, True]:
+            with self.subTest(system=system):
+                steps = try_it.page_steps(["getting-started"], system)
+                self.assertEqual([step.skip for step in steps if "sudo " in step.code], [not system])
+
     def test_an_unknown_marker_is_refused(self):
         for marker in ["skip", "sometimes", "exit four"]:
             with self.subTest(marker=marker), self.assertRaises(ValueError):
@@ -87,6 +93,16 @@ class Run(unittest.TestCase):
         self.assertEqual(len(self.wrong({"code": "echo 2", "expected": "1\n"})), 1)
         self.assertEqual(len(self.wrong({"code": "false; true"})), 1)
         self.assertEqual(len(self.wrong({"code": "true", "exit": 4})), 1)
+
+    def test_output_that_the_page_leaves_out_is_found(self):
+        self.assertEqual(len(self.wrong({"code": "echo 1"})), 1)
+        self.assertEqual(self.wrong({"code": "echo 1", "expected": "…\n"}), [])
+
+    def test_errors_are_compared_when_the_page_shows_them(self):
+        fails = {"code": "echo out; echo why >&2; exit 3", "exit": 3, "stderr": True}
+        self.assertEqual(self.wrong(fails | {"expected": "why\n"}), [])
+        self.assertEqual(len(self.wrong(fails | {"expected": "out\n"})), 1)
+        self.assertEqual(self.wrong(fails | {"stderr": False, "both": True, "expected": "out\nwhy\n"}), [])
 
     def test_background(self):
         serve = {"code": "echo warning; echo ready 1; sleep 60", "background": "ready"}

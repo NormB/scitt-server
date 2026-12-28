@@ -4,11 +4,13 @@
 a built site finds each thing it is there to find."""
 
 import datetime
+import json
 import pathlib
 import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 sys.dont_write_bytecode = True
@@ -36,7 +38,9 @@ class Pages(unittest.TestCase):
     def test_page_drops_the_title_and_leaves_code_alone(self):
         text = "# Title\n\nSee [d](decisions.md) and [r][r].\n\n```text\n[d](decisions.md)\n```\n\n[r]: spec.md\n"
         body = website.page("docs/design.md", text).partition("\n+++\n")[2]
-        self.assertEqual(body, "\nSee [d](@/docs/decisions.md) and [r][r].\n\n```text\n[d](decisions.md)\n```\n\n[r]: @/docs/spec.md\n")
+        introduction, text = body.split("\n\n", 1)
+        self.assertEqual(introduction, f"\n{website.INTRODUCTIONS['docs/design.md']}")
+        self.assertEqual(text, "See [d](@/docs/decisions.md) and [r][r].\n\n```text\n[d](decisions.md)\n```\n\n[r]: @/docs/spec.md\n")
 
 
 class Tree(unittest.TestCase):
@@ -105,6 +109,26 @@ class Examples(unittest.TestCase):
     def git(self, *command):
         return subprocess.run(["git", *command], cwd=website.ROOT, check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout
 
+    def test_the_front_page_shows_steps_of_the_first_guide(self):
+        # scripts/try_it.py runs the guide, and not the front page.
+        guide = (website.ROOT / "website/content/docs/getting-started.md").read_text(encoding="utf-8")
+        steps = tomllib.loads((website.ROOT / "website/data/try.toml").read_text(encoding="utf-8"))["steps"]
+        self.assertTrue(steps)
+        for step in steps:
+            shown = step["code"].strip() + "\n```\n"
+            if "output" in step:
+                shown += f"\n```text\n{step['output']}\n```\n"
+            self.assertIn(shown, guide)
+
+    def test_each_exit_status_has_its_part_on_the_page_of_errors(self):
+        # Programs print these addresses, and one that is out cannot learn a new one.
+        docs = website.ROOT / "website/content/docs"
+        table = (docs / "client.md").read_text(encoding="utf-8").partition("\n## Exit status\n")[2].partition("\n## ")[0]
+        statuses = re.findall(r"^\| (\d+) \|", table, re.M)
+        self.assertEqual(statuses[:2], ["0", "1"])
+        errors = (docs / "errors.md").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"\{#status-(\d+)\}$", errors, re.M), statuses[1:])
+
     def test_the_rust_examples_are_those_that_the_published_crates_compile(self):
         page = (website.ROOT / "website/content/docs/library.md").read_text(encoding="utf-8")
         compiled = self.published("scitt", "README.md")
@@ -129,6 +153,25 @@ class Crates(unittest.TestCase):
         self.assertEqual(self.problems(state="building"), [])
         self.assertEqual(len(self.problems(state="building", version="0.1.0")), 1)
         self.assertEqual(len(self.problems(state="released")), 1)
+
+
+class Newest(Tree):
+    def index(self, *versions, yanked=()):
+        return "\n".join(json.dumps({"vers": version, "yanked": version in yanked}) for version in versions)
+
+    def test_the_highest_version_that_can_be_used(self):
+        self.assertEqual(website.newest(self.index("0.9.0", "0.10.0", "0.2.1")), "0.10.0")
+        self.assertEqual(website.newest(self.index("0.1.0", "0.2.0", "0.3.0-rc.1", yanked=["0.2.0"])), "0.1.0")
+        self.assertIsNone(website.newest(""))
+
+    def test_each_line_with_the_old_version_is_named(self):
+        self.write("README.md", "cargo install scitt-server@1.0.0\n")
+        (self.content / "one.md").write_text("first\nscitt-server:1.0.0 scitt-client 1.0.0\nscitt-server 0.9.0\n")
+        website.write_pages(self.root)
+        crates = [{"name": "scitt-server", "version": "1.0.0"}, {"name": "scitt-client", "version": "1.0.0"}, {"name": "scitt"}]
+        found = list(website.outdated(self.root, crates, {"scitt-server": "1.1.0", "scitt-client": "1.0.0"}.get))
+        self.assertIn("scitt-server 1.1.0", found[0])
+        self.assertEqual([line.split(": ")[0].strip() for line in found[1:]], ["README.md:1", "website/content/docs/one.md:2"])
 
 
 class Check(unittest.TestCase):
@@ -186,7 +229,7 @@ class Check(unittest.TestCase):
         self.assertEqual(self.problems(), [])
 
     def test_only_the_published_version_is_named(self):
-        for text in ["scitt-client {}", "scitt-client-v{}", "crates/scitt-client/{}", "scitt-client = &quot;={}&quot;", 'scitt-client = {{ version = "={}"']:
+        for text in ["scitt-client {}", "scitt-client-v{}", "crates/scitt-client/{}", "scitt-client:{}", "scitt-client = &quot;={}&quot;", 'scitt-client = {{ version = "={}"']:
             with self.subTest(text=text):
                 self.write("docs/index.html", text.format("0.1.0-alpha.1"))
                 self.assertEqual(self.problems(), [])

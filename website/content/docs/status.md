@@ -7,10 +7,13 @@ weight = 61
 group = "project"
 +++
 
+Read this before you plan with the programs: what works today, what does not, and what later versions will
+keep.
+
 | Crate | Version |
 |---|---|
-| scitt-server | [0.2.0](https://crates.io/crates/scitt-server/0.2.0) |
-| scitt-client | [0.2.0](https://crates.io/crates/scitt-client/0.2.0) |
+| scitt-server | [0.2.2](https://crates.io/crates/scitt-server/0.2.2) |
+| scitt-client | [0.2.2](https://crates.io/crates/scitt-client/0.2.2) |
 | scitt | [0.2.0](https://crates.io/crates/scitt/0.2.0) |
 
 No independent audit of the design or the code has been made. The
@@ -42,7 +45,7 @@ No independent audit of the design or the code has been made. The
 | Policy | In the log, with changes that an operator signs elsewhere |
 | Witnesses | The log [asks them](@/docs/witnesses.md) to sign each new checkpoint. Receipts can [wait for them](@/docs/witnesses.md#let-receipts-wait). The program can also [be one](@/docs/witness.md) |
 | Copies | [Followed, searched and exported](@/docs/copies.md), with a check of every decision of the operator |
-| Old copies | Found at the start with an anchor file and with the witnesses. Lost entries can be [given back](@/docs/copies.md#get-lost-entries-back) |
+| Old copies | Found at the start with an anchor file and with the witnesses. Lost entries can be [given back](@/docs/restore.md) |
 | Limits | For [each address and each issuer](@/docs/limits.md), as the operator chooses |
 | Operation | TLS with renewal, backup, `verify`, metrics, a limit for free disk |
 | Packages | Static programs for Linux, a [container image](@/docs/container.md) and [systemd units](@/docs/systemd.md), with checksums and attestation |

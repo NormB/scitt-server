@@ -7,6 +7,10 @@ weight = 45
 group = "concepts"
 +++
 
+What you register can be read by everybody who reaches the service, and it cannot be removed. So decide
+before the first statement what must not be in one. The short rule: **no names of people, and no digest of
+something about a person unless you add a random number.** An [example](#add-a-random-number) is below.
+
 This page is not legal advice. It says what the log does, and what the sources say
 about records that stay.
 
@@ -57,9 +61,43 @@ Other countries have rules of their own.
    into a network that only the group can reach.
 4. **Ask somebody who knows your law** before you register anything about people.
 
+## Add a random number
+
+Here a record is about a person. The random number goes into the file that is signed, and nobody can guess that
+file. You need [`scitt-client`](@/docs/install.md) and a key:
+
+```sh
+scitt-client keygen --out issuer.pem >/dev/null
+echo "a record about a person" > record.txt
+openssl rand -hex 32 > number.txt
+cat number.txt record.txt > signed-file.txt
+scitt-client sign --key issuer.pem --issuer https://issuer.example \
+  --subject urn:example:record:4711 --out record.statement signed-file.txt >/dev/null
+```
+
+Keep `number.txt` with the record, and never publish it. Later both together show what was signed:
+
+```sh
+cat number.txt record.txt > check.txt
+scitt-client verify --statement record.statement --issuer-key issuer.pem.pub \
+  --file check.txt | jq .result
+```
+
+```text
+"ok"
+```
+
+If the record has to go, delete it together with `number.txt` and every file made of them. The digest stays in
+the log, and says nothing any more.
+
 ## What about recordings of calls?
 
 `scitt-server` records nothing and stores no recording. If you register statements about
 recordings or transcripts, the rules for recording and keeping them hold for you as they
 do without a log. [Recording and data-protection law](https://vcon-server.com/docs/recording-law/),
 a page of `vcon-server`, lists them by jurisdiction.
+
+## Next
+
+- [Policy](@/docs/policy.md#removal): what a log can announce about a later removal.
+- [Look inside your first statement](@/docs/first-statement.md): what is public.

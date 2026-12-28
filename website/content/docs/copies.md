@@ -1,47 +1,73 @@
 +++
-title = "Copy, search and restore a log"
-description = "Keep a copy of a log that checks every decision of its operator, see what is logged in your name, and give lost entries back."
+title = "Keep a copy of a log"
+description = "Follow the log of somebody else, get a message when something is registered in your name, and search it offline."
 weight = 29
 
 [extra]
 group = "how-to"
 +++
 
-Everything in a log is public. Whoever keeps a copy can check each decision of the operator,
-find entries, and give the operator lost entries back. No command here needs an account or a
-private key.
+Keep a copy if you depend on the log of somebody else. Each run checks every new entry and tells
+you if the operator broke the rules, lost entries or shows two versions of the log. The copy also
+tells you when somebody registers a statement in your name.
 
-This page goes on from [ask witnesses](@/docs/witnesses.md): the service runs at
-`https://localhost:8443`.
+Everything in a log is public, so you need no account and no private key.
 
-## Keep a copy
+This page goes on from [ask witnesses](@/docs/witnesses.md). Any service that runs will do: the
+commands use the one at `https://localhost:8443`.
+
+## Make the copy
 
 ```sh
 scitt-server follow --from https://localhost:8443 --ca tls/ca.pem --data ./mirror \
   --checkpoint-key log/checkpoint-public-keys.txt
 ```
 
-`follow` brings the copy to the newest checkpoint, checks every entry on the way, and ends.
-Run it again with a timer: it asks only for what is new, and goes on where it was if it was
-killed.
+`follow` brings the copy to the newest [checkpoint](@/docs/glossary.md#checkpoint), checks every entry
+on the way, and ends. The next run asks only for what is new.
 
 - **Get `checkpoint-public-keys.txt` from the operator another way than through the
   service.** Without `--checkpoint-key` the key comes from the log itself, and the result shows
   only that the log agrees with itself.
-- `--ca` is for the certificate that you made yourself.
+- `--ca` is for a certificate that the operator made. With one of a public authority, leave it out.
 
-| Exit status | Meaning |
-|---|---|
-| 0 | All is well |
-| 1 | An entry breaks the policy, the data does not fit the checkpoint, or the log cannot be read |
-| 3 | The log shows an older state than the copy has. It lost entries, or something on the way keeps old answers |
-| 4 | `FORK`: the log signed two different trees. The copy keeps both checkpoints as evidence |
-| 5 | There are entries that you watch |
+## Get a message
+
+Run it every hour with `cron`, which sends you by mail what a command prints. This script prints
+nothing while all is well. It also watches the name of an issuer:
+
+```sh
+cat > follow.sh <<'END'
+#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+said=$(scitt-server follow --from https://localhost:8443 --ca tls/ca.pem \
+  --data ./mirror --checkpoint-key log/checkpoint-public-keys.txt \
+  --watch-issuer https://issuer.example 2>&1)
+status=$?
+[ "$status" -eq 0 ] || printf 'follow ended with %s\n%s\n' "$status" "$said"
+exit "$status"
+END
+chmod +x follow.sh
+./follow.sh
+```
+
+The line for `crontab -e`, with your own directory:
+
+```txt
+17 * * * * /srv/scitt/follow.sh
+```
+
+| Status | Meaning | What to do |
+|---|---|---|
+| 0 | All is well | Nothing |
+| 1 | An entry breaks the policy, the data does not fit the checkpoint, or the log cannot be read | Read the message. If it is about the network, wait for the next run |
+| 3 | The log shows an older state than the copy has. It lost entries, or something on the way keeps old answers | Tell the operator, and keep the copy: it can [give the entries back](@/docs/restore.md) |
+| 4 | `FORK`: the log signed two different trees | Do not trust the log any more. The copy keeps both checkpoints as evidence: publish them |
+| 5 | There are new entries that you watch | If they are not yours, somebody else has your key. [Change it](@/docs/policy.md) |
 
 ## Watch your name
 
-An issuer wants to know what is logged in its name, for example with a stolen key. Here the
-copy starts again, so that all entries are new to it:
+To see what such a message has in it, start with an empty copy: then all entries are new.
 
 <!-- docs-test: exit 5 -->
 ```sh
@@ -53,8 +79,7 @@ scitt-server follow --from https://localhost:8443 --ca tls/ca.pem --data ./watch
 {"entry":"<entry>","issuer":"https://new.example","number":<number>,"subject":"urn:example:build:7","time":<time>}
 ```
 
-`--watch-subject 'urn:example:*'` does the same for subjects. Exit status 5 is for your
-timer: send yourself a message then.
+`--watch-subject 'urn:example:*'` does the same for subjects.
 
 ## Search
 
@@ -76,7 +101,8 @@ together with the beginning of a subject takes a while if that issuer has many e
 
 ## Hand out the files
 
-`export` writes a log or a copy as files, with the paths of the service:
+If the log has many readers, a web server can serve them in place of the service. `export` writes a
+log or a copy as files, with the paths of the service:
 
 ```sh
 scitt-server export --data ./mirror --out ./files
@@ -86,14 +112,12 @@ scitt-server export --data ./mirror --out ./files
 ./files has <number> entries. It holds nothing secret: any web server can serve it
 ```
 
+A second run writes only what is new. Tell caches not to keep `checkpoint` and the last file in
+`statements/`: they change with the log.
+
 With [witnesses](@/docs/witnesses.md) in the policy, the export of a log ends with the checkpoint
 that the service shows at `/tlog/1/checkpoint`, and fails while there is none. That of a
 copy ends with the newest checkpoint of the copy.
-
-Any web server that serves the directory then serves the log. That takes the readers of a
-large log away from the service that registers. A second run writes only what is new.
-Tell caches not to keep `checkpoint` and the last file in `statements/`: they change with the
-log.
 
 ## Check a log without keeping it
 
@@ -106,47 +130,24 @@ scitt-server verify --from ./files \
 ok: <result>
 ```
 
-`--from` takes the address of a service too, an export, or a copy. It also says of what time the
+`--from` takes the address of a service too, or a copy. It also says of what time the
 newest checkpoint is, and whether the witnesses of the policy signed it. For more than a million
 entries it needs 40 bytes of disk for each, in the directory of `TMPDIR` or in `/var/tmp`.
 
 ## Get lost entries back
 
-A log that lost entries gives receipts and registers nothing: its
-[anchor file](@/docs/backup.md) or a witness knows more. Somebody with a copy can help. Stop
-the service, and here lose the whole database:
+If the log loses entries, your copy can [give them back](@/docs/restore.md) to the operator.
 
-<!-- docs-test: stop -->
-```sh
-mkdir lost
-mv log/log.sqlite* lost/
-scitt-server restore --data ./log --from ./mirror --url https://localhost:8443 \
-  --checkpoint-key log/checkpoint-public-keys.txt
-```
+## If it does not work
 
-```text
-the log has <number> entries, <number> of them restored
-The anchor file ends with the same state: the log can go on.
-```
+- `UnknownIssuer`, `handshake failure` or no connection:
+  [when something goes wrong](@/docs/errors.md).
+- The key does not fit: `--checkpoint-key` takes `checkpoint-public-keys.txt`, and not the key for
+  receipts.
+- **The time of an entry is what the operator says.** It is not in the tree. Only a time that goes
+  back, or one after the checkpoint, is found.
 
-If there is still a database that only lacks the newest entries, leave out `--url`.
+## Next
 
-- `restore` checks each entry and signs nothing. You need the private keys of the log, which
-  are in no copy.
-- **It does not decide that the log is the newest.** The next start compares it with the
-  anchor file and the witnesses as always.
-- **Move a file `log.sqlite-wal` away together with the database**, and keep it: it can have
-  entries of its own.
-- While it runs, the disk needs room for the new entries twice.
-- If they know more entries than the copy, the exit status is 3. What was found is kept, and
-  another copy can have the rest.
-- With witnesses in the policy, `/tlog/1/checkpoint` can be 404 until enough of them have signed
-  again.
-- If the anchor file is lost too, ask the witnesses and everybody with a copy for their newest
-  checkpoint, and give it with `--checkpoint`. Only then sign an
-  [override](@/docs/backup.md#if-the-anchor-file-is-lost).
-
-## What a copy does not show
-
-**The time of an entry is what the operator says.** It is not in the tree. Only a time that
-goes back, or one after the checkpoint, is found.
+- [Be a witness](@/docs/witness.md): sign what you see, so that others can rely on it.
+- [How the checks work](@/docs/checkpoints.md).

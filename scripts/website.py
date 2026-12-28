@@ -9,6 +9,8 @@
   website.py check OUT      only the check
   website.py published      each version that website/data/crates.toml names is
                             on crates.io (asks crates.io)
+  website.py newest         no crate has a newer version on crates.io. If one has,
+                            each line that names the old one is listed
 
 Those pages are written to website/content/docs/, beside the pages that are
 written there by hand, and git ignores them, so docs/ stays the one source.
@@ -46,6 +48,18 @@ PAGES = {
     "docs/capacity.md": ("capacity", "Capacity", "What the server was measured to handle, on which machine, with which commands, and what limits it.", "project", 66),
 }
 
+# What the site says before such a document, for readers who come from a search.
+INTRODUCTIONS = {
+    "docs/spec.md": "This is for whoever writes another program that has to work with this one, or reviews the code. To use the programs, "
+                    "[get started](@/docs/getting-started.md) and [the reference](@/docs/server.md) are enough. The [glossary](@/docs/glossary.md) explains the words.",
+    "docs/design.md": "This is for whoever wants to know why the service works as it does. You do not need it to run one: "
+                      "[run it under systemd](@/docs/systemd.md) says how. The [glossary](@/docs/glossary.md) explains the words.",
+    "docs/decisions.md": "This is for whoever wants to change something, or asks why it is so: each choice with what else was possible. "
+                         "What works today is on the page [status](@/docs/status.md).",
+    "CHANGELOG.md": "Look here before you take a new version. If you have 0.1.0, read [upgrade](@/docs/upgrade.md) first.",
+    "docs/capacity.md": "These are measurements with their conditions. How large your machine has to be is on the page [sizing](@/docs/sizing.md).",
+}
+
 # Claims the front page must not make (docs/design.md, section 14).
 CLAIMS = re.compile(r"\b(secure|compliant|compliance|tamper-?proof|gdpr)\b", re.I)
 
@@ -60,9 +74,9 @@ UNTOUCHED = re.compile(r"<!--email_off-->.*?<!--/email_off-->", re.S)
 ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 LINK = re.compile(r"(\]\(|^\[[^\]]+\]:\s*)([^)\s]+)", re.M)
 # A crate with its version, as in a command, a sentence, an address or a manifest:
-# `scitt-server@0.1.0-alpha.2`, `scitt = "0.1.0"`.
+# `scitt-server@0.1.0-alpha.2`, `scitt = "0.1.0"`, or of the image: `scitt-server:0.2.0`.
 VERSIONED = re.compile(
-    r"\b(scitt(?:-server|-client)?)(?:[@/ -]|-v| = (?:\{ version = )?(?:\"|&quot;)=?)(\d+\.\d+\.\d+(?:-[a-z]+\.\d+)?)"
+    r"\b(scitt(?:-server|-client)?)(?:[@/ :-]|-v| = (?:\{ version = )?(?:\"|&quot;)=?)(\d+\.\d+\.\d+(?:-[a-z]+\.\d+)?)"
 )
 EXPIRES = re.compile(r"^Expires: (\S+)$", re.M)
 
@@ -107,7 +121,7 @@ def page(source, text):
         f"source = {json.dumps(source)}",
         "+++",
     ])
-    return f"{front}\n{''.join(parts)}"
+    return f"{front}\n\n{INTRODUCTIONS[source]}\n{''.join(parts)}"
 
 
 def write_pages(root):
@@ -295,6 +309,36 @@ def unpublished(crates, has):
             yield f"{name} {version} is not on crates.io"
 
 
+def newest(index):
+    """The highest version in an index file of crates.io that was not taken back and is
+    no pre-release, or None."""
+    entries = [json.loads(line) for line in index.splitlines()]
+    versions = [entry["vers"] for entry in entries if not entry["yanked"] and re.fullmatch(r"[0-9.]+", entry["vers"])]
+    return max(versions, key=lambda version: [int(part) for part in version.split(".")], default=None)
+
+
+def outdated(root, crates, find):
+    """For each of `crates` that has a newer version than the site names, a line, and one
+    for each place that has the old one. `find` gives the newest version of a crate."""
+    texts = [root / "README.md", *sorted((root / "website/content").rglob("*.md"))]
+    for crate in crates:
+        name, version = crate["name"], crate.get("version")
+        if version is None or (new := find(name)) in (None, version):
+            continue
+        yield f"{name} {new} is on crates.io, and website/data/crates.toml has {version}. These lines have it too:"
+        for path in texts:
+            # Those that `write_pages` made have their source elsewhere.
+            if path.name in made_pages():
+                continue
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if any(m[1] == name and m[2] == version for m in VERSIONED.finditer(line)):
+                    yield f"  {path.relative_to(root)}:{number}: {line.strip()}"
+
+
+def made_pages():
+    return {file_name(source) for source in PAGES}
+
+
 def read_crates():
     return tomllib.loads((ROOT / "website/data/crates.toml").read_text(encoding="utf-8"))["crates"]
 
@@ -317,8 +361,10 @@ def main(argv):
             out, build = pathlib.Path(path), False
         case ["published"]:
             return report(list(unpublished(read_crates(), on_crates_io)))
+        case ["newest"]:
+            return report(list(outdated(ROOT, read_crates(), lambda name: newest(release.fetch_index(name)))))
         case _:
-            print("usage: website.py build [OUT] | check OUT | published", file=sys.stderr)
+            print("usage: website.py build [OUT] | check OUT | published | newest", file=sys.stderr)
             return 2
     if build:
         write_pages(ROOT)

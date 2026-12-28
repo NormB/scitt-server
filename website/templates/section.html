@@ -14,7 +14,7 @@
       <p class="lead">{{ section.description }}</p>
     </header>
     {{ <prose html={section.content} /> }}
-    {# The first visit, the same three cards as on the home page. #}
+    {# The first visit: the three cards of the home page's settings. #}
     {% set home = get_section(path="_index.md") %}
     <p class="path-title"><strong>New here?</strong> Start with these three pages, in order.</p>
     <ol class="path">

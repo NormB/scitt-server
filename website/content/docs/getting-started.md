@@ -1,22 +1,90 @@
 +++
-title = "Getting started"
-description = "A key for an issuer, a log whose policy admits it, and the service on your own machine."
-weight = 12
+title = "Get started"
+description = "Install two programs, register a statement about a file, check it, and see what happens when the file changes."
+weight = 11
 
 [extra]
 group = "start"
 +++
 
-This page makes a log and starts the service on one machine, with TLS. Work in
-an empty directory, and use the same one for the pages after it.
+This page shows the whole idea on one machine. You sign a
+[statement](@/docs/glossary.md#statement) about a file, a service writes it into a
+[log](@/docs/glossary.md#log) and gives you a [receipt](@/docs/glossary.md#receipt), and then
+you check the file. Do this once before you read anything else.
 
-Messages that go to standard error, such as the warning that the log has one operator
-key only, are left out here.
+You need Linux on x86_64 or aarch64 with `curl` and `jq`, `sudo` for the first step, and two terminals. `jq` picks
+parts out of JSON. On Debian and Ubuntu, `sudo apt-get install jq` installs it.
+Make a new, empty directory and run every command in it.
 
-## Make a key for an issuer
+After each command you see what it prints. There, `<words>` stand for text that is different on
+your machine, and `…` for lines that are left out here.
 
-An issuer is whoever signs statements. This one signs with ML-DSA-65, a
-[post-quantum](@/docs/post-quantum.md) algorithm:
+## 1. Install the programs
+
+`scitt-server` is the service that keeps the log. `scitt-client` signs, registers and checks.
+
+Download both, and compare them with their checksums:
+
+<!-- docs-test: system -->
+```sh
+url=https://github.com/NormB/scitt-server/releases/download
+cpu=$(uname -m)-unknown-linux-musl
+curl -fsSLO $url/scitt-server-v0.2.2/scitt-server-0.2.2-$cpu.tar.gz
+curl -fsSLO $url/scitt-client-v0.2.2/scitt-client-0.2.2-$cpu.tar.gz
+curl -fsSL $url/scitt-server-v0.2.2/SHA256SUMS $url/scitt-client-v0.2.2/SHA256SUMS \
+  | sha256sum -c --ignore-missing
+```
+
+```text
+scitt-server-0.2.2-<cpu>-unknown-linux-musl.tar.gz: OK
+scitt-client-0.2.2-<cpu>-unknown-linux-musl.tar.gz: OK
+```
+
+`OK` means that the download is complete. It does not show who made the programs, because the list
+comes from the same place. For that, each archive also has a signature. If you have the
+[GitHub CLI](https://cli.github.com/) and are logged in with `gh auth login`, check it with the next command.
+Without an account, [cosign](@/docs/install.md#check-without-an-account) checks the same. For this try you can
+also go on without:
+
+<!-- docs-test: system -->
+```sh
+for file in scitt-*.tar.gz; do
+  gh attestation verify "$file" --repo NormB/scitt-server \
+    --signer-workflow NormB/scitt-server/.github/workflows/release.yml >/dev/null \
+    && echo "$file: made by the project"
+done
+```
+
+```text
+scitt-client-0.2.2-<cpu>-unknown-linux-musl.tar.gz: made by the project
+scitt-server-0.2.2-<cpu>-unknown-linux-musl.tar.gz: made by the project
+```
+
+Now unpack and install them:
+
+<!-- docs-test: system -->
+```sh
+cpu=$(uname -m)-unknown-linux-musl
+tar -xzf scitt-server-0.2.2-$cpu.tar.gz
+tar -xzf scitt-client-0.2.2-$cpu.tar.gz
+sudo install scitt-server-0.2.2-$cpu/scitt-server \
+  scitt-client-0.2.2-$cpu/scitt-client /usr/local/bin/
+scitt-server --version
+scitt-client --version
+```
+
+```text
+scitt-server 0.2.2
+scitt-client 0.2.2
+```
+
+The two archives and the two directories that `tar` made can go now. On another system, or to build
+the programs yourself, see [install](@/docs/install.md). Without `sudo`, copy the two programs into a directory of
+your own that is in your `PATH`.
+
+## 2. Make your key
+
+You sign with a private key, and others check your signature with the public one:
 
 ```sh
 scitt-client keygen --out issuer.pem
@@ -37,26 +105,27 @@ scitt-client keygen --out issuer.pem
 }
 ```
 
-`issuer.pem` is the private key, readable by you only and not encrypted. The
-service needs `issuer.pem.pub`.
+`issuer.pem` is the private key: never give it away. `issuer.pem.pub` is the public key, for
+everybody. An [issuer](@/docs/glossary.md#issuer) is whoever signs a statement, so here that is
+you.
 
-## Make a certificate
+## 3. Make a log
 
-For this first try you make one yourself, for the name `localhost`:
+The client talks to the service over HTTPS, so the service needs a certificate. This command
+makes one that is good for a try on your own machine:
 
 ```sh
 scitt-server cert create --name localhost --dir ./tls >/dev/null
 ```
 
-`tls/ml-dsa-cert.pem` and `tls/ml-dsa-key.pem` are for the service, and `tls/ca.pem` is for its
-clients. `tls/cert.pem` and `tls/key.pem` are a classical pair, for clients without ML-DSA.
+It prints nothing here, and makes five files in `tls/`:
 
-TLS is worth it on one machine too: while the service is down, any local program can
-take its port and answer in its place. The certificate and the key exchange
-are post-quantum here (ML-DSA, FIPS 204, and ML-KEM, FIPS 203). [TLS](@/docs/tls.md) has
-more, also for a service that others reach.
+- `ca.pem` tells the client which certificates to trust. You need it in step 5.
+- `ml-dsa-cert.pem` and `ml-dsa-key.pem` are the certificate of the service and its private key, for programs
+  that know the newer signatures, as `scitt-client` does. Step 4 uses them.
+- `cert.pem` and `key.pem` are the same for older programs. You do not need them here.
 
-## Make a log
+Now make the log, and say who may write into it:
 
 ```sh
 scitt-server init --data ./log --url https://localhost:8443 \
@@ -66,50 +135,29 @@ scitt-server init --data ./log --url https://localhost:8443 \
 ```text
 log:         https://localhost:8443
 receipt key: <thumbprint>
+Give ./log/receipt-public-key.pem to those who check receipts,
 …
+Move ./log/operator-key.pem off this machine and keep it. <more text>
+…
+Start the service with its certificate and the key of that:
+scitt-server serve --data ./log --tls-cert FILE --tls-key FILE
 …
 ```
 
-- The receipts are signed with ML-DSA-65. `--algorithm ml-dsa-87` takes the larger
-  one.
-- `--issuer` names who may register, and with which key. It can be repeated.
-- Decide now whether a statement may ever be [removed](@/docs/policy.md#removal):
-  without `--allow-removal` the log can never do it.
-- The URL is also the name of the log in its receipts, for ever. `--name` gives
-  it another one.
+`--issuer` takes a name and a public key. From now on, whoever signs with your key can register
+statements in the name `https://issuer.example`. That name is made up, and nobody opens it as an
+address. For real use, take an address that belongs to you.
 
-The directory now has:
+The rest of the text is advice for a real service. For this try:
 
-```sh
-ls log
-```
+- **The command `scitt-server serve` that it prints is not complete.** `FILE` stands for a file of yours.
+  Step 4 has the command with your files.
+- **Leave `operator-key.pem` where it is.** Whoever has it can change who may register, so a real
+  service does not keep it. The [next page](@/docs/first-statement.md#put-the-operator-key-away) moves it.
+- **Two warnings** are about the anchor file and about one operator key. Nothing is wrong.
+  [Backup](@/docs/backup.md) and [keys](@/docs/keys.md) explain them.
 
-```text
-checkpoint-key.pem
-checkpoint-public-keys.txt
-lock
-log.sqlite
-operator-key.pem
-operator-public-key.pem
-receipt-key.pem
-receipt-public-key.pem
-```
-
-Beside it is `log.anchor`, the [anchor file](@/docs/backup.md#the-anchor-file).
-[Keys](@/docs/keys.md) says what each key is for.
-
-## Take the operator key away
-
-Whoever has the operator key can change who may register. The service does not
-need it. In real use it goes to another machine; here, out of the directory:
-
-```sh
-mv log/operator-key.pem operator-key.pem
-```
-
-## Start the service
-
-Leave it running, and use a second terminal for what follows:
+## 4. Start the service
 
 <!-- docs-test: background listening on -->
 ```sh
@@ -118,27 +166,190 @@ scitt-server serve --data ./log \
 ```
 
 ```text
+…
 log:         https://localhost:8443, 2 entries
+checked:     every entry
 receipt key: <thumbprint>
-limit:       12000 requests a minute from one address
 …
 listening on 127.0.0.1:8443, https
 ```
 
-The two entries are the policy and the keys of the service. The [limits](@/docs/limits.md)
-are for each client. If port 8443 is
-taken, use another one here and in `init`.
+What is left out here are three limits, the certificate, and two notes that matter for a real service only:
+the anchor file again, and `CLIENT LIMITS`, about a proxy. Nothing is wrong as long as the program keeps
+running after `listening on`.
 
-`curl` can ask it if its TLS library has ML-KEM. OpenSSL has it from 3.5 on, as in
-Ubuntu 26.04 and Debian 13. With an older one, leave out the steps with `curl`: the
-client has its own.
+There are 2 entries already. The service wrote them itself: who may register, and the list of its keys.
+
+It does not give the prompt back. Leave it, open the second terminal, and go to the same directory
+there.
+
+## 5. Sign a file and register it
+
+Take any file. Here it is a new one with one line:
 
 ```sh
-curl -sS --cacert tls/ca.pem https://localhost:8443/ | head -n 1
+echo "the content of version 2.1" > release.txt
+scitt-client sign --key issuer.pem --issuer https://issuer.example \
+  --subject urn:example:release:2.1 --out release.statement release.txt
 ```
 
 ```text
-scitt-server: a SCITT transparency service
+{
+…
+  "digest": {
+    "algorithm": "sha-256",
+    "hex": "<digest>"
+  },
+…
+  "result": "ok",
+  "statement": "release.statement",
+  "subject": "urn:example:release:2.1",
+  "warnings": []
+}
 ```
 
-Next: [register your first statement](@/docs/first-statement.md).
+The statement says: "I, `https://issuer.example`, sign that `urn:example:release:2.1` is the file
+with this [digest](@/docs/glossary.md#digest)". A digest is a fingerprint of the file. The file
+itself is not in the statement, and nothing was sent yet.
+
+**The subject is a name that you choose.** Any text works here, and the operator of another log may ask for a
+certain beginning. Take one that only you would use, such as an address of your own with the version, `https://example.com/tool/2.1`. Others search the log by
+it, so keep to one form. It stays public for ever: put no name of a person into it.
+
+Now send the statement to the service:
+
+```sh
+scitt-client register --url https://localhost:8443 --ca tls/ca.pem \
+  --service-key log/receipt-public-key.pem --out release.receipt release.statement
+```
+
+```text
+{
+…
+  "not_proven": [
+…
+  ],
+  "proven": [
+…
+  "receipt": "release.receipt",
+  "result": "ok",
+…
+}
+```
+
+**`"result": "ok"` is what counts.** The list `not_proven` is no failure. It says what a receipt cannot
+show at all, for example that your statement is true, or what is checked only in step 6. The
+[next page](@/docs/first-statement.md#the-receipt) goes through it.
+
+The service wrote the statement into its log. Its answer was the receipt, which the client
+checked and saved as `release.receipt`. Here you are both sides. In real use somebody else runs
+the service, so that nobody has to take your word alone.
+
+`--ca` tells the client to trust the certificate that you made. `--service-key` is the public key
+that receipts are checked with. You run the service yourself, so you take the key from its
+directory. The operator of another service has to give it to you.
+
+## 6. Check the file
+
+This needs the file, the statement, the receipt and two public keys: yours, and that of the service. It needs no service and no
+network:
+
+```sh
+scitt-client verify --statement release.statement --issuer-key issuer.pem.pub \
+  --file release.txt --receipt release.receipt \
+  --service-key log/receipt-public-key.pem > check.json \
+  && jq -r '.proven[].text' check.json
+```
+
+```text
+The holder of the issuer key that you gave signed this statement.
+The file is, byte for byte, the one that the statement is about.
+The holder of the service key that you gave signed a log with this statement in it.
+```
+
+`verify` writes a long answer in JSON, here into `check.json`, and `jq` shows what it has proven. The first line
+is about the signature, the second about the file, and the third about the log.
+
+**It checks only what you give it.** Without `--receipt` and `--service-key` the third line is missing. The exit
+status is still 0, because everything that you asked for is proven. So a script always has to give all of
+these options, and then the exit status is enough.
+
+## 7. Change the file, and check again
+
+<!-- docs-test: both -->
+```sh
+echo "one more line" >> release.txt
+scitt-client verify --statement release.statement --issuer-key issuer.pem.pub \
+  --file release.txt --receipt release.receipt \
+  --service-key log/receipt-public-key.pem > check.json \
+  && jq -r '.proven[].text' check.json
+echo "exit status: $?"
+```
+
+```text
+scitt-client verify: release.txt is not the file of this statement
+exit status: 4
+```
+
+Nothing is proven, and the exit status is not 0. One changed byte is enough. For the program a changed file
+and a wrong file are the same: it knows only that this file has another fingerprint than the one that was
+signed. If you ever see this message, do not use the file, and get it again.
+
+To make the new file
+pass, somebody needs your private key and a new statement. That statement would be one more entry
+in the log, where everybody can see it.
+
+Put the old content back, and the check is good again:
+
+```sh
+echo "the content of version 2.1" > release.txt
+scitt-client verify --statement release.statement --issuer-key issuer.pem.pub \
+  --file release.txt --receipt release.receipt \
+  --service-key log/receipt-public-key.pem > check.json \
+  && jq -r '.proven[].text' check.json
+```
+
+```text
+The holder of the issuer key that you gave signed this statement.
+The file is, byte for byte, the one that the statement is about.
+The holder of the service key that you gave signed a log with this statement in it.
+```
+
+## Give the file to others
+
+Whoever gets `release.txt` also needs the statement, the receipt and the two public keys. **Do not send the keys
+only in the same parcel.** Somebody who swaps the file could swap the statement and the keys too, and every
+check would pass. Put your key where people know that it is yours, for example on your website. They get the key
+of the service from its operator. [Where a receiver gets the keys](@/docs/first-statement.md#keys-for-others)
+shows how to compare them.
+
+| File | What it is | Who gets it |
+|---|---|---|
+| `release.statement`, `release.receipt` | The statement and its receipt | Everybody who gets the file |
+| `issuer.pem.pub` | Your public key | Everybody, from you |
+| `log/receipt-public-key.pem` | The public key of the service | Everybody, from the operator |
+| `issuer.pem` | Your private key | Nobody |
+| `log/`, `log.anchor` | The log with its keys, and a file that shows if the log is an old copy | Nobody |
+| `tls/` | The certificate and its keys | `tls/ca.pem` goes to clients, the rest to nobody |
+
+The next page goes on with these files and with the running service. When you have finished, stop
+the service with Ctrl-C and delete the directory.
+
+## If it does not work
+
+Look for your message here, or in [when something goes wrong](@/docs/errors.md):
+
+- [`command not found`](@/docs/errors.md#command-not-found)
+- [`is there already, and no file is written over`](@/docs/errors.md#exists)
+- [`Address in use`](@/docs/errors.md#address-in-use)
+- [`Connection refused`](@/docs/errors.md#connection-refused)
+- [`invalid peer certificate: UnknownIssuer`](@/docs/errors.md#unknown-issuer)
+- [`failed to lookup address information`](@/docs/errors.md#no-such-host): the name in `--url` is wrong
+- [`the URL of the service has a wrong form`](@/docs/errors.md#url-form)
+- [`there are bytes after the item`](@/docs/errors.md#not-a-statement): the file is no statement
+
+## Next
+
+- [Look inside your first statement](@/docs/first-statement.md): what is proven, and what is not.
+- [Run it under systemd](@/docs/systemd.md): a service that others can use.
+- [Glossary](@/docs/glossary.md): each word of these pages in two or three sentences.

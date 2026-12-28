@@ -1,11 +1,15 @@
 +++
 title = "Upgrade from 0.1.0"
 description = "Every change that can break something, what to do about it, and the way back."
-weight = 39
+weight = 40
 
 [extra]
 group = "how-to"
 +++
+
+You need this page only if you have a log or a program from version 0.1.0. `scitt-server --version` shows it.
+From 0.2.0 or 0.2.1 to 0.2.2 it is enough to [install the new program](@/docs/install.md) and to start the
+service again.
 
 A log made with 0.1.0 opens in 0.2.0. Some options and outputs are different, so read the first
 two tables before you replace the program.
@@ -84,3 +88,8 @@ never go on as the log.
 
 A log made with 0.1.0-alpha.3 opens. One with a text in `runs_until` of its policy that is no
 date is refused. A log made with an older alpha does not open.
+
+## Next
+
+- [Get started](@/docs/getting-started.md) shows the commands as they are now.
+- [Changelog](@/docs/changelog.md): what each version changed.
