@@ -11,7 +11,7 @@ use scitt::tree::Hash;
 
 use super::{Evidence, EvidenceKind};
 use crate::Error;
-use crate::store::{configure, move_to_database};
+use crate::store::{configure, move_to_database, open_file};
 
 /// Marks a file as the state of a witness.
 const APPLICATION_ID: i32 = 0x7769_746e;
@@ -84,8 +84,7 @@ impl Store {
 
     /// Opens the state. A file that is missing is an error: it is not made.
     pub(super) fn open(path: &Path) -> Result<Self, Error> {
-        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let db = Connection::open_with_flags(path, flags)?;
+        let db = open_file(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         check_format(&db)?;
         configure(&db)?;
         // A process that was killed may have left a state that it had not
@@ -221,8 +220,7 @@ impl Store {
 
 /// Reads the evidence. The witness can run meanwhile.
 pub(super) fn evidence(path: &Path) -> Result<Vec<Evidence>, Error> {
-    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let db = Connection::open_with_flags(path, flags)?;
+    let db = open_file(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     check_format(&db)?;
     let mut found = Vec::new();
     for (kind, sql) in [

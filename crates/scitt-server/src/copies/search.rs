@@ -172,7 +172,7 @@ pub fn search(
     mut each: impl FnMut(&Found) -> std::io::Result<()>,
 ) -> Result<SearchedCopy, Error> {
     let path = directory.join(files::COPY);
-    if !path.is_file() {
+    if !files::is_file(&path)? {
         return Err(Error::new(format!("{}: there is no copy of a log", directory.display())));
     }
     let db = copy::open_to_read(&path)?;

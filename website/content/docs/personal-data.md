@@ -33,6 +33,21 @@ a log can announce for later. Whoever has a copy keeps it in any case.
   a date of birth: whoever tries all of them finds it.
 - **The bare digest of a record about a person,** such as a recording of a call. It
   names that record for ever.
+- **The name of a file,** if it was made from a number, a name or a time. Many telephone
+  systems name recordings like that.
+- **A UUID with a time in it.** Those of the versions 1, 6 and 7 hold the time at which
+  they were made, and those of version 8 can. For a call, that is when it began. Take
+  random ones, of version 4: the first digit of the third group is then a 4
+  ([RFC 9562](https://www.rfc-editor.org/rfc/rfc9562.html)).
+
+`scitt-client` 0.2 signs any subject that you give it. From 0.3 on, `sign` refuses one
+that looks like a telephone number, an email address or a SIP address, unless you allow
+it. It cannot find a name.
+
+**The entry has a time of its own,** which you cannot leave out. Even with a random
+subject and digest it says that something happened at about that time. If that is too
+much, register later, or many records at once: one statement about a file with all their
+digests.
 
 ## What the sources say
 
@@ -54,8 +69,8 @@ Other countries have rules of their own.
 1. **Name things, not people:** a release, an artifact, a number of a record that says
    nothing by itself.
 2. **If the record is about a person, register the digest of a file that has a long
-   random number in it,** and keep that file elsewhere. Once you delete the file and the
-   number, nobody can connect the digest with the person by trying.
+   random number in it,** 32 random bytes, and keep that file elsewhere. Once you delete
+   the file and the number, nobody can connect the digest with the person by trying.
 3. **Decide who can reach the log.** Who may register is in its
    [policy](@/docs/policy.md). Who may read is not: a log for a closed group belongs
    into a network that only the group can reach.

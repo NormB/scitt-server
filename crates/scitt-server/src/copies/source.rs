@@ -58,14 +58,14 @@ impl Source {
         }
         let directory = Path::new(from);
         let copy = directory.join(files::COPY);
-        if copy.is_file() {
+        if files::is_file(&copy)? {
             return super::copy::open_to_read(&copy).map(Self::Database);
         }
         let export = directory.join(LOG);
         if export.is_dir() {
             return Ok(Self::Files(export));
         }
-        if directory.join(files::DATABASE).is_file() {
+        if files::is_file(&directory.join(files::DATABASE))? {
             return Err(Error::new(format!(
                 "{from} is the directory of a log. Checks of it need --data in place of --from"
             )));

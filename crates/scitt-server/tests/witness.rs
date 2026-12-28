@@ -324,7 +324,11 @@ fn a_damaged_state_stops_the_start() {
             },
             "it is not a file",
         ),
-        ("a file that nobody can read", &|| mode(&database, 0), "unable to open database file"),
+        (
+            "a file that nobody can read",
+            &|| mode(&database, 0),
+            "with the mode 0000, and this runs",
+        ),
         ("all pages but the first", &|| overwrite(4096), "the database is damaged: "),
         ("a hidden row", &hide, "the database is damaged: "),
         ("no table", &|| sql("DROP TABLE state"), "no such table: state"),

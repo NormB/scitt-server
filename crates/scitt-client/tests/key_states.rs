@@ -556,6 +556,27 @@ fn a_receipt_under_a_withdrawn_key_alone_proves_no_registration() {
     assert_eq!(ended.status, 0, "{ended:?}");
 }
 
+#[test]
+fn a_withdrawn_key_is_told_to_people_too() {
+    let service = Service::new();
+    service.second(withdrawn(SINCE, REASON));
+    let (ended, text) = service.place.verify_for_people(&[
+        "verify",
+        "--statement",
+        "statement",
+        "--issuer-key",
+        "key.pub",
+        "--receipt",
+        "receipt",
+        "--service-key",
+        "both.pem",
+        "--keys-statement",
+        "keys",
+    ]);
+    assert_eq!(end(&ended), (13, Some("withdrawn-key")), "{ended:?}");
+    assert!(text.starts_with("NOT OK: withdrawn-key\nissuer: https://issuer.example\n"), "{text}");
+}
+
 /// Status 11 says that every check passed. Here one did not.
 #[test]
 fn a_withdrawn_key_counts_more_than_a_classical_one() {

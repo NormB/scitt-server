@@ -175,10 +175,10 @@ distribution.
 beside it a list of its crates (SBOM, CycloneDX):
 
 ```sh
-gh release download scitt-server-v0.2.2 --repo NormB/scitt-server
+gh release download scitt-server-v0.3.0 --repo NormB/scitt-server
 sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf "scitt-server-0.2.2-$(uname -m)-unknown-linux-musl.tar.gz"
-sudo install "scitt-server-0.2.2-$(uname -m)-unknown-linux-musl/scitt-server" /usr/local/bin/
+tar -xzf "scitt-server-0.3.0-$(uname -m)-unknown-linux-musl.tar.gz"
+sudo install "scitt-server-0.3.0-$(uname -m)-unknown-linux-musl/scitt-server" /usr/local/bin/
 ```
 
 [Checking a release](https://github.com/NormB/scitt-server/blob/main/RELEASING.md#checking-a-release)
@@ -189,7 +189,7 @@ authorities, but no shell. It runs as the user 65532, or as the one that you nam
 directory `tls` has the certificate of the service and its key:
 
 ```sh
-IMAGE=ghcr.io/normb/scitt-server:0.2.2
+IMAGE=ghcr.io/normb/scitt-server:0.3.0
 mkdir data
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/data:/var/lib/scitt-server" \
   -v "$PWD/issuer.pem.pub:/issuer.pub:ro" "$IMAGE" \
@@ -437,6 +437,22 @@ hold, at the time of registration:
 - A statement has at most 4 certificates. They are public for ever, with the names in
   them.
 - Revocation is not checked.
+
+## Subjects of an issuer
+
+An issuer may use every subject, unless the policy says how its subjects have to
+begin. `init` and `policy next` take that by the name of the issuer:
+
+```sh
+scitt-server policy next --data ./log \
+  --subject-prefix https://issuer.example urn:example: > policy.json
+```
+
+Then sign and apply it like every policy. Another subject of this issuer is refused
+with status 400 and `subject`. The option can be there several times, and one of the
+starts is enough. `policy next` adds to those that are there: to take one away, edit
+`sub_prefixes` in the JSON. End a start with a separator, because `urn:example` also
+lets `urn:example2:x` in.
 
 ## Removal
 

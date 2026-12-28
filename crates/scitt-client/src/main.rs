@@ -23,17 +23,18 @@ mod proof;
 mod receipts;
 mod report;
 mod signer_command;
+mod subject;
 
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let command = arguments::read::<commands::Cli>().command;
-    let name = command.name();
+    let (name, form) = (command.name(), command.form());
     let ended = command.run();
     // Its standard output has the messages of the protocol, and nothing else.
     #[cfg(feature = "mcp")]
     if matches!(command, commands::Command::Mcp(_)) {
         return report::end_of_server(name, ended);
     }
-    report::print(name, ended)
+    report::print(name, form, ended)
 }

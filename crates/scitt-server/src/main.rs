@@ -26,7 +26,7 @@ use scitt::checkpoint::KeyLine;
 use scitt::key::{Algorithm, KeyType, PublicKey};
 use scitt_server::witness::{self, EvidenceKind, Witness, WitnessOptions};
 use scitt_server::{
-    Change, ClientLimits, ErrorKind, Filter, Found, KeyChanges, KeyState, MadeCertificates,
+    Change, ClientLimits, Error, ErrorKind, Filter, Found, KeyChanges, KeyState, MadeCertificates,
     Network, PolicyChanges, PublicLog, ReceiptKey, Service, Setup, Tls, Watch, WitnessAccess,
 };
 use signer_command::KeyOptions;
@@ -835,6 +835,12 @@ struct Issuers {
     /// says so.
     #[arg(long, num_args = 2, value_names = ["NAME", "CERTIFICATE_FILE"])]
     classical_issuer_root: Vec<String>,
+    /// How the subjects of an issuer have to begin: its name (`iss`) and the
+    /// start, for example urn:example: with a separator at the end. Can be
+    /// repeated, and one of them is enough. An issuer without any may use every
+    /// subject.
+    #[arg(long, num_args = 2, value_names = ["NAME", "PREFIX"])]
+    subject_prefix: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -1072,6 +1078,9 @@ fn init(
     for (name, root) in read_pairs(&issuers.classical_issuer_root, read_root)? {
         setup = setup.classical_issuer_root(&name, root);
     }
+    for [name, prefix] in issuers.subject_prefix.as_chunks::<2>().0 {
+        setup = setup.subject_prefix(name, prefix);
+    }
     scitt_server::init(data, &setup)?;
     let service = Service::open(data)?;
     let data = data.display();
@@ -1192,14 +1201,16 @@ fn read_pairs<T>(
 }
 
 fn read_public_key(file: &Path) -> Result<PublicKey, String> {
-    let pem = std::fs::read_to_string(file).map_err(|error| format!("{}: {error}", file.display()));
-    PublicKey::from_pem(&pem?).map_err(|error| format!("{}: {error}", file.display()))
+    let pem =
+        std::fs::read_to_string(file).map_err(|error| Error::file(file)(error).to_string())?;
+    PublicKey::from_pem(&pem).map_err(|error| format!("{}: {error}", file.display()))
 }
 
 /// Reads the one certificate in a PEM file.
 fn read_root(file: &Path) -> Result<TrustAnchor, String> {
     let of_file = |error: String| format!("{}: {error}", file.display());
-    let pem = std::fs::read_to_string(file).map_err(|error| of_file(error.to_string()))?;
+    let pem =
+        std::fs::read_to_string(file).map_err(|error| Error::file(file)(error).to_string())?;
     let found = certificate::read_pem(&pem).map_err(|error| of_file(error.to_string()))?;
     let [der] = found.as_slice() else {
         return Err(of_file("there is more than one certificate in it".to_owned()));
@@ -1208,7 +1219,7 @@ fn read_root(file: &Path) -> Result<TrustAnchor, String> {
 }
 
 fn read(path: &Path) -> Result<Vec<u8>, String> {
-    std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))
+    std::fs::read(path).map_err(|error| Error::file(path)(error).to_string())
 }
 
 fn next_policy(
@@ -1238,6 +1249,9 @@ fn next_policy(
     }
     for (name, root) in read_pairs(&issuers.classical_issuer_root, read_root)? {
         changes = changes.classical_issuer_root(&name, root);
+    }
+    for [name, prefix] in issuers.subject_prefix.as_chunks::<2>().0 {
+        changes = changes.subject_prefix(name, prefix);
     }
     let json = scitt_server::next_policy(data, &changes)?;
     let classical = scitt_server::classical_issuers(json.as_bytes())?;

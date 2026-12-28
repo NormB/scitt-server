@@ -21,7 +21,7 @@ signatures for years. Many services do not know ML-DSA yet:
 [Post-quantum](https://scitt-server.com/docs/post-quantum/) has more.
 
 ```sh
-cargo install --locked scitt-client@0.2.2
+cargo install --locked scitt-client@0.3.0
 ```
 
 The command is for Unix. Building it needs a C compiler, for the cryptographic
@@ -102,6 +102,36 @@ One that is interrupted can leave an empty file behind.
 and so is the digest. A digest of something that can be guessed, such as a
 name or a number, tells it to whoever tries. Sign a file that also holds 128
 random bits then.
+
+`sign` refuses a subject that looks like a telephone number, an email address or a
+SIP address, with status 3 and `personal-subject`. `--allow-personal-subject` takes
+it. This is a guess by the form of the text: it does not find a name, or a number
+that is written like any other.
+
+### Before you upgrade to 0.3
+
+`sign`, and the tool of `mcp` that registers, now refuse what looks personal. Nothing
+that is registered changes: `verify` takes such statements, `register` sends one that is
+signed already, and scitt-server refuses none of them.
+
+To see beforehand which of your subjects are of that kind, look in a copy of the log, which
+`scitt-server follow` makes:
+
+```sh
+scitt-server search --data ./copy | jq -r .subject | sort -u | grep -iE \
+  '@|%40|(tel|sips?|mailto)(:|%3a)|(\+|%2b)[1-9]|[0-9]{3}([-. ()]|%20)+[0-9]{3}([-. ()]|%20)+[0-9]{4}|^[0-9]{10,15}$'
+```
+
+This finds all of them, and some that are not refused, such as package URLs. To be sure
+of one, sign with it: `sign` sends nothing, and ends with status 3 if it refuses.
+
+| Refused, and harmless | Take |
+|---|---|
+| Nothing but 10 to 15 digits, such as `1234567890` or the number of a barcode. A date and time, such as `20261228101500`, is taken | A name before it: `urn:example:order:1234567890` |
+| Digits in groups of 3, 3 and 4, such as `urn:example:part:100-200-3000` | Other separators: `urn:example:part:100_200_3000` |
+| A user and a host, such as `deploy@build.example`. `git@` is taken | The host first: `build.example/deploy` |
+
+If a script has to go on with such subjects, give it `--allow-personal-subject`.
 
 ## Post-quantum
 
@@ -371,8 +401,16 @@ status 13, and says since when the key is in doubt.
 
 Every command but `mcp` prints one JSON object on standard output, with `result`: `ok`
 or `error`. An error also has `error`, a word, and `message`, a sentence that
-goes to standard error too. Characters outside ASCII are written as `\uXXXX`.
+goes to standard error too, and `help`, the address of a page that says what to do. If standard
+error is a terminal, that address is there as well, in a line of its own after the sentence.
+Characters outside ASCII are written as `\uXXXX`.
 No private key is ever printed. A wrong command line gives a text and no JSON.
+
+With `--text`, `register` and `verify` print a few lines for people in place of the JSON. The
+first one says what is proven, such as `Signed, registered and not changed.`, and names what was
+not checked because it was not given. If a check fails it is `NOT OK` with the word of `error`.
+After it come what the statement is about, and all that is proven and not proven. The status is the same, and so is standard error. A script should read the JSON,
+because a later version can word these lines in another way.
 
 | Status | Meaning |
 |---|---|
@@ -454,7 +492,7 @@ keys. Only the command reads what the statement says.
 
 ```toml
 [dependencies]
-scitt-client = { version = "0.2.2", default-features = false, features = ["aws-lc"] }
+scitt-client = { version = "0.3.0", default-features = false, features = ["aws-lc"] }
 ```
 
 Without the default features `cli` and `mcp` the command and its dependencies are left
@@ -477,7 +515,7 @@ A build has one cryptographic library, for the signatures and for TLS:
   the feature `openssl`:
 
   ```sh
-  cargo install --locked scitt-client@0.2.2 \
+  cargo install --locked scitt-client@0.3.0 \
     --no-default-features --features mcp,openssl
   ```
 

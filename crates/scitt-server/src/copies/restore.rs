@@ -79,7 +79,7 @@ pub fn restore(
 ) -> Result<Restored, Error> {
     let lock = WriteLock::take(directory)?;
     let path = directory.join(files::DATABASE);
-    let is_new = !path.is_file();
+    let is_new = !files::is_file(&path)?;
     if is_new {
         // SQLite would take it for a part of the new database.
         let old = directory.join(format!("{}-wal", files::DATABASE));

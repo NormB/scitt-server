@@ -12,6 +12,7 @@ use std::time::Instant;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use rusqlite::{Connection, OpenFlags, OptionalExtension as _, TransactionBehavior, params};
+use rustix::fs::{Access, access};
 use scitt::certificate::CertificatePath;
 use scitt::checkpoint::{Cosignature, KeyLine, SignedCheckpoint, VerifiedCheckpoint};
 use scitt::log_proof::LogProof;
@@ -1166,8 +1167,7 @@ pub(crate) fn checkpoint_of(db: &Connection, size: Option<u64>) -> Result<Option
 
 /// Opens a log to write to it. [`convert`] comes before the first write.
 pub(crate) fn open_to_write(path: &Path) -> Result<Connection, Error> {
-    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let db = Connection::open_with_flags(path, flags)?;
+    let db = open_file(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     check_format(&db)?;
     configure(&db)?;
     // A process that was killed may have left entries that it had not synced yet.
@@ -1212,10 +1212,19 @@ pub(crate) fn say_converted(from: i32) {
     );
 }
 
+/// Opens a database that is there. SQLite only says that it cannot, whatever the cause,
+/// and opens a file that it may not write to for reading. So the system is asked first.
+/// The file itself is not opened for that: to close it would end the locks of SQLite.
+pub(crate) fn open_file(path: &Path, flags: OpenFlags) -> Result<Connection, Error> {
+    let writes = flags.contains(OpenFlags::SQLITE_OPEN_READ_WRITE);
+    let needed = if writes { Access::READ_OK | Access::WRITE_OK } else { Access::READ_OK };
+    access(path, needed).map_err(|error| Error::file(path)(error.into()))?;
+    Ok(Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)?)
+}
+
 /// Opens a log to read it only. A service can run meanwhile.
 pub(crate) fn open_to_read(path: &Path) -> Result<Connection, Error> {
-    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let db = Connection::open_with_flags(path, flags)?;
+    let db = open_file(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     check_format(&db)?;
     Ok(db)
 }
