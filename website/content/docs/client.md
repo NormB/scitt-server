@@ -31,8 +31,9 @@ runs. A test runs them, and compares the tables with `scitt-client <command> --h
 
 ## In a script
 
-Every command prints one JSON object. `result` is `ok` or `error`. An error also has `error`, a word
-for programs, and `message`, a sentence that goes to standard error too. Warnings are in `warnings`.
+Every command prints one JSON object, unless you ask `register` or `verify` for `--text`. `result` is `ok` or `error`. An error also has `error`, a word
+for programs, `message`, a sentence that goes to standard error too, and `help`, the address of what to
+do. In a terminal that address is also a line after the sentence. Warnings are in `warnings`.
 The [exit status](#exit-status) says the same as a number, so a script needs no JSON to decide:
 
 ```sh
@@ -85,6 +86,7 @@ is sent.
 | `--signer-timeout` | `60` | The longest time for `--signer-command`, in seconds |
 | `--issuer` | Required | Who makes the statement, for example a URL of yours. Public for ever |
 | `--subject` | Required | What it is about, for example `urn:example:release:2.1`. Public for ever |
+| `--allow-personal-subject` | Off | Take a subject that looks like a telephone number, an [email address or a SIP address](@/docs/personal-data.md#what-to-keep-out). It is public for ever, too |
 | `--hash` | `sha-256` | `sha-256`, `sha-384` or `sha-512` |
 | `--digest` | None | The digest in place of a file, such as `sha-256:HEX`. Nobody compares it with anything |
 | `--certificates` | None | Your [certificate](@/docs/issuer-certificates.md) and those between it and the root, in one file. All are public for ever |
@@ -149,6 +151,7 @@ Registers a statement, checks the receipt, and only then saves it.
 | `--resume` | None | Send nothing, and fetch the receipt from the location that an earlier run printed |
 | `--algorithm` | None | With `--resume`: ask for a receipt under this algorithm, of a service that has several keys |
 | `--allow-classical-receipt` | Off | Take a receipt that is not signed with ML-DSA. Without it, nothing is sent unless `--service-key` has a key for ML-DSA |
+| `--text` | Off | Print a few lines for people in place of JSON. A script should read the JSON |
 | `--out` | Required | The file for the receipt |
 
 A statement that is in the log already gets no second entry, so this does no harm twice:
@@ -234,6 +237,7 @@ prints what is proven and what is not.
 | `--allow-classical-signatures` | Off | Let signatures count that are not ML-DSA, of the issuer and of services |
 | `--allow-nonconforming` | Off | Take a statement that breaks a rule of RFC 9943. The output names the rule |
 | `--require-post-quantum` | Off | Does nothing: this is the default now |
+| `--text` | Off | Print a few lines for people in place of JSON. A script should read the JSON |
 
 A statement with its receipt, and what is proven:
 
@@ -312,6 +316,7 @@ register its own. It speaks the Model Context Protocol on standard input and out
 | `--allow-register` | Off | Let the agent sign statements in your name and register them. **An entry is for ever** |
 | `--issuer` | None | Your name in these statements |
 | `--allow-subject` | None | How the subject of such a statement has to begin. Can be repeated |
+| `--allow-personal-subject` | Off | Let the agent take a subject that looks like a telephone number, an email address or a SIP address |
 | `--statements-dir` | None | Where the registered statements are kept, each with its receipt |
 | `--max-entries` | `10` | The most statements that are sent until the program ends |
 | `--timeout` | `45` | The longest time for one registration, in seconds. Many programs give up after 60 |

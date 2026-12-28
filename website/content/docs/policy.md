@@ -106,11 +106,11 @@ scitt-client register --url https://localhost:8443 --ca tls/ca.pem \
 ## Limit an issuer
 
 A team that builds one product does not need to write about others. `sub_prefixes` says how the subject of
-each of its statements has to begin. There is no option for it, so change the JSON:
+each of its statements has to begin, and `--subject-prefix` sets it:
 
 ```sh
-scitt-server policy next --data ./log |
-  jq '(.issuers[] | select(.iss == "https://new.example")).sub_prefixes = ["urn:example:build:"]' > limited.json
+scitt-server policy next --data ./log \
+  --subject-prefix https://new.example urn:example:build: > limited.json
 scitt-server policy sign --key operator-key.pem --out limited.cose limited.json | grep subjects
 ```
 
@@ -118,7 +118,11 @@ scitt-server policy sign --key operator-key.pem --out limited.cose limited.json 
     subjects that start with ["urn:example:build:"]
 ```
 
-Then apply it as in step 3. End the text with a separator such as `:` or `/`.
+Then apply it as in step 3. Any other subject of this issuer is then refused with status 400 and `subject`.
+
+- End the text with a separator such as `:` or `/`.
+- The option can be there several times, and one of the texts is enough. `init` takes it too.
+- `policy next` adds to those that are there. To take one away, edit `sub_prefixes` in the JSON.
 
 ## Remove an issuer
 

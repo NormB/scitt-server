@@ -13,8 +13,9 @@ that causes the error on purpose. These commands use the files and the running s
 
 ## Read the message
 
-- **`scitt-client`** prints an answer in JSON and then, as the last line, one sentence. The
-  sentence is on standard error. In the JSON, `error` has one word for programs. The
+- **`scitt-client`** prints an answer in JSON and one sentence, which is on standard error. In the JSON, `error` has one word for programs, and `help` the address
+  of the part of this page that has the word. In a terminal that address is also the line after the
+  sentence: `help: https://scitt-server.com/docs/errors/#status-4`. The
   [exit status](@/docs/client.md#exit-status) says what kind of error it is: `echo $?` shows it.
 - **`scitt-server`** prints one sentence as its last line, and ends with the status 1. The lines
   before it are warnings. [Monitoring](@/docs/monitoring.md#what-it-says) explains them.

@@ -11,6 +11,8 @@ You registered a statement and checked it. This page opens the files, so that yo
 can rely on. It goes on from [get started](@/docs/getting-started.md): the service runs, and you
 are in the same directory.
 
+The commands use `jq`, which picks parts out of JSON. On Debian and Ubuntu, `sudo apt-get update && sudo apt-get install jq` installs it.
+
 ## The statement
 
 ```sh
