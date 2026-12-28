@@ -13,7 +13,7 @@ This page shows the whole idea on one machine. You sign a
 you check the file. Do this once before you read anything else.
 
 You need Linux on x86_64 or aarch64 with `curl` and `jq`, `sudo` for the first step, and two terminals. `jq` picks
-parts out of JSON. On Debian and Ubuntu, `sudo apt-get install jq` installs it.
+parts out of JSON. On Debian and Ubuntu, `sudo apt-get update && sudo apt-get install jq` installs it.
 Make a new, empty directory and run every command in it.
 
 After each command you see what it prints. There, `<words>` stand for text that is different on

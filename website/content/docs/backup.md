@@ -47,7 +47,8 @@ cp -a log/*.pem log/checkpoint-public-keys.txt key-backup/
 | `receipt-key.pem` | The service does not start. The operator can [name a new one](@/docs/change-keys.md) |
 | `operator-key.pem`, which you [took off the server](@/docs/first-statement.md#put-the-operator-key-away) | Nobody can change who may register, unless the log has [several operators](@/docs/keys.md#several-operators) |
 
-Save them again after each [change of the keys](@/docs/change-keys.md).
+Save them again after each [change of the keys](@/docs/change-keys.md). Under systemd the keys belong to
+another user, and [the command is another one](@/docs/systemd.md#save-the-keys-once).
 
 ## Restore it
 
@@ -58,7 +59,8 @@ Say that the disk of the log is broken. Here, stop the service and move the log 
 mv log broken
 ```
 
-Put the copy in its place, add the keys and start the service as always:
+Put the copy in its place, add the keys and start the service as always. Under systemd, use
+[these commands](@/docs/systemd.md#put-a-backup-back):
 
 ```sh
 cp -a copy log
