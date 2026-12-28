@@ -20,6 +20,11 @@ Over a rate the answer is 429, and `Retry-After` says how many seconds to wait.
 `scitt-client` waits and tries again by itself. After a minute of silence a client can use
 the whole number at once. `scitt-server witness serve` has the limit of connections only.
 
+From 0.2.2 on, one address also has at most a quarter of the memory for answers over 64 KiB,
+such as those with 256 statements: 128 MiB of 512. One answer more is 503 with `Retry-After`.
+This has no option. A [copy](@/docs/copies.md) of a log asks for 8 such answers at once, which
+are 96 MiB if each statement has the 48 KiB that `init` allows, so it does not reach this.
+
 ## Set your own
 
 Each limit is a number or `none`. One network or one issuer can have another number than the

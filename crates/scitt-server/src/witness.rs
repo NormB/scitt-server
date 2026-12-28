@@ -822,9 +822,10 @@ impl Site for Witness {
         if path == "/" {
             return http::respond(StatusCode::OK, NOTE, shared.site.start_page.clone());
         }
+        let client = shared.client(&request);
         if is_checkpoint {
             return shared
-                .with_storage(move |witness| {
+                .with_storage(client, move |witness| {
                     Ok(match witness.last_checkpoint(&path)? {
                         Some(note) => http::log_file(NOTE, note, false),
                         None => Self::refuse(not_found(
@@ -838,7 +839,9 @@ impl Site for Witness {
             return decision_answer(&Decision::TooLong);
         }
         match http::read_body(request, MAX_REQUEST_LEN, shared.read_time).await {
-            Ok(body) => shared.with_storage(move |witness| witness.add_checkpoint(&body)).await,
+            Ok(body) => {
+                shared.with_storage(client, move |witness| witness.add_checkpoint(&body)).await
+            }
             Err(Unread::TooLong) => decision_answer(&Decision::TooLong),
             Err(Unread::Broken) => refuse(400, "form", "the request has no whole body\n"),
             Err(Unread::Late) => refuse(408, "time", "the request did not arrive in time\n"),

@@ -107,7 +107,7 @@ after it can change. No error repeats a part of the request.
 | `time` | 408 | Request Timeout | The statement did not arrive within 10 seconds |
 | `rate` | 429 | Too Many Requests | This address or this issuer is over its [limit](@/docs/limits.md). Try again after `Retry-After` |
 | `storage` | 500 | Internal Server Error | The log failed, and the statement may or may not be in it. The service stops |
-| `queue` | 503 | Service Unavailable | Too many requests wait. Try again after `Retry-After` |
+| `queue` | 503 | Service Unavailable | Too many requests wait, or too many long answers are not sent yet. Try again after `Retry-After` |
 | `read-only` | 503 | Service Unavailable | The disk is almost full, or the [anchor file](@/docs/backup.md) does not confirm the log |
 
 Other rules of the hash-only form are 400 `Rejected` too: `hash-algorithm`,

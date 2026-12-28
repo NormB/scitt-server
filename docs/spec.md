@@ -1008,13 +1008,13 @@ Source of all: Own. SCRAPI 5.3 leaves the limits to the service.
 The numbers were measured with ML-DSA-65 ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final))
 on a 14-core arm64 at 2.6 GHz.
 
-- **Every limit is the operator's choice:** a number up to 4,294,967,295, or `none`. 0 is
-  refused. The start MUST print the limits that hold, and the metrics MUST show them; `none`
-  is no reason for a warning. `--requests-per-minute NETWORK=NUMBER` is for each address of
-  a network, where the smallest network counts, and `--entries-per-minute ISSUER=NUMBER` is
-  for one issuer. Two limits for the same one stop the start, also if a network is written
-  in two ways. A limit without effect gives a warning: for an issuer that the policy does
-  not have, or for this machine.
+- **Every limit of the table is the operator's choice:** a number up to 4,294,967,295, or
+  `none`. 0 is refused. The start MUST print the limits that hold, and the metrics MUST show
+  them; `none` is no reason for a warning. `--requests-per-minute NETWORK=NUMBER` is for
+  each address of a network, where the smallest network counts, and
+  `--entries-per-minute ISSUER=NUMBER` is for one issuer. Two limits for the same one stop
+  the start, also if a network is written in two ways. A limit without effect gives a
+  warning: for an issuer that the policy does not have, or for this machine.
 - **A number a minute.** Who used nothing for a minute can use the whole number at once;
   after that it comes back evenly. So at most twice the number is taken in any minute. A
   refused request is not counted, so asking too early does not make the wait longer.
@@ -1032,6 +1032,13 @@ on a 14-core arm64 at 2.6 GHz.
   over the limit, by fewer than the queue has places; the issuer then waits longer.
 - **Connections.** One over the limit is closed at once, without an answer: nothing is read
   and no key is exchanged. It counts from its start, before TLS.
+- **Long answers.** The answers over 64 KiB that are not sent yet can have 512 MiB in all,
+  and those for one address MUST NOT have more than a quarter of that, so that one address
+  cannot keep others from reading the log. An answer counts from the time on when it is
+  ready until it is sent or its connection ends. One more is 503 with the word `queue`. One
+  that is longer than the share alone is given if the address has no other. This has no
+  option. The commands of section 23 ask for 8 bundles of statements at once, which are
+  96 MiB with statements of 48 KiB, the limit of the first policy, and so have room.
 - **A proxy in front.** The operator names it by its address, or a pool of them by the
   network. A request from it counts for the last address in `X-Forwarded-For` that is not
   one of such a proxy. The proxy has to add the address of its client itself. If there is
@@ -1046,9 +1053,9 @@ on a 14-core arm64 at 2.6 GHz.
 - **Memory.** What addresses asked for is in a table of 65,536 places (2 MiB) that never
   grows. When there is no free place for a new address, it gets that of the one that used
   the least among 8, and that one starts again with its whole number. So too many addresses
-  weaken the limit and shut nobody out. The metrics count this. For connections there is
-  one number for each address that has one open, and for issuers never more than the policy
-  has. A restart forgets all.
+  weaken the limit and shut nobody out. The metrics count this. For connections and for long
+  answers there is one number for each address that has one, and for issuers never more than
+  the policy has. A restart forgets all.
 - **What the client reads.** The body is that of SRV-407 with the word `rate`. The
   sentence gives the limit and says whether it is that of an address or of an issuer.
 - **What this does not stop:** a client with many addresses or a large IPv6 network, and a flood that fills the
@@ -1067,7 +1074,7 @@ on a 14-core arm64 at 2.6 GHz.
 | SRV-415 | The option `--allow-classical-tls` adds secp256r1, secp384r1 and TLS 1.2. It MUST be logged as a warning at every start and MUST show in the metrics. The metrics MUST count connections as post-quantum, classical, and refused for want of ML-KEM. | Own (D19): a weaker choice is named and visible | Own test of each count |
 | SRV-416 | On plain HTTP the start MUST say that the service cannot see whether the proxy in front of it uses ML-KEM, and the documentation MUST say that this is then the operator's task. The service MUST NOT take a header of the proxy as proof. | Own (D19) | Own test; the documentation: review |
 | SRV-417 | The documentation MUST list what stays classical and why. It MUST say that, as far as the project knows, no public authority issues certificates with ML-DSA; that ML-DSA in TLS has no RFC yet, only [draft-ietf-tls-mldsa](https://datatracker.ietf.org/doc/draft-ietf-tls-mldsa/); and that a client which trusts a classical authority too can be led to another server by somebody who can break its signatures. | Own (D19, D24) | Review |
-| SRV-411 | Time to read a request, number of connections, length of the queue and memory for answers that are not sent yet MUST be limited. The operator can set the number of connections (`--max-connections`) and the length of the queue (`--max-waiting`), 4,096 each by default. Registrations MUST have three quarters of the queue at most, so that they never keep others from reading. The connections of each address MUST be limited too, as section 13.1.1 says, unless the operator chose `none`. A connection on which no request comes for 10 seconds MUST be closed, also after an answer. | SCRAPI 4.4.1.1; Own | Own tests: a slow sender; a client that does not read, while another waits for its place; one request more than the queue has room for; a long answer more than the memory has room for; an idle connection; one address with too many |
+| SRV-411 | Time to read a request, number of connections, length of the queue and memory for answers that are not sent yet MUST be limited. The operator can set the number of connections (`--max-connections`) and the length of the queue (`--max-waiting`), 4,096 each by default. Registrations MUST have three quarters of the queue at most, so that they never keep others from reading. The connections of each address MUST be limited too, as section 13.1.1 says, unless the operator chose `none`, and so MUST the memory for its long answers. A connection on which no request comes for 10 seconds MUST be closed, also after an answer. | SCRAPI 4.4.1.1; Own | Own tests: a slow sender; a client that does not read, while another waits for its place; one request more than the queue has room for; a long answer more than the memory has room for; an idle connection; one address with too many; one address that has all the long answers it can, while another copies the log; each way in which a long answer ends |
 | SRV-418 | `cert create` MUST make a certificate for the names and IP addresses that it gets, for a first try or a private network, for 90 days if nothing else is asked and never for more than 397. An authority made for it alone MUST sign it, and the private key of that authority MUST NOT be written anywhere: clients trust the authority, and whoever steals the key of the service must not be able to make another certificate for them. Each private key of the service MUST be readable by its owner alone, and no file MUST be written over. A directory in which others can write MUST be refused. The authorities of the two certificates have the same name. The program MUST say how to renew. It makes two such certificates, one with ML-DSA-65 and one with ECDSA and P-256, unless `--algorithm` asks for one of them. The program MUST say which of them are post-quantum (FIPS 204) and which classical. The certificates MUST be readable by everybody that the umask lets in, because clients can be other users. | Own (D22) | Own tests: right and wrong names, before and after its time, another authority; client and witness with `--ca`, also against a certificate that the key of the service signed; `openssl verify` with its strict checks |
 | SRV-419 | From 14 days before the certificate ends, the service MUST say so at each start, at each time it reads the file, and once a day while it runs, for each certificate by the name of its file, and MUST say clearly if it has ended. It starts all the same: the clients refuse it. | Own (D22) | Own test with a certificate for 13 days, one that has ended, and one for 90 days |
 | SRV-425 | `--tls-cert` and `--tls-key` MAY be there twice: one certificate with a key for ML-DSA-44, ML-DSA-65 or ML-DSA-87 ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final), [RFC 9881](https://www.rfc-editor.org/rfc/rfc9881.html)) and one with a classical key, in any order. The numbers of the signatures are those of [draft-ietf-tls-mldsa](https://datatracker.ietf.org/doc/draft-ietf-tls-mldsa/). A client that offers the ML-DSA of the first MUST get that one, whatever else it offers, and any other the classical one. If the two certificates are signed by different authorities, each start and each reload MUST warn that a client which offers ML-DSA has to trust that of the first, and MUST name both; the documentation MUST give the order of steps for a running service. Two of one kind, or a key of another certificate, MUST stop the start. | Own (D24) | Clients that offer both, one of the two, and TLS 1.2; both orders; wrong files |

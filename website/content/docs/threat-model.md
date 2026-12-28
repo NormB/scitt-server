@@ -28,6 +28,7 @@ planned.
 | Somebody who records traffic | Reads it years later with a quantum computer | TLS only with ML-KEM | A classical connection, if the operator allows it with `--allow-classical-tls` |
 | Somebody who can break classical signatures | Takes the place of the service | A [certificate with ML-DSA](@/docs/tls.md#two-certificates), and a client that demands it | A classical certificate, which every public service has as far as we know |
 | Any client | Sends many requests | Limits on size, time and waiting requests, and [limits for each client](@/docs/limits.md) | A flood from many addresses needs help from the network |
+| Any client | Takes the memory for answers from others | A limit for all, and from 0.2.2 on a [share for each address](@/docs/limits.md) | Many addresses. The clients of a proxy that is not named are not told apart |
 | Any client | Sends malformed input | Strict parsing, limits, fuzzing, no `unsafe` | Faults in libraries |
 | A listed issuer | Registers false statements, or text dressed as a digest | It is signed in its name, for ever; the policy can remove it | What is registered stays |
 | Somebody with the database | Changes, removes or reorders entries | Each start and `verify` find it | **A changed time is not found**: it is not in the tree |

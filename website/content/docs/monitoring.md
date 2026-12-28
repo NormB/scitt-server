@@ -66,6 +66,7 @@ in them.
 | `scitt_metrics_read_errors_total` | Numbers that could not be read | It is over 0 |
 | `scitt_rate_limited_total` | Requests refused by a [limit](@/docs/limits.md), by `address` or `issuer` | It grows: somebody asks too often, or your limit is too low |
 | `scitt_connections_refused_total` | Connections closed because their address had too many | It grows |
+| `scitt_long_answers_refused_total` | From 0.2.2 on: long answers refused because their address had its [share](@/docs/limits.md) of the memory | It grows |
 | `scitt_rate_forgotten_addresses_total` | Addresses that were forgotten too early | It grows: there are too many addresses to limit each |
 | `scitt_quorum_missing_seconds` | For how long the log grew and too few witnesses signed | It nears `--quorum-warning` |
 | `scitt_receipts_waiting`, `scitt_receipts_waiting_seconds` | How many entries [wait for witnesses](@/docs/witnesses.md#let-receipts-wait), and the age of the oldest | The age is over 60 seconds |

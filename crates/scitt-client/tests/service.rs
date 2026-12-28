@@ -296,6 +296,13 @@ fn it_is_said_whether_the_statement_can_be_registered() {
     let ended = register(&place, &url, &[]);
     assert_eq!((ended.status, ended.json["error"].as_str()), (7, Some("no-connection")));
 
+    // A name with an error in it.
+    place.write("ca.pem", tls(&[]).0.as_bytes());
+    let ended = register(&place, "https://log.invalid", &["--ca", "ca.pem"]);
+    let expected = (7, Some("no-connection"));
+    assert_eq!((ended.status, ended.json["error"].as_str()), expected, "{ended:?}");
+    assert!(ended.stderr.contains("was not sent: log.invalid: "), "{}", ended.stderr);
+
     let (address, _connection) = silent();
     let start = Instant::now();
     let ended = register(&place, &format!("http://{address}"), &["--timeout", "1"]);

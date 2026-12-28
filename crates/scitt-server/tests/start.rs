@@ -5,12 +5,13 @@
 mod common;
 
 use std::fs::{File, OpenOptions};
-use std::io::{Read as _, Write as _};
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::os::unix::net::UnixDatagram;
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use common::witness::{TestLog, TestWitness};
+use rustix::process::{Pid, Signal, kill_process};
 
 /// A witness in the middle of its start: it reads the file of logs, which ends when
 /// `logs` is closed.
@@ -60,6 +61,30 @@ fn a_service_that_is_stopped_while_it_starts_ends_well() {
         let errors = starting.child.stderr.as_mut().expect("the errors");
         errors.read_to_string(&mut text).expect("a text");
         assert!(text.contains("before it had started"), "{name}: {text}");
+    }
+}
+
+/// On a busy machine the thread that waits for signals during the start can be late.
+#[test]
+fn a_service_that_is_stopped_right_after_its_start_ends_well() {
+    for signal in [Signal::TERM, Signal::INT].repeat(10) {
+        let mut starting = Starting::new(|_, _| {});
+        let log = TestLog::new("log.example/1", 1);
+        writeln!(starting.logs, "log {}", log.line).expect("a line");
+        starting.logs = File::open("/dev/null").expect("a file");
+        let lines = BufReader::new(starting.child.stdout.take().expect("the output")).lines();
+        let mut lines = lines.map(|line| line.expect("a line"));
+        assert!(lines.any(|line| line.starts_with("listening on ")), "it starts");
+        kill_process(Pid::from_child(&starting.child), signal).expect("a signal");
+        let start = Instant::now();
+        let status = loop {
+            if let Some(status) = starting.child.try_wait().expect("a status") {
+                break status;
+            }
+            assert!(start.elapsed() < Duration::from_secs(30), "{signal:?} was lost");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(status.code(), Some(0), "{signal:?}");
     }
 }
 

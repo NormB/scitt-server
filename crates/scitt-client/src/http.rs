@@ -16,7 +16,9 @@ use ureq::http::{HeaderMap, Response};
 use ureq::tls::{Certificate, PemItem, RootCerts, TlsConfig, parse_pem};
 use ureq::typestate::AgentScope;
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
-use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
+use ureq::unversioned::transport::{
+    ConnectionDetails, Connector, NextTimeout, RustlsConnector, TcpConnector,
+};
 use ureq::{Agent, Body, Timeout};
 
 use crate::pem::Problem;
@@ -109,6 +111,54 @@ impl<R: Resolver> Resolver for ThisMachine<R> {
     }
 }
 
+/// A step before there is a connection: the search for the address, or the connection
+/// without its TLS. Whatever fails there, nothing was sent. The error alone does not
+/// say that, because a connection in use can end with "host unreachable" too.
+#[derive(Debug)]
+struct Before<S>(S);
+
+/// The error of such a step, which [`maybe_sent`] knows by its form.
+fn nothing_sent(uri: &Uri, error: ureq::Error) -> ureq::Error {
+    let host = uri.host().unwrap_or_default();
+    let text = match error {
+        // That of `ThisMachine`.
+        ureq::Error::Other(_) => return error,
+        // Without the words of the library.
+        ureq::Error::Io(error) => format!("{host}: {error}"),
+        error => format!("{host}: {error}"),
+    };
+    ureq::Error::Other(text.into())
+}
+
+impl<R: Resolver> Resolver for Before<R> {
+    fn resolve(
+        &self,
+        uri: &Uri,
+        config: &Config,
+        timeout: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        self.0.resolve(uri, config, timeout).map_err(|error| nothing_sent(uri, error))
+    }
+}
+
+impl<C: Connector> Connector for Before<C> {
+    type Out = C::Out;
+
+    fn connect(
+        &self,
+        details: &ConnectionDetails<'_>,
+        chained: Option<()>,
+    ) -> Result<Option<Self::Out>, ureq::Error> {
+        self.0.connect(details, chained).map_err(|error| nothing_sent(details.uri, error))
+    }
+}
+
+/// TLS comes after the steps of [`Before`], so its errors stay as they are.
+fn agent(config: Config, resolver: impl Resolver, connector: impl Connector) -> Agent {
+    let connector = Before(connector).chain(RustlsConnector::default());
+    Agent::with_parts(config, connector, Before(resolver))
+}
+
 fn config() -> ConfigBuilder<AgentScope> {
     Agent::config_builder()
         .http_status_as_error(false)
@@ -135,12 +185,12 @@ impl Http {
             .unversioned_rustls_crypto_provider(Arc::new(provider(classical_tls, only_ml_dsa)))
             .build();
         let config = config().https_only(true).tls_config(tls).build();
-        Ok(Self { agent: config.new_agent(), classical_tls, only_ml_dsa })
+        let agent = agent(config, DefaultResolver::default(), TcpConnector::default());
+        Ok(Self { agent, classical_tls, only_ml_dsa })
     }
 
     fn plain(resolver: impl Resolver) -> Self {
-        let connector = DefaultConnector::default();
-        let agent = Agent::with_parts(config().build(), connector, ThisMachine(resolver));
+        let agent = agent(config().build(), ThisMachine(resolver), TcpConnector::default());
         Self { agent, classical_tls: false, only_ml_dsa: false }
     }
 
@@ -172,7 +222,7 @@ impl Http {
                      that this client trusts. A service with two certificates shows this client \
                      the one with ML-DSA (FIPS 204), so the authority of that one is needed"
                 ),
-                // That of `ThisMachine`, without the words of the library.
+                // Those of `ThisMachine` and `Before`, without the words of the library.
                 ureq::Error::Other(error) => error.to_string(),
                 error => error.to_string(),
             },
@@ -207,13 +257,11 @@ fn maybe_sent(error: &ureq::Error) -> bool {
         return !(no_agreement(error) || matches!(error, rustls::Error::InvalidCertificate(_)));
     }
     match error {
-        ureq::Error::HostNotFound
-        | ureq::Error::ConnectionFailed
-        // That of `ThisMachine`.
-        | ureq::Error::Other(_)
+        // Those of `ThisMachine` and `Before`.
+        ureq::Error::Other(_)
+        // Those of the start of TLS.
         | ureq::Error::Tls(_)
-        | ureq::Error::Timeout(Timeout::Resolve | Timeout::Connect) => false,
-        ureq::Error::Io(error) => error.kind() != io::ErrorKind::ConnectionRefused,
+        | ureq::Error::Timeout(Timeout::Connect) => false,
         _ => true,
     }
 }
@@ -401,6 +449,7 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
 
     use scitt::client::ServiceUrl;
+    use ureq::unversioned::transport::{Buffers, LazyBuffers, Transport};
 
     use super::*;
 
@@ -427,6 +476,102 @@ mod tests {
         let mut request = service.keys_request();
         request.time_left = Some(Duration::from_millis(500));
         Http::plain(Says(addresses)).send(&request).err().expect("nobody answers")
+    }
+
+    /// A step that fails.
+    #[derive(Debug)]
+    struct Fails(fn() -> ureq::Error);
+
+    impl Resolver for Fails {
+        fn resolve(
+            &self,
+            _: &Uri,
+            _: &Config,
+            _: NextTimeout,
+        ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+            Err(self.0())
+        }
+    }
+
+    impl Connector for Fails {
+        type Out = ();
+
+        fn connect(
+            &self,
+            _: &ConnectionDetails<'_>,
+            _: Option<()>,
+        ) -> Result<Option<()>, ureq::Error> {
+            Err(self.0())
+        }
+    }
+
+    /// Connections that take the request and fail then.
+    #[derive(Debug)]
+    struct Breaks(fn() -> ureq::Error);
+
+    impl Connector for Breaks {
+        type Out = Broken;
+
+        fn connect(
+            &self,
+            details: &ConnectionDetails<'_>,
+            _: Option<()>,
+        ) -> Result<Option<Broken>, ureq::Error> {
+            let config = details.config;
+            let buffers = LazyBuffers::new(config.input_buffer_size(), config.output_buffer_size());
+            Ok(Some(Broken(buffers, self.0)))
+        }
+    }
+
+    #[derive(Debug)]
+    struct Broken(LazyBuffers, fn() -> ureq::Error);
+
+    impl Transport for Broken {
+        fn buffers(&mut self) -> &mut dyn Buffers {
+            &mut self.0
+        }
+
+        fn transmit_output(&mut self, _: usize, _: NextTimeout) -> Result<(), ureq::Error> {
+            Ok(())
+        }
+
+        fn await_input(&mut self, _: NextTimeout) -> Result<bool, ureq::Error> {
+            Err(self.1())
+        }
+
+        fn is_open(&mut self) -> bool {
+            false
+        }
+    }
+
+    /// The place of an error decides, and not its kind.
+    #[test]
+    fn nothing_was_sent_if_there_was_no_connection() {
+        let here = || Says(vec![SocketAddr::from((Ipv4Addr::LOCALHOST, 1))]);
+        let failure = |agent| {
+            let service = ServiceUrl::allowing_http("http://localhost:1").expect("a URL");
+            let http = Http { agent, classical_tls: false, only_ml_dsa: false };
+            http.send(&service.keys_request()).err().expect("no answer")
+        };
+        let errors: [fn() -> ureq::Error; 5] = [
+            || io::Error::other("the name is not known").into(),
+            || io::Error::from(io::ErrorKind::HostUnreachable).into(),
+            || io::Error::from(io::ErrorKind::NetworkUnreachable).into(),
+            || io::Error::from(io::ErrorKind::ConnectionRefused).into(),
+            || ureq::Error::Timeout(Timeout::Global),
+        ];
+        for error in errors {
+            let config = || config().build();
+            for failure in [
+                failure(agent(config(), Fails(error), TcpConnector::default())),
+                failure(agent(config(), here(), Fails(error))),
+            ] {
+                assert!(!failure.maybe_sent, "{}", failure.cause);
+                assert!(failure.cause.starts_with("localhost: "), "{}", failure.cause);
+            }
+            let broken = failure(agent(config(), here(), Breaks(error)));
+            assert!(broken.maybe_sent, "the request was on its way: {}", broken.cause);
+        }
     }
 
     /// One address that is not of this machine is enough, wherever it is in the
