@@ -169,6 +169,7 @@ pre:focus-visible, table:focus-visible { outline-offset: 0; }
 .badges a::before { content: ""; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--accent); margin-right: 0.5rem; }
 .badges a:hover { border-color: var(--accent); color: var(--fg); }
 .home-section { max-width: 68rem; margin: 5rem auto 0; }
+.hero + .home-section { margin-top: 1rem; }
 .home-section > h2 { font-size: clamp(1.5rem, 3.4vw, 2.1rem); letter-spacing: -0.025em; margin: 0 0 0.6rem; }
 .section-lead { margin: 0 0 1.5rem; max-width: 46rem; color: var(--muted); font-size: 1.08rem; }
 .intro > p, .intro > blockquote { max-width: 52rem; }
@@ -245,13 +246,13 @@ pre:focus-visible, table:focus-visible { outline-offset: 0; }
 @supports not selector(::-webkit-scrollbar) {
   .code pre { scrollbar-width: thin; scrollbar-color: var(--edge) transparent; }
 }
-// What a command prints is quieter, and wraps: nobody copies it.
+// What a command prints has no color behind it, and wraps: nobody copies it.
 .run + .output { margin-top: -0.4rem; }
 .code-frame .run + .output { margin-top: 0; background: var(--bg); }
 .code-frame .run .code-bar { background: none; }
 .output .code-bar { min-height: 1.7rem; background: none; color: var(--muted); font-weight: 500; }
 .output { background: none; }
-.output pre { padding-top: 0.2rem; background: none; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.output pre { padding-top: 0.2rem; background: none; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 // The documentation: the sidebar, the page, and on a wide screen the
 // headings of the page beside it.
