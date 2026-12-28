@@ -16,6 +16,7 @@ use rusqlite::Connection;
 use scitt::checkpoint::SignedCheckpoint;
 use scitt::log_proof::LogProof;
 use scitt::receipt::InclusionProof;
+use scitt::statement;
 use scitt::tree::{Hash, leaf_hash, verify_inclusion};
 
 use crate::Error;
@@ -275,9 +276,7 @@ impl Readers {
             while let Some(row) = rows.next()? {
                 let statement = row.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?;
                 if found == 0 {
-                    // The statements of an issuer are about as long as each other.
-                    let expected = (statement.len() as u64 + 32).saturating_mul(count);
-                    bytes.reserve(usize::try_from(expected).unwrap_or(0));
+                    bytes.reserve(expected_len(statement.len(), count));
                 }
                 hashes.extend_from_slice(&leaf_hash(&store::hash_of(statement)));
                 add_statement(&mut bytes, row.get(0)?, statement);
@@ -295,6 +294,14 @@ impl Readers {
             Ok(Some((bytes, count == HASHES)))
         })
     }
+}
+
+/// The memory to reserve for `count` statements, of which the first has `first`
+/// bytes. Those of an issuer are about as long as each other. A longer one is of
+/// the service itself, and says nothing about the next ones.
+fn expected_len(first: usize, count: u64) -> usize {
+    let alike = if first > statement::MAX_LEN { 1 } else { count };
+    usize::try_from((first as u64 + 32) * alike).unwrap_or(0)
 }
 
 /// Major types of CBOR.
@@ -352,8 +359,43 @@ fn proof(
 #[cfg(test)]
 mod tests {
     use ciborium::Value;
+    use scitt::key::{Algorithm, KeyType};
+    use scitt::signer::SigningKey;
+    use scitt::statement::{Draft, HashAlgorithm};
 
     use super::*;
+    use crate::{Service, Setup, init};
+
+    /// The first entry is the policy, which can be much longer than the others.
+    #[test]
+    fn a_long_policy_reserves_no_memory_for_others_like_it() {
+        let name = format!("scitt-server-long-policy-{}", std::process::id());
+        let directory = std::env::temp_dir().join(name);
+        std::fs::create_dir(&directory).expect("a directory");
+        let key = SigningKey::generate(KeyType::MlDsa65).expect("a key");
+        let issuers = (0..40).map(|number| format!("urn:issuer:{number}"));
+        let setup = issuers.fold(Setup::new("https://log.example"), |setup, issuer| {
+            setup.issuer(&issuer, key.public_key().clone())
+        });
+        init(&directory.join("log"), &setup).expect("a log");
+        let service = Service::open(&directory.join("log")).expect("the log");
+        for number in 0..6 {
+            let subject = format!("urn:example:{number}");
+            let digest = HashAlgorithm::Sha256.digest(b"content");
+            let draft =
+                Draft::hash_envelope("urn:issuer:0", &subject, HashAlgorithm::Sha256, &digest);
+            let draft = draft.expect("a statement").key(key.public_key());
+            let unsigned = draft.prepare(Algorithm::MlDsa65).expect("a statement");
+            let statement = unsigned.sign(&key).expect("a signature");
+            service.register(&statement).expect("it is registered");
+        }
+        let (bytes, _) = service.statements(0).expect("the log").expect("statements");
+        assert!(bytes.len() > statement::MAX_LEN, "the policy is long: {}", bytes.len());
+        let reserved = bytes.capacity();
+        assert!(reserved <= 2 * bytes.len(), "{reserved} for {} bytes", bytes.len());
+        drop(service);
+        std::fs::remove_dir_all(&directory).expect("the directory");
+    }
 
     #[test]
     fn the_heads_of_cbor_are_those_of_ciborium() {

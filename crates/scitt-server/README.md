@@ -175,10 +175,10 @@ distribution.
 beside it a list of its crates (SBOM, CycloneDX):
 
 ```sh
-gh release download scitt-server-v0.2.1 --repo NormB/scitt-server
+gh release download scitt-server-v0.2.2 --repo NormB/scitt-server
 sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf "scitt-server-0.2.1-$(uname -m)-unknown-linux-musl.tar.gz"
-sudo install "scitt-server-0.2.1-$(uname -m)-unknown-linux-musl/scitt-server" /usr/local/bin/
+tar -xzf "scitt-server-0.2.2-$(uname -m)-unknown-linux-musl.tar.gz"
+sudo install "scitt-server-0.2.2-$(uname -m)-unknown-linux-musl/scitt-server" /usr/local/bin/
 ```
 
 [Checking a release](https://github.com/NormB/scitt-server/blob/main/RELEASING.md#checking-a-release)
@@ -189,7 +189,7 @@ authorities, but no shell. It runs as the user 65532, or as the one that you nam
 directory `tls` has the certificate of the service and its key:
 
 ```sh
-IMAGE=ghcr.io/normb/scitt-server:0.2.1
+IMAGE=ghcr.io/normb/scitt-server:0.2.2
 mkdir data
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/data:/var/lib/scitt-server" \
   -v "$PWD/issuer.pem.pub:/issuer.pub:ro" "$IMAGE" \
@@ -465,6 +465,11 @@ the metrics show them.
 Over a rate the answer is 429, and `Retry-After` says how many seconds to wait. After a
 minute of silence a client can use the whole number at once.
 
+One address also has at most a quarter of the memory for answers over 64 KiB, such as
+those with 256 statements: 128 MiB of 512. One answer more is 503 with `Retry-After`. This
+has no option. A copy of a log asks for 8 such answers at once, which are 96 MiB if each
+statement has the 48 KiB that `init` allows, so it does not reach this.
+
 **A large service** sets its own numbers, or `none` for no limit. One network or one issuer
 can have another number than the others:
 
@@ -509,7 +514,8 @@ restart forgets it. A flood from many addresses is not stopped: that needs help 
 network. An IPv6 /48 or /56 counts as many addresses, because it can be many households.
 IPv4 clients that come through NAT64 count as one: give `64:ff9b::/64` a number of its
 own. In the metrics, `scitt_rate_limited_total` counts refusals by address and by
-issuer, `scitt_connections_refused_total` counts connections, and
+issuer, `scitt_connections_refused_total` counts connections,
+`scitt_long_answers_refused_total` counts long answers, and
 `scitt_rate_forgotten_addresses_total` grows if there are too many addresses to limit
 each.
 

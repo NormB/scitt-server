@@ -54,9 +54,10 @@ const MAX_WAITING: u32 = 4096;
 const OTHER_FILES: u64 = 1024;
 
 /// An answer longer than this has to find room among the other long ones, in
-/// KiB: clients that read slowly could fill the memory with them.
-const LONG_ANSWER_KIB: usize = 64;
-const MAX_LONG_ANSWERS_KIB: usize = 512 << 10;
+/// KiB: clients that read slowly could fill the memory with them. Each address has
+/// a share of that room.
+const LONG_ANSWER_KIB: u32 = 64;
+const MAX_LONG_ANSWERS_KIB: u32 = 512 << 10;
 
 /// The longest head of a request, with its line.
 const MAX_HEAD_LEN: usize = 65_536;
@@ -478,6 +479,7 @@ async fn run<S: Site>(
     stop: impl Future<Output = ()>,
 ) -> Result<(), Error> {
     let Doors { listener, metrics, tls, counts, client_limits } = doors;
+    let long_answers = Seats::of_answers(&client_limits, MAX_LONG_ANSWERS_KIB);
     let seats = Seats::new(client_limits, limits.connections);
     let open = |listener: TcpListener| {
         listener.set_nonblocking(true)?;
@@ -486,18 +488,7 @@ async fn run<S: Site>(
         tokio::net::TcpListener::from_std(listener)
     };
     let open = |listener| open(listener).map_err(|error| Error::new(format!("network: {error}")));
-    let shared = Arc::new(Shared {
-        site,
-        read_time: limits.read_time,
-        queue: Arc::new(Semaphore::new(limits.waiting as usize)),
-        waiting: limits.waiting as usize,
-        registrations: Arc::new(Semaphore::new((limits.waiting as usize * 3 / 4).max(1))),
-        long_answers: Arc::new(Semaphore::new(MAX_LONG_ANSWERS_KIB)),
-        counts: Counts { seats, ..counts },
-        last_notice: Mutex::new(None),
-        failure: OnceLock::new(),
-        failed: Notify::new(),
-    });
+    let shared = Arc::new(Shared::new(site, limits, Counts { seats, long_answers, ..counts }));
     let connections = Arc::new(Semaphore::new(limits.connections as usize));
     let (ending, end) = watch::channel(());
     let door = Door {
@@ -630,10 +621,12 @@ async fn connection<S: Site>(
 
 pub(crate) type Answer = Response<Full<Bytes>>;
 
-/// A long body, and the room that it takes until it is sent.
+/// A long body, and the room that it takes until it is sent, of all and of its
+/// address.
 struct LongAnswer {
     body: Bytes,
     _room: OwnedSemaphorePermit,
+    _share: Seat,
 }
 
 impl AsRef<[u8]> for LongAnswer {
@@ -931,6 +924,22 @@ pub(crate) fn check_method<S: Site>(method: &Method, allowed: &'static str) -> R
 }
 
 impl<S: Site> Shared<S> {
+    fn new(site: S, limits: Limits, counts: Counts) -> Self {
+        let waiting = limits.waiting as usize;
+        Self {
+            site,
+            read_time: limits.read_time,
+            queue: Arc::new(Semaphore::new(waiting)),
+            waiting,
+            registrations: Arc::new(Semaphore::new((waiting * 3 / 4).max(1))),
+            long_answers: Arc::new(Semaphore::new(MAX_LONG_ANSWERS_KIB as usize)),
+            counts,
+            last_notice: Mutex::new(None),
+            failure: OnceLock::new(),
+            failed: Notify::new(),
+        }
+    }
+
     async fn answer(self: Arc<Self>, request: Request<Incoming>) -> Answer {
         let answer = S::route(Arc::clone(&self), request).await;
         if let Some(Word(word)) = answer.extensions().get() {
@@ -1014,9 +1023,18 @@ impl<S: Site> Shared<S> {
         respond(StatusCode::OK, "text/plain; version=0.0.4", text)
     }
 
-    /// Runs `work`, which uses the storage, on a thread that may block.
+    /// The address that a long answer to this request counts for, `None` for a
+    /// program on this machine.
+    pub(crate) fn client(&self, request: &Request<Incoming>) -> Option<IpAddr> {
+        let Peer(peer) = request.extensions().get()?;
+        self.counts.long_answers.client(*peer, request.headers())
+    }
+
+    /// Runs `work`, which uses the storage, on a thread that may block. Its answer is
+    /// for `client`.
     pub(crate) async fn with_storage(
         self: Arc<Self>,
+        client: Option<IpAddr>,
         work: impl FnOnce(&S) -> Result<Answer, Error> + Send + 'static,
     ) -> Answer {
         let Some(place) = self.place() else { return Self::busy() };
@@ -1027,7 +1045,7 @@ impl<S: Site> Shared<S> {
             work(&shared.site)
         });
         let answer = self.or_stop(answer.await);
-        self.with_room(answer).await
+        self.with_room(answer, client).await
     }
 
     /// A place among the requests that use the storage, if one is free.
@@ -1042,8 +1060,9 @@ impl<S: Site> Shared<S> {
 
     /// Lets a long answer out only if there is room for it, which it keeps until
     /// it is sent.
-    async fn with_room(&self, answer: Answer) -> Answer {
-        with_room(answer, &self.long_answers).await.unwrap_or_else(Self::busy)
+    async fn with_room(&self, answer: Answer, client: Option<IpAddr>) -> Answer {
+        let shares = &self.counts.long_answers;
+        with_room(answer, client, shares, &self.long_answers).await.unwrap_or_else(Self::busy)
     }
 
     /// An error of the storage ends the service: after a failed write nobody
@@ -1063,18 +1082,24 @@ impl<S: Site> Shared<S> {
 }
 
 /// The answer, with a part of `room` if it is long, or `None` if that has too
-/// little left.
-async fn with_room(answer: Answer, room: &Arc<Semaphore>) -> Option<Answer> {
-    let kib = usize::try_from(answer.body().size_hint().lower() / 1024).unwrap_or(usize::MAX);
+/// little left or `client` has its whole share.
+async fn with_room(
+    answer: Answer,
+    client: Option<IpAddr>,
+    shares: &Seats,
+    room: &Arc<Semaphore>,
+) -> Option<Answer> {
+    let kib = u32::try_from(answer.body().size_hint().lower() / 1024).unwrap_or(u32::MAX);
     if kib <= LONG_ANSWER_KIB {
         return Some(answer);
     }
-    let needed = u32::try_from(kib.min(MAX_LONG_ANSWERS_KIB)).ok()?;
+    let needed = kib.min(MAX_LONG_ANSWERS_KIB);
+    let share = shares.take_for(client, needed)?;
     let room = Arc::clone(room).try_acquire_many_owned(needed).ok()?;
     let (head, body) = answer.into_parts();
     // It is there already, and is not copied.
     let Ok(body) = body.collect().await;
-    let body = LongAnswer { body: body.to_bytes(), _room: room };
+    let body = LongAnswer { body: body.to_bytes(), _room: room, _share: share };
     Some(Response::from_parts(head, Full::new(Bytes::from_owner(body))))
 }
 
@@ -1132,7 +1157,10 @@ impl Site for Service {
             Resource::Start | Resource::KeySet | Resource::Key(_) => {
                 shared.or_stop(get(&shared.site, &path, &query))
             }
-            _ => shared.with_storage(move |service| get(service, &path, &query)).await,
+            _ => {
+                let client = shared.client(&request);
+                shared.with_storage(client, move |service| get(service, &path, &query)).await
+            }
         }
     }
 }
@@ -1400,11 +1428,13 @@ pub(crate) async fn run_until(
 #[cfg(test)]
 mod tests {
     use std::io::{ErrorKind, Read as _, Write as _};
-    use std::net::TcpStream;
+    use std::net::{Shutdown, TcpStream};
+    use std::os::unix::net::UnixStream;
     use std::sync::mpsc;
 
     use scitt::key::KeyType;
     use scitt::signer::SigningKey;
+    use tokio::task::JoinHandle;
 
     use super::*;
     use crate::{Setup, init};
@@ -1415,16 +1445,189 @@ mod tests {
         let runtime = tokio::runtime::Builder::new_current_thread().build().expect("a thread");
         runtime.block_on(async {
             let room = Arc::new(Semaphore::new(200));
-            let answer = |kib: usize| respond(StatusCode::OK, COSE, vec![7; kib << 10]);
-            let first = with_room(answer(150), &room).await.expect("there is room");
+            let answer = async |kib: usize| {
+                let answer = respond(StatusCode::OK, COSE, vec![7; kib << 10]);
+                with_room(answer, None, &Seats::default(), &room).await
+            };
+            let first = answer(150).await.expect("there is room");
             assert_eq!(room.available_permits(), 50, "it takes what it is long");
-            assert!(with_room(answer(100), &room).await.is_none(), "no room for a second");
-            assert!(with_room(answer(64), &room).await.is_some(), "a short one needs none");
+            assert!(answer(100).await.is_none(), "no room for a second");
+            assert!(answer(64).await.is_some(), "a short one needs none");
             let body = first.into_body().collect().await.expect("a body").to_bytes();
             assert!(body.len() == 150 << 10 && body.iter().all(|byte| *byte == 7), "unchanged");
             drop(body);
             assert_eq!(room.available_permits(), 200, "it is sent");
         });
+    }
+
+    /// Answers `/{n}` with n MiB, which all have the same memory.
+    struct Long(Bytes);
+
+    impl Long {
+        fn new() -> Self {
+            Self(vec![7; 16 << 20].into())
+        }
+    }
+
+    impl Site for Long {
+        const FAILED: &'static str = "storage: it failed";
+
+        fn refuse(refusal: Refusal) -> Answer {
+            refusal.into()
+        }
+
+        fn metrics(&self, _counts: &Counts, _queue: usize) -> String {
+            String::new()
+        }
+
+        async fn route(shared: Arc<Shared<Self>>, request: Request<Incoming>) -> Answer {
+            let mib: usize = request.uri().path()[1..].parse().expect("a number");
+            let client = shared.client(&request);
+            let work =
+                move |site: &Self| Ok(respond(StatusCode::OK, COSE, site.0.slice(..mib << 20)));
+            shared.with_storage(client, work).await
+        }
+    }
+
+    /// Reads the head of an answer and nothing more, and returns its status.
+    fn status(stream: &mut impl std::io::Read) -> u16 {
+        let (mut head, mut byte) = (Vec::new(), [0]);
+        while !head.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut byte).expect("a head");
+            head.push(byte[0]);
+        }
+        let head = String::from_utf8(head).expect("a text");
+        head.split(' ').nth(1).and_then(|status| status.parse().ok()).expect("a status")
+    }
+
+    /// Runs `test` with a service that gives long answers. It gets a function that
+    /// asks from an address for so many MiB, and reads only the head.
+    fn with_long_answers(test: impl FnOnce(&dyn Fn(&str, usize) -> (u16, TcpStream))) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let address = listener.local_addr().expect("an address");
+        let stop = Arc::new(Notify::new());
+        let stopped = Arc::clone(&stop);
+        let server = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build();
+            let tls = watch::channel(None).1;
+            let proxy = "127.0.0.1".parse().expect("a network");
+            let client_limits = ClientLimits::default().trusted_proxy(proxy);
+            let doors =
+                Doors { listener, metrics: None, tls, counts: Counts::default(), client_limits };
+            runtime.expect("threads").block_on(run(Long::new(), doors, LIMITS, stopped.notified()))
+        });
+        test(&|client, mib| {
+            let mut stream = TcpStream::connect(address).expect("a connection");
+            stream.set_read_timeout(Some(Duration::from_secs(20))).expect("a timeout");
+            let request = format!(
+                "GET /{mib} HTTP/1.1\r\nHost: log.example\r\nX-Forwarded-For: {client}\r\n\
+                 Connection: close\r\n\r\n"
+            );
+            stream.write_all(request.as_bytes()).expect("a request");
+            (status(&mut stream), stream)
+        });
+        stop.notify_one();
+        assert_eq!(server.join().expect("no panic"), Ok(()), "it stops");
+    }
+
+    /// The answers that `client` can have without reading them.
+    fn hold_all(ask: &dyn Fn(&str, usize) -> (u16, TcpStream), client: &str) -> Vec<TcpStream> {
+        let asked = (0..100).map(|_| ask(client, 16));
+        let held: Vec<_> =
+            asked.map_while(|(status, stream)| (status == 200).then_some(stream)).collect();
+        assert!(held.len() < 100, "there is a limit");
+        held
+    }
+
+    #[test]
+    fn one_address_cannot_hold_all_room_for_long_answers() {
+        with_long_answers(|ask| {
+            let held = hold_all(ask, "192.0.2.1");
+            let (status, mut other) = ask("192.0.2.2", 16);
+            assert_eq!(status, 200, "another address, beside {} answers of one", held.len());
+            let mut body = Vec::new();
+            other.read_to_end(&mut body).expect("a body");
+            assert_eq!(body.len(), 16 << 20, "the whole answer");
+            assert_eq!(held.len(), 8, "a quarter of 512 MiB");
+            // What the client itself writes before its address does not help it.
+            assert_eq!(ask("198.51.100.7, 192.0.2.1", 1).0, 503);
+        });
+    }
+
+    /// A copy of a log asks for 8 bundles at once. With the longest statements that
+    /// `init` allows, one has a little over 12 MiB.
+    #[test]
+    fn who_copies_a_log_is_not_disturbed_by_one_who_reads_nothing() {
+        with_long_answers(|ask| {
+            let _held = hold_all(ask, "192.0.2.1");
+            for _ in 0..3 {
+                let bundles: Vec<_> = (0..8).map(|_| ask("192.0.2.2", 13)).collect();
+                for (status, mut stream) in bundles {
+                    assert_eq!(status, 200);
+                    let mut body = Vec::new();
+                    stream.read_to_end(&mut body).expect("a body");
+                    assert_eq!(body.len(), 13 << 20);
+                }
+            }
+        });
+    }
+
+    /// The room is given back to all and to the address, however an answer ends.
+    #[test]
+    fn a_long_answer_gives_its_room_back_however_it_ends() {
+        type End = fn(&mut UnixStream, &mut Option<watch::Sender<()>>, &JoinHandle<()>);
+        let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build();
+        let runtime = runtime.expect("threads");
+        let _context = runtime.enter();
+        let address = IpAddr::from([192, 0, 2, 1]);
+        let long_answers = Seats::of_answers(&ClientLimits::default(), MAX_LONG_ANSWERS_KIB);
+        let counts = Counts { long_answers, ..Counts::default() };
+        let shared = Arc::new(Shared::new(Long::new(), LIMITS, counts));
+        let is_free = |kib: u32| {
+            shared.long_answers.available_permits() >= kib as usize
+                && shared.counts.long_answers.take_for(Some(address), kib.min(128 << 10)).is_some()
+        };
+        let short = Duration::from_millis(300);
+        let minute = Duration::from_secs(60);
+        let ends: [(&str, &str, Duration, End); 7] = [
+            ("it is read", "GET", minute, |stream, _, _| {
+                stream.read_exact(&mut vec![0; 2 << 20]).expect("the body");
+            }),
+            ("it has no body", "HEAD", minute, |_, _, _| {}),
+            ("the client goes away", "GET", minute, |stream, _, _| {
+                stream.shutdown(Shutdown::Both).expect("an end");
+            }),
+            ("the client stops to read", "GET", minute, |stream, _, _| {
+                stream.shutdown(Shutdown::Read).expect("an end");
+            }),
+            ("its time is over", "GET", short, |_, _, _| {}),
+            ("the service stops", "GET", minute, |_, end, _| drop(end.take())),
+            ("the threads end", "GET", minute, |_, _, task| task.abort()),
+        ];
+        for (name, method, connection_time, end) in ends {
+            let (mut stream, other) = UnixStream::pair().expect("a pair");
+            stream.set_read_timeout(Some(Duration::from_secs(20))).expect("a timeout");
+            other.set_nonblocking(true).expect("a mode");
+            let other = tokio::net::UnixStream::from_std(other).expect("a stream");
+            let limits = Limits { connection_time, end_time: short, ..LIMITS };
+            let (ending, ended) = watch::channel(());
+            let shared = Arc::clone(&shared);
+            let task = runtime.spawn(async move {
+                connection(shared, Resources::Public, other, Peer(address), limits, ended).await;
+            });
+            let request = format!("{method} /2 HTTP/1.1\r\nHost: log.example\r\n\r\n");
+            stream.write_all(request.as_bytes()).expect("a request");
+            assert_eq!(status(&mut stream), 200, "{name}");
+            if name != "it has no body" && connection_time == minute {
+                assert!(!is_free(128 << 10), "{name}: it takes its room until then");
+            }
+            end(&mut stream, &mut Some(ending), &task);
+            let start = Instant::now();
+            while !is_free(MAX_LONG_ANSWERS_KIB) {
+                assert!(start.elapsed() < Duration::from_secs(20), "{name}: the room is lost");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
     }
 
     /// A client that sends requests and reads no answer keeps its place for a
@@ -1573,7 +1776,7 @@ mod tests {
                 drop(site.gate.lock());
                 Ok(respond(StatusCode::OK, NOTE, "done"))
             };
-            shared.with_storage(work).await
+            shared.with_storage(None, work).await
         }
 
         fn metrics(&self, _: &Counts, _: usize) -> String {

@@ -233,7 +233,10 @@ pub(crate) struct WitnessState<'a> {
 pub(crate) struct Counts {
     pub(crate) refusals: Refusals,
     pub(crate) tls: TlsNumbers,
+    /// The connections of each address.
     pub(crate) seats: Seats,
+    /// The room that the long answers of each address take.
+    pub(crate) long_answers: Seats,
     /// The operator allows TLS without ML-KEM.
     pub(crate) classical_tls_allowed: bool,
     pub(crate) certificates: Arc<CertificateNumbers>,
@@ -490,6 +493,9 @@ pub(crate) fn text(
 
     out.refusals(counts, "Requests refused, by the first word of the detail.");
     out.connections(&counts.seats);
+    let help = "Long answers refused because their address had not read others.";
+    let refused = counts.long_answers.refused.load(Relaxed);
+    out.metric("long_answers_refused_total", "counter", help, &one(&refused));
     if let Some(rates) = rates {
         out.rates(rates);
     }

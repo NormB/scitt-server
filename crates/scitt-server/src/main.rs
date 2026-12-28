@@ -15,10 +15,12 @@ use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::str::FromStr;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use rustix::process::{Signal, getpid, kill_process};
 use scitt::certificate::{self, TrustAnchor};
 use scitt::checkpoint::KeyLine;
 use scitt::key::{Algorithm, KeyType, PublicKey};
@@ -878,6 +880,9 @@ const WATCHED: u8 = 5;
 /// Whether [`scitt_server::serve`] handles the signals now.
 static IS_READY: AtomicBool = AtomicBool::new(false);
 
+/// The line that says where the service listens.
+static LISTENING: OnceLock<String> = OnceLock::new();
+
 /// Ends the program at SIGINT and SIGTERM until the service is ready, which can take
 /// long: the first start of a backup checks the whole log. The first process of a container gets
 /// neither signal without a handler. If a service is started, a SIGHUP does nothing
@@ -893,13 +898,17 @@ fn watch_signals(starts_service: bool) -> std::io::Result<()> {
     }
     drop(entered);
     std::thread::spawn(move || {
-        let code = runtime.block_on(async {
+        let (code, signal) = runtime.block_on(async {
             tokio::select! {
-                _ = interrupt.recv() => 130,
-                _ = terminate.recv() => 143,
+                _ = interrupt.recv() => (130, Signal::INT),
+                _ = terminate.recv() => (143, Signal::TERM),
             }
         });
         if IS_READY.load(Ordering::SeqCst) {
+            // It can have come before the service handled the signals, if this thread
+            // had to wait for a processor. So the service gets it again. One that
+            // has it already does nothing more.
+            let _ = kill_process(getpid(), signal);
             return;
         }
         if starts_service {
@@ -910,9 +919,15 @@ fn watch_signals(starts_service: bool) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The service is ready. A unit of systemd with `Type=notify` is told so.
+/// The service is ready, and says so. A unit of systemd with `Type=notify` is told,
+/// too.
 fn say_ready() {
     IS_READY.store(true, Ordering::SeqCst);
+    if let Some(line) = LISTENING.get()
+        && let Err(error) = print_line(format_args!("{line}"))
+    {
+        eprintln!("scitt-server: standard output: {error}");
+    }
     let Some(socket) = std::env::var_os("NOTIFY_SOCKET") else { return };
     let sent = UnixDatagram::unbound().and_then(|from| from.send_to(b"READY=1", &socket));
     if let Err(error) = sent {
@@ -1089,9 +1104,9 @@ fn init(
         say!("Start the service with: scitt-server serve --data {data} --plain-http{listen}");
     } else {
         say!(
-            "Start the service with:\n\
-             scitt-server serve --data {data} --tls-cert cert.pem --tls-key key.pem{listen}\n\
-             scitt-server cert create makes these files for a first try."
+            "Start the service with its certificate and the key of that:\n\
+             scitt-server serve --data {data} --tls-cert FILE --tls-key FILE{listen}\n\
+             For a first try, scitt-server cert create makes both files and says their names."
         );
     }
     Ok(())
@@ -1461,7 +1476,8 @@ fn check_network(network: &Doors) -> Result<Option<Tls>, String> {
     Ok(tls)
 }
 
-/// Opens the ports, says which they are, and runs `serve` on them.
+/// Opens the ports, and runs `serve` on them. [`say_ready`] says where it listens: a
+/// certificate that cannot be read ends the start before.
 fn run(
     network: &Doors,
     tls: Option<Tls>,
@@ -1490,7 +1506,7 @@ fn run(
         more = more.metrics(listener);
     }
     let listener = listen(network.listen)?;
-    say!("listening on {}, {scheme}", listener.local_addr()?);
+    let _ = LISTENING.set(format!("listening on {}, {scheme}", listener.local_addr()?));
     Ok(serve(listener, more)?)
 }
 

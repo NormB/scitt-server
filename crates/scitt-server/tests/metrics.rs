@@ -54,6 +54,7 @@ fn the_numbers_are_right_and_name_nobody() {
         ("scitt_refusals_total{reason=\"encoding\"}", 2.0),
         ("scitt_refusals_total{reason=\"locator\"}", 1.0),
         ("scitt_queue", 0.0),
+        ("scitt_long_answers_refused_total", 0.0),
         ("scitt_read_only{reason=\"disk\"}", 0.0),
     ] {
         assert_eq!(value(name), Some(expected), "{name} in\n{text}");

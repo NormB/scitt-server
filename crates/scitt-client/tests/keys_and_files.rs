@@ -89,6 +89,22 @@ fn a_private_key_that_others_can_read_is_not_used() {
     }
 }
 
+/// Its mode is no fault: everybody may read it.
+#[test]
+fn a_public_key_in_the_place_of_the_private_one_is_called_one() {
+    let place = Place::with_statement();
+    for mode in [0o644, 0o600] {
+        let permissions = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(place.path("key.pub"), permissions).expect("a mode");
+        let named = ["--issuer", "i", "--subject", "s", "--out", "other", "file"];
+        let ended = place.run(&[&["sign", "--key", "key.pub"], &named[..]].concat());
+        assert_eq!((ended.status, ended.json["error"].as_str()), (3, Some("key")), "{ended:?}");
+        let message = "key.pub is a public key: --key takes the private one";
+        assert!(ended.stderr.contains(message), "{}", ended.stderr);
+        assert!(!place.has("other"));
+    }
+}
+
 #[test]
 fn a_statement_holds_the_digest_and_not_the_file() {
     let content: Vec<u8> = (0..200_000_u32).flat_map(u32::to_be_bytes).collect();

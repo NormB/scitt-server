@@ -17,6 +17,39 @@ an older, shorter form.
   - Limit: That RFC waits for its publication. The program is not on crates.io: `cargo install --git` takes it. An `http` URL needs `--allow-http`.
   - Docs: [Conformance](crates/scitt-conformance/README.md)
 
+## [scitt-server 0.2.2] - 2026-12-28
+
+### Security
+
+- **`scitt-server`: one address can no longer use all the room for long answers.**
+  - Was: The room for answers over 64 KiB was one for all clients, 512 MiB.
+  - Effect: One address has 128 MiB of it. One answer more gets 503, and `scitt_long_answers_refused_total` counts it.
+  - Do: Update. Name your proxies with `--trusted-proxy`, so that their clients are told apart.
+  - Limit: Clients of a proxy that is not named share one part. On this machine they have no such limit.
+  - Docs: [Limits for clients](crates/scitt-server/README.md#limits-for-clients)
+
+### Fixed
+
+- **`scitt-server`: a long policy no longer reserves memory for 256 like it.**
+  - Effect: The first bundle of statements needs less address space.
+- **`scitt-server`: a signal to stop right after "listening on" is no longer lost.**
+  - Was: On a busy machine the service could go on, and only a second SIGTERM or SIGINT ended it.
+- **`scitt-server`: it says "listening on" once the certificates are read.**
+  - Was: With a file that could not be read, it said so and then ended.
+- **`scitt-server`: `init` prints a start line with `FILE` for certificate and key.**
+  - Was: It named `cert.pem` and `key.pem`, which were not there.
+
+## [scitt-client 0.2.2] - 2026-12-28
+
+### Fixed
+
+- **`scitt-client`: `register` says that nothing was sent if there was no connection.**
+  - Was: For an unknown name or a host that cannot be reached, it said that the statement may be registered, with status 8.
+  - Effect: The status is 7 and the word `no-connection`, as for a closed port. The message names the host.
+  - Docs: [Output and exit status](crates/scitt-client/README.md#output-and-exit-status)
+- **`scitt-client`: a public key given to `--key` is called one.**
+  - Was: The first message was about who may read the file.
+
 ## [scitt-server 0.2.1] - 2026-12-24
 
 ### Changed

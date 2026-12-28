@@ -81,19 +81,10 @@ pub(crate) fn read_certificates(path: &Path) -> Result<Vec<Vec<u8>>, Failure> {
         .map_err(|error| Failure::input(&path.display().to_string(), error))
 }
 
-/// The private key in a file that only its owner can use.
+/// The private key in a file that only its owner can use, for the option `--key`.
 pub(crate) fn read_private_key(path: &Path) -> Result<SigningKey, Failure> {
     let mut file = File::open(path).map_err(|error| failure(path, &error))?;
     let mode = file.metadata().map_err(|error| failure(path, &error))?.permissions().mode();
-    if mode & 0o077 != 0 {
-        let message = format!(
-            "{} can be used by others (mode {:03o}): run chmod 600 on it, and think about who may \
-             have read it",
-            path.display(),
-            mode & 0o777
-        );
-        return Err(Failure::new(Exit::File, "key-permissions", message));
-    }
     // Room for all of it from the start, so that no copy is left behind.
     let mut bytes = Zeroizing::new(vec![0; MAX_PRIVATE_LEN + 1]);
     let mut len = 0;
@@ -106,6 +97,20 @@ pub(crate) fn read_private_key(path: &Path) -> Result<SigningKey, Failure> {
         }
     }
     let text = std::str::from_utf8(&bytes[..len]).unwrap_or_default();
+    // Everybody may read that one, so this comes before the mode.
+    if PublicKey::from_pem(text).is_ok() {
+        let message = format!("{} is a public key: --key takes the private one", path.display());
+        return Err(Failure::new(Exit::Input, "key", message));
+    }
+    if mode & 0o077 != 0 {
+        let message = format!(
+            "{} can be used by others (mode {:03o}): run chmod 600 on it, and think about who may \
+             have read it",
+            path.display(),
+            mode & 0o777
+        );
+        return Err(Failure::new(Exit::File, "key-permissions", message));
+    }
     SigningKey::from_pkcs8_pem(text)
         .map_err(|error| Failure::input(&path.display().to_string(), error))
 }

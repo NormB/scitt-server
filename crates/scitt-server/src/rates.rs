@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The scitt-server contributors
-//! How much one address can ask for, how many connections it can hold, and how
-//! much one issuer can register (SRV-408, SRV-411).
+//! How much one address can ask for, how many connections and how much memory for
+//! answers it can hold, and how much one issuer can register (SRV-408, SRV-411).
 //!
 //! Requests and entries are limited by a number for each minute. Who has not asked
 //! for a minute can send that many at once, and gets them back evenly. All that is
@@ -459,34 +459,36 @@ impl Drop for Reserved {
     }
 }
 
-/// The number of open connections of each client that has one.
+/// The number of places of each client that has one.
 type Open = Mutex<HashMap<u128, u32>>;
 
-/// A connection that counts for its address until this is dropped, or one that
-/// does not count.
+/// Places that count for their address until this is dropped, or some that do not
+/// count. A connection has one, and a long answer one for each KiB.
 #[derive(Debug, Default)]
-pub(crate) struct Seat(Option<(Arc<Open>, u128)>);
+pub(crate) struct Seat(Option<(Arc<Open>, u128, u32)>);
 
 impl Seat {
-    /// `None` if the client has `most` connections already.
-    fn take(open: &Arc<Open>, client: u128, most: NonZeroU32) -> Option<Self> {
+    /// `None` if the client would have more than `most` places. One that needs
+    /// more than that at once gets all of them, if it has no other.
+    fn take(open: &Arc<Open>, client: u128, places: u32, most: NonZeroU32) -> Option<Self> {
+        let places = places.min(most.get());
         let mut all = lock(open);
         let count = all.entry(client).or_insert(0);
-        // `most` is not 0, so an entry that was just made is counted.
-        if *count >= most.get() {
+        // An entry that was just made has room for `places`, so it is counted.
+        if places > most.get() - *count {
             return None;
         }
-        *count += 1;
-        Some(Self(Some((Arc::clone(open), client))))
+        *count += places;
+        Some(Self(Some((Arc::clone(open), client, places))))
     }
 }
 
 impl Drop for Seat {
     fn drop(&mut self) {
-        let Some((open, client)) = self.0.take() else { return };
+        let Some((open, client, places)) = self.0.take() else { return };
         let mut all = lock(&open);
         if let Some(count) = all.get_mut(&client) {
-            *count -= 1;
+            *count -= places;
             if *count == 0 {
                 all.remove(&client);
             }
@@ -494,14 +496,15 @@ impl Drop for Seat {
     }
 }
 
-/// The connections of each address, of a log or a witness.
+/// What each address has of the connections of a log or a witness, or of its room
+/// for long answers.
 #[derive(Debug, Default)]
 pub(crate) struct Seats {
-    /// Connections of one address at a time, `None` for no limit.
+    /// Places of one address at a time, `None` for no limit.
     pub(crate) most: Option<NonZeroU32>,
     proxies: Vec<Network>,
     open: Arc<Open>,
-    /// Connections refused because their address had so many already.
+    /// How often an address was refused because it had so many already.
     pub(crate) refused: AtomicU64,
 }
 
@@ -511,20 +514,57 @@ impl Seats {
         Self { most: limits.connections_of(total), proxies: limits.proxies, ..Self::default() }
     }
 
+    /// Those of a program with room for `total` KiB of long answers: a quarter for
+    /// each address. A copy of a log asks for 8 bundles of 256 statements at once. With
+    /// the 48 KiB for each that `init` allows they are 96 MiB, and fit into 128 of 512.
+    pub(crate) fn of_answers(limits: &ClientLimits, total: u32) -> Self {
+        let most = NonZeroU32::new((total / 4).max(1));
+        Self { most, proxies: limits.proxies.clone(), ..Self::default() }
+    }
+
     /// Counts a new connection from `peer`, or refuses it. Behind a proxy that is
     /// trusted, and on this machine, are many clients.
     pub(crate) fn take(&self, peer: IpAddr) -> Option<Seat> {
         let peer = peer.to_canonical();
-        let Some(most) = self.most else { return Some(Seat::default()) };
-        if peer.is_loopback() || is_one_of(&self.proxies, peer) {
-            return Some(Seat::default());
-        }
-        let seat = Seat::take(&self.open, client_of(peer), most);
+        let is_one_client = !peer.is_loopback() && !is_one_of(&self.proxies, peer);
+        self.take_for(is_one_client.then_some(peer), 1)
+    }
+
+    /// The address that a request counts for, see [`client`].
+    pub(crate) fn client(&self, peer: IpAddr, headers: &HeaderMap) -> Option<IpAddr> {
+        client(&self.proxies, peer, headers)
+    }
+
+    /// Counts `places` more for an address, or refuses them. `None` has no limit.
+    pub(crate) fn take_for(&self, client: Option<IpAddr>, places: u32) -> Option<Seat> {
+        let (Some(client), Some(most)) = (client, self.most) else { return Some(Seat::default()) };
+        let seat = Seat::take(&self.open, client_of(client), places, most);
         if seat.is_none() {
             self.refused.fetch_add(1, Relaxed);
         }
         seat
     }
+}
+
+/// The address that a request counts for, `None` for a program on this machine.
+fn client(proxies: &[Network], peer: IpAddr, headers: &HeaderMap) -> Option<IpAddr> {
+    let peer = peer.to_canonical();
+    if !is_one_of(proxies, peer) {
+        return (!peer.is_loopback()).then_some(peer);
+    }
+    // Each proxy adds the address that it sees at the end. Before the first
+    // that is not a proxy of ours stands what anybody can have written.
+    let lines = headers.get_all(FORWARDED_FOR).iter().rev();
+    let hops = lines.flat_map(|line| line.to_str().unwrap_or_default().rsplit(','));
+    let mut client = peer;
+    for hop in hops {
+        let Some(address) = read_address(hop.trim()) else { break };
+        client = address;
+        if !is_one_of(proxies, client) {
+            break;
+        }
+    }
+    Some(client)
 }
 
 /// The limits, and what was used of them since the start.
@@ -570,30 +610,9 @@ impl Rates {
         u64::try_from(self.start.elapsed().as_nanos()).unwrap_or(u64::MAX)
     }
 
-    /// The address that a request counts for, `None` for a program on this machine.
-    fn client(&self, peer: IpAddr, headers: &HeaderMap) -> Option<IpAddr> {
-        let peer = peer.to_canonical();
-        if !is_one_of(&self.proxies, peer) {
-            return (!peer.is_loopback()).then_some(peer);
-        }
-        // Each proxy adds the address that it sees at the end. Before the first
-        // that is not a proxy of ours stands what anybody can have written.
-        let lines = headers.get_all(FORWARDED_FOR).iter().rev();
-        let hops = lines.flat_map(|line| line.to_str().unwrap_or_default().rsplit(','));
-        let mut client = peer;
-        for hop in hops {
-            let Some(address) = read_address(hop.trim()) else { break };
-            client = address;
-            if !is_one_of(&self.proxies, client) {
-                break;
-            }
-        }
-        Some(client)
-    }
-
     /// Counts a request from `peer`, unless that is over the limit of its client.
     pub(crate) fn request(&self, peer: IpAddr, headers: &HeaderMap) -> Result<(), Over> {
-        let Some(client) = self.client(peer, headers) else { return Ok(()) };
+        let Some(client) = client(&self.proxies, peer, headers) else { return Ok(()) };
         self.addresses.take(client, self.now(), &self.numbers)
     }
 
@@ -855,6 +874,47 @@ mod tests {
     }
 
     #[test]
+    fn an_address_has_its_share_of_the_room_for_long_answers() {
+        let limits = ClientLimits::default().trusted_proxy(network("127.0.0.1"));
+        let seats = Seats::of_answers(&limits, 400);
+        let take = |address: &str, places| seats.take_for(Some(ip(address)), places);
+        let first = (take("2001:db8::1", 60).expect("one"), take("2001:db8::2", 40).expect("two"));
+        assert!(take("2001:db8::3", 1).is_none(), "a quarter of 400 for a /64");
+        let other = take("2001:db8:0:1::1", 100).expect("another client has a quarter too");
+        assert_eq!(seats.refused.load(Relaxed), 1);
+        drop(first.0);
+        assert!(take("2001:db8::3", 61).is_none(), "only what the first had is free");
+        let again = take("2001:db8::3", 60).expect("the room of the first");
+        drop((again, first.1, other));
+
+        let long = take("192.0.2.1", 300).expect("one that is longer than the share, alone");
+        assert!(take("192.0.2.1", 1).is_none(), "and nothing beside it");
+        drop(long);
+        let short = take("192.0.2.1", 1).expect("there is room again");
+        assert!(take("192.0.2.1", 300).is_none(), "not beside another");
+        drop(short);
+        let here: Vec<_> = (0..9).map_while(|_| seats.take_for(None, 100)).collect();
+        assert_eq!(here.len(), 9, "a program on this machine has no limit");
+        assert!(lock(&seats.open).is_empty(), "nothing is kept of who has no answer");
+
+        // Many at once: never more than the share, and none is lost.
+        let held = AtomicU64::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    for _ in 0..2000 {
+                        let Some(seat) = take("192.0.2.1", 30) else { continue };
+                        assert!(held.fetch_add(30, Relaxed) <= 60, "three at a time");
+                        held.fetch_sub(30, Relaxed);
+                        drop(seat);
+                    }
+                });
+            }
+        });
+        assert!(lock(&seats.open).is_empty());
+    }
+
+    #[test]
     fn only_a_trusted_proxy_says_who_the_client_is() {
         let limits = ClientLimits::default()
             .trusted_proxy(network("127.0.0.1"))
@@ -899,7 +959,8 @@ mod tests {
             for line in lines {
                 headers.append(FORWARDED_FOR, HeaderValue::from_static(line));
             }
-            assert_eq!(rates.client(ip(peer), &headers), client.map(ip), "{peer} {lines:?}");
+            let found = super::client(&rates.proxies, ip(peer), &headers);
+            assert_eq!(found, client.map(ip), "{peer} {lines:?}");
         }
     }
 

@@ -116,7 +116,7 @@ fn a_log_with_an_http_address_is_told_from_one_with_https() {
         remove();
         let (output, _) = init(url, &[]);
         let shown = String::from_utf8_lossy(&output.stdout).into_owned();
-        let start = format!(" --tls-key key.pem{listen}\n");
+        let start = format!(" --tls-cert FILE --tls-key FILE{listen}\n");
         assert!(output.status.success() && shown.contains(&start), "{url}: {shown}");
     }
     remove();
@@ -437,8 +437,11 @@ fn wrong_files_stop_the_start() {
     let error = |files: &Path| {
         let output = command(&log, files).output().expect("it ends");
         assert!(!output.status.success(), "it must not start");
+        let shown = String::from_utf8_lossy(&output.stdout);
+        assert!(!shown.contains("listening"), "it does not listen: {shown}");
         String::from_utf8_lossy(&output.stderr).into_owned()
     };
+    assert!(error(&files.path().join("none")).contains("none/cert.pem: "), "no file");
     mode(&files.path().join("key.pem"), 0o640);
     assert!(error(files.path()).contains("chmod 600"), "a key that others can read");
     mode(&files.path().join("key.pem"), 0o600);
