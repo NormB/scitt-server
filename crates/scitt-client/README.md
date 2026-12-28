@@ -21,7 +21,7 @@ signatures for years. Many services do not know ML-DSA yet:
 [Post-quantum](https://scitt-server.com/docs/post-quantum/) has more.
 
 ```sh
-cargo install --locked scitt-client@0.3.0
+cargo install --locked scitt-client@0.4.0
 ```
 
 The command is for Unix. Building it needs a C compiler, for the cryptographic
@@ -88,6 +88,8 @@ cosign.
 | `sign` | Writes a statement: issuer, subject, time and the digest of the file, or the one of `--digest` |
 | `fetch-keys` | Fetches the public keys of a service, unchecked, and its signed [statement about them](#withdrawn-keys) |
 | `register` | Sends a statement, waits for the receipt, checks it against the key you give, and only then saves it. `--resume` goes on after a wait that was too long |
+| `fetch-entry` | Fetches [an entry of the log](#entries-of-a-log) with a new receipt, checks the receipt, and saves the statement with it in one file |
+| `find` | Looks in the public log of a scitt-server for [entries](#entries-of-a-log) of an issuer, or about a subject or a file. It checks nothing |
 | `fetch-proof` | Fetches the [proof](#proofs-with-witnesses) that a statement is in the log and that witnesses signed the log, checks it, and saves it with the statement in one file |
 | `fetch-witness-policy` | Makes a witness policy of what the log says of itself. **The log chose these witnesses, not you** |
 | `attach` | Puts receipts, also of several services, into a new file with the statement. It checks nothing |
@@ -226,6 +228,62 @@ receipts at most. `inspect` shows what each says of itself, unchecked, as
 With `--service-name` for each service, in the order of the keys, you also say what
 it has to call itself. `--keys-statement` can be there several times: each belongs to
 the service whose key it names.
+
+## Entries of a log
+
+Every command prints the name of an entry as `entry`. With it anybody can get the statement
+and a new receipt from a scitt-server, in one file:
+
+```text
+scitt-client fetch-entry --url "$SERVICE" --service-key service.pem \
+  --out release.scitt <entry>
+
+scitt-client verify --statement release.scitt --issuer-key issuer.pem.pub \
+  --file release.tar.gz --service-key service.pem
+```
+
+- The receipt is checked as `register` does it, and nothing is saved if it is wrong. The
+  signature of the issuer is not checked: `verify` does that.
+- `--statement FILE`, in place of the name, asks for the entry of a statement that you
+  have. The receipts in it stay in the new file.
+- If the service sends another statement than the one that you asked for, the status is 4,
+  with `other-entry`. If there is no such entry, it is 10, with `no-entry`.
+- Another service need not give out its statements. There `register --resume` fetches a
+  receipt for a statement that you have.
+
+`find` looks for entries whose name you do not know, the newest first:
+
+```text
+scitt-client find --url "$SERVICE" --file release.tar.gz --text
+scitt-client find --url "$SERVICE" --issuer https://you.example \
+  --subject 'urn:example:release:*'
+```
+
+| Option | What it takes |
+|---|---|
+| `--issuer NAME` | The exact name of the issuer |
+| `--subject TEXT` | The exact subject. With `*` at its end it stands for all subjects that begin so |
+| `--file FILE` | The file that the statement is about. Its digest is compared on this machine |
+| `--digest HASH:HEX` | The digest, in place of the file. It finds only statements with this kind of digest |
+| `--limit N` | The most entries to show: 20, unless you say another number |
+| `--newest N` | How many entries of the log to read, from the newest back: 4096, unless you say another number |
+| `--all` | Read the whole log |
+| `--before N` | Begin before the entry with this index, to go on after an earlier search |
+
+One of the first four is needed, and an entry has to fit all that you give.
+
+- **The search is on your machine.** It reads the public files of the log, with 256
+  statements each, and the service never learns what you look for. With ML-DSA-65 a
+  thousand statements are about 4 MB. At a terminal one line says how much is read.
+- **Nothing that it finds is checked.** Each match has its name as `entry`: `fetch-entry`
+  gets it with a receipt that is checked.
+- `searched` says which entries were read, and `next_before` is the number for `--before`
+  if there are older ones. If nothing fits, the status is 10: the word is `no-match` if the
+  whole log was read, and else `not-all-read`. **Neither proves that there is no such
+  entry**: a service can leave entries out.
+- If the service stops answering in the middle, the output has what was found before.
+- To search often, or in a long log, keep a copy of it with
+  [`scitt-server follow`](https://github.com/NormB/scitt-server/blob/main/crates/scitt-server/README.md#copies-of-a-log).
 
 ## A digest in place of the file
 
@@ -385,8 +443,8 @@ status 13, and says since when the key is in doubt.
 
 - The operator says since when a key is in doubt. The time in the receipt is no
   evidence against that, because whoever has the key writes it, too.
-- A fresh receipt settles it: `register --resume /entries/<entry>`, with a
-  service key that is not withdrawn. So does a [proof](#proofs-with-witnesses)
+- A fresh receipt settles it: `fetch-entry --statement`, or `register --resume
+  /entries/<entry>`, with a service key that is not withdrawn. So does a [proof](#proofs-with-witnesses)
   that enough witnesses signed before that time.
 - A statement that does not name the key of the receipt gives a warning: either
   the key is newer than the statement, or it is not a key of this log.
@@ -406,7 +464,8 @@ error is a terminal, that address is there as well, in a line of its own after t
 Characters outside ASCII are written as `\uXXXX`.
 No private key is ever printed. A wrong command line gives a text and no JSON.
 
-With `--text`, `register` and `verify` print a few lines for people in place of the JSON. The
+With `--text`, `register`, `fetch-entry`, `find` and `verify` print a few lines for people in place of the
+JSON. For `find` that is a line for each entry. For the others the
 first one says what is proven, such as `Signed, registered and not changed.`, and names what was
 not checked because it was not given. If a check fails it is `NOT OK` with the word of `error`.
 After it come what the statement is about, and all that is proven and not proven. The status is the same, and so is standard error. A script should read the JSON,
@@ -414,17 +473,17 @@ because a later version can word these lines in another way.
 
 | Status | Meaning |
 |---|---|
-| 0 | Done. For `register` and `verify`: everything that was asked for is proven |
+| 0 | Done. For `register`, `fetch-entry` and `verify`: everything that was asked for is proven |
 | 1 | A file could not be read or written, or is there already, or the program of `--signer-command` gave no signature (`signer-command`) |
 | 2 | The command line is wrong |
 | 3 | An input is malformed or breaks a rule |
 | 4 | A check failed: signature, receipt, file or keys statement. If the keys statement is the reason, `register` sent nothing |
 | 5 | The service refused the statement, or a receipt for it |
-| 6 | The service accepted the statement, and no receipt came in time: `location` is for `--resume`. For `fetch-proof`: the entry is there, and its proof is not yet. `retry_after` has the seconds, if the service says them |
+| 6 | The service accepted the statement, and no receipt came in time: `location` is for `--resume`. For `fetch-proof`: the entry is there, and its proof is not yet. `retry_after` has the seconds, if the service says them. For `find`: too few witnesses have signed the log yet (`no-witnessed-checkpoint`) |
 | 7 | Nothing was registered now: no connection, none with ML-KEM, or the service is too busy |
 | 8 | Unknown whether it is registered: the answer was lost, or `--resume` got none that says it. After `--resume`, `location` is for the next try |
-| 9 | The service does not keep to the protocol |
-| 10 | No receipt under the algorithm of `--algorithm`, or no proof. This says nothing about whether the statement is registered |
+| 9 | The service does not keep to the protocol, or for `find` it does not show its log (`not-offered`) |
+| 10 | No receipt under the algorithm of `--algorithm`, or no proof: this says nothing about whether the statement is registered. For `fetch-entry`: no such entry (`no-entry`). For `find`: nothing fits (`no-match`, or `not-all-read` if there is more to read) |
 | 11 | Only `verify`: every check passed, and a signature that is needed is classical. `--allow-classical-signatures` lets it count |
 | 12 | The statement **is** registered, and only a classical receipt came. It is checked and saved |
 | 13 | Every signature that was checked verifies, and the receipt rests on a withdrawn key alone. That proves no registration, though there may be an entry |
@@ -434,10 +493,10 @@ The members about the keys of the service:
 
 | Member | In | Content |
 |---|---|---|
-| `keys_statement`; in `verify` the list `keys_statements` | `fetch-keys`, `verify`, `register`, and `inspect` of such a statement | `null`, or what the statement says: `name` and `origin` of the log, `number`, `newness` (`unknown`, `same` as the one of `--known-statement`, or `newer`), `entry`, `algorithm`, `post_quantum`, `operator_key` (the thumbprint that it names), `operator_signature` (`verified` or `not-checked`), `receipt_keys`, and `skipped`, the number of keys with an algorithm that this version does not know |
+| `keys_statement`; in `verify` the list `keys_statements` | `fetch-keys`, `verify`, `register`, `fetch-entry`, and `inspect` of such a statement | `null`, or what the statement says: `name` and `origin` of the log, `number`, `newness` (`unknown`, `same` as the one of `--known-statement`, or `newer`), `entry`, `algorithm`, `post_quantum`, `operator_key` (the thumbprint that it names), `operator_signature` (`verified` or `not-checked`), `receipt_keys`, and `skipped`, the number of keys with an algorithm that this version does not know |
 | `receipt_keys` | `keys_statement` | For each key `type`, `thumbprint`, `post_quantum`, `algorithm`, `state`, and for a withdrawn one `in_doubt_since` (seconds since 1970) and `reason` |
-| `service.key_state` | `register`, and `verify` in each object of `receipts` | `state`, `in_doubt_since` and `reason` of the key that signed the receipt. `null` if the statement does not name it, or if none was given |
-| `withdrawn_key`, `key_state` | `register` with status 13 | The thumbprint of the key, and the same three members |
+| `service.key_state` | `register`, `fetch-entry`, and `verify` in each object of `receipts` | `state`, `in_doubt_since` and `reason` of the key that signed the receipt. `null` if the statement does not name it, or if none was given |
+| `withdrawn_key`, `key_state` | `register` and `fetch-entry` with status 13 | The thumbprint of the key, and the same three members |
 | `left_out`, `keys_statement_file` | `fetch-keys` | The keys that are not in the file, and the name of the second file or `null` |
 
 `reason` is free text of whoever signed the statement. In a message it is in
@@ -492,7 +551,7 @@ keys. Only the command reads what the statement says.
 
 ```toml
 [dependencies]
-scitt-client = { version = "0.3.0", default-features = false, features = ["aws-lc"] }
+scitt-client = { version = "0.4.0", default-features = false, features = ["aws-lc"] }
 ```
 
 Without the default features `cli` and `mcp` the command and its dependencies are left
@@ -515,7 +574,7 @@ A build has one cryptographic library, for the signatures and for TLS:
   the feature `openssl`:
 
   ```sh
-  cargo install --locked scitt-client@0.3.0 \
+  cargo install --locked scitt-client@0.4.0 \
     --no-default-features --features mcp,openssl
   ```
 

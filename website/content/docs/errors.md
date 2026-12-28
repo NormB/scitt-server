@@ -456,6 +456,7 @@ Nothing was sent. A file or an option breaks a rule:
 |---|---|
 | `file-digest`, `digest` | [It is another file](#file-digest) than the one that was signed |
 | `signature`, `key` | The key does not fit, or the bytes were changed: [the issuer](#issuer-signature) or [the service](#wrong-service-key) |
+| `other-entry` | The service sent another statement than the one that you asked for with `fetch-entry`. Nothing was saved. Do not trust this service, and ask its operator. From version 0.4 on |
 | `not-registered` | There is [no receipt of a service that you gave](@/docs/receipts.md#what-each-receipt-shows) |
 | `proof`, `header`, `claims`, `encoding`, `critical`, `unsupported`, `note`, `limit` | The statement, the receipt or the proof breaks a rule, or the receipt is of another statement. Get the file again |
 | `content-payload` | The statement has its content in it, and no digest of a file: leave out `--file` |
@@ -478,6 +479,9 @@ If the message has 404 or 405 in it, the address in `--url` is often another web
 The word is `pending`. The service has the statement, and its receipt comes later, for example because it
 [waits for witnesses](@/docs/witnesses.md#let-receipts-wait). `location` in the JSON is for
 `register --resume`. Do not sign it again: that makes a second entry.
+
+From version 0.4 on the word can be `no-witnessed-checkpoint`: `find` cannot read the log, because too few witnesses
+have signed it yet. Search again later.
 
 ### 7: nothing was sent {#status-7}
 
@@ -510,11 +514,19 @@ server: ask it with `curl -i`, and look at the answer. If it is a SCITT service,
 | `keys-statement`, `policy`, `proof` | It gave one, and that breaks a rule |
 | `no-location`, `location-origin` | It took the statement and did not say where the receipt will be, or named another host. There may be an entry |
 | `not-a-receipt` | It answered with something that is no receipt. There may be an entry |
+| `not-a-statement` | `fetch-entry` got something that is no statement. From version 0.4 on |
+| `not-offered` | `find` needs the public files of a scitt-server, and this service does not have them. From version 0.4 on |
+| `statements` | `find` got a part of the log in a wrong form. From version 0.4 on |
 
 ### 10: not available {#status-10}
 
-The word is `not-available` or `no-proof`. The service has no receipt under the algorithm of `--algorithm`, or [no proof](@/docs/proofs.md#if-it-does-not-work).
-That says nothing about whether the statement is registered.
+| Word | What the service does not have |
+|---|---|
+| `not-available` | A receipt under the algorithm of `--algorithm`. That says nothing about whether the statement is registered |
+| `no-proof` | [A proof](@/docs/proofs.md#if-it-does-not-work). That says nothing about whether the statement is registered |
+| `no-entry` | The entry that you asked for with `fetch-entry`. Compare the name with `entry` in the output of `register`. Another service than scitt-server perhaps gives out no statements. From version 0.4 on |
+| `no-match` | An entry that fits what you gave to `find`, in the whole log. That does not prove that there is none. From version 0.4 on |
+| `not-all-read` | An entry that fits, in the part that `find` read. The message says how to go on. From version 0.4 on |
 
 ### 11: not post-quantum {#status-11}
 

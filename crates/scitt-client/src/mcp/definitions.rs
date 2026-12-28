@@ -27,6 +27,10 @@ const FILE: &str = "The file that the statement has to be about: a path below a 
 const DIGEST: &str = "The hash that the statement has to be about, in place of a file: sha-256:HEX, \
     or with sha-384 or sha-512. Take it from the thing itself, such as an image reference, and not \
     from whoever gave you the statement.";
+const FIND_FILE: &str = "The file that the statement is about: a path below a directory that the \
+    server was started with. Only its hash is used, and it is not sent.";
+const FIND_DIGEST: &str = "The hash that the statement is about, in place of a file: sha-256:HEX, or \
+    with sha-384 or sha-512. It finds only statements with this kind of hash.";
 const CONTENT: &str = "Also give the content that is inside the statement, up to 16384 characters. \
     Most statements have only the hash of a file.";
 
@@ -181,7 +185,7 @@ fn find() -> Value {
         FIND,
         "Look for entries in the log",
         "Reads the newest part of the public log of the service and lists the statements with \
-         this issuer or subject, the newest first. Nothing is checked: get each with \
+         this issuer, subject or file, the newest first. Nothing is checked: get each with \
          scitt_get_entry. It reads at most 2048 entries in one call, and \"searched\" says \
          which. No match does NOT mean that there is no such entry: it can be in a part that \
          was not read, and a service can leave entries out. Not every service has this.",
@@ -191,6 +195,8 @@ fn find() -> Value {
                 "issuer": text("The exact name of the issuer."),
                 "subject": text("The exact subject."),
                 "subject_prefix": text("How the subject begins."),
+                "file": text(FIND_FILE),
+                "digest": text(FIND_DIGEST),
                 "before": {
                     "type": "integer",
                     "minimum": 0,

@@ -3,7 +3,6 @@
 //! The command `mcp`: a server of the Model Context Protocol on standard input and
 //! output, for an AI agent of the user. Section 20.4 of the specification.
 
-mod bundle;
 mod definitions;
 mod foreign;
 mod places;

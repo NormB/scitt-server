@@ -18,13 +18,15 @@ use scitt::statement::{
     self, CoseStatement, Draft, HashAlgorithm, HashOnlyProfile, ProfileError, Statement,
 };
 use scitt_client::{
-    Client, Error, MAX_KEYS_STATEMENT_LEN, Roots, Settings, signs_post_quantum_receipts,
+    Client, Error, MAX_KEYS_STATEMENT_LEN, Registered, Roots, Settings, signs_post_quantum_receipts,
 };
 use serde_json::{Value, json};
 
 use crate::attach::{self, Attach};
 use crate::digest::{self, GivenDigest, hash_name};
+use crate::entry::{self, FetchEntry};
 use crate::files::{self, NewFile};
+use crate::find::{self, Find};
 use crate::issuer::{Issuer, Signed};
 use crate::keys::{self, KeyStates, KeysStatement, Newness, State, StatesOptions};
 use crate::proof::{self, FetchProof, FetchWitnessPolicy, ProofFile, ProofOptions, Proven};
@@ -48,12 +50,12 @@ const NOT_IN_CERTIFICATE: &str = "Your certificate does not have the issuer as a
     alternative names, so a service or a reader refuses the statement unless told otherwise.";
 
 const AFTER_HELP: &str = "\
-Every command prints one JSON object, and register and verify with --text a few lines for
-people. If it fails, a sentence goes to standard error, too, and `help` in the JSON has the
+Every command prints one JSON object. With --text, register, fetch-entry, find and verify
+print a few lines for people instead. If it fails, a sentence goes to standard error, too, and `help` in the JSON has the
 address of what to do.
 
 Exit status:
-   0  Done. For register and verify: everything that was asked for is proven
+   0  Done. For register, fetch-entry and verify: everything that was asked for is proven
    1  A file could not be read or written, or is there already, or the program of
       --signer-command gave no signature
    2  The command line is wrong (no JSON)
@@ -61,13 +63,13 @@ Exit status:
    4  A check failed: signature, receipt, file or keys statement
    5  The service refused the statement, or a receipt for it
    6  The service accepted the statement, and no receipt came in time, or it has no
-      proof of the entry yet. Try again later
+      proof of the entry yet, or its log waits for witnesses. Try again later
    7  Nothing was registered now: no connection, none with ML-KEM, or the service is
       too busy
    8  Unknown whether it is registered: the answer was lost, or --resume got none
    9  The service does not keep to the protocol
-  10  The service has no receipt under the algorithm of --algorithm, or no proof.
-      This says nothing about whether the statement is registered
+  10  The service has no such entry, no entry that fits, no proof, or no receipt under
+      the algorithm of --algorithm. `error` says which, and whether all was read
   11  Everything verifies, and a signature that is needed is not post-quantum
       (--allow-classical-signatures lets it count)
   12  The statement IS registered, and only a classical receipt came. It is saved
@@ -132,6 +134,12 @@ pub(crate) enum Command {
     FetchKeys(FetchKeys),
     /// Register a statement, check the receipt, and only then save it
     Register(Register),
+    /// Fetch an entry of the log with a new receipt, check the receipt, and save
+    /// the statement with it in one file
+    FetchEntry(FetchEntry),
+    /// Look in the public log of a scitt-server for entries of an issuer, or about a
+    /// subject or a file, the newest first. Nothing is checked
+    Find(Find),
     /// Fetch the proof that a statement is in the log and that witnesses signed
     /// the log, check it, and save it with the statement in one file
     FetchProof(FetchProof),
@@ -240,7 +248,7 @@ pub(crate) struct Service {
 }
 
 #[derive(Args)]
-struct Print {
+pub(crate) struct Print {
     /// Print a few lines for people in place of JSON. A script should read the
     /// JSON: a later version can word these lines in another way
     #[arg(long)]
@@ -248,7 +256,7 @@ struct Print {
 }
 
 impl Print {
-    const fn form(&self) -> Form {
+    pub(crate) const fn form(&self) -> Form {
         if self.text { Form::Text } else { Form::Json }
     }
 }
@@ -379,9 +387,9 @@ pub(crate) fn trusted_log(
     })
 }
 
+/// How to ask a service for a receipt, and what has to hold for it.
 #[derive(Args)]
-#[command(after_help = AFTER_REGISTER)]
-pub(crate) struct Register {
+pub(crate) struct Asking {
     #[command(flatten)]
     service: Service,
     #[command(flatten)]
@@ -392,6 +400,28 @@ pub(crate) struct Register {
     #[arg(long, value_name = "SECONDS", default_value_t = 60,
           value_parser = clap::value_parser!(u64).range(1..=3600))]
     timeout: u64,
+    /// Take a receipt whose signature is not post-quantum (ML-DSA, FIPS 204), as
+    /// `verify` does with --allow-classical-signatures
+    #[arg(long)]
+    allow_classical_receipt: bool,
+    #[command(flatten)]
+    print: Print,
+}
+
+/// A service that can be asked, and what has to hold for its receipts.
+pub(crate) struct Asked {
+    pub(crate) client: Client,
+    pub(crate) log: TrustedLog,
+    pub(crate) limits: Limits,
+    states: Option<KeyStates>,
+    warnings: Vec<&'static str>,
+}
+
+#[derive(Args)]
+#[command(after_help = AFTER_REGISTER)]
+pub(crate) struct Register {
+    #[command(flatten)]
+    asking: Asking,
     /// Send nothing, and fetch the receipt from the location that an earlier
     /// run printed
     #[arg(long, value_name = "LOCATION")]
@@ -400,12 +430,6 @@ pub(crate) struct Register {
     /// keys. The key for it has to be in the file of --service-key
     #[arg(long, requires = "resume")]
     algorithm: Option<ReceiptAlgorithm>,
-    /// Take a receipt whose signature is not post-quantum (ML-DSA, FIPS 204), as
-    /// `verify` does with --allow-classical-signatures
-    #[arg(long)]
-    allow_classical_receipt: bool,
-    #[command(flatten)]
-    print: Print,
     /// The file for the receipt
     #[arg(long, value_name = "RECEIPT")]
     out: PathBuf,
@@ -414,7 +438,7 @@ pub(crate) struct Register {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
-enum ReceiptAlgorithm {
+pub(crate) enum ReceiptAlgorithm {
     Es256,
     Es384,
     Ed25519,
@@ -499,6 +523,8 @@ impl Command {
             Self::Sign(_) => "sign",
             Self::FetchKeys(_) => "fetch-keys",
             Self::Register(_) => "register",
+            Self::FetchEntry(_) => "fetch-entry",
+            Self::Find(_) => "find",
             Self::FetchProof(_) => "fetch-proof",
             Self::FetchWitnessPolicy(_) => "fetch-witness-policy",
             Self::Attach(_) => "attach",
@@ -512,7 +538,9 @@ impl Command {
     /// How it prints what it found.
     pub(crate) const fn form(&self) -> Form {
         match self {
-            Self::Register(options) => options.print.form(),
+            Self::Register(options) => options.asking.form(),
+            Self::FetchEntry(options) => options.asking.form(),
+            Self::Find(options) => options.print.form(),
             Self::Verify(options) => options.print.form(),
             _ => Form::Json,
         }
@@ -524,6 +552,8 @@ impl Command {
             Self::Sign(options) => sign(options),
             Self::FetchKeys(options) => fetch_keys(options),
             Self::Register(options) => register(options),
+            Self::FetchEntry(options) => entry::fetch(options),
+            Self::Find(options) => find::find(options),
             Self::FetchProof(options) => proof::fetch(options),
             Self::FetchWitnessPolicy(options) => proof::fetch_policy(options),
             Self::Attach(options) => attach::attach(options),
@@ -796,90 +826,123 @@ fn fetch_statement(
     Ok((Some(statement), newness))
 }
 
+impl Asking {
+    pub(crate) const fn form(&self) -> Form {
+        self.print.form()
+    }
+
+    /// Reads the keys and the statement about them. Nothing is sent yet.
+    pub(crate) fn open(&self) -> Result<Asked, Failure> {
+        let states = self.states.read().map_err(Failure::nothing_sent)?;
+        let log = files::read_public_keys(&self.log.service_key)
+            .and_then(|keys| trusted_log(keys, self.log.service_name.as_deref(), states.as_ref()))
+            .map_err(Failure::nothing_sent)?;
+        let withdrawn = states.as_ref().map(KeyStates::withdrawn_keys).unwrap_or_default();
+        let client = self.service.client(self.allow_classical_receipt, withdrawn)?;
+        let mut limits = Limits::default();
+        limits.deadline = Duration::from_secs(self.timeout);
+        let mut warnings = self.service.warnings();
+        warnings.extend(states.iter().flat_map(KeyStates::warnings));
+        Ok(Asked { client, log, limits, states, warnings })
+    }
+}
+
+impl Asked {
+    /// The failure with the warnings of this call.
+    pub(crate) fn warned(&self, failure: Failure) -> Failure {
+        failure.with("warnings", json!(self.warnings))
+    }
+
+    /// Checks the receipt that came for `statement`, and only then saves it with
+    /// `save`. The members `own` say what is saved.
+    pub(crate) fn settle(
+        &self,
+        ended: Result<Registered, Error>,
+        statement: &Statement,
+        mut own: Members,
+        save: impl FnOnce(&[u8]) -> Result<(), Failure>,
+    ) -> Result<Members, Failure> {
+        let entry = statement.cose().entry();
+        let states = self.states.as_ref();
+        let (registered, failure) = match ended {
+            Ok(registered) => (registered, None),
+            Err(Error::ClassicalReceipt { registered, cause }) => {
+                let error = Error::ClassicalReceipt { registered: registered.clone(), cause };
+                (registered, Some(Failure::from(error)))
+            }
+            Err(error) => {
+                let not_saved = matches!(error, Error::Receipt { .. } | Error::WithdrawnKey { .. });
+                let withdrawn = match &error {
+                    Error::WithdrawnKey { key, .. } => states.map(|states| (states, *key)),
+                    _ => None,
+                };
+                let mut failure = self.warned(Failure::from(error)).with("entry", hex(&entry));
+                if let Some((states, key)) = withdrawn {
+                    failure = in_doubt(failure, states, &key)
+                        .with("withdrawn_key", hex(&key))
+                        .with("key_state", states.state_to_json(&key));
+                }
+                return Err(if not_saved { failure.with("saved", false) } else { failure });
+            }
+        };
+
+        let wrong = |error| self.warned(Failure::check("the receipt", error));
+        let receipt = Receipt::read(registered.receipt()).map_err(wrong)?;
+        let receipt = receipt.verify(&entry, &self.log).map_err(wrong)?;
+        // The statement is registered, and the receipt can be fetched again.
+        save(registered.receipt()).map_err(|failure| {
+            self.warned(failure)
+                .with("saved", false)
+                .with("entry", hex(&entry))
+                .with("location", registered.location())
+        })?;
+
+        let mut warnings = self.warnings.clone();
+        warnings.extend(states.and_then(|found| found.not_named(&receipt.key().thumbprint())));
+        let mut claims = Claims::default();
+        claims.not_proven("issuer-signature", "Not checked here: verify does it.");
+        let registration = Registration::from(&receipt);
+        claims.registered(&registration, Some(statement.subject()));
+        claims.key_state(states, receipt.key());
+        claims.signed(Part::Receipt, receipt.algorithm());
+        let mut out = claims.into_members();
+        out.append(&mut own);
+        out.insert("entry".to_owned(), hex(&entry).into());
+        out.insert("location".to_owned(), registered.location().into());
+        out.insert("service".to_owned(), registration.to_json(states));
+        out.insert("keys_statement".to_owned(), states.map(KeyStates::to_json).into());
+        out.insert("warnings".to_owned(), json!(warnings));
+        match failure {
+            None => Ok(out),
+            Some(mut failure) => {
+                failure.members.append(&mut out);
+                Err(failure.with("saved", true))
+            }
+        }
+    }
+}
+
 fn register(options: &Register) -> Result<Members, Failure> {
-    let states = options.states.read().map_err(Failure::nothing_sent)?;
-    let log = files::read_public_keys(&options.log.service_key)
-        .and_then(|keys| trusted_log(keys, options.log.service_name.as_deref(), states.as_ref()))
-        .map_err(Failure::nothing_sent)?;
-    let statement = files::read(&options.statement, statement::MAX_LEN)?;
-    let withdrawn = states.as_ref().map(KeyStates::withdrawn_keys).unwrap_or_default();
-    let client = options.service.client(options.allow_classical_receipt, withdrawn)?;
+    let asked = options.asking.open()?;
+    let bytes = files::read(&options.statement, statement::MAX_LEN)?;
     // Before the request, so that a registration does not end without a place
     // for its receipt.
     let mut file = NewFile::create(&options.out)?;
-
-    let read = Statement::read(&statement)
+    let statement = Statement::read(&bytes)
         .map_err(|error| Failure::input(&options.statement.display().to_string(), error))?;
-    let entry = read.cose().entry();
-    let mut limits = Limits::default();
-    limits.deadline = Duration::from_secs(options.timeout);
+    let Asked { client, log, limits, .. } = &asked;
     let ended = match (&options.resume, options.algorithm) {
-        (None, _) => client.register(statement, &log, &limits),
-        (Some(location), None) => client.resume(&statement, location, &log, &limits),
+        (None, _) => client.register(bytes, log, limits),
+        (Some(location), None) => client.resume(&bytes, location, log, limits),
         (Some(location), Some(algorithm)) => {
-            client.resume_with_algorithm(&statement, location, algorithm.into(), &log, &limits)
+            client.resume_with_algorithm(&bytes, location, algorithm.into(), log, limits)
         }
     };
-    let mut warnings = options.service.warnings();
-    warnings.extend(states.iter().flat_map(KeyStates::warnings));
-    let warned = |failure: Failure| failure.with("warnings", json!(warnings));
-    let (registered, failure) = match ended {
-        Ok(registered) => (registered, None),
-        Err(Error::ClassicalReceipt { registered, cause }) => {
-            let error = Error::ClassicalReceipt { registered: registered.clone(), cause };
-            (registered, Some(Failure::from(error)))
-        }
-        Err(error) => {
-            let not_saved = matches!(error, Error::Receipt { .. } | Error::WithdrawnKey { .. });
-            let withdrawn = match &error {
-                Error::WithdrawnKey { key, .. } => states.as_ref().map(|states| (states, *key)),
-                _ => None,
-            };
-            let mut failure = warned(Failure::from(error)).with("entry", hex(&entry));
-            if let Some((states, key)) = withdrawn {
-                failure = in_doubt(failure, states, &key)
-                    .with("withdrawn_key", hex(&key))
-                    .with("key_state", states.state_to_json(&key));
-            }
-            return Err(if not_saved { failure.with("saved", false) } else { failure });
-        }
-    };
-
-    let wrong = |error| warned(Failure::check("the receipt", error));
-    let receipt = Receipt::read(registered.receipt()).map_err(wrong)?;
-    let receipt = receipt.verify(&entry, &log).map_err(wrong)?;
-    // The statement is registered, and the receipt can be fetched again.
-    let unsaved = |failure: Failure| {
-        warned(failure)
-            .with("saved", false)
-            .with("entry", hex(&entry))
-            .with("location", registered.location())
-    };
-    file.write(registered.receipt()).map_err(unsaved)?;
-    file.keep().map_err(unsaved)?;
-
-    let not_named = states.as_ref().and_then(|found| found.not_named(&receipt.key().thumbprint()));
-    warnings.extend(not_named);
-    let mut claims = Claims::default();
-    claims.not_proven("issuer-signature", "Not checked here: verify does it.");
-    let registration = Registration::from(&receipt);
-    claims.registered(&registration, Some(read.subject()));
-    claims.key_state(states.as_ref(), receipt.key());
-    claims.signed(Part::Receipt, receipt.algorithm());
-    let mut out = claims.into_members();
-    out.insert("receipt".to_owned(), shown(&options.out));
-    out.insert("entry".to_owned(), hex(&entry).into());
-    out.insert("location".to_owned(), registered.location().into());
-    out.insert("service".to_owned(), registration.to_json(states.as_ref()));
-    out.insert("keys_statement".to_owned(), states.as_ref().map(KeyStates::to_json).into());
-    out.insert("warnings".to_owned(), json!(warnings));
-    match failure {
-        None => Ok(out),
-        Some(mut failure) => {
-            failure.members.append(&mut out);
-            Err(failure.with("saved", true))
-        }
-    }
+    let own = members(json!({ "receipt": shown(&options.out) }));
+    asked.settle(ended, &statement, own, |receipt| {
+        file.write(receipt)?;
+        file.keep()
+    })
 }
 
 /// Reads a statement, with `name` for people. The second part is the statement,
@@ -1580,7 +1643,7 @@ fn inspect_cose(cose: &CoseStatement) -> Members {
 }
 
 /// What a statement says, whether it is checked or not.
-fn statement_to_json(statement: &CoseStatement) -> Members {
+pub(crate) fn statement_to_json(statement: &CoseStatement) -> Members {
     let claim = |label| match statement.claims().and_then(|claims| claims.get(label)) {
         Some(value @ (scitt::cbor::Value::Text(_) | scitt::cbor::Value::Int(_))) => {
             cbor_to_json(value)

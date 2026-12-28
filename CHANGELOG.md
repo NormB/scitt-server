@@ -17,6 +17,45 @@ an older, shorter form.
   - Limit: That RFC waits for its publication. The program is not on crates.io: `cargo install --git` takes it. An `http` URL needs `--allow-http`.
   - Docs: [Conformance](crates/scitt-conformance/README.md)
 
+## [scitt-server 0.4.0] - 2026-12-29
+
+### Changed
+
+- **`scitt-server`: breaking: the first `follow` converts a copy, and 0.3.0 cannot read it then.**
+  - Was: A copy had format 1, without the digests of its entries. It has format 2 now.
+  - Effect: `follow` says it once. A log does not change. The other commands read both formats and change nothing.
+  - Do: Keep the old directory if you may go back, or make a new copy with 0.3.0 then.
+  - Docs: [Before you upgrade](crates/scitt-server/README.md#before-you-upgrade-to-04)
+
+### Added
+
+- **`scitt-server`: the HTTP interface has a description for programs, in OpenAPI 3.1.**
+  - Effect: `contract/openapi.json` has each address with its methods, statuses, media types, headers and the words of its errors.
+  - Limit: The bodies are COSE and CBOR, which a JSON schema cannot describe. The service does not give out the file.
+  - Docs: [contract/openapi.json](contract/openapi.json)
+- **`scitt-server`: `search` finds the entries about a file, by `--file` or `--digest`.**
+  - Effect: You see at once, without a network, whether your copy of a log has something about a file.
+  - Do: Run `follow` once before. It adds the digests to a copy that 0.3.0 made.
+  - Docs: [Copies of a log](crates/scitt-server/README.md#copies-of-a-log)
+
+## [scitt-client 0.4.0] - 2026-12-29
+
+### Added
+
+- **`scitt-client`: `fetch-entry` gets an entry of a log with a new receipt.**
+  - Was: `register --resume` fetched a receipt, and only for a statement that you had.
+  - Effect: One file has the statement and its receipt. It is saved only if the receipt verifies under your key.
+  - Limit: The signature of the issuer is not checked: `verify` does it. Another service need not give out its statements.
+  - Docs: [Entries of a log](crates/scitt-client/README.md#entries-of-a-log)
+- **`scitt-client`: `find` looks in a log for an issuer, a subject or a file.**
+  - Effect: It reads the public files of the log and compares on your machine. The service does not learn what you look for.
+  - Do: It reads the newest 4,096 entries. `--newest N` and `--all` read more, and `--before N` goes on from there.
+  - Limit: Nothing that it finds is checked. No match does not prove that there is no entry. It needs a scitt-server.
+  - Docs: [Entries of a log](crates/scitt-client/README.md#entries-of-a-log)
+- **`scitt-client`: the search tool of `mcp` also takes a file or a digest.**
+  - Effect: `scitt_find_entries` finds the entries about a file below a directory of `--dir`. The file itself is not sent.
+  - Docs: [Tools for an AI agent](docs/mcp/README.md#the-tools)
+
 ## [scitt-server 0.3.0] - 2026-12-28
 
 ### Added
@@ -58,19 +97,10 @@ an older, shorter form.
 
 ## [scitt-server 0.2.2] - 2026-12-28
 
-### Security
-
-- **`scitt-server`: one address can no longer use all the room for long answers.**
-  - Was: The room for answers over 64 KiB was one for all clients, 512 MiB.
-  - Effect: One address has 128 MiB of it. One answer more gets 503, and `scitt_long_answers_refused_total` counts it.
-  - Do: Update. Name your proxies with `--trusted-proxy`, so that their clients are told apart.
-  - Limit: Clients of a proxy that is not named share one part. On this machine they have no such limit.
-  - Docs: [Limits for clients](crates/scitt-server/README.md#limits-for-clients)
+This release contains security fixes. Install it.
 
 ### Fixed
 
-- **`scitt-server`: a long policy no longer reserves memory for 256 like it.**
-  - Effect: The first bundle of statements needs less address space.
 - **`scitt-server`: a signal to stop right after "listening on" is no longer lost.**
   - Was: On a busy machine the service could go on, and only a second SIGTERM or SIGINT ended it.
 - **`scitt-server`: it says "listening on" once the certificates are read.**
@@ -245,8 +275,8 @@ an older, shorter form.
   - Do: Set your own with `--requests-per-minute` and `--entries-per-minute`, also for one network or issuer, or `none`. Name your proxies with `--trusted-proxy`.
   - Limit: Without a named proxy, requests from the same machine are not limited by address. A flood from many addresses is not stopped.
   - Docs: [Limits for clients](crates/scitt-server/README.md#limits-for-clients)
-- **`scitt-server`: one address can no longer hold all connections of a log or a witness.**
-  - Effect: It can have a quarter of them. One more is closed without an answer. `serve` and `witness serve` have the same options.
+- **`scitt-server`: the connections of a log or a witness are limited by address.**
+  - Effect: One address can have a quarter of them. One more is closed without an answer. `serve` and `witness serve` have the same options.
   - Do: Set another number with `--connections-per-address`, or `none`. Name your proxies with `--trusted-proxy`.
   - Limit: An IPv6 /64 counts as one address, a larger network as many.
   - Docs: [Limits for clients](crates/scitt-server/README.md#limits-for-clients)
@@ -276,7 +306,6 @@ an older, shorter form.
   - Effect: The command reads receipts of scitt-ccf-ledger, and has `rustix` as a new dependency. The library alone needs neither.
   - Do: Build without `mcp` with `--no-default-features --features aws-lc,cli`.
 - **`scitt-client verify`: receipts inside a statement are read, and a wrong one fails.**
-  - Was: They were ignored.
   - Effect: With a service key, the status is 4 for a wrong receipt of that service, also beside a good one.
 
 ### Added
@@ -340,7 +369,6 @@ an older, shorter form.
   - Effect: Another key is an error of the category `key`.
   - Limit: A `kid` that the caller chose with `key_id`, and certificates, are not compared.
 - **`scitt`: a policy with a name in two groups is refused.**
-  - Was: One witness could count in two ways, against the text of tlog-policy.
   - Effect: `Policy::read` gives `Category::Note` for a name that is a member of a group more than once.
   - Do: Give each witness and each group one place.
 - **`scitt`: a policy with two keys of one name and one key id is refused.**

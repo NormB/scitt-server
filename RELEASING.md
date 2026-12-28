@@ -126,7 +126,8 @@ the crate publishes the first version by hand:
 1. In a pull request: set the version in the crate's `Cargo.toml`, update
    `Cargo.lock`, and move the entries of `[Unreleased]` in CHANGELOG.md that
    concern the crate under a heading of the form
-   `## [scitt 0.1.0] - 2027-01-31`. No text stands before the first entry: what
+   `## [scitt 0.1.0] - 2027-01-31`. Only the sentence about security fixes
+   (CONTRIBUTING.md, "Changelog entries") can stand before the first entry: what
    users must know first is the first entry. Read it once more as a user would.
    For `scitt-server`, add a log made by the new version if its formats have something
    new: `cargo test -p scitt-server --test old_logs -- --ignored`.

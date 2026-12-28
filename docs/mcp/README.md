@@ -105,7 +105,7 @@ allow it: they say whose keys count.
 | `scitt_verify_statement` | Checks a statement in a file: issuer, receipts, and a file or digest | No |
 | `scitt_inspect_statement` | Shows what a statement says of itself, unchecked | No |
 | `scitt_get_entry` | Fetches an entry with a fresh receipt, and checks both | Yes |
-| `scitt_find_entries` | Looks for an issuer or a subject in the newest part of the log | Yes |
+| `scitt_find_entries` | Looks for an issuer, a subject or a file in the newest part of the log | Yes |
 | `scitt_about_service` | Shows the options of the start, and the keys, the checkpoint and the witnesses that the service names | Yes |
 | `scitt_register_statement` | Signs and registers. Only with `--allow-register` | Yes |
 

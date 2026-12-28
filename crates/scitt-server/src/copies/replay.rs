@@ -11,6 +11,7 @@ use scitt::statement::Statement;
 use scitt::tree::{Frontier, Hash, leaf_hash};
 
 use super::Signed;
+use super::copy::digest_of;
 use crate::anchor::Anchor;
 use crate::checkpoint;
 use crate::policy::{self, Rules};
@@ -30,6 +31,7 @@ pub(crate) struct Checked {
     pub(crate) entry: Entry,
     pub(crate) issuer: String,
     pub(crate) subject: String,
+    pub(crate) digest: Option<Vec<u8>>,
     /// The service itself made it.
     pub(crate) is_own: bool,
 }
@@ -242,6 +244,7 @@ impl Replay {
         let checked = checked.map(|(at, found)| Checked {
             issuer: found.statement.issuer().to_owned(),
             subject: found.statement.subject().to_owned(),
+            digest: digest_of(&found.statement).map(<[u8]>::to_vec),
             is_own: first + (at as u64) < 2 || own.binary_search(&at).is_ok(),
             entry: found.entry,
         });

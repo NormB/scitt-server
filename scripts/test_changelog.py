@@ -26,7 +26,7 @@ class Changelog(unittest.TestCase):
         return list(check_changelog.problems(f"# Changelog\n\n## [Unreleased]\n\n{section}{OLD}"))
 
     def test_good_sections(self):
-        for section in [GOOD, "Nothing yet.\n", "", GOOD.replace("Effect", "Was")]:
+        for section in [GOOD, "Nothing yet.\n", "", GOOD.replace("Effect", "Was"), f"{check_changelog.NOTICE}\n\n{GOOD}"]:
             with self.subTest(section=section):
                 self.assertEqual(self.problems(section), [])
 
@@ -35,6 +35,7 @@ class Changelog(unittest.TestCase):
             ("### Added", "### New", "is not one of"),
             ("### Added", "Text.\n\n### Added", "is not part of an entry"),
             ("### Added", "", "is not part of an entry"),
+            ("### Added", f"### Added\n\n{check_changelog.NOTICE}", "is not part of an entry"),
             ("**`scitt`", "`scitt`", "bold sentence"),
             ("new.**", "new.** More.", "bold sentence"),
             ("new.**", "word " * 15 + "**", "at most 15"),

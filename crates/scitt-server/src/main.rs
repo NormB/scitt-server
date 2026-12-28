@@ -8,7 +8,7 @@ mod signer_command;
 use std::collections::HashSet;
 use std::fmt::{Display, Formatter, Write as _};
 use std::fs::File;
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::net::{Ipv6Addr, SocketAddr, TcpListener};
 use std::num::NonZeroU32;
 use std::os::unix::net::UnixDatagram;
@@ -24,6 +24,7 @@ use rustix::process::{Signal, getpid, kill_process};
 use scitt::certificate::{self, TrustAnchor};
 use scitt::checkpoint::KeyLine;
 use scitt::key::{Algorithm, KeyType, PublicKey};
+use scitt::statement::{HashAlgorithm, Hasher};
 use scitt_server::witness::{self, EvidenceKind, Witness, WitnessOptions};
 use scitt_server::{
     Change, ClientLimits, Error, ErrorKind, Filter, Found, KeyChanges, KeyState, MadeCertificates,
@@ -335,9 +336,37 @@ struct SearchOptions {
     /// subjects that begin so.
     #[arg(long)]
     subject: Option<String>,
+    /// Entries about this file. Its digest is compared, and the file is only read.
+    #[arg(long, value_name = "FILE", conflicts_with = "digest")]
+    file: Option<PathBuf>,
+    /// Entries about what has this digest: sha-256:HEX, or with sha-384 or
+    /// sha-512.
+    #[arg(long, value_name = "HASH:HEX")]
+    digest: Option<GivenDigest>,
     /// The entry with this identifier, 64 hexadecimal digits.
     #[arg(long, value_name = "ID")]
     entry: Option<String>,
+}
+
+/// The bytes of a digest that somebody typed, or that another program printed.
+#[derive(Debug, Clone)]
+struct GivenDigest(Vec<u8>);
+
+/// Reads `sha-256:HEX`, and `sha256:HEX` as container registries write it.
+impl FromStr for GivenDigest {
+    type Err = &'static str;
+
+    fn from_str(text: &str) -> Result<Self, &'static str> {
+        let (name, digits) = text.split_once(':').ok_or("it has no colon, as in sha-256:HEX")?;
+        let hash = match name {
+            "sha-256" | "sha256" => HashAlgorithm::Sha256,
+            "sha-384" | "sha384" => HashAlgorithm::Sha384,
+            "sha-512" | "sha512" => HashAlgorithm::Sha512,
+            _ => return Err("the hash is not sha-256, sha-384 or sha-512"),
+        };
+        let digest = read_hex(digits).filter(|digest| digest.len() == hash.digest_len());
+        digest.map(Self).ok_or("it does not have the hexadecimal digits of its hash")
+    }
 }
 
 #[derive(Debug, Args)]
@@ -1818,9 +1847,28 @@ fn search(options: &SearchOptions) -> Outcome {
     if let Some(id) = &options.entry {
         filter = filter.id(read_id(id).ok_or("--entry: an identifier is 64 hexadecimal digits")?);
     }
-    let copy = scitt_server::search(&options.data, &filter, |found| {
-        print_line(format_args!("{}", line_of(found)))
-    })?;
+    let digests = match (&options.digest, &options.file) {
+        (Some(GivenDigest(digest)), _) => vec![digest.clone()],
+        (None, Some(file)) => digests_of(file)?,
+        (None, None) => Vec::new(),
+    };
+    // A statement has one digest, so no entry is found twice.
+    let (last, others) = match digests.split_last() {
+        None => (filter, Vec::new()),
+        Some((last, others)) => {
+            let others = others.iter().map(|digest| filter.clone().digest(digest)).collect();
+            (filter.digest(last), others)
+        }
+    };
+    let search = |filter: &Filter| {
+        scitt_server::search(&options.data, filter, |found| {
+            print_line(format_args!("{}", line_of(found)))
+        })
+    };
+    for filter in &others {
+        search(filter)?;
+    }
+    let copy = search(&last)?;
     eprintln!(
         "searched {} entries, up to the checkpoint of {} (seconds since 1970). What came later is \
          not in the copy",
@@ -1830,13 +1878,38 @@ fn search(options: &SearchOptions) -> Outcome {
     Ok(())
 }
 
+/// The digests of a file under every hash that a statement can have.
+fn digests_of(path: &Path) -> Result<Vec<Vec<u8>>, String> {
+    let failed = |error: std::io::Error| format!("{}: {error}", path.display());
+    let mut file = File::open(path).map_err(failed)?;
+    let hashes = [HashAlgorithm::Sha256, HashAlgorithm::Sha384, HashAlgorithm::Sha512];
+    let mut running = hashes.map(HashAlgorithm::hasher);
+    let mut buffer = vec![0; 65_536];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => return Ok(running.map(Hasher::finish).into()),
+            Ok(len) => {
+                for hasher in &mut running {
+                    hasher.update(&buffer[..len]);
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(failed(error)),
+        }
+    }
+}
+
 fn read_id(text: &str) -> Option<[u8; 32]> {
+    read_hex(text)?.try_into().ok()
+}
+
+fn read_hex(text: &str) -> Option<Vec<u8>> {
     let (digits, []) = text.as_bytes().as_chunks::<2>() else { return None };
     let byte = |digits: &[u8; 2]| {
         let digit = |digit: u8| char::from(digit).to_digit(16);
         u8::try_from(digit(digits[0])? * 16 + digit(digits[1])?).ok()
     };
-    digits.iter().map(byte).collect::<Option<Vec<u8>>>()?.try_into().ok()
+    digits.iter().map(byte).collect()
 }
 
 /// An entry as one line of JSON.

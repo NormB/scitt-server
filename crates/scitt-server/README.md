@@ -175,10 +175,10 @@ distribution.
 beside it a list of its crates (SBOM, CycloneDX):
 
 ```sh
-gh release download scitt-server-v0.3.0 --repo NormB/scitt-server
+gh release download scitt-server-v0.4.0 --repo NormB/scitt-server
 sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf "scitt-server-0.3.0-$(uname -m)-unknown-linux-musl.tar.gz"
-sudo install "scitt-server-0.3.0-$(uname -m)-unknown-linux-musl/scitt-server" /usr/local/bin/
+tar -xzf "scitt-server-0.4.0-$(uname -m)-unknown-linux-musl.tar.gz"
+sudo install "scitt-server-0.4.0-$(uname -m)-unknown-linux-musl/scitt-server" /usr/local/bin/
 ```
 
 [Checking a release](https://github.com/NormB/scitt-server/blob/main/RELEASING.md#checking-a-release)
@@ -189,7 +189,7 @@ authorities, but no shell. It runs as the user 65532, or as the one that you nam
 directory `tls` has the certificate of the service and its key:
 
 ```sh
-IMAGE=ghcr.io/normb/scitt-server:0.3.0
+IMAGE=ghcr.io/normb/scitt-server:0.4.0
 mkdir data
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/data:/var/lib/scitt-server" \
   -v "$PWD/issuer.pem.pub:/issuer.pub:ro" "$IMAGE" \
@@ -260,7 +260,7 @@ sudo -u scitt-witness scitt-server witness init --data /var/lib/scitt-witness/st
 
 | Part | What there is | Documentation |
 |---|---|---|
-| Interface | The resources of [draft-ietf-scitt-scrapi-11](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11), and errors as problem details of [RFC 9290](https://www.rfc-editor.org/rfc/rfc9290.html) | [HTTP interface](https://scitt-server.com/docs/http-api/) |
+| Interface | The resources of [draft-ietf-scitt-scrapi-11](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11), and errors as problem details of [RFC 9290](https://www.rfc-editor.org/rfc/rfc9290.html) | [HTTP interface](https://scitt-server.com/docs/http-api/), and for programs [OpenAPI](https://github.com/NormB/scitt-server/blob/main/contract/openapi.json) |
 | Hashes only | A statement with content, or with a header that could hold some, is refused | [Policy and issuers](https://scitt-server.com/docs/policy/) |
 | Policy | Who may register is an entry of the log. The operator signs each change with a key that the service does not have | [Policy and issuers](https://scitt-server.com/docs/policy/) |
 | Issuers by certificate | The policy can name a root in place of a key | [Certificates of issuers](#certificates-of-issuers) |
@@ -565,7 +565,8 @@ entry that you watch it prints one line of JSON:
 
 - **An issuer** sees at once what somebody logs in its name with a stolen key.
 - **`search`** looks in the copy without a network: `scitt-server search --data ./copy
-  --issuer NAME`, `--subject TEXT` (with `*` at its end for all that begin so), `--entry ID`.
+  --issuer NAME`, `--subject TEXT` (with `*` at its end for all that begin so), `--file FILE`
+  or `--digest sha-256:HEX` for what is about a file, `--entry ID`.
   It says how new the copy is. What came later is not in the answer. An issuer together with
   a beginning of a subject looks at each entry of that issuer: that takes a while if there are
   many.
@@ -828,6 +829,19 @@ says what the finished service will do.
 - How a log is stored is not a promise. This version has it in one SQLite file.
 - The library, the options and the exit statuses follow Cargo's rules for 0.x: a change
   that breaks a caller needs the next 0.x version. Text for people can change.
+
+### Before you upgrade to 0.4
+
+Nothing changes for a log. The [copy of a log](#copies-of-a-log) that `follow` keeps gets
+another format, so that `search` can find a file: the first `follow` of 0.4 converts it, and
+says so once. **0.3.0 cannot read the copy after that.** `search`, `export` and `verify --from`
+take both formats and change nothing.
+
+A copy can always be made again: `follow` into another directory reads the log from its
+first entry. The checkpoints that a copy has kept are its memory of what the log showed, so
+keep the old directory if you want to be able to prove a fork.
+
+### Logs made before 0.1.0
 
 A log made with 0.1.0-alpha.3 opens as it is. Once its keys or its policy were changed,
 0.1.0-alpha.3 refuses it. There is one exception: that version took any text for `runs_until` in a

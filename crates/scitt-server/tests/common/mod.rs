@@ -4,6 +4,7 @@
 //! HTTP client.
 #![allow(dead_code, reason = "each test program uses a part of this")]
 
+pub mod contract;
 pub mod signed_again;
 pub mod web;
 pub mod witness;
@@ -131,6 +132,8 @@ pub struct Server {
     pub child: Child,
     pub address: SocketAddr,
     pub metrics: Option<SocketAddr>,
+    /// Not a witness, which has another interface.
+    is_log: bool,
 }
 
 impl Server {
@@ -151,6 +154,8 @@ impl Server {
 
     /// The same, with a place for what it writes to standard error.
     pub fn run_with(mut command: Command, errors: Stdio) -> std::io::Result<Self> {
+        let has = |word| command.get_args().any(|argument| argument == word);
+        let is_log = has("serve") && !has("witness");
         let mut child = command.stdout(Stdio::piped()).stderr(errors).spawn()?;
         let output = child.stdout.take().ok_or(ErrorKind::BrokenPipe)?;
         let mut metrics = None;
@@ -162,14 +167,19 @@ impl Server {
             if let Some(line) = line.strip_prefix("listening on ") {
                 let address = line.split(',').next().and_then(|address| address.parse().ok());
                 let address = address.ok_or(ErrorKind::InvalidData)?;
-                return Ok(Self { child, address, metrics });
+                return Ok(Self { child, address, metrics, is_log });
             }
         }
         Err(Error::other(format!("it ended: {}", child.wait()?)))
     }
 
+    /// The answer, which has to be in the contract of the interface.
     pub fn send(&self, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Reply {
-        send(self.address, method, path, headers, body).expect("an answer")
+        let reply = send(self.address, method, path, headers, body).expect("an answer");
+        if self.is_log {
+            contract::check(method, path, &reply);
+        }
+        reply
     }
 
     pub fn get(&self, path: &str) -> Reply {
