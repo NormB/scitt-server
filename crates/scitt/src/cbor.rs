@@ -184,6 +184,11 @@ const fn encoding(rule: &'static str) -> Error {
 
 /// Reads `bytes` as one item without a tag around it.
 pub(crate) fn read(bytes: &[u8]) -> Result<Value, Error> {
+    Reader::whole(bytes, |reader| reader.item(1)).map_or_else(|| read_slowly(bytes), Ok)
+}
+
+/// Like [`read`], step by step, so that a refusal has its reason.
+fn read_slowly(bytes: &[u8]) -> Result<Value, Error> {
     let value = convert(parse(bytes)?, 1)?;
     check_form(bytes, &value.encode())?;
     Ok(value)
@@ -191,6 +196,12 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Value, Error> {
 
 /// Reads `bytes` as one item with `tag` around it. The tag is not a level.
 pub(crate) fn read_tagged(bytes: &[u8], tag: u64) -> Result<Value, Error> {
+    Reader::whole(bytes, |reader| (reader.head()? == (6, tag)).then(|| reader.item(1)).flatten())
+        .map_or_else(|| read_tagged_slowly(bytes, tag), Ok)
+}
+
+/// Like [`read_tagged`], step by step, so that a refusal has its reason.
+fn read_tagged_slowly(bytes: &[u8], tag: u64) -> Result<Value, Error> {
     let ciborium::Value::Tag(found, item) = parse(bytes)? else {
         return Err(encoding("the tag around the item is missing"));
     };
@@ -211,6 +222,11 @@ pub(crate) fn read_tagged(bytes: &[u8], tag: u64) -> Result<Value, Error> {
 /// [RFC 8392 section 2](https://www.rfc-editor.org/rfc/rfc8392.html#section-2)
 /// says that the tag is left out.
 pub(crate) fn read_header(bytes: &[u8]) -> Result<(Value, bool), Error> {
+    Reader::whole(bytes, Reader::header).map_or_else(|| read_header_slowly(bytes), Ok)
+}
+
+/// Like [`read_header`], step by step, so that a refusal has its reason.
+fn read_header_slowly(bytes: &[u8]) -> Result<(Value, bool), Error> {
     let mut item = parse(bytes)?;
     let tagged = untag_time(&mut item).is_some();
     let value = convert(item, 1)?;
@@ -220,6 +236,124 @@ pub(crate) fn read_header(bytes: &[u8]) -> Result<(Value, bool), Error> {
     };
     check_form(bytes, &form)?;
     Ok((value, tagged))
+}
+
+/// Reads the one accepted form in one pass. It gives `None` for everything else, and never says
+/// why: the functions with `slowly` in their names decide about that input.
+struct Reader<'a> {
+    left: &'a [u8],
+}
+
+/// The most items for which memory is reserved before they are there.
+const RESERVED: usize = 32;
+
+impl<'a> Reader<'a> {
+    /// What `read` makes of `bytes`, if nothing is left after it.
+    fn whole<T>(bytes: &'a [u8], read: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+        let mut reader = Self { left: bytes };
+        let found = read(&mut reader)?;
+        reader.left.is_empty().then_some(found)
+    }
+
+    fn take(&mut self, count: u64) -> Option<&'a [u8]> {
+        let (taken, left) = self.left.split_at_checked(usize::try_from(count).ok()?)?;
+        self.left = left;
+        Some(taken)
+    }
+
+    /// The major type and the argument of an item, if the argument is in its shortest form.
+    fn head(&mut self) -> Option<(u8, u64)> {
+        let (&first, left) = self.left.split_first()?;
+        self.left = left;
+        let (len, least) = match first & 0x1f {
+            short @ 0..=23 => return Some((first >> 5, u64::from(short))),
+            24 => (1, 24),
+            25 => (2, 1 << 8),
+            26 => (4, 1 << 16),
+            27 => (8, 1 << 32),
+            _ => return None,
+        };
+        let argument =
+            self.take(len)?.iter().fold(0, |number, byte| number << 8 | u64::from(*byte));
+        (argument >= least).then_some((first >> 5, argument))
+    }
+
+    fn text(&mut self, len: u64) -> Option<String> {
+        Some(std::str::from_utf8(self.take(len)?).ok()?.to_owned())
+    }
+
+    fn item(&mut self, level: usize) -> Option<Value> {
+        if level > MAX_LEVEL {
+            return None;
+        }
+        if let [simple @ 0xf4..=0xf6, left @ ..] = self.left {
+            self.left = left;
+            return Some(if *simple == 0xf6 { Value::Null } else { Value::Bool(*simple == 0xf5) });
+        }
+        Some(match self.head()? {
+            (0, number) => Value::Int(i64::try_from(number).ok()?),
+            (1, number) => Value::Int(!i64::try_from(number).ok()?),
+            (2, len) => Value::Bytes(self.take(len)?.to_vec()),
+            (3, len) => Value::Text(self.text(len)?),
+            (4, count) => {
+                let mut items = Self::room(count);
+                for _ in 0..count {
+                    items.push(self.item(level + 1)?);
+                }
+                Value::Array(items)
+            }
+            (5, count) => Value::Map(self.map(count, |reader, _| reader.item(level + 1))?),
+            _ => return None,
+        })
+    }
+
+    /// The rest of a map with `count` keys. `value` reads what is under a key.
+    fn map(
+        &mut self,
+        count: u64,
+        mut value: impl FnMut(&mut Self, &Label) -> Option<Value>,
+    ) -> Option<Map> {
+        let mut pairs = Self::room(count);
+        for _ in 0..count {
+            let label = match self.head()? {
+                (0, number) => Label::Int(i64::try_from(number).ok()?),
+                (1, number) => Label::Int(!i64::try_from(number).ok()?),
+                (3, len) => Label::Text(self.text(len)?),
+                _ => return None,
+            };
+            let value = value(self, &label)?;
+            pairs.push((label, value));
+        }
+        let map = Map(pairs);
+        map.check_unique().ok()?;
+        Some(map)
+    }
+
+    /// A header, and whether its claim `iat` had a tag.
+    fn header(&mut self) -> Option<(Value, bool)> {
+        let (5, count) = self.head()? else { return None };
+        let mut tagged = false;
+        let header = self.map(count, |reader, label| {
+            if *label != Label::Int(CWT_CLAIMS) || reader.left.first()? >> 5 != 5 {
+                return reader.item(2);
+            }
+            let (_, count) = reader.head()?;
+            let claims = reader.map(count, |reader, claim| {
+                if *claim == Label::Int(IAT) && reader.left.first() == Some(&0xc1) {
+                    reader.head()?;
+                    tagged = true;
+                    return reader.item(3).filter(|time| matches!(time, Value::Int(_)));
+                }
+                reader.item(3)
+            })?;
+            Some(Value::Map(claims))
+        })?;
+        Some((Value::Map(header), tagged))
+    }
+
+    fn room<T>(count: u64) -> Vec<T> {
+        Vec::with_capacity(usize::try_from(count).map_or(RESERVED, |count| count.min(RESERVED)))
+    }
 }
 
 /// Takes the tag from a tagged `iat` in `header`, if there is one.
@@ -390,7 +524,112 @@ pub(crate) fn write_head(out: &mut Vec<u8>, major: u8, argument: u64) {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
+
+    /// Holds the reader in one pass to the slow one: the same items, and nothing else.
+    fn both_say_the_same(bytes: &[u8]) {
+        let fast = Reader::whole(bytes, |reader| reader.item(1));
+        assert_eq!(fast, read_slowly(bytes).ok(), "{bytes:02x?}");
+        let fast = Reader::whole(bytes, Reader::header);
+        // The slow one also takes what is no map, and its caller refuses that.
+        let slow = read_header_slowly(bytes).ok().filter(|(item, _)| matches!(item, Value::Map(_)));
+        assert_eq!(fast, slow, "as a header: {bytes:02x?}");
+        assert_eq!(read(bytes), read_slowly(bytes), "{bytes:02x?}");
+        assert_eq!(read_header(bytes), read_header_slowly(bytes), "as a header: {bytes:02x?}");
+        for tag in [1, 18] {
+            assert_eq!(read_tagged(bytes, tag), read_tagged_slowly(bytes, tag), "{bytes:02x?}");
+        }
+    }
+
+    fn labels() -> impl Strategy<Value = Label> {
+        prop_oneof![
+            4 => prop_oneof![Just(CWT_CLAIMS), Just(IAT), -30..30_i64].prop_map(Label::Int),
+            1 => numbers().prop_map(Label::Int),
+            1 => "[a-c\u{fc}]{0,2}".prop_map(Label::Text),
+        ]
+    }
+
+    /// Numbers around those at which their encoding gets longer.
+    fn numbers() -> impl Strategy<Value = i64> {
+        let ends = [0, 24, 1 << 8, 1 << 16, 1 << 32, i64::MAX];
+        (proptest::sample::select(ends.to_vec()), -2..2_i64, any::<bool>()).prop_map(
+            |(end, more, negative)| {
+                let number = end.saturating_add(more);
+                if negative { !number } else { number }
+            },
+        )
+    }
+
+    fn items() -> impl Strategy<Value = Value> {
+        let leaf = prop_oneof![
+            numbers().prop_map(Value::Int),
+            proptest::collection::vec(any::<u8>(), 0..30).prop_map(Value::Bytes),
+            "[a-z\u{fc}\u{1f600}]{0,30}".prop_map(Value::Text),
+            any::<bool>().prop_map(Value::Bool),
+            Just(Value::Null),
+        ];
+        leaf.prop_recursive(5, 60, 30, |inner| {
+            prop_oneof![
+                1 => proptest::collection::vec(inner.clone(), 0..30).prop_map(Value::Array),
+                // The same key can come twice.
+                2 => proptest::collection::vec((labels(), inner), 0..6)
+                    .prop_map(|pairs| Value::Map(Map(pairs))),
+            ]
+        })
+    }
+
+    #[test]
+    fn one_pass_takes_the_same_short_inputs() {
+        both_say_the_same(b"");
+        for first in 0..=255 {
+            both_say_the_same(&[first]);
+            for second in 0..=255 {
+                both_say_the_same(&[first, second]);
+            }
+            for second in [0x00, 0x17, 0x18, 0x20, 0x40, 0x60, 0x80, 0xa0, 0xc1, 0xf4, 0xf6, 0xf7] {
+                // As a header with a tagged time, and one level deeper than that.
+                both_say_the_same(&[0xa1, 0x0f, 0xa1, 0x06, first, second]);
+                both_say_the_same(&[0xa1, 0x0f, 0xa1, first, 0xc1, second]);
+                both_say_the_same(&[0xa1, first, 0xa1, 0x06, 0xc1, second]);
+                both_say_the_same(&[0xd2, first, second]);
+            }
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn one_pass_takes_the_same_items(
+            item in items(),
+            tagged in any::<bool>(),
+            around in proptest::option::of(prop_oneof![Just(1_u64), Just(18), Just(300)]),
+            changes in proptest::collection::vec(
+                (any::<proptest::sample::Index>(), any::<u8>(), 0..4_u8), 0..3,
+            ),
+        ) {
+            let mut bytes = Vec::new();
+            if let Some(tag) = around {
+                write_head(&mut bytes, 6, tag);
+            }
+            match &item {
+                Value::Map(map) if tagged => bytes.extend(map.encode_with_tagged_time()),
+                _ => item.write(&mut bytes),
+            }
+            both_say_the_same(&bytes);
+            for (place, byte, how) in changes {
+                let place = place.index(bytes.len() + 1);
+                match how {
+                    0 => bytes.truncate(place),
+                    1 => bytes.insert(place, byte),
+                    _ if place == bytes.len() => bytes.push(byte),
+                    2 => bytes[place] = byte,
+                    _ => bytes[place] ^= 1 << (byte % 8),
+                }
+                both_say_the_same(&bytes);
+            }
+        }
+    }
 
     /// Items of RFC 8949 appendix A that are in the form read here.
     #[test]
@@ -474,6 +713,11 @@ mod tests {
             bytes.push(0x00);
             bytes
         };
+        for levels in 14..20 {
+            both_say_the_same(&nested(levels));
+            both_say_the_same(&[&[0xa1, 0x0f, 0xa1, 0x07][..], &nested(levels)].concat());
+            both_say_the_same(&[&[0xd2][..], &nested(levels)].concat());
+        }
         assert!(read(&nested(16)).is_ok(), "16 levels");
         assert!(read(&nested(17)).is_err(), "17 levels");
         assert!(read(&nested(100_000)).is_err(), "100,000 levels");
