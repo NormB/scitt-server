@@ -112,22 +112,20 @@ This is needed once for each key, and not for each file.
 
 ## Fetch the receipt again
 
-A lost receipt is no loss. The service makes a new one for every entry, at any time. You need the
-name of the [entry](@/docs/glossary.md#entry), which is computed from the statement:
+A lost receipt is no loss. The service makes a new one for every [entry](@/docs/glossary.md#entry), at any time:
 
 ```sh
-entry=$(scitt-client inspect release.statement | jq -r .entry)
-scitt-client register --url https://localhost:8443 --ca tls/ca.pem \
-  --service-key log/receipt-public-key.pem --resume "/entries/$entry" \
-  --out fetched.receipt release.statement | jq .result
+scitt-client fetch-entry --url https://localhost:8443 --ca tls/ca.pem \
+  --service-key log/receipt-public-key.pem --statement release.statement \
+  --out fetched.scitt | jq .result
 ```
 
 ```text
 "ok"
 ```
 
-`--resume` sends nothing. It only fetches the receipt. To send the same statement a second time
-does no harm either: it does not get a second entry.
+`fetched.scitt` has the statement and its new receipt in one file. `fetch-entry` sends nothing of yours. To register
+the same statement a second time does no harm either: it does not get a second entry.
 
 ## The log
 

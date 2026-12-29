@@ -15,14 +15,14 @@ option or an exit status. To learn it, [get started](@/docs/getting-started.md) 
 | Make your key | [`keygen`](#scitt-client-keygen) |
 | Sign a statement about a file | [`sign`](#scitt-client-sign) |
 | Register it and get a receipt | [`register`](#scitt-client-register) |
-| Get a lost receipt again | [`register --resume`](#scitt-client-register) |
+| Get a lost receipt again, or an entry by its name | [`fetch-entry`](#scitt-client-fetch-entry) |
+| Find statements about a file, or of an issuer | [`find`](#scitt-client-find), or [`scitt-server search`](@/docs/copies.md#search) in a copy |
 | Check a file, its statement and its receipt | [`verify`](#scitt-client-verify) |
 | See what is in a file | [`inspect`](#scitt-client-inspect) |
 | Get the keys of a service | [`fetch-keys`](#scitt-client-fetch-keys) |
 | Hand out one file with everything | [`attach`](#scitt-client-attach) |
 | Prove it with [witnesses](@/docs/proofs.md) | [`fetch-proof`](#scitt-client-fetch-proof), [`fetch-witness-policy`](#scitt-client-fetch-witness-policy) |
 | Give an AI agent these tools | [`mcp`](#scitt-client-mcp) |
-| Find statements in a log | [`scitt-server search`](@/docs/copies.md#search), in a copy |
 
 It works with any service that follows
 [SCRAPI](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11), not only with
@@ -31,7 +31,7 @@ runs. A test runs them, and compares the tables with `scitt-client <command> --h
 
 ## In a script
 
-Every command prints one JSON object, unless you ask `register` or `verify` for `--text`. `result` is `ok` or `error`. An error also has `error`, a word
+Every command prints one JSON object, unless you give `--text`. `result` is `ok` or `error`. An error also has `error`, a word
 for programs, `message`, a sentence that goes to standard error too, and `help`, the address of what to
 do. In a terminal that address is also a line after the sentence. Warnings are in `warnings`.
 The [exit status](#exit-status) says the same as a number, so a script needs no JSON to decide:
@@ -166,8 +166,9 @@ scitt-client register --url https://localhost:8443 --ca tls/ca.pem \
 https://localhost:8443/entries/<entry>
 ```
 
-To fetch a lost receipt and send nothing, use `--resume` with the name of the entry. For a statement
-without receipts in it, `sha256sum` prints that name:
+To fetch a lost receipt and send nothing, [`fetch-entry`](#scitt-client-fetch-entry) is easier. `--resume` is for
+the location that an earlier run printed, and for services that give out no statements. For a statement without
+receipts in it, `sha256sum` prints the name of the entry at a scitt-server:
 
 ```sh
 entry=$(sha256sum release.statement | cut -d ' ' -f 1)
@@ -179,6 +180,85 @@ scitt-client register --url https://localhost:8443 --ca tls/ca.pem \
 ```text
 "ok"
 ```
+
+## scitt-client fetch-entry
+
+Gets an entry of the log with a new receipt, checks the receipt, and saves both in one file. Use it if you lost
+a receipt, or if somebody gave you the name of an entry. The signature of the issuer is not checked:
+[`verify`](#scitt-client-verify) does that.
+
+The name comes at the end of the command. It is the `entry` that the other commands print.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--url` | Required | The service |
+| `--ca` | The authorities of the system | Trust only the certificate authorities in this PEM file |
+| `--allow-classical-tls` | Off | Allow TLS without ML-KEM, and TLS 1.2 |
+| `--require-post-quantum-certificate` | Off | Send nothing to a service without a [certificate](@/docs/tls.md#two-certificates) with ML-DSA |
+| `--allow-http` | Off | Allow an `http` URL, for a service on this machine only, such as one behind a proxy |
+| `--service-key` | Required | The public key of the service, or several in one file |
+| `--service-name` | None | Require that the receipt names this service |
+| `--keys-statement` | None | As for `register` |
+| `--operator-key` | None | As for `register` |
+| `--known-statement` | None | As for `register` |
+| `--timeout` | `60` | The longest time for all requests together, in seconds |
+| `--algorithm` | None | Ask for a receipt under this algorithm, of a service that has several keys |
+| `--allow-classical-receipt` | Off | Take a receipt that is not signed with ML-DSA |
+| `--statement` | None | A statement that you have, in place of the name. The receipts in it stay in the new file |
+| `--text` | Off | Print a few lines for people in place of JSON. A script should read the JSON |
+| `--out` | Required | The file for the statement with its receipt |
+
+```sh
+entry=$(scitt-client inspect release.statement | jq -r .entry)
+scitt-client fetch-entry --url https://localhost:8443 --ca tls/ca.pem \
+  --service-key log/receipt-public-key.pem --out entry.scitt "$entry" |
+  jq -c '[.statement, .issuer, .subject]'
+```
+
+```text
+["entry.scitt","https://issuer.example","urn:example:release:2.1"]
+```
+
+A service that is not scitt-server perhaps gives out no statements. If you have the statement, `register --resume`
+gets the receipt there.
+
+## scitt-client find
+
+Looks in the log of a scitt-server for an issuer, a subject or a file. **Nothing that it finds is checked**:
+`fetch-entry` gets an entry with a receipt that is.
+
+The search is on your machine: `find` reads the public files of the log, and the service does not learn
+what you look for.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--url` | Required | The service |
+| `--ca` | The authorities of the system | Trust only the certificate authorities in this PEM file |
+| `--allow-classical-tls` | Off | Allow TLS without ML-KEM, and TLS 1.2 |
+| `--require-post-quantum-certificate` | Off | Send nothing to a service without a [certificate](@/docs/tls.md#two-certificates) with ML-DSA |
+| `--allow-http` | Off | Allow an `http` URL, for a service on this machine only, such as one behind a proxy |
+| `--issuer` | One of these four is needed | Entries of this issuer, by its exact name |
+| `--subject` | | Entries about this subject. With `*` at its end it stands for all that begin so |
+| `--file` | | Entries about this file. Only its digest is compared |
+| `--digest` | | Entries about what has this digest, in place of the file, such as `sha-256:HEX` |
+| `--limit` | `20` | The most entries to show, the newest first |
+| `--newest` | `4096` | How many entries to read, from the newest back. That is about 15 MB with ML-DSA-65 |
+| `--all` | Off | Read the whole log |
+| `--before` | None | Begin before the entry with this number, to go on after an earlier search |
+| `--text` | Off | Print a few lines for people in place of JSON. A script should read the JSON |
+
+```sh
+scitt-client find --text --url https://localhost:8443 --ca tls/ca.pem --file release.txt
+```
+
+```text
+1 match in all <number> entries. Nothing was checked: fetch-entry and verify do it.
+<time>  <entry>  https://issuer.example  urn:example:release:2.1
+```
+
+An entry has to fit all options that you give. If nothing fits, the exit status is 10. The word is `no-match` if the
+whole log was read, and else `not-all-read`. **Neither proves that there is no such entry**: a service can leave
+entries out. To search often, or in a long log, [keep a copy](@/docs/copies.md).
 
 ## scitt-client fetch-proof
 
@@ -330,25 +410,24 @@ register its own. It speaks the Model Context Protocol on standard input and out
 
 | Status | Meaning |
 |---|---|
-| 0 | Done. For `register` and `verify`: everything that was asked for is proven |
+| 0 | Done. For `register` and `verify`: everything that was asked for is proven. For `find`: something fits |
 | 1 | A file could not be read or written, or is there already, or the program of `--signer-command` gave no signature |
 | 2 | The command line is wrong. There is no JSON then |
 | 3 | An input is malformed or breaks a rule |
 | 4 | A check failed: signature, certificate, receipt, file or the statement about the keys |
 | 5 | The service refused the statement, or a receipt for it |
-| 6 | The service accepted the statement, and no receipt came in time: `location` is for `--resume`. For `fetch-proof`: too few witnesses have signed yet |
+| 6 | The service accepted the statement, and no receipt came in time: `location` is for `--resume`. For `fetch-proof` and `find`: too few witnesses have signed yet |
 | 7 | Nothing was registered now: no connection, none with ML-KEM, or the service is too busy |
 | 8 | Unknown whether it is registered: the answer was lost, or `--resume` got none |
 | 9 | The service does not keep to the protocol |
-| 10 | No receipt under the algorithm of `--algorithm`, or no proof. This says nothing about whether the statement is registered |
+| 10 | No receipt under the algorithm of `--algorithm`, no proof, no such entry, or nothing that fits what `find` looks for. This does not prove that the statement is not registered |
 | 11 | Everything verifies, and a signature that is needed is not post-quantum. `--allow-classical-signatures` lets it count |
 | 12 | The statement **is** registered, and only a classical receipt came. It is checked and saved |
 | 13 | Every signature verifies, and the receipt rests on a withdrawn key alone. That proves no registration, though there may be an entry |
 | 14 | The log signed the checkpoint of the proof, and too few witnesses of `--witness-policy` did |
 
 **After 8** a service such as scitt-server, which names an entry by the hash of
-the statement, can be asked with `--resume /entries/<entry>`. `entry` is in the
-output. Or send the statement again: the same one never gets a second entry there.
+the statement, can be asked with `fetch-entry --statement FILE`, which sends nothing. Or send the statement again: the same one never gets a second entry there.
 
 ## On the network
 
@@ -358,7 +437,7 @@ output. Or send the statement again: the same one never gets a second entry ther
   `HTTPS_PROXY` are ignored.
 - At most 4 requests send the statement, and 16 ask for the receipt.
 - An answer is read up to 65,537 bytes, a set of keys and the statement about them up to
-  4,194,305.
+  4,194,305. `find` reads 256 statements in one answer, one answer after the other.
 
 ## The same thing under other names
 
@@ -366,10 +445,10 @@ The three ways to the service do not use the same words:
 
 | Thing | `scitt-client` | [HTTP](@/docs/http-api.md) | [MCP](@/docs/agents.md) |
 |---|---|---|---|
-| Name of an entry | `entry` in the output, `/entries/ID` for `--resume`, `search --entry` of `scitt-server` | `{id}` in the address | `entry` |
+| Name of an entry | `entry` in the output, `ENTRY` for `fetch-entry`, `/entries/ID` for `--resume`, `search --entry` of `scitt-server` | `{id}` in the address | `entry` |
 | A receipt beside the statement | `--receipt`, once for each | The body of the answer | `receipts`, a list |
 | An issuer that you trust | `verify --issuer-key FILE` | | `--trust-issuer NAME FILE` at the start |
-| Beginning of a subject | `'urn:example:*'`, with a star, for `search` | | `subject_prefix`, without a star |
+| Beginning of a subject | `'urn:example:*'`, with a star, for `find` and `search` | | `subject_prefix`, without a star |
 | It went well | `result` is `ok`, exit status 0 | 200, or 201 for a new receipt | `verdict` is `verified` |
 | It did not | `error`, exit status | Status and `title` | `verdict` and `reason` |
 

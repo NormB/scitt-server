@@ -499,8 +499,8 @@ The word is `unknown`, or `no-answer` if you asked with `--resume`. With `--resu
 
 The connection broke after the statement was sent, or the answer cannot be used. If the message has HTML in
 it, another web server answered: correct `--url`. Otherwise ask for the receipt,
-which sends nothing: `register --resume "/entries/$(sha256sum FILE | cut -d ' ' -f 1)"` with the same options
-as before. If there is none, register it again. With scitt-server the same statement never gets a second entry.
+which sends nothing: `fetch-entry --statement FILE` with the same options as before. If the word is then
+`no-entry`, register it again. With scitt-server the same statement never gets a second entry.
 
 ### 9: the protocol {#status-9}
 

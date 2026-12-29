@@ -37,7 +37,7 @@ A test runs the commands of this page on Ubuntu, in this order.
 ```
 
 ```text
-scitt-server 0.3.0
+scitt-server 0.4.0
 ```
 
 If you built it with cargo, copy it there first:
@@ -112,7 +112,7 @@ again when you let another issuer in.
 Save this as `/etc/systemd/system/scitt-server.service`, for example with
 `sudoedit /etc/systemd/system/scitt-server.service`. The archive that you
 [downloaded](@/docs/install.md#take-the-program) has the same file. If you still have it, this is
-enough: `sudo install -m 0644 scitt-server-0.3.0-*/systemd/scitt-server.service /etc/systemd/system/`.
+enough: `sudo install -m 0644 scitt-server-0.4.0-*/systemd/scitt-server.service /etc/systemd/system/`.
 If you used other directories, change them in these lines:
 
 | Line | What it says |
@@ -405,7 +405,7 @@ GitHub tells you of a new one if you choose Watch, Custom, Releases at the
 <!-- docs-test: skip there is no newer version in the test -->
 ```sh
 sudo systemctl start scitt-backup.service
-sudo install scitt-server-0.3.0-*/scitt-server /usr/local/bin/
+sudo install scitt-server-0.4.0-*/scitt-server /usr/local/bin/
 sudo systemctl restart scitt-server
 ```
 

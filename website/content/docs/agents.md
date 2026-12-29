@@ -139,7 +139,7 @@ did not check anything.
 | `scitt_verify_statement` | Checks a statement: issuer, receipts, and a file or digest | No |
 | `scitt_inspect_statement` | Shows what a statement says of itself, unchecked | No |
 | `scitt_get_entry` | Fetches an entry with a fresh receipt, and checks both | Yes |
-| `scitt_find_entries` | Looks for an issuer or a subject in the newest part of the log. No match does not mean that there is no entry | Yes |
+| `scitt_find_entries` | Looks for an issuer, a subject or a file in the newest part of the log. No match does not mean that there is no entry | Yes |
 | `scitt_about_service` | Shows the options of the start, and what the service says of itself | Yes |
 | `scitt_register_statement` | Signs and registers. Only with `--allow-register` | Yes |
 

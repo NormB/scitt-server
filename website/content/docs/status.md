@@ -12,8 +12,8 @@ keep.
 
 | Crate | Version |
 |---|---|
-| scitt-server | [0.3.0](https://crates.io/crates/scitt-server/0.3.0) |
-| scitt-client | [0.3.0](https://crates.io/crates/scitt-client/0.3.0) |
+| scitt-server | [0.4.0](https://crates.io/crates/scitt-server/0.4.0) |
+| scitt-client | [0.4.0](https://crates.io/crates/scitt-client/0.4.0) |
 | scitt | [0.2.0](https://crates.io/crates/scitt/0.2.0) |
 
 No independent audit of the design or the code has been made. The

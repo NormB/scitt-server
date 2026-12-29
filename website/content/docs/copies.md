@@ -95,9 +95,24 @@ urn:example:release:2.2
 urn:example:release:2.3
 ```
 
-`--issuer NAME` and `--entry ID` are there too, and an entry has to fit all options. On
+Whether the log has something about a file:
+
+```sh
+scitt-server search --data ./mirror --file release.txt | jq -c '[.issuer, .subject]'
+```
+
+```text
+["https://issuer.example","urn:example:release:2.1"]
+["https://new.example","urn:example:build:7"]
+```
+
+`--digest sha-256:HEX`, `--issuer NAME` and `--entry ID` are there too, and an entry has to fit all options. On
 standard error it says how new the copy is: what came later is not in the answer. An issuer
 together with the beginning of a subject takes a while if that issuer has many entries.
+
+Without a copy, [`scitt-client find`](@/docs/client.md#scitt-client-find) looks in the log over the network.
+
+**A copy from 0.3.0** is converted by the first `follow` of 0.4, which says so. 0.3.0 cannot read it after that.
 
 ## Hand out the files
 
