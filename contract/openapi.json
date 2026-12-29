@@ -1,0 +1,1124 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "scitt-server",
+    "version": "1",
+    "summary": "The HTTP interface of a scitt-server: a SCITT transparency service.",
+    "description": "What a scitt-server answers, and what a client can rely on. The version is that of this description, not of the program. POST /entries, GET /entries/{id} and the two addresses under /.well-known are those of the SCITT Reference APIs, draft-ietf-scitt-scrapi-11. The others are of scitt-server.\n\nWherever GET is answered, HEAD is too: with the same status and the same headers, and without a body.\n\nMost bodies are COSE (RFC 9052) and CBOR (RFC 8949), which a schema for JSON cannot describe. docs/spec.md says what is in them. An answer proves nothing by itself: check a receipt with the key of the service that you got another way.\n\nEach response with a status from 400 on has `x-words`: the words with which its detail can begin. Act on the status and that word. A later version can have more words. `x-every-address` has the answers that do not depend on the address.\n\nThe witness and the metrics have other addresses, which are not here. A request that is no HTTP gets 400 or 431 without a body.",
+    "license": {
+      "name": "MIT OR Apache-2.0",
+      "identifier": "MIT OR Apache-2.0"
+    }
+  },
+  "externalDocs": {
+    "description": "The same for people, with examples",
+    "url": "https://scitt-server.com/docs/http-api/"
+  },
+  "servers": [
+    {
+      "url": "https://log.example",
+      "description": "Each log has its own host, and nothing before the paths"
+    }
+  ],
+  "tags": [
+    {
+      "name": "entries",
+      "description": "Register a statement, and get a receipt"
+    },
+    {
+      "name": "keys",
+      "description": "The keys that verify receipts"
+    },
+    {
+      "name": "log",
+      "description": "The public files of the log, for whoever checks all of it"
+    }
+  ],
+  "paths": {
+    "/": {
+      "get": {
+        "operationId": "start",
+        "summary": "A text with all addresses",
+        "tags": [
+          "log"
+        ],
+        "responses": {
+          "200": {
+            "description": "The text.",
+            "content": {
+              "text/plain": {}
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/entries": {
+      "post": {
+        "operationId": "register",
+        "summary": "Register a signed statement",
+        "description": "The answer comes after the entry is on the disk. The same statement again gives the same entry and a new receipt. No token is needed: the signature of the statement decides.",
+        "tags": [
+          "entries"
+        ],
+        "requestBody": {
+          "description": "A signed statement, COSE_Sign1, of 65536 bytes at most.",
+          "required": true,
+          "content": {
+            "application/cose": {
+              "schema": {
+                "type": "string",
+                "contentMediaType": "application/cose",
+                "maxLength": 65536
+              }
+            },
+            "application/scitt-statement+cose": {
+              "schema": {
+                "type": "string",
+                "contentMediaType": "application/scitt-statement+cose",
+                "maxLength": 65536
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "It is registered. The body is the receipt.",
+            "headers": {
+              "Location": {
+                "$ref": "#/components/headers/Location"
+              }
+            },
+            "content": {
+              "application/cose": {}
+            }
+          },
+          "202": {
+            "description": "It is registered, and its receipt waits until enough witnesses have signed the log. Ask at Location for it.",
+            "headers": {
+              "Location": {
+                "$ref": "#/components/headers/Location"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            }
+          },
+          "400": {
+            "description": "It is not a statement in the strict form, the policy of the log does not let it in, or its signature does not verify.",
+            "content": {
+              "application/concise-problem-details+cbor": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "x-words": [
+              "encoding",
+              "header",
+              "critical",
+              "claims",
+              "algorithm",
+              "payload-missing",
+              "content-payload",
+              "hash-algorithm",
+              "digest-length",
+              "header-not-allowed",
+              "header-length",
+              "claim-not-allowed",
+              "claim-length",
+              "claim-character",
+              "unprotected-not-allowed",
+              "certificates",
+              "statement-length",
+              "issuer",
+              "subject",
+              "key",
+              "signature",
+              "chain",
+              "certificate-time",
+              "certificate-name"
+            ]
+          },
+          "408": {
+            "description": "The statement did not arrive within 10 seconds.",
+            "content": {
+              "application/concise-problem-details+cbor": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "x-words": [
+              "time"
+            ]
+          },
+          "413": {
+            "description": "The statement has more than 65536 bytes.",
+            "content": {
+              "application/concise-problem-details+cbor": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "x-words": [
+              "length"
+            ]
+          },
+          "415": {
+            "description": "The Content-Type is not one of a statement.",
+            "content": {
+              "application/concise-problem-details+cbor": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "x-words": [
+              "media-type"
+            ]
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "description": "The log failed, and the statement may or may not be in it. Ask for its entry once the service runs again.",
+            "content": {
+              "application/concise-problem-details+cbor": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "x-words": [
+              "storage"
+            ]
+          },
+          "503": {
+            "description": "The statement was not registered: too many requests wait, or the log takes no statements now.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            },
+            "content": {
+              "application/concise-problem-details+cbor": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "x-words": [
+              "queue",
+              "read-only"
+            ]
+          }
+        }
+      }
+    },
+    "/entries/{id}": {
+      "get": {
+        "operationId": "receipt",
+        "summary": "Get a new receipt for an entry",
+        "tags": [
+          "entries"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          },
+          {
+            "$ref": "#/components/parameters/alg"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The receipt.",
+            "headers": {
+              "Location": {
+                "$ref": "#/components/headers/Location"
+              }
+            },
+            "content": {
+              "application/cose": {}
+            }
+          },
+          "204": {
+            "description": "The entry is there, and its receipt waits until enough witnesses have signed the log.",
+            "headers": {
+              "Location": {
+                "$ref": "#/components/headers/Location"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            }
+          },
+          "400": {
+            "description": "The name of the entry, or alg, has another form.",
+            "content": {
+              "application/concise-problem-details+cbor": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "x-words": [
+              "locator",
+              "query"
+            ]
+          },
+          "404": {
+            "description": "There is no such entry, or the service has no active key with the algorithm of alg.",
+            "content": {
+              "application/concise-problem-details+cbor": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "x-words": [
+              "entry",
+              "algorithm"
+            ]
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/StorageFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        }
+      }
+    },
+    "/entries/{id}/statement": {
+      "get": {
+        "operationId": "statement",
+        "summary": "Get the statement of an entry",
+        "tags": [
+          "entries"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The statement as it is registered.",
+            "content": {
+              "application/cose": {}
+            }
+          },
+          "400": {
+            "description": "The name of an entry has another form.",
+            "content": {
+              "application/concise-problem-details+cbor": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "x-words": [
+              "locator"
+            ]
+          },
+          "404": {
+            "description": "There is no such entry.",
+            "content": {
+              "application/concise-problem-details+cbor": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "x-words": [
+              "entry"
+            ]
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/StorageFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        }
+      }
+    },
+    "/entries/{id}/tlog-proof": {
+      "get": {
+        "operationId": "logProof",
+        "summary": "Get the proof that an entry is in the log that the witnesses signed",
+        "tags": [
+          "entries"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A file in the format tlog-proof of C2SP.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            },
+            "content": {
+              "text/plain": {}
+            }
+          },
+          "204": {
+            "description": "The entry is there, and its proof is not yet.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            }
+          },
+          "400": {
+            "description": "The name of an entry has another form.",
+            "content": {
+              "application/concise-problem-details+cbor": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "x-words": [
+              "locator"
+            ]
+          },
+          "404": {
+            "description": "There is no such entry.",
+            "content": {
+              "application/concise-problem-details+cbor": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "x-words": [
+              "entry"
+            ]
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "description": "The log failed, or the checkpoint for this proof cannot be read.",
+            "content": {
+              "application/concise-problem-details+cbor": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "x-words": [
+              "storage",
+              "damaged"
+            ]
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        }
+      }
+    },
+    "/.well-known/scitt-keys": {
+      "get": {
+        "operationId": "keySet",
+        "summary": "Get every key that ever signed receipts",
+        "tags": [
+          "keys"
+        ],
+        "responses": {
+          "200": {
+            "description": "A COSE Key Set. It does not say which keys were withdrawn: /keys does.",
+            "content": {
+              "application/cbor": {}
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/.well-known/scitt-keys/{kid}": {
+      "get": {
+        "operationId": "key",
+        "summary": "Get one key",
+        "tags": [
+          "keys"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/kid"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A COSE Key.",
+            "content": {
+              "application/cbor": {}
+            }
+          },
+          "404": {
+            "description": "There is no such key.",
+            "content": {
+              "application/concise-problem-details+cbor": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "x-words": [
+              "key"
+            ]
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/keys": {
+      "get": {
+        "operationId": "keysInForce",
+        "summary": "Get the signed statement about the keys: which are good",
+        "tags": [
+          "log"
+        ],
+        "responses": {
+          "200": {
+            "description": "The signed statement that is in force.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            },
+            "content": {
+              "application/cose": {}
+            }
+          },
+          "404": {
+            "description": "The log has none.",
+            "content": {
+              "application/concise-problem-details+cbor": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "x-words": [
+              "path"
+            ]
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/StorageFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        }
+      }
+    },
+    "/policy": {
+      "get": {
+        "operationId": "policyInForce",
+        "summary": "Get the signed policy: who may register",
+        "tags": [
+          "log"
+        ],
+        "responses": {
+          "200": {
+            "description": "The signed statement that is in force.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            },
+            "content": {
+              "application/cose": {}
+            }
+          },
+          "404": {
+            "description": "The log has none.",
+            "content": {
+              "application/concise-problem-details+cbor": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "x-words": [
+              "path"
+            ]
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/StorageFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        }
+      }
+    },
+    "/tlog/1/keys": {
+      "get": {
+        "operationId": "keysOfLog",
+        "summary": "The same as /keys",
+        "tags": [
+          "log"
+        ],
+        "responses": {
+          "200": {
+            "description": "The signed statement that is in force.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            },
+            "content": {
+              "application/cose": {}
+            }
+          },
+          "404": {
+            "description": "The log has none.",
+            "content": {
+              "application/concise-problem-details+cbor": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "x-words": [
+              "path"
+            ]
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/StorageFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        }
+      }
+    },
+    "/tlog/1/policy": {
+      "get": {
+        "operationId": "policyOfLog",
+        "summary": "The same as /policy",
+        "tags": [
+          "log"
+        ],
+        "responses": {
+          "200": {
+            "description": "The signed statement that is in force.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            },
+            "content": {
+              "application/cose": {}
+            }
+          },
+          "404": {
+            "description": "The log has none.",
+            "content": {
+              "application/concise-problem-details+cbor": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "x-words": [
+              "path"
+            ]
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/StorageFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        }
+      }
+    },
+    "/tlog/1/checkpoint": {
+      "get": {
+        "operationId": "checkpoint",
+        "summary": "Get the newest checkpoint that enough witnesses signed",
+        "tags": [
+          "log"
+        ],
+        "responses": {
+          "200": {
+            "description": "A checkpoint in the format tlog-checkpoint of C2SP.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            },
+            "content": {
+              "text/plain": {}
+            }
+          },
+          "404": {
+            "description": "Too few witnesses have signed one yet.",
+            "content": {
+              "application/concise-problem-details+cbor": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "x-words": [
+              "checkpoint"
+            ]
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/StorageFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        }
+      }
+    },
+    "/tlog/1/checkpoint/newest": {
+      "get": {
+        "operationId": "newestCheckpoint",
+        "summary": "Get the newest checkpoint of all, with the signatures so far",
+        "tags": [
+          "log"
+        ],
+        "responses": {
+          "200": {
+            "description": "A checkpoint.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            },
+            "content": {
+              "text/plain": {}
+            }
+          },
+          "404": {
+            "description": "The log has none.",
+            "content": {
+              "application/concise-problem-details+cbor": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "x-words": [
+              "checkpoint"
+            ]
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/StorageFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        }
+      }
+    },
+    "/tlog/1/checkpoint/{size}": {
+      "get": {
+        "operationId": "checkpointOfSize",
+        "summary": "Get the checkpoint of a size",
+        "tags": [
+          "log"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/size"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A checkpoint.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            },
+            "content": {
+              "text/plain": {}
+            }
+          },
+          "404": {
+            "description": "The log has no checkpoint of this size.",
+            "content": {
+              "application/concise-problem-details+cbor": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "x-words": [
+              "checkpoint"
+            ]
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/StorageFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        }
+      }
+    },
+    "/tlog/1/tile/{tile}": {
+      "get": {
+        "operationId": "tile",
+        "summary": "Get a tile of the tree",
+        "tags": [
+          "log"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/tile"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The hashes of the tile, in the format tlog-tiles of C2SP.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            },
+            "content": {
+              "application/octet-stream": {}
+            }
+          },
+          "404": {
+            "description": "The log has no such tile.",
+            "content": {
+              "application/concise-problem-details+cbor": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "x-words": [
+              "tile"
+            ]
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/StorageFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        }
+      }
+    },
+    "/tlog/1/statements/{n}": {
+      "get": {
+        "operationId": "statements",
+        "summary": "Get 256 statements with their times",
+        "tags": [
+          "log"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/n"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A CBOR array with [time, statement] for the entries from 256 times n on, up to the size of /tlog/1/checkpoint. The time is in seconds since 1970, and null stands for a statement that was removed.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            },
+            "content": {
+              "application/cbor": {}
+            }
+          },
+          "404": {
+            "description": "The log has no such entries.",
+            "content": {
+              "application/concise-problem-details+cbor": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "x-words": [
+              "statements"
+            ]
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/StorageFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "id": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "The entry: the SHA-256 of the statement as it is registered, without receipts in it.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "alg": {
+        "name": "alg",
+        "in": "query",
+        "required": false,
+        "description": "The COSE algorithm that the receipt shall have, a number in decimal such as -49 for ML-DSA-65. The service needs an active key for it.",
+        "schema": {
+          "type": "integer"
+        }
+      },
+      "kid": {
+        "name": "kid",
+        "in": "path",
+        "required": true,
+        "description": "The thumbprint of the key (RFC 9679, SHA-256) in base64url without padding.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        }
+      },
+      "size": {
+        "name": "size",
+        "in": "path",
+        "required": true,
+        "description": "A number of entries that the log had when it signed a checkpoint.",
+        "schema": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "tile": {
+        "name": "tile",
+        "in": "path",
+        "required": true,
+        "description": "The path of the tile as https://c2sp.org/tlog-tiles defines it, such as 0/000 or 0/x001/067.p/8. Its slashes are written as they are, not as %2F.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "n": {
+        "name": "n",
+        "in": "path",
+        "required": true,
+        "description": "The number of the file. It begins with the entry 256 times n.",
+        "schema": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "headers": {
+      "Location": {
+        "required": true,
+        "description": "The address of the entry. A new receipt can be fetched there.",
+        "schema": {
+          "type": "string",
+          "format": "uri"
+        }
+      },
+      "Retry-After": {
+        "required": true,
+        "description": "Ask again after so many seconds.",
+        "schema": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "Cache-Control": {
+        "required": true,
+        "description": "How long the answer stays the same. What never changes says `immutable`.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Allow": {
+        "required": true,
+        "description": "The methods that the address takes: POST, or GET and HEAD.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "schemas": {
+      "Problem": {
+        "type": "object",
+        "description": "A problem of RFC 9290, in CBOR: a map with two integer labels, which are written as texts here.",
+        "properties": {
+          "-1": {
+            "type": "string",
+            "description": "The title: the kind of the problem"
+          },
+          "-2": {
+            "type": "string",
+            "description": "The detail: a word of x-words, a colon and a sentence. It never has a part of the request in it"
+          }
+        },
+        "required": [
+          "-1",
+          "-2"
+        ]
+      }
+    },
+    "responses": {
+      "TooManyRequests": {
+        "description": "This address, or the issuer of the statement, is over its limit. Nothing was registered.",
+        "headers": {
+          "Retry-After": {
+            "$ref": "#/components/headers/Retry-After"
+          }
+        },
+        "content": {
+          "application/concise-problem-details+cbor": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        },
+        "x-words": [
+          "rate"
+        ]
+      },
+      "StorageFailed": {
+        "description": "The log failed, and the service stops.",
+        "content": {
+          "application/concise-problem-details+cbor": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        },
+        "x-words": [
+          "storage"
+        ]
+      },
+      "Busy": {
+        "description": "Too many requests wait, or too many long answers are not sent yet.",
+        "headers": {
+          "Retry-After": {
+            "$ref": "#/components/headers/Retry-After"
+          }
+        },
+        "content": {
+          "application/concise-problem-details+cbor": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        },
+        "x-words": [
+          "queue"
+        ]
+      },
+      "MethodNotAllowed": {
+        "description": "The address does not take the method.",
+        "headers": {
+          "Allow": {
+            "$ref": "#/components/headers/Allow"
+          }
+        },
+        "content": {
+          "application/concise-problem-details+cbor": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        },
+        "x-words": [
+          "method"
+        ]
+      },
+      "NoSuchAddress": {
+        "description": "There is nothing at this address.",
+        "content": {
+          "application/concise-problem-details+cbor": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        },
+        "x-words": [
+          "path"
+        ]
+      }
+    }
+  },
+  "x-every-address": {
+    "404": {
+      "$ref": "#/components/responses/NoSuchAddress"
+    },
+    "405": {
+      "$ref": "#/components/responses/MethodNotAllowed"
+    },
+    "429": {
+      "$ref": "#/components/responses/TooManyRequests"
+    }
+  }
+}

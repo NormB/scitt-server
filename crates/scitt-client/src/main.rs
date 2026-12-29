@@ -10,9 +10,12 @@ compile_error!(
 
 mod arguments;
 mod attach;
+mod bundle;
 mod commands;
 mod digest;
+mod entry;
 mod files;
+mod find;
 mod issuer;
 mod json_error;
 mod keys;

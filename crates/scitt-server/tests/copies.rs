@@ -17,6 +17,7 @@ use rusqlite::Connection;
 use scitt::checkpoint::{KeyLine, SignatureType, SignedCheckpoint};
 use scitt::key::{Algorithm, KeyType};
 use scitt::signer::SigningKey;
+use scitt::statement::HashAlgorithm;
 use scitt_server::{
     Change, ErrorKind, Followed, KeyChanges, PolicyChanges, PublicLog, Service, Watch,
     WitnessAccess, export, follow, make_key, next_keys, next_policy, read_private_key, restore,
@@ -723,6 +724,76 @@ fn an_issuer_sees_what_is_logged_in_its_name() {
         assert_eq!(found, numbers, "{filter:?}");
         assert!(text(&output.stderr).contains("searched 8 entries"), "{output:?}");
     }
+}
+
+/// SRV-734, SRV-741: a file is found by its digest, also in a copy of 0.3.0 once
+/// `follow` has converted it.
+#[test]
+fn a_file_is_found_and_an_older_copy_is_converted_once() {
+    let log = filled(6);
+    let (files, copy) = (log.beside("export"), log.beside("copy"));
+    export(log.path(), &files).expect("an export");
+    follow_on(&from(&files), &copy).expect("a copy");
+    // What `log.statement` says that it is about.
+    let content = "urn:example:3";
+    let (file, other) = (log.beside("file"), log.beside("other"));
+    std::fs::write(&file, content).expect("a file");
+    std::fs::write(&other, "something else").expect("a file");
+    let digest = hex::encode(HashAlgorithm::Sha256.digest(content.as_bytes()));
+    let search = |options: &[&str], paths: &[(&str, &Path)]| {
+        let paths = [&[("--data", copy.as_path())], paths].concat();
+        run(&[&["search"], options].concat(), &paths)
+    };
+    let numbers = |options: &[&str], paths: &[(&str, &Path)]| -> Vec<u64> {
+        let output = search(options, paths);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let number = |line: &str| {
+            let line: serde_json::Value = serde_json::from_str(line).expect("a line of JSON");
+            line["number"].as_u64().expect("a number")
+        };
+        text(&output.stdout).lines().map(number).collect()
+    };
+    let by_file: [(&str, &Path); 1] = [("--file", &file)];
+    let finds_it = || {
+        assert_eq!(numbers(&[], &by_file), [3]);
+        assert_eq!(numbers(&["--issuer", ISSUER], &by_file), [3]);
+        assert_eq!(numbers(&["--subject", "urn:example:4"], &by_file), [0_u64; 0]);
+        assert_eq!(numbers(&[], &[("--file", &other)]), [0_u64; 0]);
+        for name in ["sha-256", "sha256"] {
+            assert_eq!(numbers(&["--digest", &format!("{name}:{digest}")], &[]), [3]);
+        }
+    };
+    finds_it();
+    for wrong in [&digest, &format!("sha-512:{digest}"), &format!("sha-1:{digest}")] {
+        assert_eq!(search(&["--digest", wrong], &[]).status.code(), Some(2), "{wrong}");
+    }
+
+    let database = || Connection::open(copy.join("copy.sqlite")).expect("the copy");
+    let as_before = "DROP INDEX claim_digest; ALTER TABLE claim DROP COLUMN digest;
+        PRAGMA user_version = 1;";
+    database().execute_batch(as_before).expect("format 1");
+    let output = search(&[], &by_file);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(text(&output.stderr).contains("run scitt-server follow once"), "{output:?}");
+    // All else can be done without the digests.
+    assert_eq!(numbers(&["--subject", content], &[]), [3]);
+    verify_public(&from(&copy), &[]).expect("a good copy");
+
+    let follow = || {
+        let output = run(&["follow"], &[("--from", &files), ("--data", &copy)]);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        text(&output.stderr)
+    };
+    register(&log, 6..8);
+    export(log.path(), &files).expect("an export");
+    let said = follow();
+    assert!(said.contains("CONVERTED: the copy had format 1 and has 2 now"), "{said}");
+    assert!(said.contains("0.3.0 cannot read it any more"), "{said}");
+    let said = follow();
+    assert!(!said.contains("CONVERTED"), "once: {said}");
+    finds_it();
+    std::fs::write(&other, "urn:example:7").expect("a file");
+    assert_eq!(numbers(&[], &[("--file", &other)]), [7], "a new entry");
 }
 
 /// SRV-738.

@@ -8,7 +8,7 @@
 use libfuzzer_sys::fuzz_target;
 use serde_json::{Value, json};
 
-#[path = "../../crates/scitt-client/src/mcp/bundle.rs"]
+#[path = "../../crates/scitt-client/src/bundle.rs"]
 mod bundle;
 #[path = "../../crates/scitt-client/src/mcp/wire.rs"]
 mod wire;

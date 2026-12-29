@@ -1439,6 +1439,49 @@ mod tests {
     use super::*;
     use crate::{Setup, init};
 
+    /// SRV-433. Who adds a [`Resource`] has to add its address here, and then in the
+    /// contract and to the text of the first page.
+    #[test]
+    fn the_contract_and_the_first_page_have_every_address() {
+        let address = |resource: &Resource<'_>| match resource {
+            Resource::Start => "/",
+            Resource::Entries => "/entries",
+            Resource::Receipt(_) => "/entries/{id}",
+            Resource::Statement(_) => "/entries/{id}/statement",
+            Resource::LogProof(_) => "/entries/{id}/tlog-proof",
+            Resource::KeySet => "/.well-known/scitt-keys",
+            Resource::Key(_) => "/.well-known/scitt-keys/{kid}",
+            Resource::InForce(Change::Keys) => "/keys",
+            Resource::InForce(_) => "/policy",
+            Resource::Checkpoint(None) => "/tlog/1/checkpoint",
+            Resource::Checkpoint(Some("newest")) => "/tlog/1/checkpoint/newest",
+            Resource::Checkpoint(Some(_)) => "/tlog/1/checkpoint/{size}",
+            Resource::Tile(_) => "/tlog/1/tile/{tile}",
+            Resource::Statements(_) => "/tlog/1/statements/{n}",
+        };
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../contract/openapi.json");
+        let contract = std::fs::read_to_string(file).expect("the contract");
+        let contract: serde_json::Value = serde_json::from_str(&contract).expect("JSON");
+        let paths = contract["paths"].as_object().expect("the paths");
+        for path in paths.keys() {
+            let found = Resource::of(path).unwrap_or_else(|| panic!("{path} is not there"));
+            // The policy and the keys have a second address with the files of the log.
+            let short =
+                path.strip_prefix("/tlog/1").filter(|_| matches!(found, Resource::InForce(_)));
+            assert_eq!(address(&found), short.unwrap_or(path));
+        }
+
+        let lines =
+            START_PAGE.lines().filter(|line| line.starts_with("GET ") || line.starts_with("POST "));
+        let on_page = lines.filter_map(|line| line.split_whitespace().nth(1));
+        let mut on_page: Vec<_> = on_page.filter(|path| !path.contains('?')).collect();
+        on_page.sort_unstable();
+        let mut paths: Vec<_> = paths.keys().map(|path| path.replace("{tile}", "...")).collect();
+        paths.retain(|path| path != "/");
+        paths.sort_unstable();
+        assert_eq!(on_page, paths);
+    }
+
     /// Slow readers of long answers cannot fill the memory.
     #[test]
     fn a_long_answer_waits_for_room() {

@@ -91,4 +91,8 @@ commands.
 ## Disclosure
 
 A fix is released first. The advisory is then published on GitHub, with credit to
-the reporter unless they ask not to be named.
+the reporter unless they ask not to be named. It names the affected and the fixed
+versions and the severity, and no details.
+
+**Install the [latest release](https://github.com/NormB/scitt-server/releases/latest). It
+contains the current security fixes.**

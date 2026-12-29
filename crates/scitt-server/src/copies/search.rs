@@ -30,6 +30,7 @@ pub struct Found {
 pub struct Filter {
     issuer: Option<String>,
     subject: Option<String>,
+    digest: Option<Vec<u8>>,
     id: Option<Hash>,
 }
 
@@ -47,6 +48,14 @@ impl Filter {
     #[must_use]
     pub fn subject(mut self, subject: &str) -> Self {
         self.subject = Some(subject.to_owned());
+        self
+    }
+
+    /// Entries about what has this digest. Its length says of which hash it is, and
+    /// only statements with a digest of this hash are found.
+    #[must_use]
+    pub fn digest(mut self, digest: &[u8]) -> Self {
+        self.digest = Some(digest.to_vec());
         self
     }
 
@@ -69,20 +78,30 @@ impl Filter {
         // Every query goes through an index in its order, so that the first entry
         // comes at once and nothing is sorted.
         let mut order = "claim.number";
+        // Few entries have one digest, and an issuer can have most of the log: the
+        // plus keeps SQLite from the index of the other column.
+        let (issuer_is, subject_from, subject_to, subject_is) = if self.digest.is_some() {
+            ("+issuer =", "+subject >=", "+subject <", "+subject =")
+        } else {
+            ("issuer =", "subject >=", "subject <", "subject =")
+        };
+        if let Some(digest) = &self.digest {
+            add("digest =", Value::Blob(digest.clone()));
+        }
         if let Some(issuer) = &self.issuer {
-            add("issuer =", Value::Text(issuer.clone()));
+            add(issuer_is, Value::Text(issuer.clone()));
         }
         if let Some(subject) = self.subject.as_deref().filter(|subject| *subject != "*") {
             if let Some(start) = subject.strip_suffix('*') {
-                if self.issuer.is_none() && self.id.is_none() {
+                if self.issuer.is_none() && self.digest.is_none() && self.id.is_none() {
                     order = "subject, claim.number";
                 }
-                add("subject >=", Value::Text(start.to_owned()));
+                add(subject_from, Value::Text(start.to_owned()));
                 if let Some(end) = after_all(start) {
-                    add("subject <", Value::Text(end));
+                    add(subject_to, Value::Text(end));
                 }
             } else {
-                add("subject =", Value::Text(subject.to_owned()));
+                add(subject_is, Value::Text(subject.to_owned()));
             }
         }
         if let Some(id) = &self.id {
@@ -176,6 +195,12 @@ pub fn search(
         return Err(Error::new(format!("{}: there is no copy of a log", directory.display())));
     }
     let db = copy::open_to_read(&path)?;
+    if filter.digest.is_some() && !copy::has_digests(&db)? {
+        return Err(Error::new(
+            "an older version made this copy, and it has no digests: run scitt-server follow once, \
+             which adds them",
+        ));
+    }
     let newest = newest(&db)?;
     let (sql, values) = filter.query(newest.size)?;
     let mut query = db.prepare(&sql)?;
@@ -211,6 +236,9 @@ mod tests {
             Filter::default().issuer("a").subject("*"),
             Filter::default().id([1; 32]),
             Filter::default().issuer("a").subject("b*"),
+            Filter::default().digest(&[1; 32]),
+            Filter::default().digest(&[1; 32]).issuer("a").subject("b"),
+            Filter::default().digest(&[1; 32]).subject("b*"),
         ] {
             let (sql, values) = filter.query(1000).expect("a query");
             let mut query = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).expect("a plan");
@@ -222,6 +250,8 @@ mod tests {
             let by_number = plan.contains("claim USING INTEGER PRIMARY KEY (rowid<?)");
             let is_all = filter.subject.as_deref() == Some("*") && filter.issuer.is_none();
             assert_eq!(by_number, is_all, "{filter:?}: {plan}");
+            let by_digest = plan.contains("claim USING INDEX claim_digest (digest=?");
+            assert_eq!(by_digest, filter.digest.is_some(), "{filter:?}: {plan}");
         }
     }
 

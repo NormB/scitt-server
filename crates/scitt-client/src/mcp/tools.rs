@@ -23,13 +23,15 @@ use serde_json::{Map, Value, json};
 use super::definitions::{ABOUT, ENTRY, FIND, INSPECT, REGISTER, VERIFY};
 use super::foreign::{CONTENT, NAME, foreign, foreign_or_null};
 use super::places::Places;
-use super::{ToolError, bundle, log};
+use super::{ToolError, log};
 use crate::commands::{
     Compared, Findings, Question, algorithm_name, check_draft, draft_about, key_to_json,
     signed_statement,
 };
 use crate::digest::{GivenDigest, hash_name};
+use crate::entry::is_another;
 use crate::files::{self, NewFile};
+use crate::find::{self, Filter, NoSearch, Question as Wanted, Reach};
 use crate::issuer::Issuer;
 use crate::json_error;
 use crate::keys::KeysStatement;
@@ -40,7 +42,7 @@ use crate::signer_command::Key;
 use crate::subject;
 
 /// The most files of 256 statements that one search reads.
-const MAX_FILES: u32 = 8;
+const MAX_FILES: u64 = 8;
 
 /// The longest type of content, in bytes.
 const CONTENT_TYPE: usize = 127;
@@ -203,6 +205,8 @@ struct FindArguments {
     issuer: Option<String>,
     subject: Option<String>,
     subject_prefix: Option<String>,
+    file: Option<String>,
+    digest: Option<String>,
     before: Option<u64>,
     limit: Option<usize>,
 }
@@ -629,12 +633,7 @@ impl Server {
         let mut found = self.check(&bytes, receipts, file, digest, with_content, is_cancelled)?;
         // A scitt-server names an entry by its hash. Another statement than the one
         // that was asked for can be a good one, too.
-        let is_hash = id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit());
-        if is_hash
-            && found["statement"]["entry"]
-                .as_str()
-                .is_some_and(|entry| !entry.eq_ignore_ascii_case(id))
-        {
+        if found["statement"]["entry"].as_str().is_some_and(|entry| is_another(id, entry)) {
             found["verdict"] = Verdict::NotVerified.as_str().into();
             found["reason"] = "other-entry".into();
             found["explanation"] =
@@ -651,73 +650,47 @@ impl Server {
         is_cancelled: &dyn Fn() -> bool,
     ) -> Result<Value, ToolError> {
         let (_, client) = self.service()?;
-        let FindArguments { issuer, subject, subject_prefix, before, limit } = arguments;
-        if issuer.is_none() && subject.is_none() && subject_prefix.is_none() {
-            let text = "Give an issuer, a subject or the beginning of a subject.";
+        let digests = match (&arguments.file, &arguments.digest) {
+            (Some(_), Some(_)) => {
+                return Err(ToolError::new("arguments", "Give a file or a digest, not both."));
+            }
+            (Some(name), None) => {
+                let file = self.places.file(name)?;
+                let digests = files::digests_of(&file, Path::new(name), is_cancelled);
+                Some(digests.map_err(|failure| not_read(&failure))?)
+            }
+            (None, digest) => {
+                digest.as_deref().map(read_digest).transpose()?.map(|digest| vec![digest])
+            }
+        };
+        let filter = Filter {
+            issuer: arguments.issuer.as_deref(),
+            subject: arguments.subject.as_deref(),
+            subject_prefix: arguments.subject_prefix.as_deref(),
+            digests,
+        };
+        if filter.is_empty() {
+            let text = "Give an issuer, a subject, the beginning of a subject, a file or a digest.";
             return Err(ToolError::new("arguments", text));
         }
-        let limit = limit.unwrap_or(DEFAULT_MATCHES);
+        let limit = arguments.limit.unwrap_or(DEFAULT_MATCHES);
         if !(1..=MAX_MATCHES).contains(&limit) {
             return Err(ToolError::new("arguments", "The limit is a number from 1 to 50."));
         }
-        let is_match = |statement: &Statement| {
-            let (its_issuer, its_subject) = (statement.issuer(), statement.subject());
-            issuer.as_ref().is_none_or(|issuer| issuer == its_issuer)
-                && subject.as_ref().is_none_or(|subject| subject == its_subject)
-                && subject_prefix.as_ref().is_none_or(|prefix| its_subject.starts_with(prefix))
-        };
-        let not_offered = || {
-            let text = "This service has no public log that can be read this way.";
-            ToolError::new("not-offered", text)
-        };
-        let checkpoint = client.get(Resource::Checkpoint).map_err(no_answer)?;
-        if checkpoint.is_none()
-            && client.get(Resource::NewestCheckpoint).map_err(no_answer)?.is_some()
-        {
-            let text = "The service has a log, but too few of its witnesses have signed a \
-                        checkpoint of it yet. Search again later.";
-            return Err(ToolError::new("no-witnessed-checkpoint", text));
+        let reach = Reach::Files(MAX_FILES);
+        let question = Wanted { filter, before: arguments.before, reach, limit };
+        let mut found = find::search(client, &question, is_cancelled, &|_| {})?;
+        if let Some(error) = found.broken.take() {
+            return Err(error.into());
         }
-        let checkpoint = checkpoint.and_then(|text| SignedCheckpoint::read(&text).ok());
-        let size = checkpoint.ok_or_else(not_offered)?.checkpoint().size();
-        let end = before.unwrap_or(size).min(size);
-
-        let mut matches = Vec::new();
-        let (mut unreadable, mut from) = (0_u32, end);
-        for _ in 0..MAX_FILES {
-            if from == 0 || matches.len() == limit || is_cancelled() {
-                break;
-            }
-            let number = (from - 1) / bundle::LEN as u64;
-            let start = number * bundle::LEN as u64;
-            let file = client.get(Resource::Statements(number)).map_err(no_answer)?;
-            let file = file.ok_or_else(not_offered)?;
-            let entries = bundle::read(&file);
-            // Fewer than the checkpoint has: then it is not known what is missing.
-            let wanted = usize::try_from(from - start).unwrap_or(bundle::LEN);
-            let entries = entries.filter(|entries| entries.len() >= wanted).ok_or_else(|| {
-                ToolError::new("protocol", "The service sent a part of its log in a wrong form.")
-            })?;
-            for (time, bytes) in entries[..wanted].iter().rev() {
-                if matches.len() == limit {
-                    break;
-                }
-                from -= 1;
-                let Some(statement) = bytes.and_then(|bytes| Statement::read(bytes).ok()) else {
-                    unreadable += 1;
-                    continue;
-                };
-                if is_match(&statement) {
-                    matches.push(json!({
-                        "index": from,
-                        "registered_at": time,
-                        "statement": statement_to_json(&statement, false),
-                    }));
-                }
-            }
-        }
-        let is_whole = from == 0 && end == size;
-        let text = match (matches.is_empty(), is_whole) {
+        let matches = found.matches.iter().map(|found| {
+            json!({
+                "index": found.index,
+                "registered_at": found.registered_at,
+                "statement": statement_to_json(&found.statement, false),
+            })
+        });
+        let text = match (found.matches.is_empty(), found.is_whole()) {
             (false, _) => {
                 "Nothing was checked: get an entry with scitt_get_entry to check it. There can be \
                  more entries than these."
@@ -732,18 +705,11 @@ impl Server {
             }
         };
         let more = json!({
-            "matches": matches,
-            "searched": {
-                "from_index": (from < end).then_some(from),
-                "to_index": (from < end).then(|| end - 1),
-                "entries": end - from,
-                "log_size": size,
-                "whole_log": is_whole,
-                "not_readable": unreadable,
-            },
+            "matches": matches.collect::<Value>(),
+            "searched": found.to_json(),
             // The statements were not hashed into the root of the checkpoint.
             "checked_against_checkpoint": false,
-            "next_before": (from > 0).then_some(from),
+            "next_before": found.next_before(),
         });
         Ok(result(Verdict::CouldNotCheck, "not-checked", text, more))
     }
@@ -822,12 +788,8 @@ impl Server {
             (Some(name), None) => {
                 let file = self.places.file(name)?;
                 let hash = HashAlgorithm::Sha256;
-                let bytes = files::digest_of(&file, Path::new(name), hash, is_cancelled).map_err(
-                    |failure| match failure.kind() {
-                        (_, "cancelled") => ToolError::new("cancelled", CANCELLED),
-                        _ => ToolError::new("path", "The file could not be read."),
-                    },
-                )?;
+                let bytes = files::digest_of(&file, Path::new(name), hash, is_cancelled);
+                let bytes = bytes.map_err(|failure| not_read(&failure))?;
                 GivenDigest { hash, bytes }
             }
             (None, Some(digest)) => read_digest(digest)?,
@@ -985,6 +947,34 @@ fn save(path: &Path, bytes: &[u8]) -> Result<(), ToolError> {
         log(failure.message());
         ToolError::new("file", "A file could not be written below --statements-dir.")
     })
+}
+
+/// The error of a file that was not read to its end.
+fn not_read(failure: &Failure) -> ToolError {
+    match failure.kind() {
+        (_, "cancelled") => ToolError::new("cancelled", CANCELLED),
+        _ => ToolError::new("path", "The file could not be read."),
+    }
+}
+
+impl From<NoSearch> for ToolError {
+    fn from(error: NoSearch) -> Self {
+        let (word, text) = match error {
+            NoSearch::NoAnswer(error) => return no_answer(error),
+            NoSearch::NotOffered => {
+                ("not-offered", "This service has no public log that can be read this way.")
+            }
+            NoSearch::NoWitnesses => (
+                "no-witnessed-checkpoint",
+                "The service has a log, but too few of its witnesses have signed a checkpoint of \
+                 it yet. Search again later.",
+            ),
+            NoSearch::WrongForm => {
+                ("protocol", "The service sent a part of its log in a wrong form.")
+            }
+        };
+        Self::new(word, text)
+    }
 }
 
 fn read_digest(text: &str) -> Result<GivenDigest, ToolError> {

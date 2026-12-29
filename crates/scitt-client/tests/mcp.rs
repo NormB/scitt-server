@@ -840,6 +840,49 @@ fn an_agent_registers_finds_and_checks_an_entry() {
     assert!(!seen.contains(&path) && !seen.contains("\"key\""), "{seen}");
 }
 
+/// MCP-154, CLI-163.
+#[test]
+fn the_tool_and_the_command_find_the_same() {
+    let place = Place::with_statement();
+    let url = real_service(&place);
+    let register = ["register", "--url", &url, "--service-key", "log.pem", "--out", "receipt"];
+    let entry = place.ok(&[&register[..], &["statement"]].concat())["entry"].take();
+    let mut session =
+        Session::start(&place, &["--dir", ".", "--service-key", "log.pem", "--url", &url]);
+    let tool = "scitt_find_entries";
+
+    let digest = place.ok(&["inspect", "statement"])["digest"]["hex"].take();
+    let digest = format!("sha256:{}", digest.as_str().expect("a digest"));
+    for (name, value) in [
+        ("file", "file"),
+        ("digest", digest.as_str()),
+        ("subject", "urn:example:1"),
+        ("issuer", "https://issuer.example"),
+    ] {
+        let mut arguments = json!({});
+        arguments[name] = value.into();
+        let by_tool = session.good(tool, arguments);
+        let by_command = place.ok(&["find", "--url", &url, &format!("--{name}"), value]);
+        assert_eq!(by_tool["searched"], by_command["searched"], "{name}");
+        assert_eq!(by_tool["next_before"], by_command["next_before"], "{name}");
+        let of_tool = by_tool["matches"].as_array().expect("a list");
+        let of_command = by_command["matches"].as_array().expect("a list");
+        assert_eq!((of_tool.len(), of_command.len()), (1, 1), "{name}");
+        assert_eq!(of_tool[0]["index"], of_command[0]["index"], "{name}");
+        assert_eq!(of_tool[0]["statement"]["entry"], entry, "{name}");
+        assert_eq!(of_command[0]["entry"], entry, "{name}");
+    }
+    place.write("other", b"nobody signed this");
+    assert_eq!(session.good(tool, json!({ "file": "other" }))["matches"], json!([]));
+    for (arguments, word) in [
+        (json!({ "file": "file", "digest": digest }), "arguments"),
+        (json!({ "file": "../file" }), "path"),
+        (json!({ "digest": "sha-256:1" }), "digest"),
+    ] {
+        assert_eq!(session.error(tool, arguments), word);
+    }
+}
+
 /// MCP-149: the user can allow it, and only below the start of `--allow-subject`.
 #[test]
 fn an_agent_registers_a_personal_subject_if_the_user_allows_it() {

@@ -9,7 +9,8 @@ first section that was released in the older form.
       - Limit: what it does not do.
       - Docs: [page](link).
 
-CONTRIBUTING.md, "Changelog entries", states the rules for people. Exits 0, or
+A release with security fixes says only NOTICE about them, before its first
+heading. CONTRIBUTING.md, "Changelog entries", states the rules for people. Exits 0, or
 1 with one line for each thing that is wrong.
 """
 
@@ -21,6 +22,7 @@ import sys
 OLD_FORM = "scitt-server 0.1.0-alpha.2"
 HEADINGS = ("Added", "Changed", "Deprecated", "Removed", "Fixed", "Security")
 LABELS = ("Was", "Effect", "Do", "Limit", "Docs")
+NOTICE = "This release contains security fixes. Install it."
 LEAD_WORDS = 15
 BULLET_WORDS = 25
 
@@ -87,7 +89,7 @@ def problems_of(lines):
                 yield f"{text[:40]!r} is not one bold sentence"
             elif words(text) > LEAD_WORDS:
                 yield f"{text[:40]!r} has {words(text)} words, at most {LEAD_WORDS}"
-        else:
+        elif heading or text != NOTICE:
             yield f"{text[:40]!r} is not part of an entry"
     yield from end()
 

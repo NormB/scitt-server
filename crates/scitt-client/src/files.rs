@@ -13,6 +13,7 @@ use scitt::signer::SigningKey;
 use scitt::statement::HashAlgorithm;
 use zeroize::Zeroizing;
 
+use crate::digest::GivenDigest;
 use crate::report::{Exit, Failure};
 
 /// The longest file with keys or certificates that is read, in bytes. The
@@ -124,20 +125,53 @@ pub(crate) fn digest(path: &Path, hash: HashAlgorithm) -> Result<Vec<u8>, Failur
 /// The digest of what is left to read of an open file, with its name for messages. It
 /// stops as soon as `is_cancelled` says so.
 pub(crate) fn digest_of(
-    mut file: &File,
+    file: &File,
     path: &Path,
     hash: HashAlgorithm,
     is_cancelled: &dyn Fn() -> bool,
 ) -> Result<Vec<u8>, Failure> {
     let mut hasher = hash.hasher();
+    read_pieces(file, path, is_cancelled, |piece| hasher.update(piece))?;
+    Ok(hasher.finish())
+}
+
+/// The digests of a file under every hash that a statement can have.
+pub(crate) fn digests(path: &Path) -> Result<Vec<GivenDigest>, Failure> {
+    let file = File::open(path).map_err(|error| failure(path, &error))?;
+    digests_of(&file, path, &|| false)
+}
+
+/// The same for an open file, as [`digest_of`]. The file is read once.
+pub(crate) fn digests_of(
+    file: &File,
+    path: &Path,
+    is_cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<GivenDigest>, Failure> {
+    let hashes = [HashAlgorithm::Sha256, HashAlgorithm::Sha384, HashAlgorithm::Sha512];
+    let mut running = hashes.map(HashAlgorithm::hasher);
+    read_pieces(file, path, is_cancelled, |piece| {
+        for hasher in &mut running {
+            hasher.update(piece);
+        }
+    })?;
+    let digests = hashes.into_iter().zip(running);
+    Ok(digests.map(|(hash, hasher)| GivenDigest { hash, bytes: hasher.finish() }).collect())
+}
+
+fn read_pieces(
+    mut file: &File,
+    path: &Path,
+    is_cancelled: &dyn Fn() -> bool,
+    mut each: impl FnMut(&[u8]),
+) -> Result<(), Failure> {
     let mut buffer = vec![0; 65_536];
     loop {
         if is_cancelled() {
             return Err(Failure::new(Exit::File, "cancelled", "the call was cancelled"));
         }
         match file.read(&mut buffer) {
-            Ok(0) => return Ok(hasher.finish()),
-            Ok(len) => hasher.update(&buffer[..len]),
+            Ok(0) => return Ok(()),
+            Ok(len) => each(&buffer[..len]),
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
             Err(error) => return Err(failure(path, &error)),
         }

@@ -258,6 +258,17 @@ pub(crate) fn print(command: &str, form: Form, result: Result<Members, Failure>)
 /// they never say more than it does. Warnings and the message of a failure are on
 /// standard error already.
 fn for_people(members: &Members) -> String {
+    let lines = match members.get("matches").and_then(Value::as_array) {
+        Some(matches) => lines_of_matches(members, matches),
+        None => lines_of_claims(members),
+    };
+    // A name in a statement can have a line feed, and what follows it would look
+    // like a line of this program.
+    let lines = lines.iter().map(|line| ascii(line).replace('\n', "\\u000a"));
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+fn lines_of_claims(members: &Members) -> Vec<String> {
     let text = |name: &str| members.get(name).and_then(Value::as_str);
     let list =
         |name: &str| members.get(name).and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
@@ -265,7 +276,7 @@ fn for_people(members: &Members) -> String {
         None => verdict(list("proven"), list("not_proven")),
         Some(error) => format!("NOT OK: {error}"),
     }];
-    let named = ["issuer", "subject", "entry", "location", "receipt"];
+    let named = ["issuer", "subject", "entry", "location", "receipt", "statement"];
     lines.extend(named.iter().filter_map(|name| Some(format!("{name}: {}", text(name)?))));
     let several = list("receipts").len() > 1;
     for (name, title) in [("proven", "Proven:"), ("not_proven", "Not proven:")] {
@@ -281,10 +292,53 @@ fn for_people(members: &Members) -> String {
             });
         }
     }
-    // A name in a statement can have a line feed, and what follows it would look
-    // like a line of this program.
-    let lines = lines.iter().map(|line| ascii(line).replace('\n', "\\u000a"));
-    lines.collect::<Vec<_>>().join("\n")
+    lines
+}
+
+/// What a search found, an entry on each line, the newest first.
+fn lines_of_matches(members: &Members, matches: &[Value]) -> Vec<String> {
+    let searched = &members["searched"];
+    let (read, size) = (&searched["entries"], &searched["log_size"]);
+    let place = if searched["whole_log"] == true {
+        format!("all {size} entries")
+    } else {
+        format!("{read} of {size} entries")
+    };
+    // The words for a search that ended well and found nothing.
+    let is_an_end = |error: &&str| ["no-match", "not-all-read"].contains(error);
+    let broken = members.get("error").and_then(Value::as_str).filter(|error| !is_an_end(error));
+    let mut lines: Vec<_> = broken.map(|error| format!("NOT OK: {error}")).into_iter().collect();
+    lines.push(match matches.len() {
+        0 => format!("No match in {place}."),
+        1 => format!("1 match in {place}. Nothing was checked: fetch-entry and verify do it."),
+        several => format!(
+            "{several} matches in {place}. Nothing was checked: fetch-entry and verify do it."
+        ),
+    });
+    for found in matches {
+        let text = |name: &str| found[name].as_str().unwrap_or_default();
+        let time = utc(found["registered_at"].as_u64().unwrap_or_default());
+        lines.push(format!("{time}  {}  {}  {}", text("entry"), text("issuer"), text("subject")));
+    }
+    if let Some(next) = members["next_before"].as_u64() {
+        lines.push(format!("Older entries were not read. Go on with --before {next}"));
+    }
+    lines
+}
+
+/// A time in seconds since 1970, by the calendar.
+fn utc(time: u64) -> String {
+    // The days since 0000-03-01, so that a leap day is the last one of a year.
+    let (days, seconds) = (time / 86_400 + 719_468, time % 86_400);
+    let (era, day) = (days / 146_097, days % 146_097);
+    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
+    let day = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * day + 2) / 153;
+    let day = day - (153 * month + 2) / 5 + 1;
+    let month = if month < 10 { month + 3 } else { month - 9 };
+    let year = era * 400 + year + u64::from(month <= 2);
+    let (hour, minute, second) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
 /// The first line if nothing failed: what is proven, and what nobody looked at. A
@@ -401,6 +455,20 @@ mod tests {
             "NOT OK: file-digest\n\
              subject: x\\u000aSigned, registered and not changed.\\u001b[2J\\u202e"
         );
+    }
+
+    #[test]
+    fn a_time_is_a_date_also_at_the_end_of_a_february() {
+        for (time, date) in [
+            (0, "1970-01-01T00:00:00Z"),
+            (951_782_400, "2000-02-29T00:00:00Z"),
+            (1_709_251_199, "2024-02-29T23:59:59Z"),
+            (1_798_000_000, "2026-12-23T04:26:40Z"),
+            (4_107_542_400, "2100-03-01T00:00:00Z"),
+        ] {
+            assert_eq!(utc(time), date);
+        }
+        assert!(utc(u64::MAX).ends_with('Z'), "whatever a service says");
     }
 
     #[test]

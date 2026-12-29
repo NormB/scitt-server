@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The scitt-server contributors
-//! The database of a copy. It has the tables of a log, and beside them the issuer
-//! and the subject of each entry with an index.
+//! The database of a copy. It has the tables of a log, and beside them the issuer,
+//! the subject and the digest of each entry, each with an index.
 //!
 //! What is past the newest checkpoint was checked, but no checkpoint covers it
 //! yet: nobody outside of `follow` sees it.
@@ -10,6 +10,7 @@ use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension as _, TransactionBehavior, params};
 use scitt::checkpoint::KeyLine;
+use scitt::statement::Statement;
 use scitt::tree::leaf_hash;
 
 use super::replay::{Checked, Replay};
@@ -21,16 +22,21 @@ use crate::{Error, store};
 
 /// Marks a file as a copy: "scic".
 const APPLICATION_ID: i32 = 0x7363_6963;
-const FORMAT: i32 = 1;
+const FORMAT: i32 = 2;
+
+/// The oldest format that can be read. It has no digests.
+const OLDEST_FORMAT: i32 = 1;
 
 pub(super) const TABLES: &str = "
     CREATE TABLE claim (
         number INTEGER PRIMARY KEY REFERENCES entry (number),
         issuer TEXT NOT NULL,
-        subject TEXT NOT NULL
+        subject TEXT NOT NULL,
+        digest BLOB
     ) STRICT;
     CREATE INDEX claim_issuer ON claim (issuer, number);
     CREATE INDEX claim_subject ON claim (subject, number);
+    CREATE INDEX claim_digest ON claim (digest, number);
     CREATE TABLE copy (
         only INTEGER PRIMARY KEY CHECK (only = 1),
         key TEXT NOT NULL,
@@ -98,7 +104,7 @@ impl Copy {
             transaction.commit()?;
             files::sync_directory(directory)?;
         }
-        check_format(&db)?;
+        convert(&mut db)?;
         Ok(Self { db, _lock: lock })
     }
 
@@ -148,10 +154,10 @@ impl Copy {
     pub(crate) fn add(&mut self, entries: &[Checked]) -> Result<(), Error> {
         let transaction = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         add(&transaction, entries)?;
-        let sql = "INSERT INTO claim (number, issuer, subject) VALUES (?1, ?2, ?3)";
+        let sql = "INSERT INTO claim (number, issuer, subject, digest) VALUES (?1, ?2, ?3, ?4)";
         let mut query = transaction.prepare(sql)?;
-        for Checked { entry, issuer, subject, .. } in entries {
-            query.execute(params![entry.index, issuer, subject])?;
+        for Checked { entry, issuer, subject, digest, .. } in entries {
+            query.execute(params![entry.index, issuer, subject, digest])?;
         }
         drop(query);
         transaction.commit()?;
@@ -272,13 +278,63 @@ pub(crate) fn open_to_read(path: &Path) -> Result<Connection, Error> {
     Ok(db)
 }
 
+/// The digest of what a statement is about, if it has one: those that the service
+/// makes itself have their content in them. Its length says of which hash it is.
+pub(crate) fn digest_of(statement: &Statement) -> Option<&[u8]> {
+    match statement.cose().hash_envelope() {
+        Ok(Some((_, digest))) => Some(digest),
+        _ => None,
+    }
+}
+
+/// Makes the newest format of an older one, in one transaction, and says so. The
+/// program that wrote the older one refuses the copy then.
+fn convert(db: &mut Connection) -> Result<(), Error> {
+    check_format(db)?;
+    let from = format(db)?;
+    if from == FORMAT {
+        return Ok(());
+    }
+    let transaction = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    transaction.execute_batch("ALTER TABLE claim ADD COLUMN digest BLOB")?;
+    let mut entries = transaction.prepare("SELECT number, statement FROM entry")?;
+    let mut claim = transaction.prepare("UPDATE claim SET digest = ?2 WHERE number = ?1")?;
+    let mut rows = entries.query([])?;
+    while let Some(row) = rows.next()? {
+        let number: u64 = row.get(0)?;
+        let statement = row.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?;
+        claim.execute(params![number, digest_of(&store::read_stored(statement)?)])?;
+    }
+    drop((rows, claim));
+    drop(entries);
+    transaction.execute_batch("CREATE INDEX claim_digest ON claim (digest, number)")?;
+    transaction.pragma_update(None, "user_version", FORMAT)?;
+    transaction.commit()?;
+    store::move_to_database(db, "PASSIVE")?;
+    eprintln!(
+        "CONVERTED: the copy had format {from} and has {FORMAT} now, so that search can find a file \
+         or a digest. scitt-server 0.3.0 cannot read it any more. For that version, make a new copy \
+         in another directory."
+    );
+    Ok(())
+}
+
+/// Whether the entries of a copy have their digests.
+pub(crate) fn has_digests(db: &Connection) -> Result<bool, Error> {
+    Ok(format(db)? > OLDEST_FORMAT)
+}
+
+fn format(db: &Connection) -> Result<i32, Error> {
+    Ok(db.pragma_query_value(None, "user_version", |row| row.get(0))?)
+}
+
 fn check_format(db: &Connection) -> Result<(), Error> {
-    let number = |name| db.pragma_query_value(None, name, |row| row.get::<_, i32>(0));
-    if number("application_id")? != APPLICATION_ID {
+    let id: i32 = db.pragma_query_value(None, "application_id", |row| row.get(0))?;
+    if id != APPLICATION_ID {
         return Err(Error::new("the file is not a copy that scitt-server follow made"));
     }
-    let format = number("user_version")?;
-    if format != FORMAT {
+    let format = format(db)?;
+    if !(OLDEST_FORMAT..=FORMAT).contains(&format) {
         return Err(Error::new(format!(
             "the copy has format {format}, and this version of scitt-server has {FORMAT}: a newer \
              version made it"

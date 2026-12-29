@@ -219,7 +219,7 @@
       "readOnlyHint": true,
       "title": "Look for entries in the log"
     },
-    "description": "Reads the newest part of the public log of the service and lists the statements with this issuer or subject, the newest first. Nothing is checked: get each with scitt_get_entry. It reads at most 2048 entries in one call, and \"searched\" says which. No match does NOT mean that there is no such entry: it can be in a part that was not read, and a service can leave entries out. Not every service has this.",
+    "description": "Reads the newest part of the public log of the service and lists the statements with this issuer, subject or file, the newest first. Nothing is checked: get each with scitt_get_entry. It reads at most 2048 entries in one call, and \"searched\" says which. No match does NOT mean that there is no such entry: it can be in a part that was not read, and a service can leave entries out. Not every service has this.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -227,6 +227,14 @@
           "description": "Look only at entries with a lower index: \"next_before\" of the call before, to go on.",
           "minimum": 0,
           "type": "integer"
+        },
+        "digest": {
+          "description": "The hash that the statement is about, in place of a file: sha-256:HEX, or with sha-384 or sha-512. It finds only statements with this kind of hash.",
+          "type": "string"
+        },
+        "file": {
+          "description": "The file that the statement is about: a path below a directory that the server was started with. Only its hash is used, and it is not sent.",
+          "type": "string"
         },
         "issuer": {
           "description": "The exact name of the issuer.",
