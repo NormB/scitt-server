@@ -166,6 +166,8 @@ options.
 | `--data` | Required | The directory of the copy |
 | `--issuer` | All | Entries of this issuer |
 | `--subject` | All | Entries about this subject. With `*` at its end it stands for all that begin so |
+| `--file` | All | Entries about this file. Only its digest is compared |
+| `--digest` | All | Entries about what has this digest, in place of the file, such as `sha-256:HEX` |
 | `--entry` | All | The entry with this identifier |
 
 ## scitt-server export

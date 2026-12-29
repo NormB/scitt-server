@@ -12,6 +12,9 @@ gateway. The bodies are in COSE and CBOR, which are binary formats. **`curl` che
 receipt is good, use [`scitt-client verify`](@/docs/client.md#scitt-client-verify) or the
 [library](@/docs/library.md).
 
+For programs there is a description in OpenAPI 3.1:
+[openapi.json](https://github.com/NormB/scitt-server/blob/main/contract/openapi.json).
+
 The examples go on from [your first statement](@/docs/first-statement.md): the service runs at
 `https://localhost:8443`. `curl` needs [OpenSSL 3.5 or later](@/docs/errors.md#handshake-failure).
 

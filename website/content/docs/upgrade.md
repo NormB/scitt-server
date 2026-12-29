@@ -7,9 +7,14 @@ weight = 40
 group = "how-to"
 +++
 
-**From 0.2 to 0.3.0**, read this paragraph only: it is enough to
+**From 0.2 or 0.3 to 0.4.0**, read this part only. It is enough to
 [install the new program](@/docs/install.md) and to start the service again.
-One change can stop a script: `scitt-client sign` refuses a subject that looks like a telephone number, an email
+
+**If you keep a [copy of a log](@/docs/copies.md):** the first `follow` of 0.4 converts it, and 0.3.0 cannot read it
+after that. The [README](https://github.com/NormB/scitt-server/blob/main/crates/scitt-server/README.md#before-you-upgrade-to-04)
+says what to keep. A log does not change.
+
+**From 0.2**, one more change can stop a script: `scitt-client sign` refuses a subject that looks like a telephone number, an email
 address or a SIP address.
 [Look beforehand](https://github.com/NormB/scitt-server/blob/main/crates/scitt-client/README.md#before-you-upgrade-to-03)
 whether you have such subjects.

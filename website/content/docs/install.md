@@ -26,15 +26,15 @@ Download both programs and compare them with their checksums:
 ```sh
 url=https://github.com/NormB/scitt-server/releases/download
 cpu=$(uname -m)-unknown-linux-musl
-curl -fsSLO $url/scitt-server-v0.3.0/scitt-server-0.3.0-$cpu.tar.gz
-curl -fsSLO $url/scitt-client-v0.3.0/scitt-client-0.3.0-$cpu.tar.gz
-curl -fsSL $url/scitt-server-v0.3.0/SHA256SUMS $url/scitt-client-v0.3.0/SHA256SUMS \
+curl -fsSLO $url/scitt-server-v0.4.0/scitt-server-0.4.0-$cpu.tar.gz
+curl -fsSLO $url/scitt-client-v0.4.0/scitt-client-0.4.0-$cpu.tar.gz
+curl -fsSL $url/scitt-server-v0.4.0/SHA256SUMS $url/scitt-client-v0.4.0/SHA256SUMS \
   | sha256sum -c --ignore-missing
 ```
 
 ```text
-scitt-server-0.3.0-<cpu>-unknown-linux-musl.tar.gz: OK
-scitt-client-0.3.0-<cpu>-unknown-linux-musl.tar.gz: OK
+scitt-server-0.4.0-<cpu>-unknown-linux-musl.tar.gz: OK
+scitt-client-0.4.0-<cpu>-unknown-linux-musl.tar.gz: OK
 ```
 
 If a line does not say `OK`, the download is broken: delete the file and get it again. Now
@@ -42,17 +42,17 @@ unpack and install them:
 
 <!-- docs-test: system -->
 ```sh
-tar -xzf scitt-server-0.3.0-*.tar.gz
-tar -xzf scitt-client-0.3.0-*.tar.gz
-sudo install scitt-server-0.3.0-*/scitt-server \
-  scitt-client-0.3.0-*/scitt-client /usr/local/bin/
+tar -xzf scitt-server-0.4.0-*.tar.gz
+tar -xzf scitt-client-0.4.0-*.tar.gz
+sudo install scitt-server-0.4.0-*/scitt-server \
+  scitt-client-0.4.0-*/scitt-client /usr/local/bin/
 scitt-server --version
 scitt-client --version
 ```
 
 ```text
-scitt-server 0.3.0
-scitt-client 0.3.0
+scitt-server 0.4.0
+scitt-client 0.4.0
 ```
 
 You can delete the archives and the directories now. The programs are static, so they need no library of the system. The archive of the server also has
@@ -72,8 +72,8 @@ sudo apt-get install -y -qq build-essential curl jq openssl >/dev/null
 ```
 
 ```sh
-cargo install --quiet --locked scitt-server@0.3.0
-cargo install --quiet --locked scitt-client@0.3.0
+cargo install --quiet --locked scitt-server@0.4.0
+cargo install --quiet --locked scitt-client@0.4.0
 ```
 
 Both print nothing if all went well. The programs are in `~/.cargo/bin`. Check the result:
@@ -84,8 +84,8 @@ scitt-client --version
 ```
 
 ```text
-scitt-server 0.3.0
-scitt-client 0.3.0
+scitt-server 0.4.0
+scitt-client 0.4.0
 ```
 
 ## Build on OpenSSL
@@ -97,8 +97,8 @@ as in Debian 13:
 <!-- docs-test: skip it needs OpenSSL 3.5, and the CI job openssl builds and tests this -->
 ```sh
 sudo apt-get install -y -qq libssl-dev pkg-config
-cargo install --locked scitt-server@0.3.0 --no-default-features --features openssl
-cargo install --locked scitt-client@0.3.0 --no-default-features --features cli,openssl
+cargo install --locked scitt-server@0.4.0 --no-default-features --features openssl
+cargo install --locked scitt-client@0.4.0 --no-default-features --features cli,openssl
 ```
 
 [Cryptography](@/docs/cryptography.md) has the differences.
@@ -110,21 +110,21 @@ GitHub also has a signed statement of the commit and the workflow that made its 
 [GitHub CLI](https://cli.github.com/) checks it, and needs `gh auth login` first:
 
 ```sh
-gh release download scitt-server-v0.3.0 --repo NormB/scitt-server --dir release
+gh release download scitt-server-v0.4.0 --repo NormB/scitt-server --dir release
 cd release
 sha256sum -c SHA256SUMS
-gh attestation verify scitt-server-0.3.0.crate --repo NormB/scitt-server \
-  --bundle scitt-server-0.3.0.intoto.jsonl \
+gh attestation verify scitt-server-0.4.0.crate --repo NormB/scitt-server \
+  --bundle scitt-server-0.4.0.intoto.jsonl \
   --signer-workflow NormB/scitt-server/.github/workflows/release.yml
 ```
 
 ```text
-scitt-server-0.3.0.crate: OK
+scitt-server-0.4.0.crate: OK
 …
 ```
 
 This is for the crate file, the same one that cargo downloads. For a program, put the name of its
-archive in the place of `scitt-server-0.3.0.crate`.
+archive in the place of `scitt-server-0.4.0.crate`.
 
 ### Check without an account
 
@@ -147,13 +147,13 @@ This is for x86_64. On aarch64 the name of the file ends in `arm64`. Now check t
 
 <!-- docs-test: system -->
 ```sh
-url=https://github.com/NormB/scitt-server/releases/download/scitt-server-v0.3.0
-curl -fsSLO $url/scitt-server-0.3.0.intoto.jsonl
-curl -fsSLO $url/scitt-server-0.3.0-x86_64-unknown-linux-musl.tar.gz
-cosign verify-blob-attestation --bundle scitt-server-0.3.0.intoto.jsonl --type slsaprovenance1 \
+url=https://github.com/NormB/scitt-server/releases/download/scitt-server-v0.4.0
+curl -fsSLO $url/scitt-server-0.4.0.intoto.jsonl
+curl -fsSLO $url/scitt-server-0.4.0-x86_64-unknown-linux-musl.tar.gz
+cosign verify-blob-attestation --bundle scitt-server-0.4.0.intoto.jsonl --type slsaprovenance1 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity https://github.com/NormB/scitt-server/.github/workflows/release.yml@refs/tags/scitt-server-v0.3.0 \
-  scitt-server-0.3.0-x86_64-unknown-linux-musl.tar.gz 2>&1
+  --certificate-identity https://github.com/NormB/scitt-server/.github/workflows/release.yml@refs/tags/scitt-server-v0.4.0 \
+  scitt-server-0.4.0-x86_64-unknown-linux-musl.tar.gz 2>&1
 ```
 
 ```text
