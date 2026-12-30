@@ -15,6 +15,7 @@ use scitt::key::{Algorithm, KeyType, PublicKey};
 use serde_json::Value;
 
 /// A file of docs/vectors.
+#[allow(clippy::disallowed_methods, reason = "a test reads its vectors")]
 pub fn vectors(name: &str) -> Value {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/vectors/");
     let text = std::fs::read_to_string(format!("{path}{name}")).expect("the vector file is there");

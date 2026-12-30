@@ -1,0 +1,24 @@
+# The crate `scitt` only computes: no file, no network, no clock, no other program.
+# What it needs of them, the caller hands over. The tests of the crate may use them.
+disallowed-types = [
+    "std::fs::File",
+    "std::fs::OpenOptions",
+    "std::net::TcpListener",
+    "std::net::TcpStream",
+    "std::net::UdpSocket",
+    "std::process::Command",
+]
+disallowed-methods = [
+    "std::env::var",
+    "std::env::var_os",
+    "std::fs::create_dir_all",
+    "std::fs::read",
+    "std::fs::read_dir",
+    "std::fs::read_to_string",
+    "std::fs::remove_file",
+    "std::fs::rename",
+    "std::fs::write",
+    "std::thread::spawn",
+    "std::time::Instant::now",
+    "std::time::SystemTime::now",
+]

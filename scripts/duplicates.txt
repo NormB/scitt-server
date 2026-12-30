@@ -1,0 +1,14 @@
+crates/scitt-client/src/arguments.rs read = crates/scitt-conformance/src/arguments.rs read
+crates/scitt-client/src/arguments.rs read = crates/scitt-server/src/arguments.rs read
+crates/scitt-client/src/arguments.rs short = crates/scitt-conformance/src/arguments.rs short
+crates/scitt-client/src/arguments.rs short = crates/scitt-server/src/arguments.rs short
+crates/scitt-client/src/http.rs verified = crates/scitt-server/src/tls/signatures.rs verified
+crates/scitt-client/src/json_error.rs problem = crates/scitt-server/src/json_error.rs problem
+crates/scitt-client/src/report.rs ascii = crates/scitt-conformance/src/report.rs ascii
+crates/scitt-client/src/signer_command.rs open = crates/scitt-server/src/signer_command.rs open
+crates/scitt-client/src/signer_command.rs run = crates/scitt-server/src/signer_command.rs run
+crates/scitt-client/src/signer_command.rs sign = crates/scitt-server/src/signer_command.rs sign
+crates/scitt-client/src/signer_command.rs wait = crates/scitt-server/src/signer_command.rs wait
+crates/scitt-conformance/src/arguments.rs read = crates/scitt-server/src/arguments.rs read
+crates/scitt-conformance/src/arguments.rs short = crates/scitt-server/src/arguments.rs short
+crates/scitt/src/der.rs first = crates/scitt/src/signer/signing_key.rs der_item

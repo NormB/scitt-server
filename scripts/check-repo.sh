@@ -57,6 +57,9 @@ check "tests of the release script" python3 -I scripts/test_release.py --quiet
 check "tests of the build of the programs" python3 -I scripts/test_programs.py --quiet
 check "tests of the changelog check" python3 -I scripts/test_changelog.py --quiet
 check "form of the changelog" python3 -I scripts/check_changelog.py
+check "steps of the workflows and scripts/before-pr.sh" python3 -I scripts/test_before_pr.py --quiet
+check "tests of the search for duplicates" python3 -I scripts/test_duplicates.py --quiet
+check "functions that are there twice" python3 -I scripts/check_duplicates.py
 # The history of the commit that is checked out, and no other branch: what
 # somebody else pushed must not fail this change.
 tool "secrets in the history" gitleaks git --no-banner --redact --verbose --log-level warn --log-opts=HEAD
