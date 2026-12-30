@@ -53,8 +53,15 @@ all of them. The check of the test vectors needs the Python package
 4. If somebody who uses the project would notice the change, add an
    [entry](#changelog-entries) under `[Unreleased]` in
    [CHANGELOG.md](CHANGELOG.md).
-5. Commit with a signature and a sign-off (below), and open a pull request
-   against `main`.
+5. Commit with a signature and a sign-off (below).
+6. Run `scripts/before-pr.sh`. It runs the checks of a pull request on your machine, as far
+   as the change can break them, and says what failed. It also changes your lines of a crate
+   one place at a time, and fails when no test notices (`scripts/mutants.sh`). That needs
+   `cargo-mutants`; `scripts/tools.sh` has it for x86_64, and
+   `cargo install --locked cargo-mutants@27.1.0` builds it elsewhere.
+7. Open a pull request against `main`. With `--push` the script pushes the branch before
+   that, and leaves a record on the commit. A step that is new in a workflow has to be in
+   the script too, or `scripts/test_before_pr.py` fails.
 
 A pull request is merged as one commit, whose message is the title and text of
 the pull request. Say there what changed and why.
@@ -62,7 +69,10 @@ the pull request. Say there what changed and why.
 What the reviewer looks for:
 
 - Each change of behavior has a test that fails without it.
+- A function that is there already is used, not written again. `scripts/check_duplicates.py`
+  finds copies; those that stay are in `scripts/duplicates.txt`.
 - `unsafe` code is refused, and clippy's pedantic lints pass.
+- `crates/scitt` only computes. Its `clippy.toml` refuses files, network, clock and programs there.
 - Comments and documentation say what the code does now, in plain words.
 - A claim about a standard names the document and the section.
 

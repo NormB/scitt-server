@@ -12,6 +12,7 @@ use serde_json::Value;
 struct Vectors(Value);
 
 impl Vectors {
+    #[allow(clippy::disallowed_methods, reason = "a test reads its vectors")]
     fn load() -> Self {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/vectors/certificates.json");
         let text = std::fs::read_to_string(path).expect("the vectors");
