@@ -11,6 +11,10 @@ an older, shorter form.
 
 ### Added
 
+- **`scitt`: many files in one statement, each checked alone and removable, with the feature `list`.**
+  - Effect: `list::List` is the tree over the lines, `list::Proof` shows one file without the others.
+  - Limit: The feature is off by default. `scitt-client` has no command for it yet.
+  - Docs: [Specification](docs/spec.md#24-many-files-in-one-statement)
 - **`scitt-conformance`: a new program tests any transparency service against RFC 10103.**
   - Effect: 39 checks, each with its section and MUST or SHOULD, as text and JSON, with an exit status for CI.
   - Do: Give it a statement or an issuer key that the service accepts. It makes one entry, or two after a 202.

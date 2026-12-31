@@ -15,7 +15,7 @@ cd "$(dirname "$0")/.."
 # All optional features but `openssl`: it takes the place of the default
 # feature `aws-lc`, and scripts/check-openssl.sh checks it. A new feature has
 # to be added here, or nothing tests it.
-features=(--features "scitt/ccf scitt/signer")
+features=(--features "scitt/ccf scitt/list scitt/signer")
 
 cargo fmt --all --check
 rustfmt --edition 2024 --check packaging/health.rs

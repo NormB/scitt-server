@@ -25,6 +25,7 @@ checkpoints, beside the classical ones that others use.
 | `key` | Public keys and the signature algorithms |
 | `signer` | What a caller implements for a key in a KMS, an HSM or a smart card: it gets the bytes to sign, and the signature is checked before it is used. With the feature `signer`, which is off by default, also private keys: made, read, written and used |
 | `ccf` | Checks the receipts of Microsoft's [scitt-ccf-ledger](https://github.com/microsoft/scitt-ccf-ledger), whose tree is another one. Only with the feature `ccf`, which is off by default. A draft without an assigned number defines the format, so a later version can read other receipts |
+| `list` | Many files in one statement: makes and reads the list, makes and checks the proof for one file, removes a line. Only with the feature `list`, which is off by default |
 
 Statements, receipts and keys are read in one strict form of CBOR, and
 everything from outside within limits. The functions that read are fuzzed.
