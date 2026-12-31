@@ -122,8 +122,13 @@ pub(crate) struct Prove {
     /// The file for the proof. It has the name of the file in it
     #[arg(long, value_name = "PROOF")]
     out: PathBuf,
+    /// Read the name from here, one line. `-` is standard input. Other users of the
+    /// machine can see what is on the command line
+    #[arg(long, value_name = "FILE", conflicts_with = "name")]
+    names_from: Option<PathBuf>,
     /// The name that the file has in the list
-    name: String,
+    #[arg(required_unless_present = "names_from")]
+    name: Option<String>,
 }
 
 #[derive(Args)]
@@ -289,17 +294,29 @@ fn prove(options: &Prove) -> Result<Members, Failure> {
     let statement = Statement::read(&bytes)
         .map_err(|error| Failure::input(&shown(&options.statement), error))?;
 
+    let name = match (&options.names_from, &options.name) {
+        (Some(from), _) => {
+            let mut names = names_in(from)?;
+            let (Some(name), None) = (names.next().transpose()?, names.next()) else {
+                let message = format!("{}: a proof is for one name, on one line", shown(from));
+                return Err(Failure::new(Exit::Input, "name", message));
+            };
+            name
+        }
+        (None, name) => name.clone().unwrap_or_default(),
+    };
+
     let (mut list, mut found) = (List::new(), None);
     let wrong = |error| failed(&options.list, error);
     for (place, entry) in (0..).zip(Lines::new(open(&options.list)?)) {
         let entry = entry.map_err(wrong)?;
         list.push(&entry).map_err(|error| wrong(ListError::Line(place + 1, error)))?;
         match entry {
-            Entry::Line(line) if line.name() == options.name => found = Some((place, line)),
+            Entry::Line(line) if line.name() == name => found = Some((place, line)),
             _ => {}
         }
     }
-    let (place, line) = found.ok_or_else(|| no_such_name(&options.list, &options.name))?;
+    let (place, line) = found.ok_or_else(|| no_such_name(&options.list, &name))?;
 
     // Whoever gets the proof checks the signature. This finds a mistake.
     let head = list::file_digest(list.head().as_bytes());
@@ -327,7 +344,7 @@ fn prove(options: &Prove) -> Result<Members, Failure> {
     let warnings = if receipts == 0 { vec![NO_RECEIPT] } else { Vec::new() };
     Ok(members(json!({
         "proof": shown(&options.out),
-        "name": options.name,
+        "name": name,
         "line": place + 1,
         "lines": list.len(),
         "receipts": receipts,

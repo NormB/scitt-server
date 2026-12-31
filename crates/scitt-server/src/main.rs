@@ -204,9 +204,10 @@ enum Command {
         /// is the directory for all copies, and each gets a name by its time.
         #[arg(long)]
         out: PathBuf,
-        /// Check the new copy, and then delete the oldest ones, so that this many
+        /// Check the new copy, and then delete those with the fewest entries, so that this many
         /// are there. It deletes only copies that it made with --keep, and only if
-        /// the new one has all their entries.
+        /// the new one has all their entries. It does not compare signatures of
+        /// witnesses.
         #[arg(long, value_name = "N")]
         keep: Option<NonZeroUsize>,
     },
@@ -1663,8 +1664,8 @@ fn backup(data: &Path, out: &Path, keep: Option<NonZeroUsize>) -> Outcome {
     }
     for left in done.left() {
         eprintln!(
-            "LEFT ALONE: {} has other files too, cannot be read, or has entries that the new copy \
-             does not have. Look at it, and delete it yourself if you do not need it.",
+            "LEFT ALONE: {} was not made with --keep, has other files too, cannot be read, or has \
+             entries that the new copy does not have. Look at it, and delete it yourself if you do not need it.",
             left.display()
         );
     }

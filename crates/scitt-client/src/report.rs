@@ -373,7 +373,7 @@ fn lines_of_matches(members: &Members, matches: &[Value]) -> Vec<String> {
     if let Some(next) = members["next_before"].as_u64() {
         lines.push(format!("Older entries were not read. Go on with --before {next}"));
     }
-    if let Some(next) = members.get("next_since") {
+    if let Some(next) = members.get("next_since").and_then(Value::as_str) {
         lines.push(format!("For the next run: --since {next}"));
     }
     lines

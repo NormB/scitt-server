@@ -2,8 +2,10 @@
 // SPDX-FileCopyrightText: The scitt-server contributors
 //! Copies of a log for the day when its disk breaks.
 
+use std::fs::DirEntry;
 use std::io::ErrorKind;
 use std::num::NonZeroUsize;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -21,8 +23,13 @@ const NAME: &str = "log-";
 /// What the name of a copy ends with until it is whole, and again before it is deleted.
 const NOT_WHOLE: &str = ".new";
 
-/// The files that a copy can have. One with another file is no longer only a copy.
-const FILES: [&str; 4] = ["log.sqlite", "log.sqlite-journal", "log.sqlite-shm", "log.sqlite-wal"];
+/// The file that says that [`backup_and_keep`] made a copy, and so may delete it.
+const MARK: &str = "made-by-backup-keep";
+
+/// The files that a copy can have. One with another file is no longer only a copy. The
+/// mark is the last, so that a deletion that was cut off can go on.
+const FILES: [&str; 5] =
+    ["log.sqlite", "log.sqlite-journal", "log.sqlite-shm", "log.sqlite-wal", MARK];
 
 /// Copies the log in `directory` into the new directory `to`, as it is at one
 /// moment. The service can run meanwhile. The private keys are not copied, and nor is
@@ -34,8 +41,16 @@ const FILES: [&str; 4] = ["log.sqlite", "log.sqlite-journal", "log.sqlite-shm", 
 /// [`Error`] if `to` is there and not empty, or if a file cannot be read or
 /// written.
 pub fn backup(directory: &Path, to: &Path) -> Result<(), Error> {
+    copy(directory, to, None)
+}
+
+/// Writes the file `mark` before the copy.
+fn copy(directory: &Path, to: &Path, mark: Option<&str>) -> Result<(), Error> {
     let db = store::open_to_read(&directory.join(files::DATABASE))?;
     files::create_directory(to)?;
+    if let Some(mark) = mark {
+        files::write_new(&to.join(mark), "scitt-server backup --keep made this copy\n")?;
+    }
     let copy = to.join(files::DATABASE);
     store::copy(&db, &copy)?;
     files::sync_directory(to)
@@ -62,8 +77,9 @@ impl Backups {
         &self.deleted
     }
 
-    /// What has the name of a copy and was left alone and not counted: it has other files
-    /// too, cannot be read, or has something that the new copy does not have.
+    /// What has the name of a copy and was left alone and not counted: this did not make
+    /// it, it has other files too, cannot be read, or has entries that the new copy does
+    /// not have.
     #[must_use]
     pub fn left(&self) -> &[PathBuf] {
         &self.left
@@ -73,12 +89,14 @@ impl Backups {
 /// Makes a [`backup`] in a new directory below `to`, named by the time, checks it as
 /// [`verify`](crate::verify()) does, and then deletes older ones, so that `keep` are there.
 ///
-/// Only copies that this made are deleted, and only if the new one has all that they
-/// have. So those from before entries were lost stay, and so do those of another log.
+/// Only copies that this made are deleted, and only if the new one has all their
+/// entries. So those from before entries were lost stay, and so do those of another log.
+/// Signatures of witnesses are not compared.
 ///
 /// # Errors
 ///
-/// [`Error`] if the copy cannot be made or is not a good log. Nothing is deleted then. If
+/// [`Error`] if others can write in `to`, if another process does this there, or if the
+/// copy cannot be made or is not a good log. Nothing is deleted then. If
 /// an old one cannot be deleted, the new one is there all the same.
 pub fn backup_and_keep(directory: &Path, to: &Path, keep: NonZeroUsize) -> Result<Backups, Error> {
     if files::is_file(&to.join(files::DATABASE))? {
@@ -88,11 +106,22 @@ pub fn backup_and_keep(directory: &Path, to: &Path, keep: NonZeroUsize) -> Resul
     if !to.is_dir() {
         files::create_directory(to)?;
     }
-    let _lock = WriteLock::take(to)?;
+    // They could put a link to the log in the place of a copy that is deleted.
+    let found = to.metadata().map_err(Error::file(to))?;
+    if found.permissions().mode() & 0o022 != 0 {
+        let text = "others can write in this directory. chmod go-w, or take another one";
+        return Err(Error::new(format!("{}: {text}", to.display())));
+    }
+    let _lock = WriteLock::take_for(to, "another backup is at work in this directory")?;
     let (mut older, unfinished) = there(to)?;
+    let mut left = Vec::new();
     // From runs that were cut off.
     for path in unfinished {
-        delete(&path)?;
+        if is_own(&path) || path.read_dir().is_ok_and(|mut files| files.next().is_none()) {
+            delete(&path)?;
+        } else {
+            left.push(path);
+        }
     }
 
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
@@ -103,7 +132,8 @@ pub fn backup_and_keep(directory: &Path, to: &Path, keep: NonZeroUsize) -> Resul
         return Err(Error::new(format!("{} is there already", made.display())));
     }
     let new = not_whole(&made);
-    let copied = backup(directory, &new).and_then(|()| verify::verify(&new, &[]).map(|_| ()));
+    let copied =
+        copy(directory, &new, Some(MARK)).and_then(|()| verify::verify(&new, &[]).map(|_| ()));
     if let Err(error) = copied {
         // A bad copy each night would fill the disk.
         let _ = delete(&new);
@@ -113,20 +143,23 @@ pub fn backup_and_keep(directory: &Path, to: &Path, keep: NonZeroUsize) -> Resul
     files::sync_directory(to)?;
 
     let db = store::open_to_read(&made.join(files::DATABASE))?;
-    let mut done = Backups { made, deleted: Vec::new(), left: Vec::new() };
+    let mut done = Backups { made, deleted: Vec::new(), left };
     older.sort_unstable();
-    let mut kept = 1;
-    for path in older.into_iter().rev() {
-        if !is_part_of(&path, &db) {
-            done.left.push(path);
-        } else if kept < keep.get() {
-            kept += 1;
-        } else {
-            let old = not_whole(&path);
-            std::fs::rename(&path, &old).map_err(Error::file(&path))?;
-            delete(&old)?;
-            done.deleted.push(path);
+    let mut own = Vec::new();
+    for path in older {
+        match size_of_part(&path, &db).filter(|_| is_own(&path)) {
+            Some(size) => own.push((size, path)),
+            None => done.left.push(path),
         }
+    }
+    // By their entries and then by the time: a clock can have been wrong.
+    own.sort_unstable();
+    own.truncate((own.len() + 1).saturating_sub(keep.get()));
+    for (_, path) in own {
+        let old = not_whole(&path);
+        std::fs::rename(&path, &old).map_err(Error::file(&path))?;
+        delete(&old)?;
+        done.deleted.push(path);
     }
     files::sync_directory(to)?;
     Ok(done)
@@ -167,22 +200,23 @@ fn is_name(name: &str) -> bool {
         .is_some_and(|time| time.len() == 15 && time.bytes().enumerate().all(is_time))
 }
 
-/// Whether the copy at `path` has nothing that `new` does not have.
-fn is_part_of(path: &Path, new: &Connection) -> bool {
-    let has_other_files = || {
-        path.read_dir().map_or(true, |mut files| {
-            files.any(|file| {
-                file.map_or(true, |file| FILES.iter().all(|&name| file.file_name() != name))
-            })
-        })
+/// Whether [`backup_and_keep`] made the copy at `path`, and nobody added a file.
+fn is_own(path: &Path) -> bool {
+    let is_of_copy = |file: std::io::Result<DirEntry>| {
+        file.is_ok_and(|file| FILES.iter().any(|&name| file.file_name() == name))
     };
+    path.join(MARK).symlink_metadata().is_ok()
+        && path.read_dir().is_ok_and(|mut files| files.all(is_of_copy))
+}
+
+/// The number of entries of the copy at `path`, if `new` has all of them.
+fn size_of_part(path: &Path, new: &Connection) -> Option<u64> {
     let compare = || {
         let old = newest(&store::open_to_read(&path.join(files::DATABASE))?)?;
-        Ok::<_, Error>(
-            old.size <= newest(new)?.size && Tree::new(new, old.size).root()? == old.root,
-        )
+        let is_part = old.size <= newest(new)?.size && Tree::new(new, old.size).root()? == old.root;
+        Ok::<_, Error>(is_part.then_some(old.size))
     };
-    !has_other_files() && compare().unwrap_or(false)
+    compare().ok().flatten()
 }
 
 fn newest(db: &Connection) -> Result<Signed, Error> {

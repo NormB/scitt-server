@@ -277,6 +277,23 @@ fn a_new_list_is_whole_private_and_never_the_same() {
     }
 }
 
+/// CLI-172: the name of a file can be that of a person.
+#[test]
+fn a_proof_is_made_for_a_name_from_a_file() {
+    let place = with_list();
+    let from = |names: &str, out: &str| {
+        place.write("names", names.as_bytes());
+        let prove = ["list", "prove", "--list", "list", "--statement", "list.scitt"];
+        place.run(&[&prove[..], &["--out", out, "--names-from", "names"]].concat())
+    };
+    assert_eq!(from("call-2\n", "again").status, 0);
+    assert_eq!(place.read("again"), place.read("call-2.proof"));
+    for names in ["", "call-1\ncall-2\n"] {
+        assert_eq!(error(&from(names, "none")), (3, "name"));
+        assert!(!place.has("none"));
+    }
+}
+
 /// CLI-170: a directory can have the name of a person.
 #[test]
 fn only_the_last_part_of_a_name_gets_into_the_list() {

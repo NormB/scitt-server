@@ -3,12 +3,15 @@
 //! The command `find`, and the search in the public statements of a scitt-server
 //! that the tool for an agent makes, too. Nothing that it finds is checked.
 
+use std::fmt;
 use std::io::{self, IsTerminal as _};
 use std::path::PathBuf;
+use std::str::FromStr;
 
 use clap::{ArgGroup, Args};
 use scitt::checkpoint::SignedCheckpoint;
 use scitt::statement::Statement;
+use scitt::tree::Hash;
 use scitt_client::{Client, Error, Resource};
 use serde_json::{Value, json};
 
@@ -16,18 +19,24 @@ use crate::bundle;
 use crate::commands::{Print, Service, statement_to_json};
 use crate::digest::GivenDigest;
 use crate::files;
-use crate::report::{Exit, Failure, Members, members};
+use crate::report::{Exit, Failure, Members, hex, members};
 
 /// The entries of one file with statements.
 const FILE: u64 = bundle::LEN as u64;
+
+const NOT_COMPARED: &str = "The service does not say which root its log had at --since, so nobody \
+    compared whether it is still the same log";
 
 const AFTER_HELP: &str = "\
 Nothing that it finds is checked: fetch-entry gets an entry with a receipt that is.
 
 With --since, for a timer: keep `next_since` of the output, and give it to the next run. It
-stays the same until all new entries were read, so none is missed.
+stays the same until one run has read all new entries, so none is missed. If --limit left
+some out, give a higher one, or go on with --before and the same --since. After the last of
+these runs the next --since is `log_size` of the first.
 
-Exit status: 0 something fits, 4 the log has fewer entries than --since says, 6 the log waits for its witnesses, 7 no connection, 9 the service
+Exit status: 0 something fits, 4 the log has fewer entries
+than --since says, or another root, 6 the log waits for its witnesses, 7 no connection, 9 the service
 does not show its log, 10 nothing fits: `no-match` if the whole log was read, else `not-all-read`.
 All of them: scitt-client --help and https://scitt-server.com/docs/errors/";
 
@@ -73,12 +82,46 @@ pub(crate) struct Find {
     #[arg(long, value_name = "N")]
     before: Option<u64>,
     /// Read only entries from this index on: `next_since` of an earlier search, or 0 the
-    /// first time, to see what is new. Then exit status 10 with `nothing-new` says that
+    /// first time, to see what is new. That has the root of the log after a colon, and it
+    /// is compared. Then exit status 10 with `nothing-new` says that
     /// nothing new fits
-    #[arg(long, value_name = "N", conflicts_with_all = ["before", "newest", "all"])]
-    since: Option<u64>,
+    #[arg(long, value_name = "N[:ROOT]", conflicts_with_all = ["newest", "all"])]
+    since: Option<Since>,
     #[command(flatten)]
     pub(crate) print: Print,
+}
+
+/// Where an earlier search ended.
+#[derive(Debug, Clone)]
+struct Since {
+    index: u64,
+    /// That of the log until there, in hexadecimal digits.
+    root: Option<String>,
+}
+
+impl FromStr for Since {
+    type Err = &'static str;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        const FORM: &str = "it is a number, or a number, a colon and 64 hexadecimal digits";
+        let (index, root) = match text.split_once(':') {
+            Some((index, root)) => {
+                if root.len() != 64 || !root.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                    return Err(FORM);
+                }
+                (index, Some(root.to_ascii_lowercase()))
+            }
+            None => (text, None),
+        };
+        Ok(Self { index: index.parse().map_err(|_| FORM)?, root })
+    }
+}
+
+impl fmt::Display for Since {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.index.fmt(f)?;
+        self.root.as_ref().map_or(Ok(()), |root| write!(f, ":{root}"))
+    }
 }
 
 /// What a statement has to have. All that is there has to fit.
@@ -164,6 +207,7 @@ pub(crate) struct Searched {
     pub(crate) matches: Vec<Match>,
     /// The entries of the log.
     size: u64,
+    root: Hash,
     /// The entries from this one to the one before `end` were read.
     from: u64,
     end: u64,
@@ -206,11 +250,11 @@ pub(crate) fn search(
     is_cancelled: &dyn Fn() -> bool,
     tell: &dyn Fn(&Plan),
 ) -> Result<Searched, NoSearch> {
-    let size = size(client)?;
+    let (size, root) = newest(client)?;
     let end = question.before.unwrap_or(size).min(size);
     let oldest = question.reach.oldest(end);
     let mut found =
-        Searched { matches: Vec::new(), size, from: end, end, unreadable: 0, broken: None };
+        Searched { matches: Vec::new(), size, root, from: end, end, unreadable: 0, broken: None };
     while found.from > oldest && found.matches.len() < question.limit && !is_cancelled() {
         let is_first = found.from == end;
         match found.read_file(client, question, oldest) {
@@ -230,14 +274,23 @@ pub(crate) fn search(
     Ok(found)
 }
 
-/// The number of entries that the log shows.
-fn size(client: &Client) -> Result<u64, NoSearch> {
+/// The number of entries that the log shows, and its root.
+fn newest(client: &Client) -> Result<(u64, Hash), NoSearch> {
     let checkpoint = client.get(Resource::Checkpoint)?;
     if checkpoint.is_none() && client.get(Resource::NewestCheckpoint)?.is_some() {
         return Err(NoSearch::NoWitnesses);
     }
     let checkpoint = checkpoint.and_then(|text| SignedCheckpoint::read(&text).ok());
-    Ok(checkpoint.ok_or(NoSearch::NotOffered)?.checkpoint().size())
+    let checkpoint = checkpoint.ok_or(NoSearch::NotOffered)?;
+    Ok((checkpoint.checkpoint().size(), *checkpoint.checkpoint().root()))
+}
+
+/// The root that the log says it had with `size` entries, if it says one.
+fn root_at(client: &Client, size: u64) -> Option<Hash> {
+    let text = client.get(Resource::CheckpointOf(size)).ok()??;
+    let checkpoint = SignedCheckpoint::read(&text).ok()?;
+    let checkpoint = checkpoint.checkpoint();
+    (checkpoint.size() == size).then(|| *checkpoint.root())
 }
 
 impl Searched {
@@ -348,21 +401,25 @@ pub(crate) fn find(options: &Find) -> Result<Members, Failure> {
             digests,
         },
         before: options.before,
-        reach: match options.since {
-            Some(since) => Reach::Since(since),
+        reach: match &options.since {
+            Some(since) => Reach::Since(since.index),
             None if options.all => Reach::All,
             None => Reach::Entries(options.newest),
         },
         limit: options.limit.into(),
     };
     let client = options.service.client(false, Vec::new())?;
-    let warnings = json!(options.service.warnings());
+    let mut warnings = options.service.warnings();
     let mut found = search(&client, &question, &|| false, &tell)
-        .map_err(|error| Failure::from(error).with("warnings", warnings.clone()))?;
-    if let Some(since) = options.since.filter(|&since| since > found.size) {
-        return Err(fewer(since, found.size).with("warnings", warnings));
+        .map_err(|error| Failure::from(error).with("warnings", json!(warnings)))?;
+    if let Some(since) = &options.since {
+        match is_same_log(&client, since, &found) {
+            Err(failure) => return Err(failure.with("warnings", json!(warnings))),
+            Ok(true) => {}
+            Ok(false) => warnings.push(NOT_COMPARED),
+        }
     }
-    let is_all_new = options.since.is_some_and(|since| found.from <= since);
+    let is_all_new = options.since.as_ref().is_some_and(|since| found.from <= since.index);
 
     let matches = found.matches.iter().map(|found| {
         let mut out = statement_to_json(found.statement.cose());
@@ -377,16 +434,21 @@ pub(crate) fn find(options: &Find) -> Result<Members, Failure> {
         "checked": false,
         "warnings": warnings,
     }));
-    if let Some(since) = options.since {
-        let next = if is_all_new { found.size } else { since };
+    if let Some(since) = &options.since {
+        // After --before nobody knows here whether the newer ones were read.
+        let next = if is_all_new && found.end == found.size {
+            Since { index: found.size, root: Some(hex(&found.root)) }.to_string()
+        } else {
+            since.to_string()
+        };
         out.insert("next_since".to_owned(), next.into());
     }
     let failure = match found.broken.take() {
         Some(error) => {
             Some(Failure::from(error).and(&format!("Go on with --before {}", found.from)))
         }
-        None => found.matches.is_empty().then(|| match options.since {
-            Some(since) => nothing_new(since, &found),
+        None => found.matches.is_empty().then(|| match &options.since {
+            Some(since) => nothing_new(since.index, &found),
             None => nothing(&found),
         }),
     };
@@ -397,6 +459,25 @@ pub(crate) fn find(options: &Find) -> Result<Members, Failure> {
             Err(failure)
         }
     }
+}
+
+/// Whether the log still has what an earlier search saw, as far as it says so itself.
+/// `false` if that is not known.
+fn is_same_log(client: &Client, since: &Since, found: &Searched) -> Result<bool, Failure> {
+    let index = since.index;
+    if index > found.size {
+        return Err(fewer(index, found.size));
+    }
+    let Some(root) = &since.root else { return Ok(true) };
+    let now = if index == found.size { Some(found.root) } else { root_at(client, index) };
+    if now.is_some_and(|now| hex(&now) != *root) {
+        let message = format!(
+            "the log had another root with {index} entries: this is another log, or it was changed. \
+             Keep what you have of it, and ask the operator"
+        );
+        return Err(Failure::new(Exit::Check, "other-log", message));
+    }
+    Ok(now.is_some())
 }
 
 /// The log was longer before.

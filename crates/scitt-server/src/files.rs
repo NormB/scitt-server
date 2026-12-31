@@ -287,16 +287,21 @@ impl Drop for WriteLock {
 
 impl WriteLock {
     pub(crate) fn take(directory: &Path) -> Result<Self, Error> {
+        let text = "another process uses this directory. If that is the service, stop it first";
+        Self::take_for(directory, text)
+    }
+
+    /// With what to say if another process has it.
+    pub(crate) fn take_for(directory: &Path, taken: &str) -> Result<Self, Error> {
         let path: PathBuf = directory.join(LOCK);
         let mut options = OpenOptions::new();
         let options = options.write(true).create(true).truncate(false).mode(0o600);
         let file = options.open(&path).map_err(Error::file(&path))?;
         match file.try_lock() {
             Ok(()) => Ok(Self { file }),
-            Err(TryLockError::WouldBlock) => Err(Error::new(format!(
-                "{}: another process uses this directory. If that is the service, stop it first",
-                directory.display()
-            ))),
+            Err(TryLockError::WouldBlock) => {
+                Err(Error::new(format!("{}: {taken}", directory.display())))
+            }
             Err(TryLockError::Error(error)) => Err(Error::file(&path)(error)),
         }
     }

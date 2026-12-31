@@ -468,6 +468,7 @@ Nothing was sent. A file or an option breaks a rule:
 | `old-keys-statement`, `old-policy` | You have a newer one. Somebody shows you an old state: ask the operator |
 | `list-missing` | `list check` found no list for a number in between. The message names it. Ask the issuer for that list. From version 0.5 on |
 | `list-twice` | The issuer signed two different lists with one number. Keep both files, and ask the issuer. From version 0.5 on |
+| `other-log`, from `find --since` | The log had another root at that number: it is another log, or it was changed. Keep what you have of it, and ask the operator. From version 0.5 on |
 | `older-log` | `find --since`: the log has fewer entries than it had. It is another log, or entries are lost: keep what you have of it, and ask the operator. From version 0.5 on |
 | `keys-contradiction`, `policy-contradiction` | The service signed two lists that contradict each other. Keep both files, and ask the operator |
 

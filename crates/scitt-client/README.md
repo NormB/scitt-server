@@ -270,7 +270,7 @@ scitt-client find --url "$SERVICE" --issuer https://you.example \
 | `--newest N` | How many entries of the log to read, from the newest back: 4096, unless you say another number |
 | `--all` | Read the whole log |
 | `--before N` | Begin before the entry with this index, to go on after an earlier search |
-| `--since N` | Read only the entries from this index on: what is new since the last run |
+| `--since N[:ROOT]` | Read only the entries from this index on: what is new since the last run |
 
 One of the first four is needed, and an entry has to fit all that you give.
 
@@ -287,7 +287,8 @@ One of the first four is needed, and an entry has to fit all that you give.
 - **To hear of new entries under your name,** start `find --issuer NAME --since N` with a timer:
   0 the first time, then `next_since` of the output before. The status is 10 with
   `nothing-new` if there is none, and 4 with `older-log` if the log has fewer entries than
-  before. An entry that you did not make means that somebody else has your key.
+  before, or with `other-log` if it had another root then. If `--limit` left some out, `next_since` stays: give a higher limit, or go on with
+  `--before`. An entry that you did not make means that somebody else has your key.
 - To search often, or in a long log, keep a copy of it with
   [`scitt-server follow`](https://github.com/NormB/scitt-server/blob/main/crates/scitt-server/README.md#copies-of-a-log).
 
@@ -335,7 +336,7 @@ scitt-client list remove --list calls.list call-2.vcon
   empty list, too: `list make --files-from /dev/null`.
 - **The name in the list is the last part of what you write,** `1.vcon` for `calls/1.vcon`.
   `--keep-paths` takes all of it: then the directories are in the list and in each proof.
-- `--files-from -`, and `--names-from -` for `list remove`, read the names from standard
+- `--files-from -`, and `--names-from -` for `list remove` and `list prove`, read the names from standard
   input, one on each line. What is on the command line, other users of the machine can see.
   `list remove` prints how many lines it removed, and no name.
 - If a command was interrupted, a file `calls.list.new` can be left: delete it.
