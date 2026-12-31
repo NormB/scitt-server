@@ -21,7 +21,7 @@ signatures for years. Many services do not know ML-DSA yet:
 [Post-quantum](https://scitt-server.com/docs/post-quantum/) has more.
 
 ```sh
-cargo install --locked scitt-client@0.4.0
+cargo install --locked scitt-client@0.4.1
 ```
 
 The command is for Unix. Building it needs a C compiler, for the cryptographic
@@ -553,7 +553,7 @@ keys. Only the command reads what the statement says.
 
 ```toml
 [dependencies]
-scitt-client = { version = "0.4.0", default-features = false, features = ["aws-lc"] }
+scitt-client = { version = "0.4.1", default-features = false, features = ["aws-lc"] }
 ```
 
 Without the default features `cli` and `mcp` the command and its dependencies are left
@@ -576,7 +576,7 @@ A build has one cryptographic library, for the signatures and for TLS:
   the feature `openssl`:
 
   ```sh
-  cargo install --locked scitt-client@0.4.0 \
+  cargo install --locked scitt-client@0.4.1 \
     --no-default-features --features mcp,openssl
   ```
 

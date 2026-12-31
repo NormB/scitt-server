@@ -9,6 +9,16 @@ an older, shorter form.
 
 ## [Unreleased]
 
+### Added
+
+- **`scitt-conformance`: a new program tests any transparency service against RFC 10103.**
+  - Effect: 39 checks, each with its section and MUST or SHOULD, as text and JSON, with an exit status for CI.
+  - Do: Give it a statement or an issuer key that the service accepts. It makes one entry, or two after a 202.
+  - Limit: The program is not on crates.io: `cargo install --git` takes it. An `http` URL needs `--allow-http`.
+  - Docs: [Conformance](crates/scitt-conformance/README.md)
+
+## [scitt-server 0.4.1] - 2026-12-31
+
 ### Changed
 
 - **`scitt-server`: a `--tls-cert` file with two certificates serves both.**
@@ -22,11 +32,6 @@ an older, shorter form.
 - **`scitt-server`: key exchanges have the names of RFC 10024 in messages.**
   - Effect: A refused TLS client is told with `SecP256r1MLKEM768` and `SecP384r1MLKEM1024`, which began with a small letter before.
   - Do: Change a search of the log for the old names.
-- **`scitt-client`: with `--text` people see the service, the time and the keys.**
-  - Was: Only the JSON had them, and the time in seconds since 1970.
-  - Effect: `verify`, `register` and `fetch-entry` print the name of the service, its time in UTC, and the thumbprints of both keys.
-- **`scitt-client`: the JSON of `verify` has the member `issuer_key`.**
-  - Effect: It is the key under which the statement verified, as `type`, `thumbprint` and `post_quantum`.
 - **`scitt-server`: nothing is registered while the clock is far ahead of the log.**
   - Was: One entry with a wrong year gave every later entry that year, for good.
   - Effect: At more than 31 days new statements get 503 `read-only`, and `policy apply` and the like end with an error. Receipts are given.
@@ -41,8 +46,6 @@ an older, shorter form.
   - Limit: From 0.5.0 on such a log registers only with an option that says so.
 - **`scitt-server`: `init` prints the time of the first entry.**
   - Effect: It refuses a clock from before this release, and one ten years after it without `--confirm-clock`.
-- **`scitt-client`: `register`, `fetch-entry` and `verify` warn of a receipt from the future.**
-  - Effect: The warning comes from one hour on, and has both times. The result and the exit status stay as they were.
 - **`scitt-server`: the journal says when a full disk stops the registration.**
   - Was: Only the answer 503 and the metric `scitt_read_only` said it.
   - Effect: A line with `READ-ONLY` names the disk and its free space, and another one tells the end.
@@ -52,13 +55,17 @@ an older, shorter form.
 - **`scitt-server`: the refusal of an unknown `kid` says what it has to be.**
   - Effect: It is the thumbprint of the key by RFC 9679. The first word of the answer stays `key`.
 
-### Added
+## [scitt-client 0.4.1] - 2026-12-31
 
-- **`scitt-conformance`: a new program tests any transparency service against RFC 10103.**
-  - Effect: 39 checks, each with its section and MUST or SHOULD, as text and JSON, with an exit status for CI.
-  - Do: Give it a statement or an issuer key that the service accepts. It makes one entry, or two after a 202.
-  - Limit: The program is not on crates.io: `cargo install --git` takes it. An `http` URL needs `--allow-http`.
-  - Docs: [Conformance](crates/scitt-conformance/README.md)
+### Changed
+
+- **`scitt-client`: with `--text` people see the service, the time and the keys.**
+  - Was: Only the JSON had them, and the time in seconds since 1970.
+  - Effect: `verify`, `register` and `fetch-entry` print the name of the service, its time in UTC, and the thumbprints of both keys.
+- **`scitt-client`: the JSON of `verify` has the member `issuer_key`.**
+  - Effect: It is the key under which the statement verified, as `type`, `thumbprint` and `post_quantum`.
+- **`scitt-client`: `register`, `fetch-entry` and `verify` warn of a receipt from the future.**
+  - Effect: The warning comes from one hour on, and has both times. The result and the exit status stay as they were.
 
 ## [scitt-server 0.4.0] - 2026-12-29
 
