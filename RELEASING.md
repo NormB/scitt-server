@@ -47,6 +47,11 @@ network. The version of Rust there has to be that of `rust-toolchain.toml`: chan
 together. `scitt-server` has mimalloc in place of the allocator of musl, with which some
 requests take more than twice the processor time.
 
+`scitt-client` is also built for macOS 11 and later, on Apple silicon and on Intel, each on
+a machine of its kind. There is no container for that: cargo of the machine builds it, with
+the versions and checksums of `Cargo.lock`, and it uses the libraries of the system. Apple
+does not sign it.
+
 The SBOM lists the crates that `cargo tree` finds in the program, with their checksums and
 licenses. The C code of AWS-LC, of SQLite and of mimalloc is part of the crates
 `aws-lc-sys`, `libsqlite3-sys` and `libmimalloc-sys`; Rust's standard library and musl are

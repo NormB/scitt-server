@@ -9,6 +9,13 @@ an older, shorter form.
 
 ## [Unreleased]
 
+### Added
+
+- **`scitt-client`: each release has the program for macOS too.**
+  - Was: On macOS it had to be compiled.
+  - Effect: One archive for Apple silicon and one for Intel, for macOS 11 and later, with checksums and attestation.
+  - Limit: Apple has not signed it. A browser marks the file, and macOS then asks before it runs. `curl` does not.
+
 ## [scitt-client 0.5.1] - 2027-01-01
 
 ### Changed

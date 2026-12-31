@@ -120,7 +120,8 @@ cargo install --locked scitt-server@0.5.0 scitt-client@0.5.1
 ```
 
 From 0.2.0 on, each [release](https://github.com/NormB/scitt-server/releases) also has
-programs that need no compiler, static ones for Linux on x86_64 and aarch64. The service
+programs that need no compiler, static ones for Linux on x86_64 and aarch64. From 0.6.0 on,
+`scitt-client` is there for macOS too. The service
 is a container image too, `ghcr.io/normb/scitt-server`.
 [Without a compiler](crates/scitt-server/README.md#without-a-compiler) has the steps.
 

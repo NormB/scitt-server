@@ -66,7 +66,9 @@ class Programs(unittest.TestCase):
 
     def test_targets(self):
         self.assertEqual(programs.target_of("Linux", "x86_64"), "x86_64-unknown-linux-musl")
-        for system, machine in [("Darwin", "arm64"), ("Linux", "riscv64"), ("Windows", "x86_64")]:
+        self.assertEqual(programs.target_of("Darwin", "arm64"), "aarch64-apple-darwin")
+        self.assertEqual(programs.target_of("Darwin", "x86_64"), "x86_64-apple-darwin")
+        for system, machine in [("Darwin", "ppc"), ("Linux", "riscv64"), ("Windows", "x86_64")]:
             with self.subTest(system=system, machine=machine), self.assertRaises(programs.Refused):
                 programs.target_of(system, machine)
 

@@ -12,7 +12,7 @@ aarch64: it needs nothing else.
 
 | Way | Needs |
 |---|---|
-| [Program](#take-the-program) | Linux on x86_64 or aarch64, of any age |
+| [Program](#take-the-program) | Linux on x86_64 or aarch64, of any age. From version 0.6 on `scitt-client` also for [macOS](#on-macos) |
 | [Container](@/docs/container.md) | Docker or another program for containers. It has the service only |
 | [cargo](#install-with-cargo) | Linux or another Unix, Rust and a C compiler |
 
@@ -59,6 +59,29 @@ You can delete the archives and the directories now. The programs are static, so
 [systemd units](@/docs/systemd.md). Beside each archive on the
 [page of the releases](https://github.com/NormB/scitt-server/releases) is a list of the crates in
 the program (SBOM).
+
+### On macOS
+
+From version 0.6 on, each release of `scitt-client` has a program for macOS 11 and later, for Apple silicon and for
+Intel. The server is for Linux only. Take the number of the
+[newest release](https://github.com/NormB/scitt-server/releases) as `version`:
+
+<!-- docs-test: skip it needs macOS -->
+```sh
+version=...
+url=https://github.com/NormB/scitt-server/releases/download/scitt-client-v$version
+cpu=$(uname -m | sed s/arm64/aarch64/)-apple-darwin
+curl -fsSLO $url/scitt-client-$version-$cpu.tar.gz
+curl -fsSL $url/SHA256SUMS | grep $cpu.tar.gz | shasum -a 256 -c
+tar -xzf scitt-client-$version-$cpu.tar.gz
+sudo mkdir -p /usr/local/bin
+sudo install scitt-client-$version-$cpu/scitt-client /usr/local/bin/
+scitt-client --version
+```
+
+**Take `curl`, not a browser.** Apple has not signed the program. A browser marks what it loads, and macOS does not
+start a marked program without asking you. If you have it from a browser, check it with `shasum` first, and then take
+the mark away: `xattr -d com.apple.quarantine scitt-client`.
 
 ## Install with cargo
 
