@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The scitt-server contributors
-//! SRV-314: what the service does while its clock is far ahead of the log. The
-//! entries are made older here, which is the same for the service.
+//! SRV-314 and SRV-315: what the service does while its clock is far ahead of the log,
+//! or behind it. The entries are made older or newer here, which is the same for the
+//! service.
 
 mod common;
 
@@ -125,4 +126,56 @@ fn a_log_that_was_silent_for_almost_31_days_goes_on() {
     let server = start(&log, &[]);
     assert!(takes(&log, &server, "urn:example:1"));
     drop(server);
+}
+
+/// SRV-315: one of the two is wrong, the clock or the newest entry.
+#[test]
+fn a_log_with_an_entry_from_the_future_waits_for_the_operator() {
+    let log = Log::new(Algorithm::MlDsa65);
+    let known = log.statement("urn:example:known");
+    let server = start(&log, &["--allow-wrong-times"]);
+    assert!(messages(&log).contains("NOT NEEDED: --allow-wrong-times"), "{}", messages(&log));
+    assert_eq!(server.post(&known).status, 201);
+    drop(server);
+    let newer = |seconds: u64| {
+        let db = Connection::open(log.database()).expect("the database");
+        db.execute("UPDATE entry SET time = time + ?1", [seconds]).expect("a change");
+        db.execute("DELETE FROM state", []).expect("a change");
+    };
+    newer(3000);
+    let server = start(&log, &[]);
+    assert!(takes(&log, &server, "urn:example:1"), "less than an hour");
+    drop(server);
+    newer(400 * DAY);
+
+    let server = start(&log, &["--confirm-clock"]);
+    assert!(!takes(&log, &server, "urn:example:2"), "a new statement");
+    assert!(server.post(&known).status < 300, "a known statement gets its receipt");
+    assert!(metric(&server));
+    wait_until("the operator hears of it", || messages(&log).contains("READ-ONLY: the clock"));
+    let told = messages(&log);
+    assert!(told.contains("NO EFFECT: --confirm-clock"), "{told}");
+    assert!(told.contains("CLOCK: ") && told.contains("--allow-wrong-times"), "{told}");
+    drop(server);
+
+    let policy = next_policy(log.path(), &PolicyChanges::default()).expect("a policy");
+    let key = read_private_key(&log.path().join("operator-key.pem")).expect("the operator key");
+    let signed = scitt_server::sign_change(Change::Policy, policy.as_bytes(), &key);
+    let file = log.beside("policy.cose");
+    std::fs::write(&file, signed.expect("a signature").statement()).expect("a file");
+    let apply = |options: &[&str]| {
+        let mut command = program();
+        command.args(["policy", "apply", "--data"]).arg(log.path()).args(options).arg(&file);
+        command.output().expect("it ends")
+    };
+    let output = apply(&[]);
+    let told = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success() && told.contains("--allow-wrong-times"), "{told}");
+    let output = apply(&["--allow-wrong-times"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+
+    let server = start(&log, &["--allow-wrong-times"]);
+    assert!(takes(&log, &server, "urn:example:2"));
+    assert!(!metric(&server));
+    assert!(messages(&log).contains("WRONG TIMES ALLOWED: "), "{}", messages(&log));
 }

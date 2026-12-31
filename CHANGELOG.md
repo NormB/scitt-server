@@ -9,6 +9,15 @@ an older, shorter form.
 
 ## [Unreleased]
 
+### Changed
+
+- **`scitt-server`: breaking: a log with an entry from the future registers nothing.**
+  - Was: New entries got the time of that entry, for as long as the clock was behind it.
+  - Effect: At more than an hour new statements get 503 `read-only`, and `policy apply` and the like fail. Receipts are given.
+  - Do: Before the update run `scitt-server verify` and look for `TIMES`. Then put the clock right, make a new log, or give `--allow-wrong-times`.
+  - Limit: With the option each new entry has the wrong time, and certificates are checked against it.
+  - Docs: [The clock](crates/scitt-server/README.md#how-much-it-handles)
+
 ### Added
 
 - **`scitt-server`: `try DIRECTORY` makes a log to try and runs it, with one command.**

@@ -357,12 +357,12 @@ fn a_policy_can_be_longer_than_the_statement_of_an_issuer() {
     assert_eq!(verify(log.path(), &[]).expect("a good log").size(), 4, "with the long policy");
 }
 
-/// The clock was wrong once, and is behind the newest entry now.
+/// The clock was wrong once, and is behind the newest entry now, by less than an hour.
 #[test]
 fn no_time_in_the_log_goes_back() {
     let log = Log::new(Algorithm::MlDsa65);
     let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("a time").as_secs();
-    let ahead = now + 4000;
+    let ahead = now + 3000;
     let db = rusqlite::Connection::open(log.database()).expect("the database");
     db.execute("UPDATE entry SET time = ?1 WHERE number = 1", [ahead]).expect("another time");
     drop(db);

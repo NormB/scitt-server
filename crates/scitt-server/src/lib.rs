@@ -90,7 +90,8 @@ pub use policy::{Change, KeyState, ReceiptKey};
 pub use rates::{ClientLimits, Network};
 pub use service::{
     Applied, DraftKeys, KeyChanges, PolicyChanges, Registered, Service, Setup, Signed, apply,
-    classical_issuers, init, next_keys, next_policy, operator_keys, sign_change,
+    apply_with_wrong_times, classical_issuers, init, next_keys, next_policy, operator_keys,
+    sign_change,
 };
 pub use store::EntryProof;
 pub use tls::Tls;

@@ -329,6 +329,7 @@ measurements, the machine, the commands and what limits each number.
 | `--max-waiting` | 4096 | Requests that use the log or wait for it. One more gets 503. Registrations have three quarters of these places at most |
 | `--check-all` | Off | Compare every entry before the service starts |
 | `--confirm-clock` | Off | Take the clock of this machine for right, after you have looked at it |
+| `--allow-wrong-times` | Off | Register although the newest entry is more than an hour ahead of the clock. New entries get its wrong time |
 
 **The clock.** The time of an entry never goes back, so one entry with a year that is too
 late would give every later one that year too. While the clock is more than 31 days ahead
@@ -345,6 +346,13 @@ has no such file. It takes the clock for right once, up to the end of 2036, and 
 checkpoints is not here in the usual form, and a backup, do not say which version kept
 them: after 31 quiet days they need `--confirm-clock` at that start. An error of less than 31 days
 is not found, nor are several such steps one after the other, so use a time service.
+
+If the newest entry is more than an hour ahead of the clock, nothing is registered either:
+the clock is wrong now, or it was when that entry was made. If it is wrong now, put it right,
+and the service goes on by itself. If the entry is wrong, no command takes it out. Make a new
+log, or start this one each time with `--allow-wrong-times`: every new entry then gets that
+time until the clock has passed it, and certificates are checked against it. `policy apply`,
+`keys apply` and `override apply` have the option too. Receipts are given in every case.
 
 **A start** compares the newest 65,536 entries, so it takes about as long for a log of any
 size. It says how many older entries are left. Those are compared while the service runs:

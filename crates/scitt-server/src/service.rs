@@ -372,12 +372,6 @@ pub(crate) fn now() -> Result<u64, Error> {
     Ok(time.map_err(wrong)?.as_secs())
 }
 
-/// Nothing is registered at such a time. The operator hears more than the client.
-fn far_ahead() -> Refusal {
-    let detail = "read-only: the clock of the service is wrong, or it was not used for long";
-    Refusal::read_only(detail)
-}
-
 /// The public keys of the operators in the policy in force. Whoever checks
 /// which keys of the service were withdrawn needs them. The service can run
 /// meanwhile.
@@ -685,6 +679,33 @@ pub fn apply(
     change: Change,
     statement: &[u8],
 ) -> Result<Applied, Error> {
+    apply_change(directory, anchor, access, change, statement, false)
+}
+
+/// [`apply`] for a log whose newest entry is more than an hour ahead of the clock of
+/// this machine. The change gets the time of that entry, which is wrong.
+///
+/// # Errors
+///
+/// Those of [`apply`].
+pub fn apply_with_wrong_times(
+    directory: &Path,
+    anchor: Option<&Path>,
+    access: &WitnessAccess,
+    change: Change,
+    statement: &[u8],
+) -> Result<Applied, Error> {
+    apply_change(directory, anchor, access, change, statement, true)
+}
+
+fn apply_change(
+    directory: &Path,
+    anchor: Option<&Path>,
+    access: &WitnessAccess,
+    change: Change,
+    statement: &[u8],
+    is_allowed: bool,
+) -> Result<Applied, Error> {
     let mut log = OpenLog::open(directory, anchor, scan::RECENT)?;
     let statement = store::read_stored(statement)?;
     if Change::of(statement.cose().payload().unwrap_or_default())? != change {
@@ -726,7 +747,10 @@ pub fn apply(
     let is_from_before = log.store.is_from_before_clock();
     let clock = Clock::new(directory, log.store.numbers(), is_from_before, Box::new(now));
     let now = clock.now()?;
-    clock.check(now).map_err(|far| Error::new(format!("the log is read-only: {far}")))?;
+    if is_allowed {
+        clock.allow_wrong_times();
+    }
+    clock.check(now).map_err(|wrong| Error::new(format!("the log is read-only: {wrong}")))?;
     clock::check_signed(statement.issued_at(), now)?;
     let next = log.rules.check(&statement, || {
         let State { size, root } = log.store.published().get()?;
@@ -1067,7 +1091,7 @@ impl Service {
         // It can have jumped while a statement waited.
         let time = move || {
             let now = of_writer.now()?;
-            of_writer.check(now).map_err(|_| far_ahead())?;
+            of_writer.check(now).map_err(|wrong| Refusal::read_only(wrong.for_clients()))?;
             Ok(now)
         };
         let background = (!rest.is_empty()).then(|| {
@@ -1203,7 +1227,20 @@ impl Service {
     ///
     /// Those of [`clock_behind`](Self::clock_behind).
     pub fn clock_warning(&self) -> Result<Option<String>, Error> {
-        Ok(clock::behind_warning(self.clock_behind()?))
+        Ok(clock::behind_warning(self.clock_behind()?, self.clock.allows_wrong_times()))
+    }
+
+    /// Lets the log go on while its newest entry is more than an hour ahead of the
+    /// clock of this machine. Without this nothing is registered then. Each new entry
+    /// gets the time of the newest, which is wrong. Returns whether the log needs that
+    /// now.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`clock_behind`](Self::clock_behind).
+    pub fn allow_wrong_times(&self) -> Result<bool, Error> {
+        self.clock.allow_wrong_times();
+        Ok(self.clock_behind()? > clock::MAX_AHEAD)
     }
 
     /// The time of the newest entry, for people.
@@ -1401,8 +1438,8 @@ impl Service {
             Standing::Contradicted(_) => !by_witness,
         };
         let time = now().unwrap_or(0);
-        let far_ahead = self.clock.check(time).is_err();
-        let now = Now { time, queue, disks, unconfirmed, far_ahead };
+        let wrong_clock = self.clock.check(time).is_err();
+        let now = Now { time, queue, disks, unconfirmed, wrong_clock };
         let rates = self.rates().map(Rates::numbers);
         metrics::text(&self.numbers, counts, rates, now, witnesses.as_ref())
     }
@@ -1440,7 +1477,8 @@ impl Service {
         let statement = Statement::read(statement).map_err(Refusal::from)?;
         let (id, form) = policy::registered(&statement);
         let now = self.clock.now()?;
-        let is_far_ahead = self.clock.check(now).is_err();
+        let of_clock =
+            self.clock.check(now).map_err(|wrong| Refusal::read_only(wrong.for_clients()));
         let time = self.numbers.not_before(now);
         let certificates = match self.rules.policy.check(&statement, time) {
             Ok(certificates) => certificates,
@@ -1453,15 +1491,15 @@ impl Service {
                     return Ok(Admitted::Known(known));
                 }
                 // Not the certificate is wrong then, but the clock.
-                if is_time && is_far_ahead {
-                    return Err(far_ahead().into());
+                if is_time {
+                    of_clock?;
                 }
                 return Err(self.refuse(statement.issuer(), refusal));
             }
         };
-        if is_far_ahead {
+        if let Err(refusal) = of_clock {
             let known = self.registered(&id, &self.key)?;
-            return known.map(Admitted::Known).ok_or_else(|| far_ahead().into());
+            return known.map(Admitted::Known).ok_or_else(|| refusal.into());
         }
         self.standing()?.check()?;
         if self.disks().too_low {

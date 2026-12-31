@@ -472,6 +472,10 @@ struct ServeOptions {
     /// start.
     #[arg(long)]
     confirm_clock: bool,
+    /// Register although the newest entry is more than an hour ahead of the clock of
+    /// this machine. Each new entry gets the time of that one, which is wrong.
+    #[arg(long)]
+    allow_wrong_times: bool,
     #[command(flatten)]
     witnesses: WitnessConnection,
     /// Send a checkpoint to a witness of the policy at most once in this time.
@@ -898,6 +902,10 @@ struct ApplyOptions {
     anchor: Option<PathBuf>,
     #[command(flatten)]
     witnesses: WitnessConnection,
+    /// Log the change although the newest entry is more than an hour ahead of the
+    /// clock of this machine. It gets the time of that one, which is wrong.
+    #[arg(long)]
+    allow_wrong_times: bool,
     /// The file with the signed statement.
     statement: PathBuf,
 }
@@ -1630,7 +1638,12 @@ fn apply(change: Change, options: &ApplyOptions) -> Outcome {
     if options.witnesses.allow_http_to_witnesses {
         eprintln!("HTTP TO WITNESSES ALLOWED: those on this machine are asked without TLS too.");
     }
-    let applied = scitt_server::apply(&options.data, anchor, &access, change, &statement)?;
+    let apply = if options.allow_wrong_times {
+        scitt_server::apply_with_wrong_times
+    } else {
+        scitt_server::apply
+    };
+    let applied = apply(&options.data, anchor, &access, change, &statement)?;
     warn_about_classical(applied.classical_issuers());
     say!("in the log as entry {}, and in force from the next one on", applied.entry());
     if change == Change::Keys {
@@ -1905,10 +1918,23 @@ fn serve(options: &ServeOptions) -> Outcome {
         check_trial(options)?;
         // Nobody relies on its times, and it can rest for a long time.
         service.confirm_clock()?;
+        service.allow_wrong_times()?;
+    }
+    let is_behind = !is_trial && options.allow_wrong_times && service.allow_wrong_times()?;
+    if options.allow_wrong_times && !is_trial && !is_behind {
+        eprintln!(
+            "NOT NEEDED: --allow-wrong-times: no entry is an hour ahead of the clock. Leave it \
+             out: with it, the log goes on when the clock is wrong."
+        );
     }
     if options.confirm_clock && !is_trial {
         let (time, is_needed) = service.confirm_clock()?;
-        if is_needed {
+        if !options.allow_wrong_times && service.clock_behind()? > 3600 {
+            eprintln!(
+                "NO EFFECT: --confirm-clock: the newest entry of the log is ahead of the clock. The \
+                 line with CLOCK says what helps."
+            );
+        } else if is_needed {
             eprintln!(
                 "CLOCK CONFIRMED: {time} is taken for the right time, however long the log was \
                  silent. Leave --confirm-clock out at the next start."

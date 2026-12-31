@@ -340,8 +340,8 @@ mod tests {
     use crate::state::{Known, Seal};
     use crate::store::{Entry, Maker, New, Store};
     use crate::{
-        Change, KeyChanges, PolicyChanges, Service, Setup, WitnessAccess, apply, init, next_keys,
-        next_policy, read_private_key, sign_change,
+        Change, KeyChanges, PolicyChanges, Service, Setup, WitnessAccess, apply_with_wrong_times,
+        init, next_keys, next_policy, read_private_key, sign_change,
     };
 
     const SIZE: u64 = 1400;
@@ -406,12 +406,13 @@ mod tests {
         }
     }
 
-    /// Puts a statement of the operator into the log.
+    /// Puts a statement of the operator into the log, whose entries are of 2030.
     fn change(path: &Path, change: Change, json: &str) {
         let key = read_private_key(&path.join(files::OPERATOR_KEY)).expect("the operator key");
         let signed = sign_change(change, json.as_bytes(), &key).expect("a statement");
         let access = WitnessAccess::default();
-        apply(path, None, &access, change, signed.statement()).expect("it is the next one");
+        apply_with_wrong_times(path, None, &access, change, signed.statement())
+            .expect("it is the next one");
     }
 
     impl Drop for Log {
