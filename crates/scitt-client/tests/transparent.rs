@@ -139,6 +139,14 @@ fn verify_says_of_each_receipt_whose_it_is() {
     let ended = two.verify(&[&BOTH[..], &["--receipt", "one"]].concat());
     assert_eq!(ended.json["receipts"][0]["service"]["name"], OTHER);
     assert_eq!(ended.json["receipts"][1]["file"], "one");
+
+    // For people each line says of which receipt it is.
+    let text = two.place.output(&[&VERIFY[..], &BOTH, &["--receipt", "one", "--text"]].concat());
+    let text = String::from_utf8(text.stdout).expect("UTF-8");
+    for start in ["receipt 1: service: ", "receipt 2: registered at: ", "receipt 2: service key: "]
+    {
+        assert!(text.contains(&format!("\n{start}")), "{start}: {text}");
+    }
 }
 
 /// CLI-153: services count, and not receipts.

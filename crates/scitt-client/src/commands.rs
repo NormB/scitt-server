@@ -1105,7 +1105,7 @@ pub(crate) struct Findings<'a> {
     /// checked.
     pub(crate) proven: Option<Proven<'a>>,
     pub(crate) claims: Claims,
-    /// The certificates of the issuer, if they were checked.
+    /// The key of the issuer, and its certificates, if they were checked.
     pub(crate) certificates: Members,
     pub(crate) ended: Result<(), Failure>,
 }
@@ -1119,12 +1119,10 @@ impl<'a> Question<'a> {
         let checked: Vec<Checked<'a>> = self.sources.iter().map(check).collect();
         // Certificates have to be valid when the statement was registered.
         let registered = checked.iter().filter_map(Checked::registered_at).min();
+        let out = &mut certificates;
         let signed = match self.conforming {
-            Ok(statement) => {
-                let out = &mut certificates;
-                self.issuer.check(statement, registered, allowed, &mut claims, out)
-            }
-            Err(_) => self.issuer.check_cose(self.statement, allowed, &mut claims),
+            Ok(statement) => self.issuer.check(statement, registered, allowed, &mut claims, out),
+            Err(_) => self.issuer.check_cose(self.statement, allowed, &mut claims, out),
         };
         let signed = signed.and_then(|signed| check_statement(&self, &signed, &mut claims));
         if let Err(failure) = signed {

@@ -468,7 +468,9 @@ With `--text`, `register`, `fetch-entry`, `find` and `verify` print a few lines 
 JSON. For `find` that is a line for each entry. For the others the
 first one says what is proven, such as `Signed, registered and not changed.`, and names what was
 not checked because it was not given. If a check fails it is `NOT OK` with the word of `error`.
-After it come what the statement is about, and all that is proven and not proven. The status is the same, and so is standard error. A script should read the JSON,
+After it come what the statement is about, the service with its time in UTC, the thumbprints
+of the keys, and all that is proven and not proven. The time is by the clock of the service, and
+the name and the key of a service are there only if its receipt counts. The status is the same, and so is standard error. A script should read the JSON,
 because a later version can word these lines in another way.
 
 | Status | Meaning |

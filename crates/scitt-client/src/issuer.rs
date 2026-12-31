@@ -61,7 +61,7 @@ impl Issuer {
         out: &mut Members,
     ) -> Result<Signed<'a>, Failure> {
         let Self::Roots(roots, rules) = self else {
-            return self.check_cose(statement.cose(), allow_classical, claims);
+            return self.check_cose(statement.cose(), allow_classical, claims, out);
         };
         let of_receipt = registered.is_some();
         let time = registered.unwrap_or_else(|| {
@@ -94,6 +94,7 @@ impl Issuer {
             );
         }
         if let Some(path) = path {
+            out.insert("issuer_key".to_owned(), key_to_json(path.key()));
             out.insert("certificates".to_owned(), path_to_json(path, time, of_receipt));
         }
         if claims.classical_path {
@@ -120,6 +121,7 @@ impl Issuer {
         statement: &'a CoseStatement,
         allow_classical: bool,
         claims: &mut Claims,
+        out: &mut Members,
     ) -> Result<Signed<'a>, Failure> {
         let Self::Key(key) = self else {
             let message = "certificates are only checked in a statement that follows RFC 9943";
@@ -128,6 +130,7 @@ impl Issuer {
         let verified = statement
             .verify(key)
             .map_err(|error| Failure::check("the signature of the issuer", error))?;
+        out.insert("issuer_key".to_owned(), key_to_json(key));
         if allow_classical || verified.algorithm().is_post_quantum() {
             claims.proven(
                 "issuer-signature",

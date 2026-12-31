@@ -126,7 +126,15 @@ fn verify_and_register_say_it_to_people() {
         "Registered. The signature of the statement was NOT checked: verify does it."
     );
     assert!(start[1].starts_with("entry: ") && start[2].starts_with("location: http"), "{text}");
-    assert_eq!(start[3..], ["receipt: receipt"]);
+    let service_key = PublicKey::from_pem(&String::from_utf8_lossy(&place.read("service.pem")));
+    let service_key = common::hex(&service_key.expect("a key").thumbprint());
+    let service = [
+        format!("service: {NAME}"),
+        "registered at: 2026-12-23T04:26:40Z, by the clock of the service".to_owned(),
+        format!("service key: {service_key} (ml-dsa-65)"),
+    ];
+    assert_eq!(start[3], "receipt: receipt");
+    assert_eq!(start[4..], service);
     assert!(claims.contains("Not checked here: verify does it."), "{text}");
 
     let verify = ["verify", "--statement", "statement", "--issuer-key", "key.pub"];
@@ -135,9 +143,14 @@ fn verify_and_register_say_it_to_people() {
     let (ended, text) = place.verify_for_people(&[&checked[..], &["--file", "file"]].concat());
     assert_eq!(ended.status, 0, "{ended:?}");
     let entry = ended.json["entry"].as_str().expect("an entry");
+    let issuer_key = PublicKey::from_pem(&String::from_utf8_lossy(&place.read("key.pub")));
+    let issuer_key = common::hex(&issuer_key.expect("a key").thumbprint());
+    assert_eq!(ended.json["issuer_key"]["thumbprint"], issuer_key);
     let start = format!(
         "Signed, registered and not changed.\nissuer: https://issuer.example\n\
-         subject: urn:example:1\nentry: {entry}\nProven:\n"
+         subject: urn:example:1\nentry: {entry}\nissuer key: {issuer_key} (ml-dsa-65)\n{}\n\
+         Proven:\n",
+        service.join("\n")
     );
     assert!(text.starts_with(&start), "{text}");
 
@@ -167,7 +180,8 @@ fn verify_and_register_say_it_to_people() {
     place.write("changed", b"another content");
     let (ended, text) = place.verify_for_people(&[&checked[..], &["--file", "changed"]].concat());
     assert_eq!(ended.status, 4, "{ended:?}");
-    assert!(text.starts_with("NOT OK: file-digest\nProven:\n"), "{text}");
+    let start = format!("NOT OK: file-digest\nissuer key: {issuer_key} (ml-dsa-65)\nProven:\n");
+    assert!(text.starts_with(&start), "{text}");
     assert!(!text.contains("byte for byte"), "{text}");
 
     let (ended, text) = place.verify_for_people(&trusted);

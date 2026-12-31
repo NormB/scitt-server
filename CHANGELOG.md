@@ -22,6 +22,11 @@ an older, shorter form.
 - **`scitt-server`: key exchanges have the names of RFC 10024 in messages.**
   - Effect: A refused TLS client is told with `SecP256r1MLKEM768` and `SecP384r1MLKEM1024`, which began with a small letter before.
   - Do: Change a search of the log for the old names.
+- **`scitt-client`: with `--text` people see the service, the time and the keys.**
+  - Was: Only the JSON had them, and the time in seconds since 1970.
+  - Effect: `verify`, `register` and `fetch-entry` print the name of the service, its time in UTC, and the thumbprints of both keys.
+- **`scitt-client`: the JSON of `verify` has the member `issuer_key`.**
+  - Effect: It is the key under which the statement verified, as `type`, `thumbprint` and `post_quantum`.
 - **`scitt-server`: nothing is registered while the clock is far ahead of the log.**
   - Was: One entry with a wrong year gave every later entry that year, for good.
   - Effect: At more than 31 days new statements get 503 `read-only`, and `policy apply` and the like end with an error. Receipts are given.
