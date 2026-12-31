@@ -28,15 +28,15 @@ Download both, and compare them with their checksums:
 ```sh
 url=https://github.com/NormB/scitt-server/releases/download
 cpu=$(uname -m)-unknown-linux-musl
-curl -fsSLO $url/scitt-server-v0.4.0/scitt-server-0.4.0-$cpu.tar.gz
-curl -fsSLO $url/scitt-client-v0.4.0/scitt-client-0.4.0-$cpu.tar.gz
-curl -fsSL $url/scitt-server-v0.4.0/SHA256SUMS $url/scitt-client-v0.4.0/SHA256SUMS \
+curl -fsSLO $url/scitt-server-v0.4.1/scitt-server-0.4.1-$cpu.tar.gz
+curl -fsSLO $url/scitt-client-v0.4.1/scitt-client-0.4.1-$cpu.tar.gz
+curl -fsSL $url/scitt-server-v0.4.1/SHA256SUMS $url/scitt-client-v0.4.1/SHA256SUMS \
   | sha256sum -c --ignore-missing
 ```
 
 ```text
-scitt-server-0.4.0-<cpu>-unknown-linux-musl.tar.gz: OK
-scitt-client-0.4.0-<cpu>-unknown-linux-musl.tar.gz: OK
+scitt-server-0.4.1-<cpu>-unknown-linux-musl.tar.gz: OK
+scitt-client-0.4.1-<cpu>-unknown-linux-musl.tar.gz: OK
 ```
 
 `OK` means that the download is complete. It does not show who made the programs, because the list
@@ -55,8 +55,8 @@ done
 ```
 
 ```text
-scitt-client-0.4.0-<cpu>-unknown-linux-musl.tar.gz: made by the project
-scitt-server-0.4.0-<cpu>-unknown-linux-musl.tar.gz: made by the project
+scitt-client-0.4.1-<cpu>-unknown-linux-musl.tar.gz: made by the project
+scitt-server-0.4.1-<cpu>-unknown-linux-musl.tar.gz: made by the project
 ```
 
 Now unpack and install them:
@@ -64,17 +64,17 @@ Now unpack and install them:
 <!-- docs-test: system -->
 ```sh
 cpu=$(uname -m)-unknown-linux-musl
-tar -xzf scitt-server-0.4.0-$cpu.tar.gz
-tar -xzf scitt-client-0.4.0-$cpu.tar.gz
-sudo install scitt-server-0.4.0-$cpu/scitt-server \
-  scitt-client-0.4.0-$cpu/scitt-client /usr/local/bin/
+tar -xzf scitt-server-0.4.1-$cpu.tar.gz
+tar -xzf scitt-client-0.4.1-$cpu.tar.gz
+sudo install scitt-server-0.4.1-$cpu/scitt-server \
+  scitt-client-0.4.1-$cpu/scitt-client /usr/local/bin/
 scitt-server --version
 scitt-client --version
 ```
 
 ```text
-scitt-server 0.4.0
-scitt-client 0.4.0
+scitt-server 0.4.1
+scitt-client 0.4.1
 ```
 
 The two archives and the two directories that `tar` made can go now. On another system, or to build
@@ -134,6 +134,8 @@ scitt-server init --data ./log --url https://localhost:8443 \
 ```text
 log:         https://localhost:8443
 receipt key: <thumbprint>
+first entry: <time>, by the clock of this machine
+If that time is wrong, remove ./log and the anchor file, and make the log again: no time can be changed later.
 Give ./log/receipt-public-key.pem to those who check receipts,
 …
 Move ./log/operator-key.pem off this machine and keep it. <more text>
@@ -153,6 +155,7 @@ The rest of the text is advice for a real service. For this try:
   Step 4 has the command with your files.
 - **Leave `operator-key.pem` where it is.** Whoever has it can change who may register, so a real
   service does not keep it. The [next page](@/docs/first-statement.md#put-the-operator-key-away) moves it.
+- **Look at the time of the first entry.** It has to be right, because no later entry can have an earlier one.
 - **Two warnings** are about the anchor file and about one operator key. Nothing is wrong.
   [Backup](@/docs/backup.md) and [keys](@/docs/keys.md) explain them.
 
@@ -264,13 +267,19 @@ Signed, registered and not changed.
 issuer: https://issuer.example
 subject: urn:example:release:2.1
 entry: <entry>
+issuer key: <thumbprint> (ml-dsa-65)
+service: https://localhost:8443
+registered at: <time>, by the clock of the service
+service key: <thumbprint> (ml-dsa-65)
 Proven:
 …
 Not proven:
 …
 ```
 
-**The first line is the answer.** Under it are what the statement is about, and what is proven and what is not.
+**The first line is the answer.** Under it are what the statement is about, who registered
+it and when, and what is proven and what is not. Compare the two thumbprints with those that the owners of the
+keys show you.
 
 **It checks only what you give it, and says so.** Without `--receipt` and `--service-key` the first line is
 `Signed and not changed. Registration was NOT checked: no receipt was given.` The exit status is still 0, because
@@ -291,6 +300,7 @@ scitt-client verify --text --statement release.statement --issuer-key issuer.pem
 ```text
 scitt-client verify: release.txt is not the file of this statement
 NOT OK: file-digest
+issuer key: <thumbprint> (ml-dsa-65)
 Proven:
 …
 exit status: 4
@@ -320,6 +330,10 @@ Signed, registered and not changed.
 issuer: https://issuer.example
 subject: urn:example:release:2.1
 entry: <entry>
+issuer key: <thumbprint> (ml-dsa-65)
+service: https://localhost:8443
+registered at: <time>, by the clock of the service
+service key: <thumbprint> (ml-dsa-65)
 Proven:
 …
 Not proven:

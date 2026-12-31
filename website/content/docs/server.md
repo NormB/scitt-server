@@ -44,6 +44,7 @@ Makes a new log: database, keys, and a policy that names the issuers.
 | `--classical-receipt-key` | Off | Make a receipt key for ES256 too. It signs only for clients that ask for it |
 | `--classical-checkpoint-key` | Off | Sign checkpoints with Ed25519 too, for readers that do not know ML-DSA-44 |
 | `--allow-removal` | Off | Announce that statements may be [removed](@/docs/policy.md#removal) one day. Without it that is never possible, and this version cannot do it yet |
+| `--confirm-clock` | Off | Take the clock of this machine for right, although it is more than ten years after the release of this program |
 | `--issuer` | One issuer at least, of any kind | Who may register: a name and a file with its public key for ML-DSA in PEM. Can be repeated |
 | `--classical-issuer` | None | The same for an issuer that [cannot use ML-DSA yet](@/docs/policy.md#an-issuer-without-ml-dsa) |
 | `--issuer-root` | None | An issuer by certificate: a name and a file with the [certificate](@/docs/issuer-certificates.md) that its own has to lead to. Can be repeated |
@@ -85,6 +86,7 @@ again.
 | `--max-connections` | `4096` | The most connections at a time. More clients wait |
 | `--max-waiting` | `4096` | The most requests at a time that use the log or wait for it. More get the status 503 |
 | `--check-all` | Off | Compare every entry before the start, and not only the newest 65,536. Without it the older ones follow while the service runs |
+| `--confirm-clock` | Off | Take the clock of this machine for right, after you have looked at it. Needed once if the service was off for more than 31 days: see [the clock](@/docs/monitoring.md#the-clock) |
 | `--witness-ca` | The authorities of the system | Trust only the certificate authorities in this PEM file when a witness is asked |
 | `--allow-classical-tls-to-witnesses` | Off | Ask witnesses without ML-KEM too, and over TLS 1.2 |
 | `--require-post-quantum-certificate-of-witnesses` | Off | Send something only to witnesses that have a [certificate](@/docs/tls.md#two-certificates) with ML-DSA |

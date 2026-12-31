@@ -37,7 +37,7 @@ A test runs the commands of this page on Ubuntu, in this order.
 ```
 
 ```text
-scitt-server 0.4.0
+scitt-server 0.4.1
 ```
 
 If you built it with cargo, copy it there first:
@@ -112,7 +112,7 @@ again when you let another issuer in.
 Save this as `/etc/systemd/system/scitt-server.service`, for example with
 `sudoedit /etc/systemd/system/scitt-server.service`. The archive that you
 [downloaded](@/docs/install.md#take-the-program) has the same file. If you still have it, this is
-enough: `sudo install -m 0644 scitt-server-0.4.0-*/systemd/scitt-server.service /etc/systemd/system/`.
+enough: `sudo install -m 0644 scitt-server-0.4.1-*/systemd/scitt-server.service /etc/systemd/system/`.
 If you used other directories, change them in these lines:
 
 | Line | What it says |
@@ -227,9 +227,10 @@ curl -s http://127.0.0.1:9090/metrics | grep '^scitt_read_only'
 ```text
 scitt_read_only{reason="disk"} 0
 scitt_read_only{reason="anchor"} 0
+scitt_read_only{reason="clock"} 0
 ```
 
-Two times 0: it registers. After a 1 it gives receipts only, and the journal has a line with `READ-ONLY`
+Three times 0: it registers. After a 1 it gives receipts only, and the journal has a line with `READ-ONLY`
 that says why.
 
 ## 6. Register with it
@@ -365,6 +366,7 @@ curl -s http://127.0.0.1:9090/metrics | grep '^scitt_read_only'
 ```text
 scitt_read_only{reason="disk"} 0
 scitt_read_only{reason="anchor"} 0
+scitt_read_only{reason="clock"} 0
 ```
 
 A 1 for `anchor` means that something was registered after the backup:
@@ -405,7 +407,7 @@ GitHub tells you of a new one if you choose Watch, Custom, Releases at the
 <!-- docs-test: skip there is no newer version in the test -->
 ```sh
 sudo systemctl start scitt-backup.service
-sudo install scitt-server-0.4.0-*/scitt-server /usr/local/bin/
+sudo install scitt-server-0.4.1-*/scitt-server /usr/local/bin/
 sudo systemctl restart scitt-server
 ```
 
@@ -498,6 +500,8 @@ sudo systemctl start scitt-server
 | `another process uses this directory` | A second service, or a command that still runs |
 | `READ-ONLY: there is no anchor file at ...` | The service runs and registers nothing. The disk of `/srv/scitt-anchor` is not mounted: mount it, then `sudo systemctl restart scitt-server` |
 | `READ-ONLY: ... entries are lost` | The service runs with an older copy and registers nothing: [the backup is too old](@/docs/backup.md#if-the-backup-is-too-old) |
+| `READ-ONLY: the disk of ...` | The disk is almost full. Make room, and the service goes on by itself |
+| `READ-ONLY: the clock of this machine ...` | The clock is far ahead, or the service was off for long: [the clock](@/docs/monitoring.md#the-clock) |
 
 What a command of this page can say:
 
