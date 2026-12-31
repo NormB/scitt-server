@@ -4,6 +4,7 @@
 
 mod common;
 
+use std::fs::Permissions;
 use std::io::{BufRead as _, BufReader};
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt as _;
@@ -11,8 +12,12 @@ use std::path::Path;
 use std::process::{Child, Output, Stdio};
 
 use common::{Directory, Log, program};
+use rusqlite::Connection;
 use scitt::key::Algorithm;
-use scitt_server::{Service, TRIAL_NAME};
+use scitt_server::{
+    Change, PolicyChanges, Service, TRIAL_NAME, WitnessAccess, apply, next_policy,
+    read_private_key, sign_change,
+};
 
 /// The command, until it has said all.
 struct Trial {
@@ -90,7 +95,7 @@ fn a_directory_with_something_and_a_port_that_is_taken_are_left_alone() {
     let other = place.path().join("other");
     std::fs::create_dir(&other).expect("a directory");
     std::fs::write(other.join("mine"), "mine").expect("a file");
-    assert!(refused(&other, free_port()).contains("other"));
+    assert!(refused(&other, free_port()).contains("try did not make it"));
     assert_eq!(other.read_dir().expect("a directory").count(), 1);
     // The log of somebody is under the name that it would have.
     let real = Log::new(Algorithm::MlDsa65);
@@ -136,6 +141,14 @@ fn a_log_to_try_is_taken_for_no_other() {
     let (status, text) = run(&["verify", "--data", "log"]);
     assert_eq!(status, Some(0), "{text}");
     assert!(text.contains("This is a log to try"), "{text}");
+    for command in [
+        ["export", "--data", "log", "--out", "files"],
+        ["follow", "--data", "copy", "--from", "files"],
+    ] {
+        let (status, text) = run(&command);
+        assert_eq!(status, Some(0), "{text}");
+        assert!(text.contains("This is a log to try"), "{text}");
+    }
 
     let named = ["init", "--data", "real", "--url", "https://log.example", "--name"];
     let issuer = ["--issuer", "https://issuer.example", "issuer.pem.pub"];
@@ -145,4 +158,49 @@ fn a_log_to_try_is_taken_for_no_other() {
         assert!(text.contains("log to try"), "{name}: {text}");
         assert!(!directory.join("real").exists(), "{name}");
     }
+}
+
+/// SRV-909: nobody looks at it for weeks, and it works again.
+#[test]
+fn a_log_to_try_can_rest_for_a_long_time() {
+    let place = Directory::new();
+    let directory = place.path().join("try");
+    std::fs::create_dir(&directory).expect("an empty directory");
+    let mode = |mode| std::fs::set_permissions(&directory, Permissions::from_mode(mode));
+    mode(0o777).expect("a mode");
+    drop(Trial::start(&directory, free_port()));
+    let now = directory.metadata().expect("a directory").permissions().mode();
+    assert_eq!(now & 0o777, 0o700, "all keys are in it");
+
+    let log = directory.join("log");
+    let db = Connection::open(log.join("log.sqlite")).expect("the database");
+    db.execute("UPDATE entry SET time = time - 40 * 86400", []).expect("a change");
+    db.execute("DELETE FROM state", []).expect("a change");
+    drop(db);
+    let _ = std::fs::remove_file(log.join("clock"));
+    let authority = || std::fs::read(directory.join("tls/ca.pem")).expect("the authority");
+    let before = authority();
+    drop(Trial::start(&directory, free_port()));
+    assert_ne!(authority(), before, "a new certificate");
+    let policy = next_policy(&log, &PolicyChanges::default()).expect("a policy");
+    let key = read_private_key(&log.join("operator-key.pem")).expect("the operator key");
+    let signed = sign_change(Change::Policy, policy.as_bytes(), &key).expect("a signature");
+    let access = WitnessAccess::default();
+    let done = apply(&log, None, &access, Change::Policy, signed.statement());
+    done.expect("the log takes a new entry");
+}
+
+/// SRV-909.
+#[test]
+fn a_directory_that_was_not_finished_is_called_that() {
+    let place = Directory::new();
+    let directory = place.path().join("try");
+    std::fs::create_dir(&directory).expect("a directory");
+    std::fs::write(directory.join("issuer.pem"), "a key").expect("a file");
+    let error = refused(&directory, free_port());
+    assert!(error.contains("Remove it, and start again"), "{error}");
+    assert!(error.ends_with("\nWhat to do: https://scitt-server.com/docs/errors/\n"), "{error}");
+    let file = place.path().join("file");
+    std::fs::write(&file, "mine").expect("a file");
+    assert!(!refused(&file, free_port()).contains("emove"));
 }

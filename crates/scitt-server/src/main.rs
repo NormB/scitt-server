@@ -8,11 +8,11 @@ mod signer_command;
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fmt::{Display, Formatter, Write as _};
-use std::fs::{DirBuilder, File};
+use std::fs::{DirBuilder, File, Permissions};
 use std::io::{Read as _, Write as _};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
-use std::num::NonZeroU32;
-use std::os::unix::fs::DirBuilderExt as _;
+use std::num::{NonZeroU32, NonZeroUsize};
+use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -44,6 +44,30 @@ const MISSING: &str = "\
 A log has no witnesses unless its policy names them (--witnesses): without \
 them nothing shows that everybody sees the same log. This version cannot remove \
 a statement.";
+
+const AFTER_INIT: &str = "\
+Example, a log with one issuer, whose key scitt-client keygen --out issuer.pem makes:
+  scitt-server init --data ./log --url https://log.example.com \\
+    --issuer https://issuer.example issuer.pem.pub
+
+The address, the name and the kind of keys stay for ever. Afterwards take operator-key.pem off
+this machine. Only to try it: scitt-server try ./try
+More: https://scitt-server.com/docs/first-statement/";
+
+const AFTER_SERVE: &str = "\
+Example, a service for others, with a certificate for its name:
+  scitt-server serve --data ./log --listen 0.0.0.0:443 \\
+    --tls-cert cert.pem --tls-key key.pem --metrics 127.0.0.1:9090
+
+SIGTERM or Ctrl-C ends it, and SIGHUP reads the certificates again.
+More: https://scitt-server.com/docs/server/ and https://scitt-server.com/docs/systemd/";
+
+const AFTER_BACKUP: &str = "\
+Example, for a timer that runs each night, with the copies of the last 7 runs:
+  scitt-server backup --data ./log --out ./backups --keep 7
+
+Keep a copy on another machine too, and the private keys once, in a place of their own.
+More: https://scitt-server.com/docs/backup/";
 
 /// Why a start without TLS is refused, and what to do. After it comes one of the
 /// two below.
@@ -94,6 +118,7 @@ enum Command {
         port: u16,
     },
     /// Make a new log: database, keys, and a policy that names the issuers.
+    #[command(after_help = AFTER_INIT)]
     Init {
         /// The directory of the log. It must be empty or not exist.
         #[arg(long)]
@@ -151,6 +176,7 @@ enum Command {
         witnesses: WitnessFile,
     },
     /// Run the service.
+    #[command(after_help = AFTER_SERVE)]
     Serve(ServeOptions),
     /// Check every entry of a log and its tree: the log in a directory without
     /// a network, or one that others run. The exit code is 0 for a good log, 3
@@ -169,13 +195,20 @@ enum Command {
     },
     /// Copy the log to a new directory while the service runs. The private
     /// keys are not in the copy.
+    #[command(after_help = AFTER_BACKUP)]
     Backup {
         /// The directory of the log.
         #[arg(long)]
         data: PathBuf,
-        /// The directory of the copy. It must be empty or not exist.
+        /// The directory of the copy. It must be empty or not exist. With --keep it
+        /// is the directory for all copies, and each gets a name by its time.
         #[arg(long)]
         out: PathBuf,
+        /// Check the new copy, and then delete the oldest ones, so that this many
+        /// are there. It deletes only copies that it made with --keep, and only if
+        /// the new one has all their entries.
+        #[arg(long, value_name = "N")]
+        keep: Option<NonZeroUsize>,
     },
     /// Keep a copy of a log, and check every entry on the way. Run it again
     /// for the entries that came since, for example with a timer. The exit code
@@ -945,6 +978,13 @@ static IS_READY: AtomicBool = AtomicBool::new(false);
 /// The line that says where the service listens.
 static LISTENING: OnceLock<String> = OnceLock::new();
 
+/// What the commands say of a log to try.
+const IS_TRIAL: &str = "This is a log to try. It proves nothing to others";
+
+/// The page that says what to do about an error. The site keeps the address: programs
+/// that are out print it.
+const HELP: &str = "https://scitt-server.com/docs/errors/";
+
 /// The issuer of a log to try.
 const TRIAL_ISSUER: &str = "https://issuer.example";
 
@@ -1069,7 +1109,7 @@ fn main() -> ExitCode {
         Command::Cert(CertCommand::Create { name, dir, days, algorithm }) => {
             create_certificate(&dir, &name, days, algorithm)
         }
-        Command::Backup { data, out } => backup(&data, &out),
+        Command::Backup { data, out, keep } => backup(&data, &out, keep),
         Command::Policy(PolicyCommand::Next { data, issuers, remove_issuer, witnesses }) => {
             next_policy(&data, &issuers, &remove_issuer, &witnesses)
         }
@@ -1096,7 +1136,7 @@ fn main() -> ExitCode {
     match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("scitt-server: {}", printable(&error.to_string()));
+            eprintln!("scitt-server: {}\nWhat to do: {HELP}", printable(&error.to_string()));
             match error.downcast_ref().map(scitt_server::Error::kind) {
                 Some(ErrorKind::EntriesLost) => ENTRIES_LOST.into(),
                 Some(ErrorKind::Fork) => FORK.into(),
@@ -1201,25 +1241,40 @@ fn init(
 /// A log with all that belongs to it in one directory, and the service for it.
 fn try_out(directory: &Path, port: u16) -> Outcome {
     let (log, tls) = (directory.join("log"), directory.join("tls"));
-    let is_new = directory.read_dir().map_or(true, |mut files| files.next().is_none());
-    if is_new {
-        make_trial(directory, &log, &tls, port)?;
+    let shown = directory.display();
+    let there = match directory.read_dir() {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        files => {
+            let names = files.and_then(|files| files.map(|file| Ok(file?.file_name())).collect());
+            names.map_err(|error| format!("{shown}: {error}"))?
+        }
+    };
+    if there.is_empty() {
+        make_trial(directory, &log, port)?;
+    } else if log.symlink_metadata().is_err() {
+        let is_ours = |name: &OsString| name == "issuer.pem" || name == "issuer.pem.pub";
+        let text = if there.iter().all(is_ours) {
+            "try was interrupted when it made this directory. Remove it, and start again"
+        } else {
+            "the directory is not empty, and try did not make it. Take a new one"
+        };
+        return Err(format!("{shown}: {text}").into());
     }
     let (name, url) = {
-        let service = Service::open(&log).map_err(|error| {
-            format!(
-                "{error}. If this command was interrupted when it made {}, remove that directory",
-                directory.display()
-            )
-        })?;
+        // As long as it is open, no other one runs with the certificates.
+        let service = Service::open(&log)?;
+        if !is_trial(service.name()) {
+            let text = "has a log that is not one to try. Take a new directory";
+            return Err(format!("{shown} {text}").into());
+        }
+        // New ones at each start, so that they are always good.
+        if tls.symlink_metadata().is_ok() {
+            std::fs::remove_dir_all(&tls).map_err(|error| format!("{}: {error}", tls.display()))?;
+        }
+        let names = ["localhost".to_owned()];
+        scitt_server::make_certificate(&tls, &names, 397, MadeCertificates::Both)?;
         (service.name().to_owned(), service.url().to_owned())
     };
-    if !is_trial(&name) {
-        let shown = directory.display();
-        return Err(
-            format!("{shown} has a log that is not one to try. Take a new directory").into()
-        );
-    }
 
     let place = in_a_shell(directory);
     let next = format!(
@@ -1267,7 +1322,7 @@ It runs until Ctrl-C. The same command starts it again."
 }
 
 /// Makes the directory of [`try_out`]. The log comes last.
-fn make_trial(directory: &Path, log: &Path, tls: &Path, port: u16) -> Outcome {
+fn make_trial(directory: &Path, log: &Path, port: u16) -> Outcome {
     let address = |port| SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     // Before the port is in the address of the log for ever.
     if let Err(error) = listen(address(port)) {
@@ -1275,11 +1330,12 @@ fn make_trial(directory: &Path, log: &Path, tls: &Path, port: u16) -> Outcome {
         let free = free.map(|free| format!(". This one is free: --port {}", free.port()));
         return Err((error + &free.unwrap_or_default()).into());
     }
-    if directory.symlink_metadata().is_err() {
-        let made = DirBuilder::new().mode(0o700).create(directory);
-        made.map_err(|error| format!("{}: {error}", directory.display()))?;
-    }
-    scitt_server::make_certificate(tls, &["localhost".to_owned()], 397, MadeCertificates::Both)?;
+    let made = if directory.is_dir() {
+        std::fs::set_permissions(directory, Permissions::from_mode(0o700))
+    } else {
+        DirBuilder::new().mode(0o700).create(directory)
+    };
+    made.map_err(|error| format!("{}: {error}", directory.display()))?;
     let key = scitt_server::make_key(&directory.join("issuer.pem"), KeyType::MlDsa65)?;
     let random = hex(&scitt::signer::random()?);
     // A UUID of version 4 (RFC 9562).
@@ -1594,9 +1650,24 @@ fn apply(change: Change, options: &ApplyOptions) -> Outcome {
     Ok(())
 }
 
-fn backup(data: &Path, out: &Path) -> Outcome {
-    scitt_server::backup(data, out)?;
-    say!("copied to {}; the private keys are not in the copy", out.display());
+fn backup(data: &Path, out: &Path, keep: Option<NonZeroUsize>) -> Outcome {
+    let done = match keep {
+        None => scitt_server::backup(data, out).map(|()| None)?,
+        Some(keep) => Some(scitt_server::backup_and_keep(data, out, keep)?),
+    };
+    let made = done.as_ref().map_or(out, |done| done.made());
+    say!("copied to {}; the private keys are not in the copy", made.display());
+    let Some(done) = done else { return Ok(()) };
+    for old in done.deleted() {
+        say!("deleted {}", old.display());
+    }
+    for left in done.left() {
+        eprintln!(
+            "LEFT ALONE: {} has other files too, cannot be read, or has entries that the new copy \
+             does not have. Look at it, and delete it yourself if you do not need it.",
+            left.display()
+        );
+    }
     Ok(())
 }
 
@@ -1828,10 +1899,13 @@ fn serve(options: &ServeOptions) -> Outcome {
         .quorum_limit(Duration::from_secs(options.quorum_warning.into()));
     let open = if options.check_all { Service::open_checked } else { Service::open_with_anchor };
     let service = open(&options.data, options.anchor.as_deref())?.witness_access(&access)?;
-    if is_trial(service.name()) {
+    let is_trial = is_trial(service.name());
+    if is_trial {
         check_trial(options)?;
+        // Nobody relies on its times, and it can rest for a long time.
+        service.confirm_clock()?;
     }
-    if options.confirm_clock {
+    if options.confirm_clock && !is_trial {
         let (time, is_needed) = service.confirm_clock()?;
         if is_needed {
             eprintln!(
@@ -2024,6 +2098,9 @@ fn follow(options: &FollowOptions) -> Result<bool, Box<dyn std::error::Error>> {
         out.flush()
     })?;
     eprintln!("the copy has {} entries, {} of them new", done.size(), done.size() - done.before());
+    if is_trial(&scitt_server::name_of(&options.data)?) {
+        eprintln!("{IS_TRIAL}");
+    }
     if !done.key_is_given() {
         warn_about_key(&log);
     }
@@ -2136,6 +2213,9 @@ fn export(data: &Path, out: &Path) -> Outcome {
         "{} has {size} entries. It holds nothing secret: any web server can serve it",
         out.display()
     );
+    if is_trial(&scitt_server::name_of(data)?) {
+        say!("{IS_TRIAL}");
+    }
     Ok(())
 }
 
@@ -2172,7 +2252,7 @@ fn verify(data: Option<&Path>, from: &VerifyFrom, checkpoints: &[PathBuf]) -> Ou
     };
     say!("ok: {}, {} entries", verified.name(), verified.size());
     if is_trial(verified.name()) {
-        say!("This is a log to try. It proves nothing to others");
+        say!("{IS_TRIAL}");
     }
     say!("checkpoints: {}, all signed by the log", verified.checkpoints());
     if let Some(newest) = verified.newest() {

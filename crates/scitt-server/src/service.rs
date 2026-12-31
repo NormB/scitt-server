@@ -659,23 +659,6 @@ impl Signed {
     }
 }
 
-/// Copies the log in `directory` into the new directory `to`, as it is at one
-/// moment. The service can run meanwhile. The private keys are not copied, and nor is
-/// the note of the service of what it compared: the first start of the copy compares
-/// every entry before it answers.
-///
-/// # Errors
-///
-/// [`Error`] if `to` is there and not empty, or if a file cannot be read or
-/// written.
-pub fn backup(directory: &Path, to: &Path) -> Result<(), Error> {
-    let db = store::open_to_read(&directory.join(files::DATABASE))?;
-    files::create_directory(to)?;
-    let copy = to.join(files::DATABASE);
-    store::copy(&db, &copy)?;
-    files::sync_directory(to)
-}
-
 /// Logs a change that [`sign_change`] made. It is in force from the next
 /// statement on. One that is in the log already is not logged again.
 ///

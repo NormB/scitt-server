@@ -14,6 +14,17 @@ an older, shorter form.
 - **`scitt-server`: `try DIRECTORY` makes a log to try and runs it, with one command.**
   - Effect: Key, certificate and log are in one new directory. It prints the commands to sign, register and check a first file.
   - Limit: It is for this machine only. The name of the log and each receipt say that it is one to try.
+- **`scitt-server`: `backup --keep N` keeps the last N copies and deletes older ones.**
+  - Was: Each copy needed a new directory, and nothing deleted one, so a timer could fill the disk.
+  - Effect: It names each copy by its time, checks it, and only then deletes.
+  - Do: Give a directory for all copies with `--out`.
+  - Limit: Copies of another log, with other files, or with entries that the new one lacks stay. It says which.
+- **`scitt-server`: the help of `init`, `serve` and `backup` has an example.**
+  - Effect: Each error that ends a command names the page that says what to do.
+- **`scitt-client`: `find --since N` shows what is new, for a timer.**
+  - Effect: `next_since` of the output is the number for the next run. Status 10 says that nothing new fits, 4 that entries are gone.
+  - Do: Look for your own name as issuer: an entry that you did not make means that somebody else has your key.
+  - Docs: [Entries of a log](crates/scitt-client/README.md#entries-of-a-log)
 - **`scitt-client`: `list` puts many files in one statement, each checked alone and removable.**
   - Effect: One entry for thousands of files. `list prove` writes the proof for one, and `verify --list-proof` checks it without a network.
   - Do: Keep the list: without it there are no new proofs. `list remove` takes a file out, and the others stay good.

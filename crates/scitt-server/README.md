@@ -82,7 +82,8 @@ scitt-server try ./first-log
 
 That makes a log for you alone, runs it on this machine, and says what to type next. Its
 name begins with `urn:scitt-server:try:`, so each of its receipts says that it proves nothing
-to others. It never becomes a real one: remove the directory when you are done.
+to others. It never becomes a real one: remove the directory when you are done. Started again
+after weeks, it goes on: it takes the clock for right, and makes new certificates each time.
 
 The same by hand, with each step on its own:
 
@@ -246,7 +247,7 @@ What to back up, to another machine:
 
 | What | How |
 |---|---|
-| The log | `docker exec scitt-log scitt-server backup --data log --out backup`, then copy `data/backup`. Each time to a new directory |
+| The log | `docker exec scitt-log scitt-server backup --data log --out backups --keep 7`, then copy `data/backups`. It checks the new copy and keeps the last 7 |
 | The private keys of the service | Once, and after each change of the keys: `receipt-key*.pem` and `checkpoint-key*.pem` in `data/log`. They are not in the copy that `backup` makes |
 | `operator-key.pem` | Once, when `init` has made it |
 | The directory `tls` | After each renewal, if you cannot get a new certificate |
@@ -370,7 +371,8 @@ size. It says how many older entries are left. Those are compared while the serv
 
 - A policy has at most 4 MiB, which is about 1,500 issuers with ML-DSA-65 keys.
 - One process serves one log. Start one for each log, behind a proxy that knows the hosts.
-- `backup` copies the whole log each time.
+- `backup` copies the whole log each time, and with `--keep` it reads all of the copy to
+  check it. The disk needs room for one copy more than you keep.
 
 ## Keys
 
