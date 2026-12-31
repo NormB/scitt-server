@@ -55,9 +55,8 @@ impl Refused {
         }
         // What was told a minute ago and did not come again is forgotten.
         counts.retain(|_, count| count.waiting > 0 || !count.told.is_some_and(is_over));
-        let due = counts
-            .iter_mut()
-            .filter(|(_, count)| count.waiting > 0 && count.told.is_none_or(is_over));
+        // The rest that was told a minute ago, or never, came again.
+        let due = counts.iter_mut().filter(|(_, count)| count.told.is_none_or(is_over));
         let told: Vec<String> = due
             .take(MAX_LINES - *lines)
             .map(|((issuer, _), count)| {

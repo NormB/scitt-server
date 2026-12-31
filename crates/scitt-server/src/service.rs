@@ -1335,9 +1335,9 @@ impl Service {
         };
         let (log, anchor) = (free(&self.directory), free(files::parent(&self.anchor)));
         let low = |free: Option<u64>, limit| free.is_some_and(|free| free < limit);
-        let too_low = low(log, self.min_free_disk)
-            || low(anchor, self.min_free_disk.min(MIN_FREE_ANCHOR_DISK));
-        Disks { log, anchor, too_low }
+        let log_too_low = low(log, self.min_free_disk);
+        let too_low = log_too_low || low(anchor, self.min_free_disk.min(MIN_FREE_ANCHOR_DISK));
+        Disks { log, anchor, log_too_low, too_low }
     }
 
     /// What the operator has to hear at the time `now` about the disks: when one is
@@ -1357,21 +1357,17 @@ impl Service {
                     .to_owned(),
             );
         }
-        let (what, path, free, limit) = match disks.log {
-            Some(free) if free < self.min_free_disk => {
-                ("the log", self.directory.as_path(), free, self.min_free_disk)
-            }
-            _ => {
-                let limit = self.min_free_disk.min(MIN_FREE_ANCHOR_DISK);
-                let free = disks.anchor.unwrap_or_default();
-                ("the anchor file", files::parent(&self.anchor), free, limit)
-            }
+        let (what, path, free, limit) = if disks.log_too_low {
+            ("the log", self.directory.as_path(), disks.log, self.min_free_disk)
+        } else {
+            let limit = self.min_free_disk.min(MIN_FREE_ANCHOR_DISK);
+            ("the anchor file", files::parent(&self.anchor), disks.anchor, limit)
         };
         Some(format!(
             "READ-ONLY: the disk of {what}, at {}, has {} KiB free, and {} KiB are needed. Make room, \
              and the log goes on by itself. Until then receipts are given, and nothing is registered.",
             path.display(),
-            free >> 10,
+            free.unwrap_or_default() >> 10,
             limit.div_ceil(1024)
         ))
     }
@@ -1817,6 +1813,8 @@ mod tests {
         let told = service.disk_news(start).unwrap_or_default();
         assert!(told.starts_with("READ-ONLY: the disk of the anchor file, at /proc, "), "{told}");
         assert!(told.contains(" has 0 KiB free, and 1 KiB are needed"), "{told}");
+        service.min_free_disk = 0;
+        assert!(!service.disks().too_low, "a full disk has what an operator without a limit wants");
         drop((service, anchor));
         std::fs::remove_dir_all(&directory).expect("the directory");
     }

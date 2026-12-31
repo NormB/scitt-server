@@ -168,7 +168,9 @@ impl Refusals {
 pub(crate) struct Disks {
     pub(crate) log: Option<u64>,
     pub(crate) anchor: Option<u64>,
-    /// One has less than the operator wants.
+    /// The disk of the log has less than the operator wants.
+    pub(crate) log_too_low: bool,
+    /// One of the two has.
     pub(crate) too_low: bool,
 }
 
