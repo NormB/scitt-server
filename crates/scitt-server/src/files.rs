@@ -23,6 +23,8 @@ pub(crate) const RESTORING: &str = "restore.sqlite";
 /// What a check beside the service found wrong. While the file is there, a start
 /// reads the whole log first.
 pub(crate) const DAMAGE: &str = "damage.txt";
+/// The last good time that a running service saw.
+pub(crate) const CLOCK: &str = "clock";
 pub(crate) const RECEIPT_KEY: &str = "receipt-key.pem";
 pub(crate) const CLASSICAL_RECEIPT_KEY: &str = "receipt-key-es256.pem";
 /// The keys whose receipts are good, those with ML-DSA only.

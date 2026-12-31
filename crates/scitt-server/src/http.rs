@@ -358,6 +358,7 @@ fn serve_site(site: impl Site, listener: TcpListener, options: Options) -> Resul
         let (config, loaded) = tls.load(&certificates)?;
         for one in &loaded {
             eprintln!("{}", one.describe());
+            one.warnings().for_each(|warning| eprintln!("{warning}"));
         }
         if let Some(warning) = tls::two_authorities(&loaded) {
             eprintln!("{warning}");
@@ -1135,7 +1136,31 @@ impl Site for Service {
                 }
             }
         };
-        tokio::join!(Self::follow_witnesses(shared), failures);
+        let read_only = async {
+            let mut seconds = tokio::time::interval(Duration::from_secs(1));
+            loop {
+                seconds.tick().await;
+                let shared = Arc::clone(shared);
+                // The first writes a file once an hour.
+                let watch = move || {
+                    shared.site.watch_clock();
+                    shared.site.watch_disks();
+                    shared.site.tell_refused();
+                };
+                let _ = tokio::task::spawn_blocking(watch).await;
+            }
+        };
+        let warnings = async {
+            let time = time_between_warnings();
+            let mut again = interval_at(tokio::time::Instant::now() + time, time);
+            loop {
+                again.tick().await;
+                if let Ok(Some(warning)) = shared.site.clock_warning() {
+                    eprintln!("{warning}");
+                }
+            }
+        };
+        tokio::join!(Self::follow_witnesses(shared), failures, read_only, warnings);
     }
 
     async fn route(shared: Arc<Shared<Self>>, request: Request<Incoming>) -> Answer {

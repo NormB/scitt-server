@@ -278,7 +278,18 @@ fn lines_of_claims(members: &Members) -> Vec<String> {
     }];
     let named = ["issuer", "subject", "entry", "location", "receipt", "statement"];
     lines.extend(named.iter().filter_map(|name| Some(format!("{name}: {}", text(name)?))));
+    if let Some(key) = members.get("issuer_key") {
+        lines.push(format!("issuer key: {}", key_for_people(key)));
+    }
+    if let Some(service) = members.get("service") {
+        lines.extend(lines_of_service("", service));
+    }
     let several = list("receipts").len() > 1;
+    for receipt in list("receipts").iter().filter(|receipt| receipt["result"] == "registered") {
+        let number = &receipt["number"];
+        let start = if several { format!("receipt {number}: ") } else { String::new() };
+        lines.extend(lines_of_service(&start, &receipt["service"]));
+    }
     for (name, title) in [("proven", "Proven:"), ("not_proven", "Not proven:")] {
         let claims = list(name);
         if !claims.is_empty() {
@@ -293,6 +304,25 @@ fn lines_of_claims(members: &Members) -> Vec<String> {
         }
     }
     lines
+}
+
+/// The service that signed a receipt, its time and its key.
+fn lines_of_service(start: &str, service: &Value) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(name) = service["name"].as_str() {
+        lines.push(format!("{start}service: {name}"));
+    }
+    if let Some(time) = service["registered_at"].as_u64() {
+        let time = utc(time);
+        lines.push(format!("{start}registered at: {time}, by the clock of the service"));
+    }
+    lines.push(format!("{start}service key: {}", key_for_people(&service["key"])));
+    lines
+}
+
+fn key_for_people(key: &Value) -> String {
+    let text = |name: &str| key[name].as_str().unwrap_or_default();
+    format!("{} ({})", text("thumbprint"), text("type"))
 }
 
 /// What a search found, an entry on each line, the newest first.
@@ -327,7 +357,7 @@ fn lines_of_matches(members: &Members, matches: &[Value]) -> Vec<String> {
 }
 
 /// A time in seconds since 1970, by the calendar.
-fn utc(time: u64) -> String {
+pub(crate) fn utc(time: u64) -> String {
     // The days since 0000-03-01, so that a leap day is the last one of a year.
     let (days, seconds) = (time / 86_400 + 719_468, time % 86_400);
     let (era, day) = (days / 146_097, days % 146_097);

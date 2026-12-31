@@ -674,6 +674,17 @@ pub(crate) fn signing_algorithm(key: &PublicKey) -> Result<Algorithm, Failure> {
     })
 }
 
+/// Whether a content type has the parameter of a list of files, `scitt-list`, however
+/// it is written.
+fn is_of_a_list(content_type: &str) -> bool {
+    let mut parameters = content_type.split(';').skip(1);
+    parameters.any(|parameter| {
+        let name = parameter.split('=').next().unwrap_or_default();
+        let name = name.trim_matches(|c: char| c.is_whitespace() || c == '"');
+        name.eq_ignore_ascii_case("scitt-list")
+    })
+}
+
 /// A statement about `digest`, of now, without the key of the issuer.
 pub(crate) fn draft_about(
     issuer: &str,
@@ -681,6 +692,11 @@ pub(crate) fn draft_about(
     digest: &GivenDigest,
     content_type: Option<&str>,
 ) -> Result<Draft, Failure> {
+    if content_type.is_some_and(is_of_a_list) {
+        let message = "the content type with scitt-list is kept for lists of files, from 0.5.0 \
+                       on: no other file is signed with it";
+        return Err(Failure::new(Exit::Input, "content-type", message));
+    }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     let draft = Draft::hash_envelope(issuer, subject, digest.hash, &digest.bytes)
         .map_err(|error| Failure::input("the statement", error))?
@@ -897,11 +913,13 @@ impl Asked {
                 .with("location", registered.location())
         })?;
 
-        let mut warnings = self.warnings.clone();
-        warnings.extend(states.and_then(|found| found.not_named(&receipt.key().thumbprint())));
+        let not_named = states.and_then(|found| found.not_named(&receipt.key().thumbprint()));
+        let warnings = self.warnings.iter().copied().chain(not_named).map(str::to_owned);
+        let mut warnings: Vec<String> = warnings.collect();
         let mut claims = Claims::default();
         claims.not_proven("issuer-signature", "Not checked here: verify does it.");
         let registration = Registration::from(&receipt);
+        warnings.extend(receipts::clock_warning(registration.registered_at));
         claims.registered(&registration, Some(statement.subject()));
         claims.key_state(states, receipt.key());
         claims.signed(Part::Receipt, receipt.algorithm());
@@ -1042,6 +1060,7 @@ fn verify(options: &Verify) -> Result<Members, Failure> {
                 found.service.states.as_ref()?.not_named(&found.registration.key.thumbprint())
             });
             warnings.extend(not_named.map(str::to_owned));
+            warnings.extend(receipts::clock_warning(receipt.registered_at()));
         }
         if let Some(proven) = &proven {
             warnings.extend(proven.warnings().map(str::to_owned));
@@ -1102,7 +1121,7 @@ pub(crate) struct Findings<'a> {
     /// checked.
     pub(crate) proven: Option<Proven<'a>>,
     pub(crate) claims: Claims,
-    /// The certificates of the issuer, if they were checked.
+    /// The key of the issuer, and its certificates, if they were checked.
     pub(crate) certificates: Members,
     pub(crate) ended: Result<(), Failure>,
 }
@@ -1116,12 +1135,10 @@ impl<'a> Question<'a> {
         let checked: Vec<Checked<'a>> = self.sources.iter().map(check).collect();
         // Certificates have to be valid when the statement was registered.
         let registered = checked.iter().filter_map(Checked::registered_at).min();
+        let out = &mut certificates;
         let signed = match self.conforming {
-            Ok(statement) => {
-                let out = &mut certificates;
-                self.issuer.check(statement, registered, allowed, &mut claims, out)
-            }
-            Err(_) => self.issuer.check_cose(self.statement, allowed, &mut claims),
+            Ok(statement) => self.issuer.check(statement, registered, allowed, &mut claims, out),
+            Err(_) => self.issuer.check_cose(self.statement, allowed, &mut claims, out),
         };
         let signed = signed.and_then(|signed| check_statement(&self, &signed, &mut claims));
         if let Err(failure) = signed {

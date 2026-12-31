@@ -261,7 +261,7 @@ fn the_operator_reads_why_a_client_is_refused() {
         ("the option is on already", true, kx_group::X25519, any, TLS_13, false),
     ];
     let post_quantum = if cfg!(feature = "aws-lc") {
-        "TLS 1.3 with X25519MLKEM768, secp256r1MLKEM768, secp384r1MLKEM1024"
+        "TLS 1.3 with X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024"
     } else {
         for allowed in [false, true] {
             let group = kx_group::SECP256R1MLKEM768;
@@ -447,6 +447,10 @@ fn wrong_files_stop_the_start() {
     mode(&files.path().join("key.pem"), 0o600);
     std::fs::copy(other.path().join("key.pem"), files.path().join("key.pem")).expect("a copy");
     assert!(error(files.path()).contains("cert.pem"), "the key of another certificate");
+    std::fs::copy(files.path().join("cert.pem"), files.path().join("key.pem")).expect("a copy");
+    mode(&files.path().join("key.pem"), 0o600);
+    let told = error(files.path());
+    assert!(told.contains("no private key in it"), "a certificate in place of the key: {told}");
     std::fs::write(files.path().join("cert.pem"), "").expect("a file");
     assert!(error(files.path()).contains("cert.pem"), "no certificate");
 }

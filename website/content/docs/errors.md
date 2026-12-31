@@ -444,6 +444,7 @@ Nothing was sent. A file or an option breaks a rule:
 | `proof`, `critical` | A part of the statement or the receipt breaks a rule that the message names. Get the file again |
 | `claim-length`, `claim-character`, `header-length`, `certificates` | `sign` wrote nothing: a name is too long or has a control character, or there are too many certificates |
 | `personal-subject` | `sign` wrote nothing: the subject looks like a telephone number, an email address or a SIP address. Take one that [says nothing about a person](@/docs/personal-data.md#what-to-keep-out). From version 0.3 on, which also has `--allow-personal-subject` |
+| `content-type` | `sign` wrote nothing: `scitt-list` in a content type is kept for lists of files, from version 0.5 on. Give the file another content type. From version 0.4.1 on |
 | `entry` | The address of `--resume` is not one of an entry: `/entries/` and 64 characters |
 | `limit` | A file, a name or a list is longer than allowed. The message says how much is allowed |
 | `unsupported` | The file uses something that this version does not know |

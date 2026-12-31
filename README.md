@@ -98,7 +98,7 @@ It is meant for any project that signs statements.
 
 | Part | Today |
 |---|---|
-| Interface | `POST /entries`, `GET /entries/{id}` and the keys, after [draft-ietf-scitt-scrapi-11](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11) |
+| Interface | `POST /entries`, `GET /entries/{id}` and the keys, of [RFC 10103](https://www.rfc-editor.org/rfc/rfc10103.html) |
 | Receipts | COSE receipts ([RFC 9942](https://www.rfc-editor.org/rfc/rfc9942.html)) with ML-DSA-65 or ML-DSA-87, and with ES256 for clients that ask for it |
 | Log | A Merkle tree ([RFC 9162](https://www.rfc-editor.org/rfc/rfc9162.html)), with a signed checkpoint for each commit |
 | Reading it | Everybody can read the whole log: tiles and checkpoints in the formats of [C2SP](https://c2sp.org/), statements with their times |
@@ -108,7 +108,7 @@ It is meant for any project that signs statements.
 | Old copies | An anchor file outside the log shows a start from an old backup; the service then registers nothing |
 | Network | TLS 1.3, only with a post-quantum key exchange (ML-KEM) |
 | Operation | Backup while it runs, a check of the whole log offline, numbers for Prometheus |
-| Other services | [`scitt-conformance`](crates/scitt-conformance/README.md) tests any service against RFC 10103, the final text of SCRAPI, which waits for its publication |
+| Other services | [`scitt-conformance`](crates/scitt-conformance/README.md) tests any service against RFC 10103, the SCITT Reference APIs (SCRAPI) |
 | Cryptography | AWS-LC, or OpenSSL 3.5 or later, chosen when building. Nothing is validated under FIPS 140-3 |
 
 ## Install

@@ -727,8 +727,11 @@ impl Policy {
         if has_chain {
             return roots.check(statement, key, time).map(Some);
         }
-        let key =
-            key.ok_or_else(|| Refusal::rejected("key: the issuer has no key with this kid"))?;
+        let key = key.ok_or_else(|| {
+            Refusal::rejected(
+                "key: the issuer has no key with this kid: it is the thumbprint of the key, RFC 9679",
+            )
+        })?;
         let _verified = statement.verify(key).map_err(|error| roots::refusal(&error))?;
         Ok(None)
     }

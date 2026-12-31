@@ -121,6 +121,14 @@ their kind. ML-DSA in TLS has no RFC yet: the
 numbers are those of
 [draft-ietf-tls-mldsa](https://datatracker.ietf.org/doc/draft-ietf-tls-mldsa/).
 
+One pair of files can also have both, as `cert create` of
+[sipnab](https://github.com/NormB/sipnab) and
+[vcon-server](https://github.com/NormB/vcon-server) writes them: each certificate
+followed by those that vouch for it, and both keys in the other file. If the file of
+certificates has one without a key, or that of keys one without a certificate, the start
+says so with `CERTIFICATE WITHOUT A KEY` or `KEY WITHOUT A CERTIFICATE`, and goes on
+without it. The first certificate needs its key.
+
 **To add a certificate with ML-DSA to a running service**, take these steps in this
 order. Every client that offers ML-DSA gets the new certificate at once, for example
 `scitt-client` from 0.2.0 on or `curl` with OpenSSL 3.5. If it does not trust the
@@ -175,10 +183,10 @@ distribution.
 beside it a list of its crates (SBOM, CycloneDX):
 
 ```sh
-gh release download scitt-server-v0.4.0 --repo NormB/scitt-server
+gh release download scitt-server-v0.4.1 --repo NormB/scitt-server
 sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf "scitt-server-0.4.0-$(uname -m)-unknown-linux-musl.tar.gz"
-sudo install "scitt-server-0.4.0-$(uname -m)-unknown-linux-musl/scitt-server" /usr/local/bin/
+tar -xzf "scitt-server-0.4.1-$(uname -m)-unknown-linux-musl.tar.gz"
+sudo install "scitt-server-0.4.1-$(uname -m)-unknown-linux-musl/scitt-server" /usr/local/bin/
 ```
 
 [Checking a release](https://github.com/NormB/scitt-server/blob/main/RELEASING.md#checking-a-release)
@@ -189,7 +197,7 @@ authorities, but no shell. It runs as the user 65532, or as the one that you nam
 directory `tls` has the certificate of the service and its key:
 
 ```sh
-IMAGE=ghcr.io/normb/scitt-server:0.4.0
+IMAGE=ghcr.io/normb/scitt-server:0.4.1
 mkdir data
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/data:/var/lib/scitt-server" \
   -v "$PWD/issuer.pem.pub:/issuer.pub:ro" "$IMAGE" \
@@ -260,7 +268,7 @@ sudo -u scitt-witness scitt-server witness init --data /var/lib/scitt-witness/st
 
 | Part | What there is | Documentation |
 |---|---|---|
-| Interface | The resources of [draft-ietf-scitt-scrapi-11](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11), and errors as problem details of [RFC 9290](https://www.rfc-editor.org/rfc/rfc9290.html) | [HTTP interface](https://scitt-server.com/docs/http-api/), and for programs [OpenAPI](https://github.com/NormB/scitt-server/blob/main/contract/openapi.json) |
+| Interface | The resources of [RFC 10103](https://www.rfc-editor.org/rfc/rfc10103.html), and errors as problem details of [RFC 9290](https://www.rfc-editor.org/rfc/rfc9290.html) | [HTTP interface](https://scitt-server.com/docs/http-api/), and for programs [OpenAPI](https://github.com/NormB/scitt-server/blob/main/contract/openapi.json) |
 | Hashes only | A statement with content, or with a header that could hold some, is refused | [Policy and issuers](https://scitt-server.com/docs/policy/) |
 | Policy | Who may register is an entry of the log. The operator signs each change with a key that the service does not have | [Policy and issuers](https://scitt-server.com/docs/policy/) |
 | Issuers by certificate | The policy can name a root in place of a key | [Certificates of issuers](#certificates-of-issuers) |
@@ -309,6 +317,23 @@ measurements, the machine, the commands and what limits each number.
 | `--max-connections` | 4096 | Connections at a time; more clients wait. The service raises its own limit of open files for them, as far as the system lets it, and says so if that is too low |
 | `--max-waiting` | 4096 | Requests that use the log or wait for it. One more gets 503. Registrations have three quarters of these places at most |
 | `--check-all` | Off | Compare every entry before the service starts |
+| `--confirm-clock` | Off | Take the clock of this machine for right, after you have looked at it |
+
+**The clock.** The time of an entry never goes back, so one entry with a year that is too
+late would give every later one that year too. While the clock is more than 31 days ahead
+of the last good time that the log knows, nothing is registered: a new statement gets 503,
+and receipts are given as before. The journal has a line with `READ-ONLY` and both times.
+If the clock is wrong, put it right, and the service goes on by itself. If it is right,
+because the service was switched off for that long, start it once with `--confirm-clock`,
+and leave that out afterwards: with it, every start takes the clock for right. If the clock
+was more than 31 days behind for a time, the right one needs `--confirm-clock` too.
+A log that is quiet while the service runs needs nothing: the file `clock` in its directory
+says each hour that the clock was good. The first start after an update from 0.4.0 or older
+has no such file. It takes the clock for right once, up to the end of 2036, and says with
+`CLOCK TAKEN` which time that is. Look whether it is right. A log whose private key for
+checkpoints is not here in the usual form, and a backup, do not say which version kept
+them: after 31 quiet days they need `--confirm-clock` at that start. An error of less than 31 days
+is not found, nor are several such steps one after the other, so use a time service.
 
 **A start** compares the newest 65,536 entries, so it takes about as long for a log of any
 size. It says how many older entries are left. Those are compared while the service runs:

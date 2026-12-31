@@ -110,7 +110,7 @@ the log, and says nothing any more.
 `scitt-server` records nothing and stores no recording. If you register statements about
 recordings or transcripts, the rules for recording and keeping them hold for you as they
 do without a log. [Recording and data-protection law](https://vcon-server.com/docs/recording-law/),
-a page of `vcon-server`, lists them by jurisdiction.
+a page of `vcon-server`, lists them by jurisdiction. [Captures and vCons](@/docs/captures.md) has the commands.
 
 ## Next
 

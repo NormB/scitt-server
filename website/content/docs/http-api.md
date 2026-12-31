@@ -8,7 +8,7 @@ group = "reference"
 +++
 
 Use this page to talk to a service without `scitt-client`: from `curl`, from another language, or through a
-gateway. The bodies are in COSE and CBOR, which are binary formats. **`curl` checks nothing**: to know that a
+gateway. [Register from your own program](@/docs/your-program.md) shows how to make a statement. The bodies are in COSE and CBOR, which are binary formats. **`curl` checks nothing**: to know that a
 receipt is good, use [`scitt-client verify`](@/docs/client.md#scitt-client-verify) or the
 [library](@/docs/library.md).
 
@@ -86,7 +86,7 @@ localhost:8443/tlog/1
 ## All addresses
 
 The first four are those of
-[draft-ietf-scitt-scrapi-11](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11).
+[RFC 10103](https://www.rfc-editor.org/rfc/rfc10103.html), the SCITT Reference APIs.
 The others are read-only additions, for those who check the whole log.
 
 | Request | Answer |

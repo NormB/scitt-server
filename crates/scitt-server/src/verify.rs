@@ -10,10 +10,11 @@ use scitt::checkpoint::{KeyLine, SignedCheckpoint};
 use scitt::statement::Statement;
 use scitt::tree::{Hash, MAX_SIZE, leaf_hash};
 
+use crate::clock::Ahead;
 use crate::policy::{self, Rules};
 use crate::store::Entry;
 use crate::tiles::Check;
-use crate::{Error, ErrorKind, checkpoint, files, store};
+use crate::{Error, ErrorKind, checkpoint, files, service, store};
 
 /// The most entries that are checked at once, and about the most bytes.
 const PART_LEN: u64 = 8192;
@@ -28,6 +29,8 @@ pub struct Verified {
     pub(crate) checkpoints: u64,
     pub(crate) classical: BTreeMap<String, u64>,
     pub(crate) newest: Option<NewestCheckpoint>,
+    /// The first entry that is ahead of the clock, and how many there are.
+    pub(crate) ahead: Option<(u64, u64)>,
 }
 
 /// What the newest checkpoint of a log says beside its size and its root.
@@ -73,6 +76,14 @@ impl Verified {
     #[must_use]
     pub const fn newest(&self) -> Option<&NewestCheckpoint> {
         self.newest.as_ref()
+    }
+
+    /// The number of the first entry whose time is more than an hour ahead of the
+    /// clock of this machine, and how many there are. The log is not damaged then:
+    /// that clock is wrong, or the one of the log was.
+    #[must_use]
+    pub const fn ahead_of_clock(&self) -> Option<(u64, u64)> {
+        self.ahead
     }
 
     /// The number of checkpoints that the log has, each signed and of the
@@ -160,8 +171,15 @@ fn check_entries(db: &Connection, known: &[Vec<u8>]) -> Result<Verified, Error> 
     roots.compare(signed.transpose()?)?;
 
     let mut classical = BTreeMap::new();
+    let mut ahead = Ahead::of(service::now()?);
+    for entry in [policy, keys] {
+        ahead.add(entry.index, entry.time);
+    }
     let mut next = parts.next()?;
     while let Some(part) = next {
+        for entry in &part.entries {
+            ahead.add(entry.index, entry.time);
+        }
         if part.is_own {
             let entry = &part.entries[0];
             let index = roots.check.size();
@@ -216,6 +234,7 @@ fn check_entries(db: &Connection, known: &[Vec<u8>]) -> Result<Verified, Error> 
         checkpoints: roots.checkpoints,
         classical,
         newest: None,
+        ahead: ahead.found,
     })
 }
 

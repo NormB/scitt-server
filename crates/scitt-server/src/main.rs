@@ -126,6 +126,10 @@ enum Command {
         /// This version cannot remove any: the option keeps the way open.
         #[arg(long)]
         allow_removal: bool,
+        /// Take the clock of this machine for right, after you have looked at it.
+        /// No log is made otherwise if it is more than ten years after this program.
+        #[arg(long)]
+        confirm_clock: bool,
         #[command(flatten)]
         issuers: Issuers,
         #[command(flatten)]
@@ -413,6 +417,12 @@ struct ServeOptions {
     /// runs, and it stops if one is wrong.
     #[arg(long)]
     check_all: bool,
+    /// Take the clock of this machine for right, after you have looked at it. While
+    /// it is more than 31 days ahead of the last good time that the log knows,
+    /// nothing is registered otherwise. Once is enough: leave it out at the next
+    /// start.
+    #[arg(long)]
+    confirm_clock: bool,
     #[command(flatten)]
     witnesses: WitnessConnection,
     /// Send a checkpoint to a witness of the policy at most once in this time.
@@ -590,6 +600,8 @@ struct Doors {
     /// classical key. Every client that offers ML-DSA gets that one, and any other
     /// the classical one. So give the clients the authority of the one with ML-DSA
     /// (their --ca) before the service gets it: without that they cannot connect.
+    /// One file can also have both, each followed by those between it and its root,
+    /// if the file of --tls-key has both keys.
     #[arg(long, value_name = "FILE", requires = "tls_key")]
     tls_cert: Vec<PathBuf>,
     /// A PEM file with the private key of the certificate. With two certificates,
@@ -990,6 +1002,7 @@ fn main() -> ExitCode {
             classical_receipt_key,
             classical_checkpoint_key,
             allow_removal,
+            confirm_clock,
             issuers,
             witnesses,
         } => {
@@ -1002,6 +1015,9 @@ fn main() -> ExitCode {
             }
             if classical_checkpoint_key {
                 setup = setup.classical_checkpoint_key();
+            }
+            if confirm_clock {
+                setup = setup.confirm_clock();
             }
             if allow_removal {
                 setup = setup.allow_removal();
@@ -1123,6 +1139,11 @@ fn init(
     }
     say!("log:         {}", service.name());
     say!("receipt key: {}", hex(&service.receipt_key().thumbprint()));
+    say!("first entry: {}, by the clock of this machine", service.newest_time());
+    say!(
+        "If that time is wrong, remove {data} and the anchor file, and make the log again: no \
+         time can be changed later."
+    );
     say!("Give {data}/receipt-public-key.pem to those who check receipts,");
     say!("{data}/operator-public-key.pem too, to check which keys were withdrawn, and");
     say!("{data}/checkpoint-public-keys.txt to those who follow the log.");
@@ -1647,6 +1668,20 @@ fn serve(options: &ServeOptions) -> Outcome {
         .quorum_limit(Duration::from_secs(options.quorum_warning.into()));
     let open = if options.check_all { Service::open_checked } else { Service::open_with_anchor };
     let service = open(&options.data, options.anchor.as_deref())?.witness_access(&access)?;
+    if options.confirm_clock {
+        let (time, is_needed) = service.confirm_clock()?;
+        if is_needed {
+            eprintln!(
+                "CLOCK CONFIRMED: {time} is taken for the right time, however long the log was \
+                 silent. Leave --confirm-clock out at the next start."
+            );
+        } else {
+            eprintln!(
+                "NOT NEEDED: --confirm-clock: the log takes the time {time} without it. Leave it \
+                 out: with it, every start takes the clock for right, also a wrong one."
+            );
+        }
+    }
     if let Some(why) = service.read_only().filter(|_| !service.waits_for_witnesses()) {
         eprintln!("READ-ONLY: {why}. {}", service.what_read_only_means());
     }
@@ -1659,12 +1694,8 @@ fn serve(options: &ServeOptions) -> Outcome {
             service.url()
         );
     }
-    let behind = service.clock_behind()?;
-    if behind > 300 {
-        eprintln!(
-            "CLOCK: the newest entry is {behind} seconds ahead of the clock of this machine. New \
-             entries get its time until the clock has passed it."
-        );
+    if let Some(warning) = service.clock_warning()? {
+        eprintln!("{warning}");
     }
     let service = service.min_free_disk(u64::from(options.min_free_disk) << 20);
     say!("log:         {}, {} entries", service.name(), service.size()?);
@@ -1994,6 +2025,12 @@ fn verify(data: Option<&Path>, from: &VerifyFrom, checkpoints: &[PathBuf]) -> Ou
             ),
             None => say!("quorum: the policy asks for none"),
         }
+    }
+    if let Some((first, entries)) = verified.ahead_of_clock() {
+        say!(
+            "TIMES: {entries} entries from number {first} on are more than an hour ahead of the \
+             clock of this machine. One of the two is wrong"
+        );
     }
     let mut all = true;
     for (issuer, entries) in verified.classical() {

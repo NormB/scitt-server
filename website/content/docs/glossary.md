@@ -202,7 +202,8 @@ file as JSON.
 
 ### SCRAPI
 
-The standard for the HTTP addresses of a service, such as `POST /entries`. The
+The standard for the HTTP addresses of a service, such as `POST /entries`:
+[RFC 10103](https://www.rfc-editor.org/rfc/rfc10103.html), the *SCITT Reference APIs*. The
 [HTTP interface](@/docs/http-api.md) lists them.
 
 ### C2SP

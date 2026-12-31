@@ -22,6 +22,7 @@ use tokio::sync::Notify;
 
 use crate::batch::{Place, Writer};
 use crate::checkpoint::{self, Role, Signer};
+use crate::clock::{self, Clock};
 use crate::cosigners::{Cosigners, WitnessAccess};
 use crate::files::{self, PrivateKeys, WriteLock};
 use crate::http::KeySet;
@@ -31,11 +32,12 @@ use crate::policy::{
 };
 use crate::rates::{ClientLimits, Rates, Reserved};
 use crate::reader::{Readers, State};
+use crate::refused::Refused;
 use crate::scan::{self, Background, Checked, Rest};
 use crate::state::{Known, Seal};
 use crate::store::{self, Entry, EntryProof, Maker, New, SharedStore, Standing, Store};
 use crate::tiles::Request;
-use crate::{Error, ErrorKind, Refusal, RegisterError};
+use crate::{Error, ErrorKind, Refusal, RegisterError, certificate};
 
 const CONFIRMED: &str = "the log is confirmed: there is nothing to override";
 
@@ -64,6 +66,7 @@ pub struct Setup {
     witnesses: Option<String>,
     http: bool,
     receipt_after_quorum: bool,
+    confirmed_clock: bool,
 }
 
 impl Setup {
@@ -86,7 +89,16 @@ impl Setup {
             witnesses: None,
             http: false,
             receipt_after_quorum: false,
+            confirmed_clock: false,
         }
+    }
+
+    /// Takes the clock of this machine for right, because the operator has looked
+    /// at it. Without this no log is made more than ten years after this program.
+    #[must_use]
+    pub const fn confirm_clock(mut self) -> Self {
+        self.confirmed_clock = true;
+        self
     }
 
     /// Signs receipts, and the statements of the operator, with this algorithm:
@@ -267,6 +279,7 @@ pub fn init(directory: &Path, setup: &Setup) -> Result<(), Error> {
         operators.push(key.clone());
     }
     let time = now()?;
+    clock::check_first(time, setup.confirmed_clock)?;
     let own = |json| -> Result<Entry, Error> {
         let bytes = policy::write_own(name, &origin, time, json, &operator, algorithm)?;
         let (id, statement) = policy::registered(&store::read_stored(&bytes)?);
@@ -357,6 +370,12 @@ pub(crate) fn now() -> Result<u64, Error> {
     let time = SystemTime::now().duration_since(UNIX_EPOCH);
     let wrong = |_| Error::of(ErrorKind::Unreadable, "the clock is before 1970");
     Ok(time.map_err(wrong)?.as_secs())
+}
+
+/// Nothing is registered at such a time. The operator hears more than the client.
+fn far_ahead() -> Refusal {
+    let detail = "read-only: the clock of the service is wrong, or it was not used for long";
+    Refusal::read_only(detail)
 }
 
 /// The public keys of the operators in the policy in force. Whoever checks
@@ -606,14 +625,16 @@ impl KeyChanges {
 ///
 /// # Errors
 ///
-/// [`Error`] if it is not a `change` that this version supports, or if there is
-/// no signature that verifies.
+/// [`Error`] if it is not a `change` that this version supports, if the clock is from
+/// before this version, or if there is no signature that verifies.
 pub fn sign_change(
     change: Change,
     json: &[u8],
     operator: &(impl signer::Signer<Error: Display> + ?Sized),
 ) -> Result<Signed, Error> {
-    let (statement, summary) = policy::sign(change, json, operator, now()?)?;
+    let time = now()?;
+    clock::check_first(time, true)?;
+    let (statement, summary) = policy::sign(change, json, operator, time)?;
     Ok(Signed { statement, summary })
 }
 
@@ -719,6 +740,11 @@ pub fn apply(
             }
         }
     }
+    let is_from_before = log.store.is_from_before_clock();
+    let clock = Clock::new(directory, log.store.numbers(), is_from_before, Box::new(now));
+    let now = clock.now()?;
+    clock.check(now).map_err(|far| Error::new(format!("the log is read-only: {far}")))?;
+    clock::check_signed(statement.issued_at(), now)?;
     let next = log.rules.check(&statement, || {
         let State { size, root } = log.store.published().get()?;
         Ok((size, root))
@@ -737,9 +763,17 @@ pub fn apply(
         log.store.override_anchor(&log.anchor)?;
     }
     let index = log.store.size();
-    let time = log.store.not_before(now()?);
+    let time = log.store.not_before(now);
     let entry = Entry { index, id, time, statement: form, classical: false };
     log.store.append(&[entry], Maker::Own, &signer)?;
+    if let Some(message) = clock.taken() {
+        eprintln!("{message}");
+        // The entry is there, and has the time. If this is not stored, the next start
+        // takes the clock again.
+        if let Err(error) = log.store.knows_clock() {
+            eprintln!("scitt-server: CLOCK: {error}");
+        }
+    }
     log.rules.take(index, id, next);
     log.write_public_keys(directory).map_err(|error| {
         let place = format!("the change is in the log as entry {index}, do the same again");
@@ -911,8 +945,12 @@ pub struct Service {
     pub(crate) numbers: Arc<LogNumbers>,
     directory: PathBuf,
     min_free_disk: u64,
+    clock: Arc<Clock>,
     /// When the operator was last told that a checkpoint is missing.
     last_damage_notice: Mutex<Option<Instant>>,
+    /// Whether the operator was last told that a disk is almost full, and when.
+    disk_notice: Mutex<(bool, Option<Instant>)>,
+    refused: Refused,
     /// Only a service that is offered over HTTP has limits.
     rates: Option<Rates>,
     pub(crate) anchor: PathBuf,
@@ -1038,7 +1076,17 @@ impl Service {
             Arc::clone(&published),
             rules.policy.receipt_after_quorum(),
         );
+        let is_from_before = store.is_from_before_clock();
         let store = Arc::new(SharedStore::new(store));
+        let clock = Clock::new(directory, Arc::clone(&numbers), is_from_before, Box::new(now));
+        let clock = Arc::new(clock);
+        let of_writer = Arc::clone(&clock);
+        // It can have jumped while a statement waited.
+        let time = move || {
+            let now = of_writer.now()?;
+            of_writer.check(now).map_err(|_| far_ahead())?;
+            Ok(now)
+        };
         let background = (!rest.is_empty()).then(|| {
             let (directory, name) = (directory.to_owned(), rules.policy.name().to_owned());
             let log = Checked { directory, name, store: Arc::clone(&store) };
@@ -1051,7 +1099,7 @@ impl Service {
             grown: Notify::new(),
             url,
             numbers,
-            writer: Writer::start(Arc::clone(&store), signer, now)?,
+            writer: Writer::start(Arc::clone(&store), signer, time)?,
             store,
             _background: background.transpose()?,
             readers,
@@ -1061,7 +1109,10 @@ impl Service {
             key_set,
             directory: directory.to_owned(),
             min_free_disk: MIN_FREE_DISK,
+            clock,
             last_damage_notice: Mutex::new(None),
+            disk_notice: Mutex::default(),
+            refused: Refused::default(),
             rates: None,
             _lock: lock,
         })
@@ -1163,6 +1214,56 @@ impl Service {
         Ok(self.numbers.ahead_of(now()?))
     }
 
+    /// What the operator has to hear if the newest entry is ahead of the clock.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`clock_behind`](Self::clock_behind).
+    pub fn clock_warning(&self) -> Result<Option<String>, Error> {
+        Ok(clock::behind_warning(self.clock_behind()?))
+    }
+
+    /// The time of the newest entry, for people.
+    #[must_use]
+    pub fn newest_time(&self) -> String {
+        certificate::utc(self.numbers.not_before(0))
+    }
+
+    /// Takes the clock of this machine for right, because the operator has looked
+    /// at it. Without this nothing is registered while the clock is more than 31
+    /// days ahead of the last good time that the log knows: that of the newest
+    /// entry, or the one that [`serve`](crate::serve) writes down once an hour.
+    /// Once is enough. Returns the time, for people, and whether the log needed that.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] if the clock is from before this version, or if the time cannot be
+    /// written into the directory of the log.
+    pub fn confirm_clock(&self) -> Result<(String, bool), Error> {
+        let (time, is_needed) = self.clock.confirm()?;
+        self.store.lock()?.knows_clock()?;
+        Ok((certificate::utc(time), is_needed))
+    }
+
+    /// Tells the operator if the clock ends the registration, or lets it go on.
+    pub(crate) fn watch_clock(&self) {
+        let watched = self.clock.watch();
+        let is_written = watched.is_ok();
+        match watched {
+            Ok(None) => {}
+            Ok(Some(message)) => eprintln!("{message}"),
+            Err(error) => eprintln!("scitt-server: CLOCK: {error}"),
+        }
+        if let Some(message) = self.clock.taken() {
+            eprintln!("{message}");
+            // Without the file the next start has to take the clock again.
+            let stored = || self.store.lock().and_then(|mut store| store.knows_clock());
+            if is_written && let Err(error) = stored() {
+                eprintln!("scitt-server: CLOCK: {error}");
+            }
+        }
+    }
+
     /// Whether the policy in force takes statements of the issuer `name`.
     #[must_use]
     pub fn has_issuer(&self, name: &str) -> bool {
@@ -1234,9 +1335,64 @@ impl Service {
         };
         let (log, anchor) = (free(&self.directory), free(files::parent(&self.anchor)));
         let low = |free: Option<u64>, limit| free.is_some_and(|free| free < limit);
-        let too_low = low(log, self.min_free_disk)
-            || low(anchor, self.min_free_disk.min(MIN_FREE_ANCHOR_DISK));
-        Disks { log, anchor, too_low }
+        let log_too_low = low(log, self.min_free_disk);
+        let too_low = log_too_low || low(anchor, self.min_free_disk.min(MIN_FREE_ANCHOR_DISK));
+        Disks { log, anchor, log_too_low, too_low }
+    }
+
+    /// What the operator has to hear at the time `now` about the disks: when one is
+    /// almost full, and when there is room again. A disk at the limit can go up and
+    /// down, so it is at most one line a minute.
+    fn disk_news(&self, now: Instant) -> Option<String> {
+        let disks = self.disks();
+        let mut notice = self.disk_notice.lock().ok()?;
+        let is_soon = |last: Instant| now.duration_since(last) < Duration::from_secs(60);
+        if disks.too_low == notice.0 || notice.1.is_some_and(is_soon) {
+            return None;
+        }
+        *notice = (disks.too_low, Some(now));
+        if !disks.too_low {
+            return Some(
+                "READ-ONLY ended: the disks of the log and of its anchor file have room again."
+                    .to_owned(),
+            );
+        }
+        let (what, path, free, limit) = if disks.log_too_low {
+            ("the log", self.directory.as_path(), disks.log, self.min_free_disk)
+        } else {
+            let limit = self.min_free_disk.min(MIN_FREE_ANCHOR_DISK);
+            ("the anchor file", files::parent(&self.anchor), disks.anchor, limit)
+        };
+        Some(format!(
+            "READ-ONLY: the disk of {what}, at {}, has {} KiB free, and {} KiB are needed. Make room, \
+             and the log goes on by itself. Until then receipts are given, and nothing is registered.",
+            path.display(),
+            free.unwrap_or_default() >> 10,
+            limit.div_ceil(1024)
+        ))
+    }
+
+    /// Tells the operator what the disks do to the registration.
+    pub(crate) fn watch_disks(&self) {
+        if let Some(message) = self.disk_news(Instant::now()) {
+            eprintln!("{message}");
+        }
+    }
+
+    /// The refusal of a statement in the name of `issuer`. The operator hears of it if
+    /// the policy has that issuer: another name can be anything.
+    fn refuse(&self, issuer: &str, refusal: Refusal) -> RegisterError {
+        if self.has_issuer(issuer) {
+            self.refused.add(issuer, &refusal);
+        }
+        refusal.into()
+    }
+
+    /// Tells the operator whose statements were refused, and why.
+    pub(crate) fn tell_refused(&self) {
+        for line in self.refused.take(Instant::now()) {
+            eprintln!("{line}");
+        }
     }
 
     /// The numbers for the operator, while `queue` requests use the log.
@@ -1261,7 +1417,9 @@ impl Service {
             Standing::Unasked(Some(_)) | Standing::Unconfirmed(_) => true,
             Standing::Contradicted(_) => !by_witness,
         };
-        let now = Now { time: now().unwrap_or(0), queue, disks, unconfirmed };
+        let time = now().unwrap_or(0);
+        let far_ahead = self.clock.check(time).is_err();
+        let now = Now { time, queue, disks, unconfirmed, far_ahead };
         let rates = self.rates().map(Rates::numbers);
         metrics::text(&self.numbers, counts, rates, now, witnesses.as_ref())
     }
@@ -1298,24 +1456,34 @@ impl Service {
     ) -> Result<Admitted, RegisterError> {
         let statement = Statement::read(statement).map_err(Refusal::from)?;
         let (id, form) = policy::registered(&statement);
-        let time = self.numbers.not_before(now()?);
+        let now = self.clock.now()?;
+        let is_far_ahead = self.clock.check(now).is_err();
+        let time = self.numbers.not_before(now);
         let certificates = match self.rules.policy.check(&statement, time) {
             Ok(certificates) => certificates,
             Err(refusal) => {
                 // The service's own statements do not pass, but are in the log. And
                 // what is in the log stays there when its certificates expire.
-                let can_be_there = self.rules.policy.is_own(&statement)
-                    || refusal.word() == Category::CertificateTime.as_str();
+                let is_time = refusal.word() == Category::CertificateTime.as_str();
+                let can_be_there = self.rules.policy.is_own(&statement) || is_time;
                 if can_be_there && let Some(known) = self.registered(&id, &self.key)? {
                     return Ok(Admitted::Known(known));
                 }
-                return Err(refusal.into());
+                // Not the certificate is wrong then, but the clock.
+                if is_time && is_far_ahead {
+                    return Err(far_ahead().into());
+                }
+                return Err(self.refuse(statement.issuer(), refusal));
             }
         };
+        if is_far_ahead {
+            let known = self.registered(&id, &self.key)?;
+            return known.map(Admitted::Known).ok_or_else(|| far_ahead().into());
+        }
         self.standing()?.check()?;
         if self.disks().too_low {
             let detail = "read-only: the disk of the log or of its anchor file is almost full";
-            return Err(Refusal::new(503, "Service Unavailable", detail).into());
+            return Err(Refusal::read_only(detail).into());
         }
         // After the signature, because everybody can send a statement in the name
         // of an issuer. One that is in the log takes nothing from the issuer.
@@ -1324,7 +1492,8 @@ impl Service {
                 return Ok(Admitted::Known(known));
             }
             let reserved = rates.reserve(statement.issuer(), &id);
-            Some(reserved.map_err(|over| rates.refuse_issuer(over))?)
+            let refuse = |over| self.refuse(statement.issuer(), rates.refuse_issuer(over));
+            Some(reserved.map_err(refuse)?)
         } else {
             None
         };
@@ -1606,7 +1775,11 @@ mod tests {
             let found = rustix::fs::statvfs(path).expect("a file system");
             found.f_bavail.saturating_mul(found.f_frsize)
         };
-        let mut disks = [data, "/dev/shm".into()].map(|path| (free(&path), path));
+        // scripts/before-pr.sh puts the log in memory too.
+        let device = |path: &Path| path.metadata().expect("a directory").dev();
+        let others = ["/dev/shm", "/var/tmp"].map(PathBuf::from);
+        let other = others.into_iter().find(|other| device(other) != device(&data));
+        let mut disks = [data, other.expect("another disk")].map(|path| (free(&path), path));
         disks.sort();
         let [(less, small), (more, large)] = disks;
         assert!(less > MIN_FREE_ANCHOR_DISK, "this test needs {small:?} with some space");
@@ -1617,6 +1790,31 @@ mod tests {
         service.directory = small;
         service.anchor = large.join("log.anchor");
         assert!(service.disks().too_low, "the log needs all of its limit");
+
+        // The operator hears of the beginning and of the end, and not more often
+        // than once a minute.
+        let start = Instant::now();
+        let mut news = |limit, seconds| {
+            service.min_free_disk = limit;
+            service.disk_news(start + Duration::from_secs(seconds)).unwrap_or_default()
+        };
+        assert_eq!(news(1, 0), "", "nothing to tell");
+        let told = news(u64::MAX, 1);
+        assert!(told.starts_with("READ-ONLY: the disk of the log, at "), "{told}");
+        assert!(told.contains(" 18014398509481984 KiB are needed"), "{told}");
+        assert_eq!(news(u64::MAX, 100), "", "it is told already");
+        assert!(news(1, 100).starts_with("READ-ONLY ended: "));
+        assert_eq!(news(u64::MAX, 159), "", "too soon");
+        assert_eq!(news(1, 159), "", "it went by");
+        assert!(news(u64::MAX, 160).starts_with("READ-ONLY: "));
+        service.anchor = "/proc/log.anchor".into();
+        service.disk_notice = Mutex::default();
+        service.min_free_disk = 1;
+        let told = service.disk_news(start).unwrap_or_default();
+        assert!(told.starts_with("READ-ONLY: the disk of the anchor file, at /proc, "), "{told}");
+        assert!(told.contains(" has 0 KiB free, and 1 KiB are needed"), "{told}");
+        service.min_free_disk = 0;
+        assert!(!service.disks().too_low, "a full disk has what an operator without a limit wants");
         drop((service, anchor));
         std::fs::remove_dir_all(&directory).expect("the directory");
     }

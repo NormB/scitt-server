@@ -732,6 +732,7 @@ fn the_program_says_what_it_is() {
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert!(text.contains("operator-key.pem"), "{text}");
+    assert!(text.contains("first entry: 20") && text.contains(" UTC, by the clock"), "{text}");
     let warnings = String::from_utf8_lossy(&output.stderr);
     assert!(warnings.contains("same file system"), "the default is beside the log: {warnings}");
     for (name, expected) in [("", 0o700), ("receipt-key.pem", 0o600), ("operator-key.pem", 0o600)] {

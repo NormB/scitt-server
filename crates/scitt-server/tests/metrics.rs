@@ -4,6 +4,7 @@
 
 mod common;
 
+use common::signed_again::{entries, sign_again};
 use common::{ISSUER, Log, Server, program, send};
 use scitt::key::Algorithm;
 
@@ -130,7 +131,67 @@ fn a_clock_behind_the_log_is_reported() {
     assert!((3900.0..=4000.0).contains(&behind), "{text}");
     drop(server);
     let errors = std::fs::read_to_string(&errors).expect("the output");
-    assert!(errors.contains("CLOCK: the newest entry"), "{errors}");
+    let told = errors.matches("CLOCK: the newest entry").count();
+    assert_eq!(told, 1, "at the start, and again a day later: {errors}");
+    assert!(errors.contains("From version 0.5.0 on"), "more than an hour: {errors}");
+    let told = program().args(["verify", "--data"]).arg(log.path()).output().expect("it runs");
+    let said = String::from_utf8_lossy(&told.stdout);
+    assert!(told.status.success(), "it is not damaged: {said}");
+    assert!(said.contains("TIMES: 2 entries from number 1 on are more than an hour"), "{said}");
+
+    // The same for somebody who sees only what is public.
+    let files = log.beside("export");
+    scitt_server::export(log.path(), &files).expect("an export");
+    let mut all = entries(&files);
+    all[2].0 = ahead + 1000;
+    sign_again(&log, &files, &all, ahead + 1000);
+    let from = scitt_server::PublicLog::new(files.to_str().expect("a text"));
+    let found = scitt_server::verify_public(&from, &[]).expect("a good log");
+    assert_eq!(found.ahead_of_clock(), Some((1, 2)));
+}
+
+/// The operator hears of it as long as it lasts.
+#[test]
+fn a_clock_behind_the_log_is_told_again_and_again() {
+    let log = Log::new(Algorithm::MlDsa65);
+    let db = rusqlite::Connection::open(log.database()).expect("the database");
+    db.execute("UPDATE entry SET time = time + 4000", []).expect("another time");
+    drop(db);
+    let mut command = program();
+    command.args(["serve", "--plain-http", "--listen", "127.0.0.1:0", "--data"]).arg(log.path());
+    command.env("SCITT_SERVER_TEST_WARN_MS", "100");
+    let errors = log.beside("errors");
+    let file = std::fs::File::create(&errors).expect("a file");
+    let _server = Server::run_with(command, file.into()).expect("it starts");
+    let said = || std::fs::read_to_string(&errors).expect("the output");
+    let count = || said().matches("CLOCK: the newest entry").count();
+    common::witness::wait_until("the third warning", || count() >= 3);
+}
+
+/// SRV-317: the operator reads which partner is refused and why, and no name that
+/// the policy does not have.
+#[test]
+fn the_operator_hears_of_refusals_of_a_known_issuer() {
+    let log = Log::new(Algorithm::MlDsa65);
+    let mut command = program();
+    command.args(["serve", "--plain-http", "--listen", "127.0.0.1:0", "--data"]).arg(log.path());
+    let errors = log.beside("errors");
+    let file = std::fs::File::create(&errors).expect("a file");
+    let server = Server::run_with(command, file.into()).expect("it starts");
+    let stranger = scitt::signer::SigningKey::generate(scitt::key::KeyType::MlDsa65);
+    let stranger = stranger.expect("a key");
+    let sent = |issuer| {
+        let draft = common::draft(issuer, "urn:secret").key(stranger.public_key());
+        server.post(&common::sign(&stranger, draft)).word()
+    };
+    assert_eq!(sent("https://unknown.example"), "issuer");
+    assert_eq!(sent(ISSUER), "key");
+    let said = || std::fs::read_to_string(&errors).expect("the output");
+    common::witness::wait_until("the operator hears of it", || said().contains("REFUSED: "));
+    let (said, name) = (said(), format!("REFUSED: 1 statement in the name of {ISSUER:?}. "));
+    assert!(said.contains(&name), "{said}");
+    assert!(said.contains("The reason: key: ") && said.contains("RFC 9679"), "{said}");
+    assert!(!said.contains("unknown.example") && !said.contains("urn:secret"), "{said}");
 }
 
 /// SRV-307.
@@ -143,7 +204,17 @@ fn with_little_free_disk_the_log_is_read_only() {
     let location = reply.header("location").expect("a location").to_owned();
     drop(server);
     // 4 PiB.
-    let server = start(&log, &["--min-free-disk", &u32::MAX.to_string()]);
+    let mut command = program();
+    command.args(["serve", "--plain-http", "--listen", "127.0.0.1:0"]);
+    command.args(["--metrics", "127.0.0.1:0", "--data"]).arg(log.path());
+    command.args(["--min-free-disk", &u32::MAX.to_string()]);
+    let errors = log.beside("errors");
+    let file = std::fs::File::create(&errors).expect("a file");
+    let server = Server::run_with(command, file.into()).expect("it starts");
+    common::witness::wait_until("the operator hears why", || {
+        let told = std::fs::read_to_string(&errors).expect("the output");
+        told.contains("\nREAD-ONLY: the disk of the log, at ")
+    });
     let reply = server.post(&log.statement("urn:example:2"));
     assert_eq!((reply.status, reply.word().as_str()), (503, "read-only"), "a new statement");
     assert!(reply.header("retry-after").is_some(), "later");

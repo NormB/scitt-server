@@ -77,6 +77,15 @@ const STRICT: Offer = Offer { classical: false, ..NEW };
 
 /// Gets the start page, and says which certificate the service showed.
 fn shown(address: SocketAddr, ca: &Path, offer: Offer) -> std::io::Result<CertificateDer<'static>> {
+    Ok(shown_chain(address, ca, offer)?.swap_remove(0))
+}
+
+/// The same, with the certificates after it.
+fn shown_chain(
+    address: SocketAddr,
+    ca: &Path,
+    offer: Offer,
+) -> std::io::Result<Vec<CertificateDer<'static>>> {
     let mut provider = aws_lc_rs::default_provider();
     let taken = &mut provider.signature_verification_algorithms;
     let is_taken = |(scheme, _): &&(SignatureScheme, _)| {
@@ -105,7 +114,7 @@ fn shown(address: SocketAddr, ca: &Path, offer: Offer) -> std::io::Result<Certif
     let mut answer = String::new();
     stream.read_to_string(&mut answer)?;
     assert!(answer.starts_with("HTTP/1.1 200 OK"), "{answer}");
-    Ok(stream.conn.peer_certificates().expect("a certificate")[0].clone())
+    Ok(stream.conn.peer_certificates().expect("a certificate").to_vec())
 }
 
 fn read((certificate, _): &Pair) -> CertificateDer<'static> {
@@ -440,5 +449,140 @@ fn plain_http_is_told_only_where_it_is() {
         let errors = command.output().expect("it ends").stderr;
         let errors = String::from_utf8_lossy(&errors);
         assert_eq!(errors.contains("PLAIN HTTP TO A LOG"), is_http, "{place}: {errors}");
+    }
+}
+
+const WITHOUT_KEY: &str = "CERTIFICATE WITHOUT A KEY: ";
+
+/// Writes the files one after the other into a new one with the permissions of a key.
+fn join(files: &[&Path], to: &Path) {
+    let read = |file: &&Path| std::fs::read(file).expect("a file");
+    std::fs::write(to, files.iter().map(read).collect::<Vec<_>>().concat()).expect("a file");
+    mode(to, 0o600);
+}
+
+/// SRV-425: both pairs in one pair of files, in any order of the certificates and of
+/// the keys.
+#[test]
+fn one_file_can_have_both_certificates() {
+    let log = Log::new(Algorithm::MlDsa65);
+    let files = log.beside("tls");
+    make(&files, MadeCertificates::Both);
+    let ca = files.join("ca.pem");
+    let (old, new) = (classical(&files), ml_dsa(&files));
+    let one = (files.join("one-cert.pem"), files.join("one-key.pem"));
+    for (certificates, keys) in [
+        ([&*old.0, &*new.0], [&*old.1, &*new.1]),
+        ([&*new.0, &*old.0], [&*old.1, &*new.1]),
+        ([&*old.0, &*new.0], [&*new.1, &*old.1]),
+    ] {
+        join(&certificates, &one.0);
+        join(&keys, &one.1);
+        let server = start(&log, std::slice::from_ref(&one));
+        assert_eq!(shown(server.address, &ca, NEW).ok(), Some(read(&new)));
+        assert_eq!(shown(server.address, &ca, OLD).ok(), Some(read(&old)));
+        for kind in ["ml-dsa", "classical"] {
+            assert!(metric(&server, &of_kind("end_timestamp_seconds", kind)) > 0.0, "{kind}");
+        }
+    }
+}
+
+/// SRV-425: a certificate and the one that vouches for it are one chain, and stay so
+/// beside another one.
+#[test]
+fn a_chain_in_the_file_stays_a_chain() {
+    let log = Log::new(Algorithm::MlDsa65);
+    let files = log.beside("tls");
+    make(&files, MadeCertificates::Both);
+    let ca = files.join("ca.pem");
+    let (old, new) = (classical(&files), ml_dsa(&files));
+    let text = std::fs::read_to_string(&ca).expect("the authorities");
+    let end = "-----END CERTIFICATE-----\n";
+    let authorities: Vec<_> = text.split_inclusive(end).collect();
+    let [old_ca, new_ca] = [("old-ca", 0), ("new-ca", 1)].map(|(name, number)| {
+        std::fs::write(files.join(name), authorities[number]).expect("a file");
+        files.join(name)
+    });
+    let one = (files.join("one-cert.pem"), files.join("one-key.pem"));
+    let all = |file: &Path| -> Vec<CertificateDer<'static>> {
+        let found = CertificateDer::pem_file_iter(file).expect("a file");
+        found.map(|one| one.expect("a certificate")).collect()
+    };
+
+    join(&[&old.0, &old_ca], &one.0);
+    join(&[&old.1], &one.1);
+    let server = start(&log, std::slice::from_ref(&one));
+    let chain = shown_chain(server.address, &ca, NEW).expect("an answer");
+    assert_eq!(chain, all(&one.0), "one key, and one chain");
+    assert!(!said(&log).contains(WITHOUT_KEY), "it vouches for the first: {}", said(&log));
+    drop(server);
+
+    // Two certificates and one key: the start says which one is not served.
+    join(&[&old.0, &old_ca, &new.0], &one.0);
+    let server = start(&log, std::slice::from_ref(&one));
+    wait_until("the warning", || said(&log).contains(WITHOUT_KEY));
+    assert_eq!(shown(server.address, &ca, NEW).ok(), Some(read(&old)));
+    assert!(shown(server.address, &ca, STRICT).is_err(), "the other one is not served");
+    drop(server);
+
+    join(&[&old.0, &old_ca, &new.0, &new_ca], &one.0);
+    join(&[&new.1, &old.1], &one.1);
+    let server = start(&log, std::slice::from_ref(&one));
+    let [first, second] = [OLD, NEW].map(|offer| shown_chain(server.address, &ca, offer));
+    let every = all(&one.0);
+    assert_eq!(first.expect("an answer"), every[..2]);
+    assert_eq!(second.expect("an answer"), every[2..]);
+    assert!(!said(&log).contains(WITHOUT_KEY), "{}", said(&log));
+}
+
+const UNUSED_KEY: &str = "KEY WITHOUT A CERTIFICATE: ";
+
+/// SRV-425: before 0.4.1 the first key was used and the others ignored, so more keys
+/// than certificates stop no start.
+#[test]
+fn a_key_that_is_not_used_is_told() {
+    let log = Log::new(Algorithm::MlDsa65);
+    let (files, other) = (log.beside("tls"), log.beside("other"));
+    make(&files, MadeCertificates::Both);
+    make(&other, MadeCertificates::Both);
+    let ca = files.join("ca.pem");
+    let (old, new) = (classical(&files), ml_dsa(&files));
+    let (old_too, new_too) = (classical(&other), ml_dsa(&other));
+    let one = (files.join("one-cert.pem"), files.join("one-key.pem"));
+    let damaged = files.join("damaged");
+    let label = "PRIVATE KEY";
+    let text = format!("-----BEGIN {label}-----\nMAA=\n-----END {label}-----\n");
+    std::fs::write(&damaged, text).expect("a file");
+    for (certificates, keys, has_new, without_key) in [
+        (vec![&*old.0], vec![&*old.1, &*new.1], false, false),
+        (vec![&*old.0], vec![&*new.1, &*old.1], false, false),
+        (vec![&*old.0], vec![&*old.1, &*damaged], false, false),
+        (vec![&*old.0, &*new.0], vec![&*old.1, &*new_too.1], false, true),
+        (vec![&*old.0, &*new.0], vec![&*old.1, &*old.1, &*new.1], true, false),
+        (vec![&*old.0, &*old_too.0], vec![&*old.1, &*old_too.1], false, true),
+    ] {
+        join(&certificates, &one.0);
+        join(&keys, &one.1);
+        let server = start(&log, std::slice::from_ref(&one));
+        wait_until("the warning", || said(&log).contains(UNUSED_KEY));
+        assert_eq!(shown(server.address, &ca, OLD).ok(), Some(read(&old)));
+        assert_eq!(shown(server.address, &ca, STRICT).is_ok(), has_new);
+        let said = said(&log);
+        assert_eq!(said.contains(WITHOUT_KEY), without_key, "{said}");
+        assert!(said.contains("does not use 1 of the private keys"), "{said}");
+        assert!(!said.contains("BEGIN"), "no key in a message");
+    }
+
+    for (certificates, keys) in [
+        (vec![&*ca, &*old.0, &*new.0], vec![&*old.1, &*new.1]),
+        (vec![&*old.0], vec![&*old_too.1, &*new.1]),
+        (vec![&*old.0], vec![&*damaged, &*damaged]),
+    ] {
+        join(&certificates, &one.0);
+        join(&keys, &one.1);
+        let output = command(&log, std::slice::from_ref(&one)).output().expect("it ends");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success() && error.contains("a second --tls-cert"), "{error}");
+        assert!(!error.contains("BEGIN"), "no key in a message");
     }
 }

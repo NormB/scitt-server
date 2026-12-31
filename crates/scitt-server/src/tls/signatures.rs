@@ -135,29 +135,102 @@ impl ResolvesServerCert for Certificates {
     }
 }
 
-/// Reads the private key of the certificate `chain`, and checks that it is.
+/// Reads the private keys in `pem`, and gives each its certificates of `chain`. With
+/// one key all of `chain` is for it. With several, the certificate of a key starts a
+/// chain, which goes on until that of the next key. The second number is that of the
+/// keys which are for no certificate, or for another one of the same [`Kind`]: a start
+/// goes on without them.
 pub(super) fn certified(
-    chain: Vec<CertificateDer<'static>>,
+    mut chain: Vec<CertificateDer<'static>>,
     pem: &str,
     provider: &CryptoProvider,
+) -> Result<(Vec<(Kind, CertifiedKey)>, usize), String> {
+    let blocks = private_keys(pem);
+    if blocks.len() < 2 {
+        let (kind, key) = read_key(pem, provider)?;
+        return certified_with(chain, kind, key).map(|one| (vec![one], 0));
+    }
+    let mut starts: Vec<(usize, Kind, Arc<dyn SigningKey>)> = Vec::with_capacity(blocks.len());
+    for block in &blocks {
+        let Ok((kind, key)) = read_key(block, provider) else { continue };
+        let is_its_own = |one: &CertificateDer<'static>| {
+            CertifiedKey::new(vec![one.clone()], Arc::clone(&key)).keys_match().is_ok()
+        };
+        if let Some(start) = chain.iter().position(is_its_own) {
+            starts.push((start, kind, key));
+        }
+    }
+    starts.sort_by_key(|(start, ..)| *start);
+    let mut kinds = Vec::with_capacity(Kind::ALL.len());
+    starts.retain(|(_, kind, _)| {
+        let is_first = !kinds.contains(kind);
+        kinds.push(*kind);
+        is_first
+    });
+    if starts.first().is_none_or(|(start, ..)| *start != 0) {
+        return Err(not_a_pair(blocks.len()));
+    }
+    let unused = blocks.len() - starts.len();
+    let mut found = Vec::with_capacity(starts.len());
+    for (start, kind, key) in starts.into_iter().rev() {
+        found.push(certified_with(chain.split_off(start), kind, key)?);
+    }
+    Ok((found, unused))
+}
+
+fn not_a_pair(keys: usize) -> String {
+    format!(
+        "none of its {keys} private keys is for the first certificate. Put a certificate with a \
+         key first and those that vouch for it after it, or give each certificate and its key \
+         files of their own, with a second --tls-cert and --tls-key"
+    )
+}
+
+/// The PEM blocks of private keys, as rustls knows them. A block without an end is
+/// one too.
+fn private_keys(pem: &str) -> Vec<&str> {
+    const BEGIN: &str = "-----BEGIN ";
+    let mut found = Vec::new();
+    let mut rest = pem;
+    while let Some(start) = rest.find(BEGIN) {
+        rest = &rest[start..];
+        let label = rest[BEGIN.len()..].split("-----").next().unwrap_or_default();
+        let end = format!("-----END {label}-----");
+        let len = rest.find(&end).map_or(rest.len(), |start| start + end.len());
+        let (block, after) = rest.split_at(len);
+        if matches!(label, "PRIVATE KEY" | "EC PRIVATE KEY" | "RSA PRIVATE KEY") {
+            found.push(block);
+        }
+        rest = after;
+    }
+    found
+}
+
+fn read_key(pem: &str, provider: &CryptoProvider) -> Result<(Kind, Arc<dyn SigningKey>), String> {
+    if let Some(key) = MlDsaKey::read(pem) {
+        return Ok((Kind::MlDsa, Arc::new(key)));
+    }
+    let key = PrivateKeyDer::from_pem_slice(pem.as_bytes()).map_err(|error| {
+        let problem = match error {
+            pem::Error::NoItemsFound => Problem::NoPrivateKey,
+            _ => Problem::Unreadable,
+        };
+        problem.as_str()
+    })?;
+    let key = provider
+        .key_provider
+        .load_private_key(key)
+        .map_err(|_| "no private key that TLS can use")?;
+    let is_ml_dsa = key.choose_scheme(&ML_DSA).is_some();
+    Ok((if is_ml_dsa { Kind::MlDsa } else { Kind::Classical }, key))
+}
+
+/// Checks that the first certificate of `chain` is that of `key`.
+fn certified_with(
+    chain: Vec<CertificateDer<'static>>,
+    kind: Kind,
+    key: Arc<dyn SigningKey>,
 ) -> Result<(Kind, CertifiedKey), String> {
-    let (kind, key) = if let Some(key) = MlDsaKey::read(pem) {
-        (Kind::MlDsa, Arc::new(key) as Arc<dyn SigningKey>)
-    } else {
-        let key = PrivateKeyDer::from_pem_slice(pem.as_bytes()).map_err(|error| {
-            let problem = match error {
-                pem::Error::NoItemsFound => Problem::NoPrivateKey,
-                _ => Problem::Unreadable,
-            };
-            problem.as_str()
-        })?;
-        let key = provider
-            .key_provider
-            .load_private_key(key)
-            .map_err(|_| "no private key that TLS can use")?;
-        let is_ml_dsa = key.choose_scheme(&ML_DSA).is_some();
-        (if is_ml_dsa { Kind::MlDsa } else { Kind::Classical }, key)
-    };
     let certified = CertifiedKey::new(chain, key);
     match certified.keys_match() {
         // Of some keys the library does not say the public one.
@@ -211,5 +284,24 @@ impl Signer for MlDsaKey {
 
     fn scheme(&self) -> SignatureScheme {
         self.scheme
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::private_keys;
+
+    #[test]
+    fn only_private_keys_are_counted_as_such() {
+        let block = |label: &str| format!("-----BEGIN {label}-----\nAA==\n-----END {label}-----");
+        let (one, other) = (block("PRIVATE KEY"), block("EC PRIVATE KEY"));
+        // `openssl ecparam -genkey` writes the parameters of the curve first.
+        let curve = format!("{}\n{other}\n", block("EC PARAMETERS"));
+        assert_eq!(private_keys(&curve), [&other]);
+        let both = format!("a word\n{one}\n{}\n{other}", block("CERTIFICATE"));
+        assert_eq!(private_keys(&both), [&one, &other]);
+        let cut = format!("{one}\n{}", &other[..30]);
+        assert_eq!(private_keys(&cut), [&one[..], &other[..30]], "it is damaged, not absent");
+        assert!(private_keys("").is_empty() && private_keys("-----BEGIN ").is_empty());
     }
 }

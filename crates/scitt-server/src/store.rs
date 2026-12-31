@@ -173,7 +173,13 @@ impl Standing {
             return Ok(());
         }
         let detail = "read-only: nothing confirms that this is the newest state of the log";
-        Err(Refusal::new(503, "Service Unavailable", detail))
+        // The witnesses answer in seconds.
+        let is_soon = matches!(self, Self::Unasked(_));
+        Err(if is_soon {
+            Refusal::new(503, "Service Unavailable", detail)
+        } else {
+            Refusal::read_only(detail)
+        })
     }
 }
 
@@ -336,9 +342,13 @@ impl Store {
     /// because nothing else says that the list of the statements of the service,
     /// and so the policy, is whole.
     pub(crate) fn begin(&mut self, seal: Option<Seal>, name: &str) -> Result<Known, Error> {
-        let (kept, known) = Kept::read(&self.db, seal, name, self.state(), self.last_time)?;
+        let (mut kept, known) = Kept::read(&self.db, seal, name, self.state(), self.last_time)?;
         self.is_restored_unknown =
             known != Known::Record && kept.has_key() && has_format_7(&self.db)?;
+        // Without a record nobody knows which version it was, but for the oldest format.
+        if known != Known::Record && has_format_7(&self.db)? {
+            kept.set_progress(Progress { knows_clock: true, ..kept.progress() });
+        }
         self.kept = Some(kept);
         Ok(known)
     }
@@ -405,6 +415,19 @@ impl Store {
         self.numbers.set_checked(left * HASHES, classical);
         self.numbers.set_complete_check(progress.complete);
         Ok(Rest { tiles: left, size, is_above_left, is_late: false, anchors: Vec::new() })
+    }
+
+    /// Whether a version kept this log that wrote down no good time of its clock.
+    pub(crate) fn is_from_before_clock(&self) -> bool {
+        self.kept.as_ref().is_some_and(|kept| !kept.progress().knows_clock)
+    }
+
+    /// From now on this log has a good time to compare with.
+    pub(crate) fn knows_clock(&mut self) -> Result<(), Error> {
+        self.usable()?;
+        let Some(kept) = &mut self.kept else { return Ok(()) };
+        kept.set_progress(Progress { knows_clock: true, ..kept.progress() });
+        self.write_record()
     }
 
     /// The check has come to this: only the tiles before `left` wait, or nothing.

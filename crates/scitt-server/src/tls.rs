@@ -35,19 +35,61 @@ pub(crate) struct Loaded {
     kind: Kind,
     /// Whether it and those after it are signed with ML-DSA.
     is_ml_dsa_signed: bool,
-    /// Who signed the last one in the file, if that can be read.
+    /// Who signed the last one of the chain, if that can be read.
     issuer: Option<certificate::Name>,
+    /// Whose the certificates are that vouch for no other one, and have no key.
+    without_key: Vec<String>,
+    /// The file of keys, and how many in it are not used.
+    unused_keys: Option<(PathBuf, usize)>,
 }
 
 impl Loaded {
     fn new(kind: Kind, file: &Path, chain: &[CertificateDer<'_>]) -> Self {
+        let names = |one: &CertificateDer<'_>| certificate::issuer_and_subject(one);
+        // One that signed itself needs no other.
+        let needed = chain.iter().filter_map(names).filter(|(issuer, subject)| issuer != subject);
+        let needed: Vec<_> = needed.map(|(issuer, _)| issuer).collect();
+        let (mut path, mut without_key) = (Vec::with_capacity(chain.len()), Vec::new());
+        for (index, one) in chain.iter().enumerate() {
+            match names(one) {
+                Some((_, subject)) if index > 0 && !needed.contains(&subject) => {
+                    without_key.push(subject.text);
+                }
+                _ => path.push(one),
+            }
+        }
         Self {
             file: file.to_owned(),
             end: chain.first().and_then(|own| certificate::end_of(own)),
             kind,
-            is_ml_dsa_signed: chain.iter().all(|one| certificate::is_ml_dsa_signed(one)),
-            issuer: chain.last().and_then(|last| certificate::issuer_of(last)),
+            is_ml_dsa_signed: path.iter().all(|one| certificate::is_ml_dsa_signed(one)),
+            issuer: path.last().and_then(|last| Some(names(last)?.0)),
+            without_key,
+            unused_keys: None,
         }
+    }
+
+    /// Warnings if a certificate in the file has no key, and does not vouch for
+    /// another one either, and if a key has no certificate.
+    pub(crate) fn warnings(&self) -> impl Iterator<Item = String> {
+        let names = self.without_key.join(" and ");
+        let certificate = (!self.without_key.is_empty()).then(|| {
+            format!(
+                "CERTIFICATE WITHOUT A KEY: the service cannot use that of {names} in {}. The \
+                 file of --tls-key has no key for it, or another one of its kind comes first. Add \
+                 its key to that file, or take it out.",
+                self.file.display()
+            )
+        });
+        let key = self.unused_keys.as_ref().map(|(file, keys)| {
+            format!(
+                "KEY WITHOUT A CERTIFICATE: the service does not use {keys} of the private keys in \
+                 {}. The file of --tls-cert has no certificate for it, or another one of its kind \
+                 comes first. Add its certificate to that file, or take the key out.",
+                file.display()
+            )
+        });
+        certificate.into_iter().chain(key)
     }
 
     /// What it is, for each start.
@@ -95,6 +137,10 @@ impl Tls {
     /// `certificates` is a PEM file with the certificate of the service first,
     /// each one issued by the next. `key` is a PEM file with its private key,
     /// which only its owner can read.
+    ///
+    /// The two files can also have two certificates, each followed by those that
+    /// vouch for it, and their two keys: what [`and`](Self::and) adds from files of
+    /// its own.
     #[must_use]
     pub fn new(certificates: &Path, key: &Path) -> Self {
         Self { pairs: vec![(certificates.to_owned(), key.to_owned())], allow_classical: false }
@@ -123,40 +169,45 @@ impl Tls {
         self.allow_classical
     }
 
-    /// Reads the files. With the configuration comes what the operator has to hear. If one file is wrong, `numbers` stay as they are.
+    /// Reads the files. With the configuration comes what the operator has to hear.
+    /// If one file is wrong, `numbers` stay as they are.
     pub(crate) fn load(
         &self,
         numbers: &Arc<CertificateNumbers>,
     ) -> Result<(Arc<ServerConfig>, Vec<Loaded>), Error> {
         let provider = provider(self.allow_classical, false);
-        let mut found: Vec<(Kind, Arc<CertifiedKey>, &Path)> = Vec::new();
+        let mut found: Vec<(Kind, Arc<CertifiedKey>, Loaded)> = Vec::new();
         for (certificates, key) in &self.pairs {
             let of_file =
                 |error: String| Error::new(error).within(&certificates.display().to_string());
             let chain = read_certificates(certificates)?;
             let pem = files::read_private(key)?;
-            let (kind, certified) = certified(chain, &pem, &provider).map_err(|error| {
+            let (read, unused) = certified(chain, &pem, &provider).map_err(|error| {
                 let key = key.display();
                 of_file(format!("with the key {key}: {error}"))
             })?;
-            if found.iter().any(|(other, ..)| *other == kind) {
-                return Err(of_file(format!(
-                    "this is the second {} certificate: two are for one with ML-DSA and a \
-                     classical one",
-                    kind.as_str()
-                )));
+            let mut unused_keys = (unused > 0).then(|| (key.clone(), unused));
+            for (kind, certified) in read {
+                if found.iter().any(|(other, ..)| *other == kind) {
+                    return Err(of_file(format!(
+                        "this is the second {} certificate: two are for one with ML-DSA and a \
+                         classical one",
+                        kind.as_str()
+                    )));
+                }
+                let mut loaded = Loaded::new(kind, certificates, &certified.cert);
+                loaded.unused_keys = unused_keys.take();
+                found.push((kind, Arc::new(certified), loaded));
             }
-            found.push((kind, Arc::new(certified), certificates));
         }
         found.sort_by_key(|(kind, ..)| *kind as usize);
 
-        let loaded = found.iter().map(|(kind, key, file)| Loaded::new(*kind, file, &key.cert));
-        let loaded: Vec<_> = loaded.collect();
+        let (keys, loaded): (Vec<_>, Vec<_>) =
+            found.into_iter().map(|(kind, key, loaded)| ((kind, key), loaded)).unzip();
         for kind in Kind::ALL {
             let one = loaded.iter().find(|one| one.kind == kind);
             numbers.set(kind, one.is_some(), one.and_then(|one| one.end));
         }
-        let keys = found.into_iter().map(|(kind, key, _)| (kind, key)).collect();
         let certificates = Certificates { keys, numbers: Arc::clone(numbers) };
         let mut config = ServerConfig::builder_with_provider(Arc::new(provider))
             .with_protocol_versions(versions(self.allow_classical))
@@ -326,13 +377,23 @@ pub(crate) fn key_exchanges(allow_classical: bool) -> String {
     let names = |ml_kem: bool| {
         let names = groups.iter().map(|group| group.name());
         let names = names.filter(|name| has_ml_kem(*name) == ml_kem);
-        names.map(|name| format!("{name:?}")).collect::<Vec<_>>().join(", ")
+        names.map(group_name).collect::<Vec<_>>().join(", ")
     };
     let post_quantum = format!("TLS 1.3 with {}", names(true));
     if allow_classical {
         format!("{post_quantum}, or TLS 1.2 or 1.3 with {}", names(false))
     } else {
         post_quantum
+    }
+}
+
+/// The name of a key exchange as RFC 10024 and RFC 8446 write it. rustls writes some
+/// of them in another way.
+fn group_name(group: NamedGroup) -> String {
+    match group {
+        NamedGroup::secp256r1MLKEM768 => "SecP256r1MLKEM768".to_owned(),
+        NamedGroup::secp384r1MLKEM1024 => "SecP384r1MLKEM1024".to_owned(),
+        other => format!("{other:?}"),
     }
 }
 

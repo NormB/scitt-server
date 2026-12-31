@@ -28,7 +28,7 @@ scitt-client verify --statement release.scitt --issuer-key issuer.pem.pub \
 ["registered"]
 ```
 
-Publish `release.scitt` beside your file. The keys of the issuer and of the service have to reach the
+For many files at once, [sign their checksums](@/docs/release.md). Publish `release.scitt` beside your file. The keys of the issuer and of the service have to reach the
 reader [another way](@/docs/keys.md#give-these-away).
 
 ## Sign a digest

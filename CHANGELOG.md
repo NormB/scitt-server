@@ -14,8 +14,66 @@ an older, shorter form.
 - **`scitt-conformance`: a new program tests any transparency service against RFC 10103.**
   - Effect: 39 checks, each with its section and MUST or SHOULD, as text and JSON, with an exit status for CI.
   - Do: Give it a statement or an issuer key that the service accepts. It makes one entry, or two after a 202.
-  - Limit: That RFC waits for its publication. The program is not on crates.io: `cargo install --git` takes it. An `http` URL needs `--allow-http`.
+  - Limit: The program is not on crates.io: `cargo install --git` takes it. An `http` URL needs `--allow-http`.
   - Docs: [Conformance](crates/scitt-conformance/README.md)
+
+## [scitt-server 0.4.1] - 2026-12-31
+
+### Changed
+
+- **`scitt-server`: a `--tls-cert` file with two certificates serves both.**
+  - Was: Only the first one was served, without a word. `cert create` of sipnab and vcon-server writes such files.
+  - Effect: With both keys in the file of `--tls-key`, clients that offer ML-DSA (FIPS 204) get that certificate, the others the classical one.
+  - Do: Before the update, give clients the authority of the ML-DSA certificate.
+  - Docs: [Certificates](crates/scitt-server/README.md#certificates)
+- **`scitt-server`: a certificate without its key, or a key without its certificate, is told.**
+  - Effect: Each start says `CERTIFICATE WITHOUT A KEY` or `KEY WITHOUT A CERTIFICATE`, and goes on without it.
+  - Do: Add what is missing to its file, or take the other one out.
+- **`scitt-server`: key exchanges have the names of RFC 10024 in messages.**
+  - Effect: A refused TLS client is told with `SecP256r1MLKEM768` and `SecP384r1MLKEM1024`, which began with a small letter before.
+  - Do: Change a search of the log for the old names.
+- **`scitt-server`: nothing is registered while the clock is far ahead of the log.**
+  - Was: One entry with a wrong year gave every later entry that year, for good.
+  - Effect: At more than 31 days new statements get 503 `read-only`, and `policy apply` and the like end with an error. Receipts are given.
+  - Do: After the update look at the time in the line `CLOCK TAKEN`. If the service was off that long later, start it once with `--confirm-clock`.
+  - Limit: A quiet log with another form of checkpoint key, or a backup, needs that option after the update. Errors under 31 days are not found.
+  - Docs: [The clock](crates/scitt-server/README.md#how-much-it-handles)
+- **`scitt-server`: a log that is read-only asks clients to come again after a minute.**
+  - Was: `Retry-After` was 1 second, for as long as it lasted.
+  - Effect: It is 60. While the witnesses are asked at a start it stays 1.
+- **`scitt-server`: `policy sign`, `keys sign` and `override sign` refuse a clock from before this release.**
+  - Effect: `apply` refuses a change that was signed more than 31 days after its own clock: that time is in the entry for good.
+- **`scitt-server`: `scitt_read_only` has the reason `clock` too.**
+  - Effect: It is 1 while the clock is too far ahead. The journal says when this begins and when it ends.
+- **`scitt-server`: a log with entries from the future is told each day.**
+  - Was: Only the start said it, and a metric.
+  - Effect: `verify` counts entries over an hour ahead of the clock, and stays `ok`. The service still registers, with the time of the newest entry.
+  - Limit: From 0.5.0 on such a log registers only with an option that says so.
+- **`scitt-server`: `init` prints the time of the first entry.**
+  - Effect: It refuses a clock from before this release, and one ten years after it without `--confirm-clock`.
+- **`scitt-server`: the journal says when a full disk stops the registration.**
+  - Was: Only the answer 503 and the metric `scitt_read_only` said it.
+  - Effect: A line with `READ-ONLY` names the disk and its free space, and another one tells the end.
+- **`scitt-server`: the journal says whose statements are refused, and why.**
+  - Was: Only the client saw the reason, and a metric had the number.
+  - Effect: A line with `REFUSED` for each issuer and reason, at most once a minute, with the number. Unknown issuers are never named.
+- **`scitt-server`: the refusal of an unknown `kid` says what it has to be.**
+  - Effect: It is the thumbprint of the key by RFC 9679. The first word of the answer stays `key`.
+
+## [scitt-client 0.4.1] - 2026-12-31
+
+### Changed
+
+- **`scitt-client`: with `--text` people see the service, the time and the keys.**
+  - Was: Only the JSON had them, and the time in seconds since 1970.
+  - Effect: `verify`, `register` and `fetch-entry` print the name of the service, its time in UTC, and the thumbprints of both keys.
+- **`scitt-client`: the JSON of `verify` has the member `issuer_key`.**
+  - Effect: It is the key under which the statement verified, as `type`, `thumbprint` and `post_quantum`.
+- **`scitt-client`: `register`, `fetch-entry` and `verify` warn of a receipt from the future.**
+  - Effect: The warning comes from one hour on, and has both times. The result and the exit status stay as they were.
+- **`scitt-client`: `sign` refuses a content type with `scitt-list`.**
+  - Effect: The status is 3 with the word `content-type`, and the tools of `mcp` refuse it too. It is kept for lists of files, from 0.5.0.
+  - Do: Give the file another content type, such as `text/plain`.
 
 ## [scitt-server 0.4.0] - 2026-12-29
 

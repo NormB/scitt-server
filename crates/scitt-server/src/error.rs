@@ -164,6 +164,12 @@ impl Refusal {
         Self { retry_after: Some(seconds), ..Self::new(429, "Too Many Requests", detail) }
     }
 
+    /// The log takes nothing, until somebody does something about it. A minute is soon
+    /// enough to ask again.
+    pub(crate) fn read_only(detail: &'static str) -> Self {
+        Self { retry_after: Some(60), ..Self::new(503, "Service Unavailable", detail) }
+    }
+
     /// The policy says no.
     pub(crate) fn rejected(detail: &'static str) -> Self {
         Self::new(400, "Rejected", detail)
@@ -176,7 +182,7 @@ impl Refusal {
     }
 
     /// The seconds after which the same request can be taken, for a request over
-    /// a rate limit.
+    /// a rate limit, or for a log that is read-only.
     #[must_use]
     pub const fn retry_after(&self) -> Option<u64> {
         self.retry_after

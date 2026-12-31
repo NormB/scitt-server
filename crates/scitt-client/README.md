@@ -21,7 +21,7 @@ signatures for years. Many services do not know ML-DSA yet:
 [Post-quantum](https://scitt-server.com/docs/post-quantum/) has more.
 
 ```sh
-cargo install --locked scitt-client@0.4.0
+cargo install --locked scitt-client@0.4.1
 ```
 
 The command is for Unix. Building it needs a C compiler, for the cryptographic
@@ -468,7 +468,9 @@ With `--text`, `register`, `fetch-entry`, `find` and `verify` print a few lines 
 JSON. For `find` that is a line for each entry. For the others the
 first one says what is proven, such as `Signed, registered and not changed.`, and names what was
 not checked because it was not given. If a check fails it is `NOT OK` with the word of `error`.
-After it come what the statement is about, and all that is proven and not proven. The status is the same, and so is standard error. A script should read the JSON,
+After it come what the statement is about, the service with its time in UTC, the thumbprints
+of the keys, and all that is proven and not proven. The time is by the clock of the service, and
+the name and the key of a service are there only if its receipt counts. The status is the same, and so is standard error. A script should read the JSON,
 because a later version can word these lines in another way.
 
 | Status | Meaning |
@@ -551,7 +553,7 @@ keys. Only the command reads what the statement says.
 
 ```toml
 [dependencies]
-scitt-client = { version = "0.4.0", default-features = false, features = ["aws-lc"] }
+scitt-client = { version = "0.4.1", default-features = false, features = ["aws-lc"] }
 ```
 
 Without the default features `cli` and `mcp` the command and its dependencies are left
@@ -574,7 +576,7 @@ A build has one cryptographic library, for the signatures and for TLS:
   the feature `openssl`:
 
   ```sh
-  cargo install --locked scitt-client@0.4.0 \
+  cargo install --locked scitt-client@0.4.1 \
     --no-default-features --features mcp,openssl
   ```
 
