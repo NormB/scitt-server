@@ -205,8 +205,8 @@ pub(crate) struct Name {
     pub(crate) text: String,
 }
 
-/// Who signed a certificate. `None` if it cannot be read here.
-pub(crate) fn issuer_of(certificate: &[u8]) -> Option<Name> {
+/// Who signed a certificate, and whose it is. `None` if it cannot be read here.
+pub(crate) fn issuer_and_subject(certificate: &[u8]) -> Option<(Name, Name)> {
     let (_, certificate, _) = item(certificate)?;
     let (_, mut signed, _) = item(certificate)?;
     // The version if there is one, the number and the algorithm.
@@ -214,7 +214,13 @@ pub(crate) fn issuer_of(certificate: &[u8]) -> Option<Name> {
     for _ in 0..fields {
         signed = item(signed)?.2;
     }
-    let (_, der, _) = item(signed)?;
+    let (_, issuer, rest) = item(signed)?;
+    let (_, _validity, rest) = item(rest)?;
+    let (_, subject, _) = item(rest)?;
+    Some((read_name(issuer)?, read_name(subject)?))
+}
+
+fn read_name(der: &[u8]) -> Option<Name> {
     let mut parts = Vec::new();
     let mut sets = der;
     while !sets.is_empty() {
@@ -712,18 +718,23 @@ mod tests {
         ] {
             let made = made_with(key_type, &["localhost"], 90).expect("a certificate");
             assert_eq!(is_ml_dsa_signed(&made.certificate), is_ml_dsa);
-            let issuer = issuer_of(&made.certificate).expect("a name");
+            let (issuer, subject) = issuer_and_subject(&made.certificate).expect("two names");
+            assert_ne!(issuer, subject);
             assert!(issuer.text.starts_with("\"scitt-server ca "), "{}", issuer.text);
-            assert_eq!(issuer_of(&made.authority), Some(issuer), "it signed itself");
+            let itself = Some((issuer.clone(), issuer));
+            assert_eq!(issuer_and_subject(&made.authority), itself, "it signed itself");
         }
         let key = SigningKey::generate(KeyType::P256).expect("a key");
         let party = Party { name: name("a\x1b[2J\nb"), key: &key };
         let validity = der(SEQUENCE, &[&time(NOW), &time(NOW + DAY)]);
         let odd = sign(&party, &party, &validity, &[]).expect("a certificate");
-        let text = issuer_of(&odd).expect("a name").text;
+        let text = issuer_and_subject(&odd).expect("two names").0.text;
         assert!(!text.contains(char::is_control), "{text:?}");
         for bytes in [&b""[..], b"\x30", b"\x30\x84\xff\xff\xff\xff", &[0x30; 40]] {
-            assert!(issuer_of(bytes).is_none() && !is_ml_dsa_signed(bytes), "{bytes:02x?}");
+            assert!(
+                issuer_and_subject(bytes).is_none() && !is_ml_dsa_signed(bytes),
+                "{bytes:02x?}"
+            );
         }
     }
 

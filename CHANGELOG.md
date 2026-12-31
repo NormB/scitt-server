@@ -9,6 +9,20 @@ an older, shorter form.
 
 ## [Unreleased]
 
+### Changed
+
+- **`scitt-server`: a `--tls-cert` file with two certificates serves both.**
+  - Was: Only the first one was served, without a word. `cert create` of sipnab and vcon-server writes such files.
+  - Effect: With both keys in the file of `--tls-key`, clients that offer ML-DSA (FIPS 204) get that certificate, the others the classical one.
+  - Do: Before the update, give clients the authority of the ML-DSA certificate. Take a key without a certificate out of the file: it stops the start.
+  - Docs: [Certificates](crates/scitt-server/README.md#certificates)
+- **`scitt-server`: a certificate without its key is told at the start.**
+  - Effect: `CERTIFICATE WITHOUT A KEY` names one in the file of `--tls-cert` that is not served.
+  - Do: Add its key to the file of `--tls-key`, or take the certificate out.
+- **`scitt-server`: key exchanges have the names of RFC 10024 in messages.**
+  - Effect: A refused TLS client is told with `SecP256r1MLKEM768` and `SecP384r1MLKEM1024`, which began with a small letter before.
+  - Do: Change a search of the log for the old names.
+
 ### Added
 
 - **`scitt-conformance`: a new program tests any transparency service against RFC 10103.**

@@ -261,7 +261,7 @@ fn the_operator_reads_why_a_client_is_refused() {
         ("the option is on already", true, kx_group::X25519, any, TLS_13, false),
     ];
     let post_quantum = if cfg!(feature = "aws-lc") {
-        "TLS 1.3 with X25519MLKEM768, secp256r1MLKEM768, secp384r1MLKEM1024"
+        "TLS 1.3 with X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024"
     } else {
         for allowed in [false, true] {
             let group = kx_group::SECP256R1MLKEM768;

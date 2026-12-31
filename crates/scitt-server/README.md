@@ -121,6 +121,14 @@ their kind. ML-DSA in TLS has no RFC yet: the
 numbers are those of
 [draft-ietf-tls-mldsa](https://datatracker.ietf.org/doc/draft-ietf-tls-mldsa/).
 
+One pair of files can also have both, as `cert create` of
+[sipnab](https://github.com/NormB/sipnab) and
+[vcon-server](https://github.com/NormB/vcon-server) writes them: each certificate
+followed by those that vouch for it, and both keys in the other file. If the file of
+keys has several, and one of them is for no certificate there, the start is refused. If a
+certificate has no key there, the start warns with `CERTIFICATE WITHOUT A KEY`: that one
+is not served.
+
 **To add a certificate with ML-DSA to a running service**, take these steps in this
 order. Every client that offers ML-DSA gets the new certificate at once, for example
 `scitt-client` from 0.2.0 on or `curl` with OpenSSL 3.5. If it does not trust the

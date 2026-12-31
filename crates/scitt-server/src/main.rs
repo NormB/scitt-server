@@ -590,6 +590,8 @@ struct Doors {
     /// classical key. Every client that offers ML-DSA gets that one, and any other
     /// the classical one. So give the clients the authority of the one with ML-DSA
     /// (their --ca) before the service gets it: without that they cannot connect.
+    /// One file can also have both, each followed by those between it and its root,
+    /// if the file of --tls-key has both keys.
     #[arg(long, value_name = "FILE", requires = "tls_key")]
     tls_cert: Vec<PathBuf>,
     /// A PEM file with the private key of the certificate. With two certificates,
