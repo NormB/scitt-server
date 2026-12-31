@@ -6,5 +6,5 @@ features = ["scitt/ccf", "scitt/list", "scitt/signer"]
 exclude_globs = ["**/crypto/openssl*.rs"]
 exclude_re = [
     # What a type shows to developers: no user reads it, and no code.
-    'impl std::fmt::Debug for ',
+    'impl std::fmt::Debug for (Writer|Clock|Seal)>',
 ]

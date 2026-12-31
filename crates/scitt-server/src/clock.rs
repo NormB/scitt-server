@@ -161,6 +161,13 @@ impl Wrong {
 impl std::fmt::Display for Wrong {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match *self {
+            Self::Ahead { now, known: 0 } => write!(
+                formatter,
+                "the clock of this machine says {}, and no good time is written down for this log. \
+                 Put the clock right, and the log goes on by itself. If the clock is right, start \
+                 `serve` once with --confirm-clock",
+                certificate::utc(now)
+            ),
             Self::Ahead { now, known } => write!(
                 formatter,
                 "the clock of this machine says {}, and the last good time that this log knows is \
@@ -241,22 +248,25 @@ impl Clock {
         }
         let known = if is_allowed { seen } else { self.numbers.not_before(seen) };
         let can_be = (PROGRAM_IS_NEWER..=TOO_LATE).contains(&now);
-        if can_be && self.is_from_before.swap(false, Relaxed) {
+        // Nothing is there to compare with. A clock from before the program is no good
+        // time, but no entry gets that.
+        let is_first = known == 0 && now <= TOO_LATE;
+        if can_be && (self.is_from_before.swap(false, Relaxed) || is_first) {
             self.is_taken.store(true, Relaxed);
-        } else if now > known.saturating_add(MAX_STEP) && !(can_be && known == 0) {
+        } else if now > known.saturating_add(MAX_STEP) && !is_first {
             return Err(Wrong::Ahead { now, known });
         }
         self.saw(now);
         Ok(())
     }
 
-    /// What the operator has to hear, once, if the clock counted as right because an
-    /// earlier version kept this log.
+    /// What the operator has to hear, once, if the clock counted as right because
+    /// nothing was there to compare with.
     pub(crate) fn taken(&self) -> Option<String> {
         self.is_taken.swap(false, Relaxed).then(|| {
             format!(
-                "CLOCK TAKEN: {} is taken for the right time. An earlier version kept this log, \
-                 and wrote down no time to compare with. Look whether it is right.",
+                "CLOCK TAKEN: {} is taken for the right time. No good time is written down for \
+                 this log, to compare with. Look whether it is right.",
                 certificate::utc(self.seen.load(Relaxed))
             )
         })
@@ -421,10 +431,14 @@ mod tests {
         std::fs::remove_file(test.directory.join("clock")).expect("the file");
         let clock = test.start(Y2099 + 10);
         assert!(!clock.allow_wrong_times(Y2099 + 10));
-        assert!(matches!(clock.check(Y2099 + 10), Err(Wrong::Ahead { known: 0, .. })), "a jump");
+        let wrong = clock.check(Y2099 + 10).expect_err("a jump");
+        assert!(wrong.to_string().contains("no good time is written down"), "{wrong}");
+        assert_eq!(clock.check(Y2000), Ok(()), "a new entry gets another time");
+        assert_eq!(clock.taken(), None);
         let clock = test.start(Y2027);
         assert!(clock.allow_wrong_times(Y2027));
         assert_eq!(clock.watch(), Ok(None));
+        assert!(clock.taken().is_some_and(|told| told.starts_with("CLOCK TAKEN: 2027-01-01 ")));
         assert_eq!(test.file(), Some(format!("{Y2027}\n")));
         for wrong in [Y2027 + 31 * DAY + 1, Y2099, Y2150] {
             assert_eq!(clock.check(wrong), Err(Wrong::Ahead { now: wrong, known: Y2027 }));

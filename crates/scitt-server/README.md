@@ -353,6 +353,9 @@ and the service goes on by itself. If the entry is wrong, no command takes it ou
 log, or start this one each time with `--allow-wrong-times`: every new entry then gets that
 time until the clock has passed it, and certificates are checked against it. `policy apply`,
 `keys apply` and `override apply` have the option too. Receipts are given in every case.
+A clock that was two days ahead while entries were made costs two days without new ones after
+it is put right. With the option the file `clock` alone says which times are good. If it is
+missing, the first time up to the end of 2036 is taken, and `CLOCK TAKEN` says which.
 
 **A start** compares the newest 65,536 entries, so it takes about as long for a log of any
 size. It says how many older entries are left. Those are compared while the service runs:
