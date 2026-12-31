@@ -131,7 +131,8 @@ fn a_clock_behind_the_log_is_reported() {
     assert!((3900.0..=4000.0).contains(&behind), "{text}");
     drop(server);
     let errors = std::fs::read_to_string(&errors).expect("the output");
-    assert!(errors.contains("CLOCK: the newest entry"), "{errors}");
+    let told = errors.matches("CLOCK: the newest entry").count();
+    assert_eq!(told, 1, "at the start, and again a day later: {errors}");
     assert!(errors.contains("From version 0.5.0 on"), "more than an hour: {errors}");
     let told = program().args(["verify", "--data"]).arg(log.path()).output().expect("it runs");
     let said = String::from_utf8_lossy(&told.stdout);
