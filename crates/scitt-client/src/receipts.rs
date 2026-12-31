@@ -503,6 +503,10 @@ pub(crate) fn services_in<'a>(receipts: impl Iterator<Item = &'a Found<'a>>) -> 
 /// What to hear of a receipt that gives a time more than an hour ahead of the clock.
 pub(crate) fn clock_warning(registered_at: Option<u64>) -> Option<String> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    warning_at(now, registered_at)
+}
+
+fn warning_at(now: u64, registered_at: Option<u64>) -> Option<String> {
     let time = registered_at.filter(|time| *time > now.saturating_add(3600))?;
     Some(format!(
         "The receipt says that the statement was registered at {}, and the clock of this machine \
@@ -545,5 +549,18 @@ impl Registration {
             "key_state": states.map(|states| states.state_to_json(&self.key.thumbprint())),
             "registered_at": self.registered_at,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// CLI-122.
+    #[test]
+    fn a_clock_that_is_an_hour_behind_is_not_told() {
+        assert_eq!(warning_at(1000, Some(4600)), None);
+        assert!(warning_at(1000, Some(4601)).is_some());
+        assert_eq!(warning_at(1000, None), None);
     }
 }
