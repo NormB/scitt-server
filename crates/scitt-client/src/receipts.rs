@@ -4,6 +4,7 @@
 //! services that the user trusts. Section 20.3 of the specification.
 
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Args;
 use scitt::cbor::Value as Cbor;
@@ -17,7 +18,7 @@ use crate::commands::{key_to_json, trusted_log};
 use crate::files;
 use crate::keys::{KeyStates, StatesOptions};
 use crate::proof::Proven;
-use crate::report::{Exit, Failure, hex};
+use crate::report::{Exit, Failure, hex, utc};
 
 /// The labels of a receipt: the kind of its tree, and its proofs.
 const VDS: i64 = 395;
@@ -499,13 +500,25 @@ pub(crate) fn services_in<'a>(receipts: impl Iterator<Item = &'a Found<'a>>) -> 
     seen.len()
 }
 
+/// What to hear of a receipt that gives a time more than an hour ahead of the clock.
+pub(crate) fn clock_warning(registered_at: Option<u64>) -> Option<String> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let time = registered_at.filter(|time| *time > now.saturating_add(3600))?;
+    Some(format!(
+        "The receipt says that the statement was registered at {}, and the clock of this machine \
+         says {}: one of the two is wrong",
+        utc(time),
+        utc(now)
+    ))
+}
+
 /// What a receipt that verifies says, whatever its tree is.
 pub(crate) struct Registration {
     pub(crate) key: PublicKey,
     pub(crate) algorithm: Algorithm,
     log_name: Option<String>,
     pub(crate) subject: Option<String>,
-    registered_at: Option<u64>,
+    pub(crate) registered_at: Option<u64>,
     /// Where the entry is in the log. It is not signed.
     pub(crate) position: Option<InclusionProof>,
 }

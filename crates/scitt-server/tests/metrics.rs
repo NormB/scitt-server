@@ -4,6 +4,7 @@
 
 mod common;
 
+use common::signed_again::{entries, sign_again};
 use common::{ISSUER, Log, Server, program, send};
 use scitt::key::Algorithm;
 
@@ -131,6 +132,39 @@ fn a_clock_behind_the_log_is_reported() {
     drop(server);
     let errors = std::fs::read_to_string(&errors).expect("the output");
     assert!(errors.contains("CLOCK: the newest entry"), "{errors}");
+    assert!(errors.contains("From version 0.5.0 on"), "more than an hour: {errors}");
+    let told = program().args(["verify", "--data"]).arg(log.path()).output().expect("it runs");
+    let said = String::from_utf8_lossy(&told.stdout);
+    assert!(told.status.success(), "it is not damaged: {said}");
+    assert!(said.contains("TIMES: 2 entries from number 1 on are more than an hour"), "{said}");
+
+    // The same for somebody who sees only what is public.
+    let files = log.beside("export");
+    scitt_server::export(log.path(), &files).expect("an export");
+    let mut all = entries(&files);
+    all[2].0 = ahead + 1000;
+    sign_again(&log, &files, &all, ahead + 1000);
+    let from = scitt_server::PublicLog::new(files.to_str().expect("a text"));
+    let found = scitt_server::verify_public(&from, &[]).expect("a good log");
+    assert_eq!(found.ahead_of_clock(), Some((1, 2)));
+}
+
+/// The operator hears of it as long as it lasts.
+#[test]
+fn a_clock_behind_the_log_is_told_again_and_again() {
+    let log = Log::new(Algorithm::MlDsa65);
+    let db = rusqlite::Connection::open(log.database()).expect("the database");
+    db.execute("UPDATE entry SET time = time + 4000", []).expect("another time");
+    drop(db);
+    let mut command = program();
+    command.args(["serve", "--plain-http", "--listen", "127.0.0.1:0", "--data"]).arg(log.path());
+    command.env("SCITT_SERVER_TEST_WARN_MS", "100");
+    let errors = log.beside("errors");
+    let file = std::fs::File::create(&errors).expect("a file");
+    let _server = Server::run_with(command, file.into()).expect("it starts");
+    let said = || std::fs::read_to_string(&errors).expect("the output");
+    let count = || said().matches("CLOCK: the newest entry").count();
+    common::witness::wait_until("the third warning", || count() >= 3);
 }
 
 /// SRV-307.

@@ -21,6 +21,73 @@ const INTERVAL: u64 = 3600;
 /// time to compare with.
 const PROGRAM_IS_NEWER: u64 = 1_798_502_400;
 
+/// How far an entry can be ahead of the clock before somebody has to hear of it. A
+/// clock that was set back a little hurts nobody.
+const MAX_AHEAD: u64 = 3600;
+
+/// A log that is made more than ten years after this program most likely has a
+/// wrong clock.
+const TOO_LATE: u64 = PROGRAM_IS_NEWER + 3653 * 86_400;
+
+/// Whether the first entry of a log can have the time `now`. Nothing is there to
+/// compare it with, but this program.
+pub(crate) fn check_first(now: u64, is_confirmed: bool) -> Result<(), Error> {
+    let says = certificate::utc(now);
+    if now < PROGRAM_IS_NEWER {
+        return Err(Error::new(format!(
+            "the clock of this machine says {says}, and this program is newer. Put the clock right: \
+             the time of an entry cannot be changed later"
+        )));
+    }
+    if now > TOO_LATE && !is_confirmed {
+        return Err(Error::new(format!(
+            "the clock of this machine says {says}, more than ten years after this program was \
+             made. Put the clock right, or say with --confirm-clock that it is: the time of an \
+             entry cannot be changed later"
+        )));
+    }
+    Ok(())
+}
+
+/// The entries of a log that are more than an hour ahead of the clock.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Ahead {
+    limit: u64,
+    /// The number of the first one, and how many there are.
+    pub(crate) found: Option<(u64, u64)>,
+}
+
+impl Ahead {
+    pub(crate) const fn of(now: u64) -> Self {
+        Self { limit: now.saturating_add(MAX_AHEAD), found: None }
+    }
+
+    /// The next entry of the log.
+    pub(crate) fn add(&mut self, index: u64, time: u64) {
+        if time > self.limit {
+            let (first, entries) = self.found.unwrap_or((index, 0));
+            self.found = Some((first, entries + 1));
+        }
+    }
+}
+
+/// What the operator has to hear if the newest entry is `behind` seconds ahead of
+/// the clock.
+pub(crate) fn behind_warning(behind: u64) -> Option<String> {
+    if behind <= 300 {
+        return None;
+    }
+    let mut text = format!(
+        "CLOCK: the newest entry is {behind} seconds ahead of the clock of this machine. New \
+         entries get its time until the clock has passed it."
+    );
+    if behind > MAX_AHEAD {
+        text += " If the clock is right, the times in this log are wrong. From version 0.5.0 on, \
+                 such a log registers nothing without an option that says so.";
+    }
+    Some(text)
+}
+
 type Source = Box<dyn Fn() -> Result<u64, Error> + Send + Sync>;
 
 /// The clock, and what the log knows of the time.
@@ -188,6 +255,29 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.directory);
         }
+    }
+
+    #[test]
+    fn a_first_entry_is_neither_before_the_program_nor_long_after_it() {
+        assert!(check_first(PROGRAM_IS_NEWER - 1, true).is_err(), "nobody can confirm that");
+        assert_eq!(check_first(PROGRAM_IS_NEWER, false), Ok(()));
+        assert_eq!(check_first(TOO_LATE, false), Ok(()));
+        let error = check_first(TOO_LATE + 1, false).expect_err("not confirmed").to_string();
+        assert!(error.contains("2036-12-29 00:00:01 UTC"), "{error}");
+        assert_eq!(check_first(TOO_LATE + 1, true), Ok(()));
+    }
+
+    #[test]
+    fn an_entry_more_than_an_hour_ahead_is_told() {
+        let mut ahead = Ahead::of(Y2027);
+        ahead.add(7, Y2027 + 3600);
+        assert_eq!(ahead.found, None);
+        ahead.add(8, Y2027 + 3601);
+        ahead.add(9, Y2099);
+        assert_eq!(ahead.found, Some((8, 2)));
+        assert_eq!(behind_warning(300), None);
+        let has_more = |behind| behind_warning(behind).map(|text| text.contains("0.5.0"));
+        assert_eq!([301, 3600, 3601].map(has_more), [Some(false), Some(false), Some(true)]);
     }
 
     #[test]

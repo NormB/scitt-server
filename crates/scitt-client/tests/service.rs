@@ -50,6 +50,29 @@ fn ends_with(
     (ended, server)
 }
 
+/// CLI-122: a time from the future changes no result, and the user hears of it.
+#[test]
+fn a_receipt_from_the_future_is_said() {
+    let now = std::time::UNIX_EPOCH.elapsed().expect("a clock").as_secs();
+    for (time, is_said) in [(now + 3000, false), (now + 4000, true)] {
+        let log = Log::new(KeyType::MlDsa65);
+        let place = place(&log);
+        let server = Server::start(move |request, _| {
+            let headers = ["Content-Type: application/cose", "Location: /entries/1"];
+            let receipt = common::certificates::receipt(&log, &request.body, time);
+            answer("201 Created", &headers, &receipt)
+        });
+        let verify = ["verify", "--statement", "statement", "--issuer-key", "key.pub"];
+        let verify = [&verify[..], &["--receipt", "receipt", "--service-key", "service.pem"]];
+        for ended in [register(&place, &server.url(), &[]), place.run(&verify.concat())] {
+            assert_eq!(ended.status, 0, "{ended:?}");
+            let words = "The receipt says that the statement was registered at ";
+            assert_eq!(ended.json["warnings"].to_string().contains(words), is_said, "{ended:?}");
+            assert_eq!(ended.stderr.contains(words), is_said, "{ended:?}");
+        }
+    }
+}
+
 #[test]
 fn a_checked_receipt_is_saved_and_the_file_is_never_sent() {
     for kind in [KeyType::MlDsa65, KeyType::MlDsa87] {

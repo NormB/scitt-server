@@ -22,7 +22,7 @@ use tokio::sync::Notify;
 
 use crate::batch::{Place, Writer};
 use crate::checkpoint::{self, Role, Signer};
-use crate::clock::Clock;
+use crate::clock::{self, Clock};
 use crate::cosigners::{Cosigners, WitnessAccess};
 use crate::files::{self, PrivateKeys, WriteLock};
 use crate::http::KeySet;
@@ -65,6 +65,7 @@ pub struct Setup {
     witnesses: Option<String>,
     http: bool,
     receipt_after_quorum: bool,
+    confirmed_clock: bool,
 }
 
 impl Setup {
@@ -87,7 +88,16 @@ impl Setup {
             witnesses: None,
             http: false,
             receipt_after_quorum: false,
+            confirmed_clock: false,
         }
+    }
+
+    /// Takes the clock of this machine for right, because the operator has looked
+    /// at it. Without this no log is made more than ten years after this program.
+    #[must_use]
+    pub const fn confirm_clock(mut self) -> Self {
+        self.confirmed_clock = true;
+        self
     }
 
     /// Signs receipts, and the statements of the operator, with this algorithm:
@@ -268,6 +278,7 @@ pub fn init(directory: &Path, setup: &Setup) -> Result<(), Error> {
         operators.push(key.clone());
     }
     let time = now()?;
+    clock::check_first(time, setup.confirmed_clock)?;
     let own = |json| -> Result<Entry, Error> {
         let bytes = policy::write_own(name, &origin, time, json, &operator, algorithm)?;
         let (id, statement) = policy::registered(&store::read_stored(&bytes)?);
@@ -1181,6 +1192,21 @@ impl Service {
     /// [`Error`] if the clock is before 1970.
     pub fn clock_behind(&self) -> Result<u64, Error> {
         Ok(self.numbers.ahead_of(now()?))
+    }
+
+    /// What the operator has to hear if the newest entry is ahead of the clock.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`clock_behind`](Self::clock_behind).
+    pub fn clock_warning(&self) -> Result<Option<String>, Error> {
+        Ok(clock::behind_warning(self.clock_behind()?))
+    }
+
+    /// The time of the newest entry, for people.
+    #[must_use]
+    pub fn newest_time(&self) -> String {
+        certificate::utc(self.numbers.not_before(0))
     }
 
     /// Takes the clock of this machine for right, because the operator has looked

@@ -327,7 +327,7 @@ fn lines_of_matches(members: &Members, matches: &[Value]) -> Vec<String> {
 }
 
 /// A time in seconds since 1970, by the calendar.
-fn utc(time: u64) -> String {
+pub(crate) fn utc(time: u64) -> String {
     // The days since 0000-03-01, so that a leap day is the last one of a year.
     let (days, seconds) = (time / 86_400 + 719_468, time % 86_400);
     let (era, day) = (days / 146_097, days % 146_097);

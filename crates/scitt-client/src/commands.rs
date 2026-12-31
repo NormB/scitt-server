@@ -897,11 +897,13 @@ impl Asked {
                 .with("location", registered.location())
         })?;
 
-        let mut warnings = self.warnings.clone();
-        warnings.extend(states.and_then(|found| found.not_named(&receipt.key().thumbprint())));
+        let not_named = states.and_then(|found| found.not_named(&receipt.key().thumbprint()));
+        let warnings = self.warnings.iter().copied().chain(not_named).map(str::to_owned);
+        let mut warnings: Vec<String> = warnings.collect();
         let mut claims = Claims::default();
         claims.not_proven("issuer-signature", "Not checked here: verify does it.");
         let registration = Registration::from(&receipt);
+        warnings.extend(receipts::clock_warning(registration.registered_at));
         claims.registered(&registration, Some(statement.subject()));
         claims.key_state(states, receipt.key());
         claims.signed(Part::Receipt, receipt.algorithm());
@@ -1042,6 +1044,7 @@ fn verify(options: &Verify) -> Result<Members, Failure> {
                 found.service.states.as_ref()?.not_named(&found.registration.key.thumbprint())
             });
             warnings.extend(not_named.map(str::to_owned));
+            warnings.extend(receipts::clock_warning(receipt.registered_at()));
         }
         if let Some(proven) = &proven {
             warnings.extend(proven.warnings().map(str::to_owned));

@@ -25,10 +25,11 @@ pub use follow::{Followed, Watch, follow};
 pub use restore::{Restored, restore};
 pub use search::{Filter, Found, SearchedCopy, search};
 
+use crate::clock::Ahead;
 use crate::tiles::{HASHES, root_of};
 use crate::tls::Demands;
 use crate::verify::{NewestCheckpoint, Verified};
-use crate::{Error, ErrorKind};
+use crate::{Error, ErrorKind, service};
 use replay::{Checked, CheckedNote, Known, Replay, fork};
 use seen::Seen;
 use source::{Bundle, Source, Split};
@@ -366,10 +367,12 @@ pub fn verify_public(log: &PublicLog, known: &[Vec<u8>]) -> Result<Verified, Err
     let mut seen = Seen::new();
     let mut replay = Replay::new().with(Signed::read_known(known, &key)?);
     let mut classical = BTreeMap::new();
+    let mut ahead = Ahead::of(service::now()?);
     let mut tiles = Tiles::new(&source, newest.size);
     let note = replay_to(&source, &mut replay, &newest, &key, Some(&mut tiles), |entries| {
         for Checked { entry, issuer, .. } in entries {
             seen.add(entry.id, entry.index)?;
+            ahead.add(entry.index, entry.time);
             if entry.classical {
                 *classical.entry(issuer).or_default() += 1;
             }
@@ -395,5 +398,6 @@ pub fn verify_public(log: &PublicLog, known: &[Vec<u8>]) -> Result<Verified, Err
             witnesses: witnesses.map(|one| (one.witness.name().to_owned(), one.time)).collect(),
             has_quorum: note.has_quorum,
         }),
+        ahead: ahead.found,
     })
 }

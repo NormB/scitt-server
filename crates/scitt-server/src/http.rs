@@ -1147,7 +1147,17 @@ impl Site for Service {
                 let _ = tokio::task::spawn_blocking(move || shared.site.watch_clock()).await;
             }
         };
-        tokio::join!(Self::follow_witnesses(shared), failures, clock);
+        let warnings = async {
+            let time = time_between_warnings();
+            let mut again = interval_at(tokio::time::Instant::now() + time, time);
+            loop {
+                again.tick().await;
+                if let Ok(Some(warning)) = shared.site.clock_warning() {
+                    eprintln!("{warning}");
+                }
+            }
+        };
+        tokio::join!(Self::follow_witnesses(shared), failures, clock, warnings);
     }
 
     async fn route(shared: Arc<Shared<Self>>, request: Request<Incoming>) -> Answer {

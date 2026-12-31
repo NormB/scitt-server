@@ -30,6 +30,14 @@ an older, shorter form.
   - Docs: [The clock](crates/scitt-server/README.md#how-much-it-handles)
 - **`scitt-server`: `scitt_read_only` has the reason `clock` too.**
   - Effect: It is 1 while the clock is too far ahead. The journal says when this begins and when it ends.
+- **`scitt-server`: a log with entries from the future is told each day.**
+  - Was: Only the start said it, and a metric.
+  - Effect: `verify` counts entries over an hour ahead of the clock, and stays `ok`. The service still registers, with the time of the newest entry.
+  - Limit: From 0.5.0 on such a log registers only with an option that says so.
+- **`scitt-server`: `init` prints the time of the first entry.**
+  - Effect: It refuses a clock from before this release, and one ten years after it without `--confirm-clock`.
+- **`scitt-client`: `register`, `fetch-entry` and `verify` warn of a receipt from the future.**
+  - Effect: The warning comes from one hour on, and has both times. The result and the exit status stay as they were.
 
 ### Added
 
