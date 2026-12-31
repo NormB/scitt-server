@@ -16,6 +16,10 @@ an older, shorter form.
   - Effect: `warnings` has a text for versions 1, 6, 7 and 8. The statement is signed, and the exit status stays.
   - Do: Take a UUID of version 4 for a call. For a release any version is fine.
   - Limit: Only UUIDs with hyphens are found, and no other form of a time.
+- **`scitt-client`: `register` warns of a subject that looks personal or holds a time.**
+  - Was: Only `sign` looked at it, and other programs sign statements too.
+  - Effect: `warnings` has a text for each. The statement is sent, and the exit status stays.
+  - Do: Look at the first one before you register many: an entry is for ever.
 - **`scitt-client`: the tool of `mcp` that registers has `warnings` in its result.**
   - Effect: It has the same text, and the tool tells the agent beforehand which UUID to take.
 

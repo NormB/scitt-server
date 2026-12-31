@@ -312,6 +312,56 @@ fn a_receipt_that_comes_later_is_fetched_and_can_be_fetched_again() {
     assert_eq!((ended.status, ended.json["error"].as_str()), (3, Some("url")));
 }
 
+/// CLI-180.
+#[test]
+fn a_subject_that_says_too_much_is_a_warning_when_it_is_sent() {
+    const REFUSED: &[u8] = b"\xa2\x20\x68Rejected\x21\x64text";
+    let time = "holds the time at which it was made";
+    let person = "looks like a telephone number, an email address or a SIP address";
+    // Without the one of --allow-http, which every run here has.
+    let warnings = |ended: &Ended| -> Vec<String> {
+        let all = ended.json["warnings"].as_array().expect("a list").iter();
+        let texts = all.map(|warning| warning.as_str().expect("a text").to_owned());
+        texts.filter(|text| !text.starts_with("--allow-http")).collect()
+    };
+    for (subject, expected) in [
+        ("urn:example:alice@example.org", vec![person]),
+        ("urn:uuid:017f22e2-79b0-7cc3-98c4-dc0c0c07398f", vec![time]),
+        ("alice@example.org/017f22e2-79b0-7cc3-98c4-dc0c0c07398f", vec![person, time]),
+        ("urn:uuid:919108f7-52d1-4320-9bac-f847db4148a8", vec![]),
+    ] {
+        let log = Log::new(KeyType::MlDsa65);
+        let place = place(&log);
+        std::fs::remove_file(place.path("statement")).expect("the first one");
+        let sign = ["sign", "--key", "key", "--issuer", "i", "--subject", subject];
+        let rest = ["--allow-personal-subject", "--out", "statement", "file"];
+        place.ok(&[&sign[..], &rest].concat());
+        let statement = place.read("statement");
+        let server = Server::start(move |_, number| match number {
+            0 => answer(
+                "400 Bad Request",
+                &["Content-Type: application/concise-problem-details+cbor"],
+                REFUSED,
+            ),
+            1 => log.created(&statement),
+            _ => answer("200 OK", &["Content-Type: application/cose"], &log.receipt(&statement)),
+        });
+        // Also if the service refuses it: another one may not.
+        for status in [5, 0] {
+            let ended = register(&place, &server.url(), &[]);
+            assert_eq!(ended.status, status, "{ended:?}");
+            let found = warnings(&ended);
+            assert_eq!(found.len(), expected.len(), "{found:?}");
+            for (text, words) in found.iter().zip(&expected) {
+                assert!(text.contains(words) && !text.contains("alice"), "{text}");
+            }
+        }
+        std::fs::remove_file(place.path("receipt")).expect("a receipt");
+        let ended = register(&place, &server.url(), &["--resume", "/entries/1"]);
+        assert_eq!((ended.status, warnings(&ended)), (0, vec![]));
+    }
+}
+
 #[test]
 fn a_second_receipt_is_asked_for_by_its_algorithm() {
     let (first, second) = (Log::new(KeyType::P256), Log::new(KeyType::MlDsa65));

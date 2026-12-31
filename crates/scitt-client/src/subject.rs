@@ -39,6 +39,17 @@ const MAYBE_TIME_IN_UUID: &str = "The subject has a UUID of version 8, which can
     which it was made, as those of vCons do, and what is registered is public for ever. If it is \
     about a call, everybody can read when that was. A random UUID, of version 4, does not say it.";
 
+const SIGNED_PERSONAL: &str = "The subject looks like a telephone number, an email address or a \
+    SIP address, and what is registered is public for ever. Next time take one that says nothing \
+    about a person, such as a random UUID.";
+
+/// What there is to say about the subject of a statement that is signed already, also by
+/// another program. It is no reason to refuse it: sign is where that is decided.
+pub(crate) fn warnings(subject: &str) -> impl Iterator<Item = &'static str> {
+    let personal = find(subject).map(|_| SIGNED_PERSONAL);
+    personal.into_iter().chain(time_warning(subject))
+}
+
 /// What there is to say about a time in a UUID of the subject. For a release such a
 /// UUID does no harm, so this refuses nothing.
 pub(crate) fn time_warning(subject: &str) -> Option<&'static str> {

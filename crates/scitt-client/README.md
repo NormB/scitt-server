@@ -115,6 +115,10 @@ that is written like any other.
 it was made, and of one of version 8, which can hold it. They sign all the same: for a
 release it does no harm. For a call it says when that was, so take one of version 4.
 
+`register` gives the same warnings, and one for a subject that looks personal, for each
+statement that it sends, because another program can have signed it. It sends it all the
+same, so the warning is for the next one.
+
 ### Before you upgrade to 0.3
 
 `sign`, and the tool of `mcp` that registers, now refuse what looks personal. Nothing

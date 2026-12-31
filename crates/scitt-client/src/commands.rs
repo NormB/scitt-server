@@ -967,13 +967,17 @@ impl Asked {
 }
 
 fn register(options: &Register) -> Result<Members, Failure> {
-    let asked = options.asking.open()?;
+    let mut asked = options.asking.open()?;
     let bytes = files::read(&options.statement, statement::MAX_LEN)?;
     // Before the request, so that a registration does not end without a place
     // for its receipt.
     let mut file = NewFile::create(&options.out)?;
     let statement = Statement::read(&bytes)
         .map_err(|error| Failure::input(&options.statement.display().to_string(), error))?;
+    // With --resume nothing is sent.
+    if options.resume.is_none() {
+        asked.warnings.extend(crate::subject::warnings(statement.subject()));
+    }
     let Asked { client, log, limits, .. } = &asked;
     let ended = match (&options.resume, options.algorithm) {
         (None, _) => client.register(bytes, log, limits),
