@@ -626,6 +626,7 @@ fn sign(options: &Sign) -> Result<Members, Failure> {
     let (issuer, subject) = (options.issuer.as_str(), options.subject.as_str());
     let mut draft = draft_about(issuer, subject, &digest, options.content_type.as_deref())?;
     let mut warnings = key_warnings(key.public_key());
+    warnings.extend(crate::subject::time_warning(subject));
     let certificates = options.certificates.as_deref();
     draft = named(draft, key.public_key(), certificates, issuer, &mut warnings)?;
     let (bytes, statement) = signed_statement(draft, &key, algorithm)?;

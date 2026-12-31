@@ -111,6 +111,10 @@ SIP address, with status 3 and `personal-subject`. `--allow-personal-subject` ta
 it. This is a guess by the form of the text: it does not find a name, or a number
 that is written like any other.
 
+`sign` and `list sign` warn of a UUID of version 1, 6 or 7, which holds the time at which
+it was made, and of one of version 8, which can hold it. They sign all the same: for a
+release it does no harm. For a call it says when that was, so take one of version 4.
+
 ### Before you upgrade to 0.3
 
 `sign`, and the tool of `mcp` that registers, now refuse what looks personal. Nothing

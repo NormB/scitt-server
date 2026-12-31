@@ -869,6 +869,7 @@ impl Server {
             "receipt_saved": is_saved,
             "receipt_algorithm": algorithm_name(registered.algorithm()),
             "left_in_this_run": writer.left,
+            "warnings": Vec::from_iter(subject::time_warning(subject)),
         });
         Ok(if is_good {
             let text = "The statement is registered for ever, and the receipt of the service \
