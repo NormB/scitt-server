@@ -39,6 +39,8 @@ pub(crate) struct Loaded {
     issuer: Option<certificate::Name>,
     /// Whose the certificates are that vouch for no other one, and have no key.
     without_key: Vec<String>,
+    /// The file of keys, and how many in it are not used.
+    unused_keys: Option<(PathBuf, usize)>,
 }
 
 impl Loaded {
@@ -63,20 +65,31 @@ impl Loaded {
             is_ml_dsa_signed: path.iter().all(|one| certificate::is_ml_dsa_signed(one)),
             issuer: path.last().and_then(|last| Some(names(last)?.0)),
             without_key,
+            unused_keys: None,
         }
     }
 
-    /// A warning if a certificate in the file has no key, and does not vouch for
-    /// another one either.
-    pub(crate) fn warning(&self) -> Option<String> {
+    /// Warnings if a certificate in the file has no key, and does not vouch for
+    /// another one either, and if a key has no certificate.
+    pub(crate) fn warnings(&self) -> impl Iterator<Item = String> {
         let names = self.without_key.join(" and ");
-        (!self.without_key.is_empty()).then(|| {
+        let certificate = (!self.without_key.is_empty()).then(|| {
             format!(
-                "CERTIFICATE WITHOUT A KEY: that of {names} in {} has no key in the file of \
-                 --tls-key, and is not served. Add its key to that file, or take it out.",
+                "CERTIFICATE WITHOUT A KEY: the service cannot use that of {names} in {}. The \
+                 file of --tls-key has no key for it, or another one of its kind comes first. Add \
+                 its key to that file, or take it out.",
                 self.file.display()
             )
-        })
+        });
+        let key = self.unused_keys.as_ref().map(|(file, keys)| {
+            format!(
+                "KEY WITHOUT A CERTIFICATE: the service does not use {keys} of the private keys in \
+                 {}. The file of --tls-cert has no certificate for it, or another one of its kind \
+                 comes first. Add its certificate to that file, or take the key out.",
+                file.display()
+            )
+        });
+        certificate.into_iter().chain(key)
     }
 
     /// What it is, for each start.
@@ -163,16 +176,17 @@ impl Tls {
         numbers: &Arc<CertificateNumbers>,
     ) -> Result<(Arc<ServerConfig>, Vec<Loaded>), Error> {
         let provider = provider(self.allow_classical, false);
-        let mut found: Vec<(Kind, Arc<CertifiedKey>, &Path)> = Vec::new();
+        let mut found: Vec<(Kind, Arc<CertifiedKey>, Loaded)> = Vec::new();
         for (certificates, key) in &self.pairs {
             let of_file =
                 |error: String| Error::new(error).within(&certificates.display().to_string());
             let chain = read_certificates(certificates)?;
             let pem = files::read_private(key)?;
-            let read = certified(chain, &pem, &provider).map_err(|error| {
+            let (read, unused) = certified(chain, &pem, &provider).map_err(|error| {
                 let key = key.display();
                 of_file(format!("with the key {key}: {error}"))
             })?;
+            let mut unused_keys = (unused > 0).then(|| (key.clone(), unused));
             for (kind, certified) in read {
                 if found.iter().any(|(other, ..)| *other == kind) {
                     return Err(of_file(format!(
@@ -181,18 +195,19 @@ impl Tls {
                         kind.as_str()
                     )));
                 }
-                found.push((kind, Arc::new(certified), certificates));
+                let mut loaded = Loaded::new(kind, certificates, &certified.cert);
+                loaded.unused_keys = unused_keys.take();
+                found.push((kind, Arc::new(certified), loaded));
             }
         }
         found.sort_by_key(|(kind, ..)| *kind as usize);
 
-        let loaded = found.iter().map(|(kind, key, file)| Loaded::new(*kind, file, &key.cert));
-        let loaded: Vec<_> = loaded.collect();
+        let (keys, loaded): (Vec<_>, Vec<_>) =
+            found.into_iter().map(|(kind, key, loaded)| ((kind, key), loaded)).unzip();
         for kind in Kind::ALL {
             let one = loaded.iter().find(|one| one.kind == kind);
             numbers.set(kind, one.is_some(), one.and_then(|one| one.end));
         }
-        let keys = found.into_iter().map(|(kind, key, _)| (kind, key)).collect();
         let certificates = Certificates { keys, numbers: Arc::clone(numbers) };
         let mut config = ServerConfig::builder_with_provider(Arc::new(provider))
             .with_protocol_versions(versions(self.allow_classical))

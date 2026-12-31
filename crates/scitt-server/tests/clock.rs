@@ -44,6 +44,7 @@ fn takes(log: &Log, server: &Server, subject: &str) -> bool {
         return true;
     }
     assert_eq!((reply.status, reply.word().as_str()), (503, "read-only"), "{subject}");
+    assert_eq!(reply.header("retry-after"), Some("60"), "somebody has to do something first");
     false
 }
 
@@ -96,6 +97,9 @@ fn a_clock_far_ahead_registers_nothing_until_it_is_confirmed() {
     let server = start(&log, &["--confirm-clock"]);
     assert!(messages(&log).contains("CLOCK CONFIRMED: "), "{}", messages(&log));
     assert!(!metric(&server));
+    drop(server);
+    let server = start(&log, &["--confirm-clock"]);
+    assert!(messages(&log).contains("NOT NEEDED: --confirm-clock"), "{}", messages(&log));
     drop(server);
     // Once is enough, also without a new entry.
     apply().expect("a new policy");

@@ -535,33 +535,54 @@ fn a_chain_in_the_file_stays_a_chain() {
     assert!(!said(&log).contains(WITHOUT_KEY), "{}", said(&log));
 }
 
-/// SRV-425: nothing is left out without a word.
+const UNUSED_KEY: &str = "KEY WITHOUT A CERTIFICATE: ";
+
+/// SRV-425: before 0.4.1 the first key was used and the others ignored, so more keys
+/// than certificates stop no start.
 #[test]
-fn a_key_that_fits_no_certificate_stops_the_start() {
+fn a_key_that_is_not_used_is_told() {
     let log = Log::new(Algorithm::MlDsa65);
     let (files, other) = (log.beside("tls"), log.beside("other"));
     make(&files, MadeCertificates::Both);
     make(&other, MadeCertificates::Both);
-    let (old, new) = (classical(&files), ml_dsa(&files));
-    let one = (files.join("one-cert.pem"), files.join("one-key.pem"));
     let ca = files.join("ca.pem");
-    let way_out = "a second --tls-cert";
-    for (certificates, keys, reason) in [
-        (vec![&*old.0], vec![&*old.1, &*new.1], way_out),
-        (vec![&*old.0, &*new.0], vec![&*old.1, &*ml_dsa(&other).1], way_out),
-        (vec![&*old.0, &*new.0], vec![&*old.1, &*old.1], way_out),
-        (vec![&*ca, &*old.0, &*new.0], vec![&*old.1, &*new.1], way_out),
-        (
-            vec![&*old.0, &*classical(&other).0],
-            vec![&*old.1, &*classical(&other).1],
-            "second classical certificate",
-        ),
+    let (old, new) = (classical(&files), ml_dsa(&files));
+    let (old_too, new_too) = (classical(&other), ml_dsa(&other));
+    let one = (files.join("one-cert.pem"), files.join("one-key.pem"));
+    let damaged = files.join("damaged");
+    let label = "PRIVATE KEY";
+    let text = format!("-----BEGIN {label}-----\nMAA=\n-----END {label}-----\n");
+    std::fs::write(&damaged, text).expect("a file");
+    for (certificates, keys, has_new, without_key) in [
+        (vec![&*old.0], vec![&*old.1, &*new.1], false, false),
+        (vec![&*old.0], vec![&*new.1, &*old.1], false, false),
+        (vec![&*old.0], vec![&*old.1, &*damaged], false, false),
+        (vec![&*old.0, &*new.0], vec![&*old.1, &*new_too.1], false, true),
+        (vec![&*old.0, &*new.0], vec![&*old.1, &*old.1, &*new.1], true, false),
+        (vec![&*old.0, &*old_too.0], vec![&*old.1, &*old_too.1], false, true),
+    ] {
+        join(&certificates, &one.0);
+        join(&keys, &one.1);
+        let server = start(&log, std::slice::from_ref(&one));
+        wait_until("the warning", || said(&log).contains(UNUSED_KEY));
+        assert_eq!(shown(server.address, &ca, OLD).ok(), Some(read(&old)));
+        assert_eq!(shown(server.address, &ca, STRICT).is_ok(), has_new);
+        let said = said(&log);
+        assert_eq!(said.contains(WITHOUT_KEY), without_key, "{said}");
+        assert!(said.contains("does not use 1 of the private keys"), "{said}");
+        assert!(!said.contains("BEGIN"), "no key in a message");
+    }
+
+    for (certificates, keys) in [
+        (vec![&*ca, &*old.0, &*new.0], vec![&*old.1, &*new.1]),
+        (vec![&*old.0], vec![&*old_too.1, &*new.1]),
+        (vec![&*old.0], vec![&*damaged, &*damaged]),
     ] {
         join(&certificates, &one.0);
         join(&keys, &one.1);
         let output = command(&log, std::slice::from_ref(&one)).output().expect("it ends");
         let error = String::from_utf8_lossy(&output.stderr);
-        assert!(!output.status.success() && error.contains(reason), "{reason}: {error}");
+        assert!(!output.status.success() && error.contains("a second --tls-cert"), "{error}");
         assert!(!error.contains("BEGIN"), "no key in a message");
     }
 }

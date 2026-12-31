@@ -137,43 +137,52 @@ impl ResolvesServerCert for Certificates {
 
 /// Reads the private keys in `pem`, and gives each its certificates of `chain`. With
 /// one key all of `chain` is for it. With several, the certificate of a key starts a
-/// chain, which goes on until that of the next key.
+/// chain, which goes on until that of the next key. The second number is that of the
+/// keys which are for no certificate, or for another one of the same [`Kind`]: a start
+/// goes on without them.
 pub(super) fn certified(
     mut chain: Vec<CertificateDer<'static>>,
     pem: &str,
     provider: &CryptoProvider,
-) -> Result<Vec<(Kind, CertifiedKey)>, String> {
+) -> Result<(Vec<(Kind, CertifiedKey)>, usize), String> {
     let blocks = private_keys(pem);
     if blocks.len() < 2 {
         let (kind, key) = read_key(pem, provider)?;
-        return certified_with(chain, kind, key).map(|one| vec![one]);
+        return certified_with(chain, kind, key).map(|one| (vec![one], 0));
     }
     let mut starts: Vec<(usize, Kind, Arc<dyn SigningKey>)> = Vec::with_capacity(blocks.len());
     for block in &blocks {
-        let (kind, key) = read_key(block, provider)?;
+        let Ok((kind, key)) = read_key(block, provider) else { continue };
         let is_its_own = |one: &CertificateDer<'static>| {
             CertifiedKey::new(vec![one.clone()], Arc::clone(&key)).keys_match().is_ok()
         };
-        let start = chain.iter().position(is_its_own);
-        let start = start.filter(|start| starts.iter().all(|(other, ..)| other != start));
-        starts.push((start.ok_or_else(|| not_a_pair(blocks.len()))?, kind, key));
+        if let Some(start) = chain.iter().position(is_its_own) {
+            starts.push((start, kind, key));
+        }
     }
     starts.sort_by_key(|(start, ..)| *start);
-    if starts[0].0 != 0 {
+    let mut kinds = Vec::with_capacity(Kind::ALL.len());
+    starts.retain(|(_, kind, _)| {
+        let is_first = !kinds.contains(kind);
+        kinds.push(*kind);
+        is_first
+    });
+    if starts.first().is_none_or(|(start, ..)| *start != 0) {
         return Err(not_a_pair(blocks.len()));
     }
+    let unused = blocks.len() - starts.len();
     let mut found = Vec::with_capacity(starts.len());
     for (start, kind, key) in starts.into_iter().rev() {
         found.push(certified_with(chain.split_off(start), kind, key)?);
     }
-    Ok(found)
+    Ok((found, unused))
 }
 
 fn not_a_pair(keys: usize) -> String {
     format!(
-        "it has {keys} private keys, and the certificates are not one for each of them, with those \
-         that vouch for it after it. Give each certificate and its key files of their own, with a \
-         second --tls-cert and --tls-key"
+        "none of its {keys} private keys is for the first certificate. Put a certificate with a \
+         key first and those that vouch for it after it, or give each certificate and its key \
+         files of their own, with a second --tls-cert and --tls-key"
     )
 }
 

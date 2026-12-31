@@ -358,9 +358,7 @@ fn serve_site(site: impl Site, listener: TcpListener, options: Options) -> Resul
         let (config, loaded) = tls.load(&certificates)?;
         for one in &loaded {
             eprintln!("{}", one.describe());
-            if let Some(warning) = one.warning() {
-                eprintln!("{warning}");
-            }
+            one.warnings().for_each(|warning| eprintln!("{warning}"));
         }
         if let Some(warning) = tls::two_authorities(&loaded) {
             eprintln!("{warning}");

@@ -375,7 +375,7 @@ pub(crate) fn now() -> Result<u64, Error> {
 /// Nothing is registered at such a time. The operator hears more than the client.
 fn far_ahead() -> Refusal {
     let detail = "read-only: the clock of the service is wrong, or it was not used for long";
-    Refusal::new(503, "Service Unavailable", detail)
+    Refusal::read_only(detail)
 }
 
 /// The public keys of the operators in the policy in force. Whoever checks
@@ -625,14 +625,16 @@ impl KeyChanges {
 ///
 /// # Errors
 ///
-/// [`Error`] if it is not a `change` that this version supports, or if there is
-/// no signature that verifies.
+/// [`Error`] if it is not a `change` that this version supports, if the clock is from
+/// before this version, or if there is no signature that verifies.
 pub fn sign_change(
     change: Change,
     json: &[u8],
     operator: &(impl signer::Signer<Error: Display> + ?Sized),
 ) -> Result<Signed, Error> {
-    let (statement, summary) = policy::sign(change, json, operator, now()?)?;
+    let time = now()?;
+    clock::check_first(time, true)?;
+    let (statement, summary) = policy::sign(change, json, operator, time)?;
     Ok(Signed { statement, summary })
 }
 
@@ -738,9 +740,11 @@ pub fn apply(
             }
         }
     }
-    let clock = Clock::new(directory, log.store.numbers(), Box::new(now));
+    let is_from_before = log.store.is_from_before_clock();
+    let clock = Clock::new(directory, log.store.numbers(), is_from_before, Box::new(now));
     let now = clock.now()?;
     clock.check(now).map_err(|far| Error::new(format!("the log is read-only: {far}")))?;
+    clock::check_signed(statement.issued_at(), now)?;
     let next = log.rules.check(&statement, || {
         let State { size, root } = log.store.published().get()?;
         Ok((size, root))
@@ -762,6 +766,14 @@ pub fn apply(
     let time = log.store.not_before(now);
     let entry = Entry { index, id, time, statement: form, classical: false };
     log.store.append(&[entry], Maker::Own, &signer)?;
+    if let Some(message) = clock.taken() {
+        eprintln!("{message}");
+        // The entry is there, and has the time. If this is not stored, the next start
+        // takes the clock again.
+        if let Err(error) = log.store.knows_clock() {
+            eprintln!("scitt-server: CLOCK: {error}");
+        }
+    }
     log.rules.take(index, id, next);
     log.write_public_keys(directory).map_err(|error| {
         let place = format!("the change is in the log as entry {index}, do the same again");
@@ -1064,8 +1076,10 @@ impl Service {
             Arc::clone(&published),
             rules.policy.receipt_after_quorum(),
         );
+        let is_from_before = store.is_from_before_clock();
         let store = Arc::new(SharedStore::new(store));
-        let clock = Arc::new(Clock::new(directory, Arc::clone(&numbers), Box::new(now)));
+        let clock = Clock::new(directory, Arc::clone(&numbers), is_from_before, Box::new(now));
+        let clock = Arc::new(clock);
         let of_writer = Arc::clone(&clock);
         // It can have jumped while a statement waited.
         let time = move || {
@@ -1219,22 +1233,34 @@ impl Service {
     /// at it. Without this nothing is registered while the clock is more than 31
     /// days ahead of the last good time that the log knows: that of the newest
     /// entry, or the one that [`serve`](crate::serve) writes down once an hour.
-    /// Once is enough. Returns the time, for people.
+    /// Once is enough. Returns the time, for people, and whether the log needed that.
     ///
     /// # Errors
     ///
-    /// [`Error`] if the clock is before 1970, or if the time cannot be written into
-    /// the directory of the log.
-    pub fn confirm_clock(&self) -> Result<String, Error> {
-        Ok(certificate::utc(self.clock.confirm()?))
+    /// [`Error`] if the clock is from before this version, or if the time cannot be
+    /// written into the directory of the log.
+    pub fn confirm_clock(&self) -> Result<(String, bool), Error> {
+        let (time, is_needed) = self.clock.confirm()?;
+        self.store.lock()?.knows_clock()?;
+        Ok((certificate::utc(time), is_needed))
     }
 
     /// Tells the operator if the clock ends the registration, or lets it go on.
     pub(crate) fn watch_clock(&self) {
-        match self.clock.watch() {
+        let watched = self.clock.watch();
+        let is_written = watched.is_ok();
+        match watched {
             Ok(None) => {}
             Ok(Some(message)) => eprintln!("{message}"),
             Err(error) => eprintln!("scitt-server: CLOCK: {error}"),
+        }
+        if let Some(message) = self.clock.taken() {
+            eprintln!("{message}");
+            // Without the file the next start has to take the clock again.
+            let stored = || self.store.lock().and_then(|mut store| store.knows_clock());
+            if is_written && let Err(error) = stored() {
+                eprintln!("scitt-server: CLOCK: {error}");
+            }
         }
     }
 
@@ -1461,7 +1487,7 @@ impl Service {
         self.standing()?.check()?;
         if self.disks().too_low {
             let detail = "read-only: the disk of the log or of its anchor file is almost full";
-            return Err(Refusal::new(503, "Service Unavailable", detail).into());
+            return Err(Refusal::read_only(detail).into());
         }
         // After the signature, because everybody can send a statement in the name
         // of an issuer. One that is in the log takes nothing from the issuer.

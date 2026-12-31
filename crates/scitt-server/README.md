@@ -125,9 +125,9 @@ One pair of files can also have both, as `cert create` of
 [sipnab](https://github.com/NormB/sipnab) and
 [vcon-server](https://github.com/NormB/vcon-server) writes them: each certificate
 followed by those that vouch for it, and both keys in the other file. If the file of
-keys has several, and one of them is for no certificate there, the start is refused. If a
-certificate has no key there, the start warns with `CERTIFICATE WITHOUT A KEY`: that one
-is not served.
+certificates has one without a key, or that of keys one without a certificate, the start
+says so with `CERTIFICATE WITHOUT A KEY` or `KEY WITHOUT A CERTIFICATE`, and goes on
+without it. The first certificate needs its key.
 
 **To add a certificate with ML-DSA to a running service**, take these steps in this
 order. Every client that offers ML-DSA gets the new certificate at once, for example
@@ -324,10 +324,16 @@ late would give every later one that year too. While the clock is more than 31 d
 of the last good time that the log knows, nothing is registered: a new statement gets 503,
 and receipts are given as before. The journal has a line with `READ-ONLY` and both times.
 If the clock is wrong, put it right, and the service goes on by itself. If it is right,
-because the service was switched off for that long, start it once with `--confirm-clock`.
+because the service was switched off for that long, start it once with `--confirm-clock`,
+and leave that out afterwards: with it, every start takes the clock for right. If the clock
+was more than 31 days behind for a time, the right one needs `--confirm-clock` too.
 A log that is quiet while the service runs needs nothing: the file `clock` in its directory
-says each hour that the clock was good. An error of less than 31 days is not found, so use a
-time service.
+says each hour that the clock was good. The first start after an update from 0.4.0 or older
+has no such file. It takes the clock for right once, up to the end of 2036, and says with
+`CLOCK TAKEN` which time that is. Look whether it is right. A log whose private key for
+checkpoints is not here in the usual form, and a backup, do not say which version kept
+them: after 31 quiet days they need `--confirm-clock` at that start. An error of less than 31 days
+is not found, nor are several such steps one after the other, so use a time service.
 
 **A start** compares the newest 65,536 entries, so it takes about as long for a log of any
 size. It says how many older entries are left. Those are compared while the service runs:

@@ -1669,11 +1669,18 @@ fn serve(options: &ServeOptions) -> Outcome {
     let open = if options.check_all { Service::open_checked } else { Service::open_with_anchor };
     let service = open(&options.data, options.anchor.as_deref())?.witness_access(&access)?;
     if options.confirm_clock {
-        eprintln!(
-            "CLOCK CONFIRMED: {} is taken for the right time, however long the log was silent. \
-             Leave --confirm-clock out at the next start.",
-            service.confirm_clock()?
-        );
+        let (time, is_needed) = service.confirm_clock()?;
+        if is_needed {
+            eprintln!(
+                "CLOCK CONFIRMED: {time} is taken for the right time, however long the log was \
+                 silent. Leave --confirm-clock out at the next start."
+            );
+        } else {
+            eprintln!(
+                "NOT NEEDED: --confirm-clock: the log takes the time {time} without it. Leave it \
+                 out: with it, every start takes the clock for right, also a wrong one."
+            );
+        }
     }
     if let Some(why) = service.read_only().filter(|_| !service.waits_for_witnesses()) {
         eprintln!("READ-ONLY: {why}. {}", service.what_read_only_means());

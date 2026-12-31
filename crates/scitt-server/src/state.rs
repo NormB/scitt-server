@@ -93,6 +93,11 @@ pub(crate) struct Progress {
     pub(crate) starts: u32,
     /// When everything was compared last, or 0.
     pub(crate) complete: u64,
+    /// The service writes down when its clock was good (SRV-314). 0.4.0 and older
+    /// ones did not. It is here and not in [`Record`] because those read a record
+    /// with it all the same, and leave it out again.
+    #[serde(default)]
+    pub(crate) knows_clock: bool,
 }
 
 /// What a start believes. All fields but the last three can be read from the

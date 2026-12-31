@@ -147,9 +147,6 @@ fn copy(version: &Path) -> (Directory, Place) {
         fs::write(place.at(file), pem).expect(file);
         mode(&place.at(file), 0o600);
     }
-    // As if its service had run until now: these logs get older than 31 days.
-    let now = std::time::UNIX_EPOCH.elapsed().expect("a clock").as_secs();
-    fs::write(place.at("log/clock"), format!("{now}\n")).expect("the last good time");
     (directory, place)
 }
 
@@ -167,6 +164,42 @@ fn a_log_of_0_1_0_alpha_3_opens() {
     place.sign_and_apply("policy", &json);
     place.register(ISSUER, &place.key("issuer.pem"), "urn:example:newer");
     assert_eq!(size(), 6, "with a policy of version 3");
+}
+
+/// SRV-314: 0.4.0 wrote no last good time, so nothing says whether a log that it left
+/// was quiet or its clock is wrong now. The update must not stop that log. This one
+/// has no entry since 1 November 2026.
+#[test]
+fn a_quiet_log_of_0_4_0_goes_on_after_the_update() {
+    let (_directory, place) = copy(&logs().with_file_name("log-0.4.0-quiet"));
+    let errors = place.at("errors");
+    let start = || {
+        let file = fs::File::create(&errors).expect("a file");
+        let server = Server::run_with(serving(&place), file.into()).expect("it starts");
+        let said = || fs::read_to_string(&errors).expect("the output");
+        wait_until("it looks at the clock", || said().contains("CLOCK") || said().contains("READ"));
+        (server, said())
+    };
+    let clock = place.at("log/clock");
+    let (server, said) = start();
+    assert!(said.contains("CLOCK TAKEN: ") && !said.contains("READ-ONLY: "), "{said}");
+    wait_until("the time is written down", || clock.exists());
+    drop(server);
+
+    // That was once. Without the file it is a log of this version that lost it.
+    fs::remove_file(&clock).expect("the last good time");
+    let (server, said) = start();
+    assert!(!said.contains("CLOCK TAKEN: ") && said.contains("READ-ONLY: the clock "), "{said}");
+    let key = place.key("issuer.pem");
+    let new = sign(&key, draft(ISSUER, "urn:example:new").key(key.public_key()));
+    assert_eq!(server.post(&new).status, 503, "it does not know whether the clock is right");
+    drop(server);
+
+    // A command that changes the log goes on after the update, too.
+    let (_directory, place) = copy(&logs().with_file_name("log-0.4.0-quiet"));
+    let json = run(&mut place.command(&["policy", "next"]));
+    place.sign_and_apply("policy", &json);
+    place.register(ISSUER, &place.key("issuer.pem"), "urn:example:new");
 }
 
 /// The format of the database, and how many tables it has.

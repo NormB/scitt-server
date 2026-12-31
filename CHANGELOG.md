@@ -24,20 +24,25 @@ an older, shorter form.
 - **`scitt-server`: a `--tls-cert` file with two certificates serves both.**
   - Was: Only the first one was served, without a word. `cert create` of sipnab and vcon-server writes such files.
   - Effect: With both keys in the file of `--tls-key`, clients that offer ML-DSA (FIPS 204) get that certificate, the others the classical one.
-  - Do: Before the update, give clients the authority of the ML-DSA certificate. Take a key without a certificate out of the file: it stops the start.
+  - Do: Before the update, give clients the authority of the ML-DSA certificate.
   - Docs: [Certificates](crates/scitt-server/README.md#certificates)
-- **`scitt-server`: a certificate without its key is told at the start.**
-  - Effect: `CERTIFICATE WITHOUT A KEY` names one in the file of `--tls-cert` that is not served.
-  - Do: Add its key to the file of `--tls-key`, or take the certificate out.
+- **`scitt-server`: a certificate without its key, or a key without its certificate, is told.**
+  - Effect: Each start says `CERTIFICATE WITHOUT A KEY` or `KEY WITHOUT A CERTIFICATE`, and goes on without it.
+  - Do: Add what is missing to its file, or take the other one out.
 - **`scitt-server`: key exchanges have the names of RFC 10024 in messages.**
   - Effect: A refused TLS client is told with `SecP256r1MLKEM768` and `SecP384r1MLKEM1024`, which began with a small letter before.
   - Do: Change a search of the log for the old names.
 - **`scitt-server`: nothing is registered while the clock is far ahead of the log.**
   - Was: One entry with a wrong year gave every later entry that year, for good.
   - Effect: At more than 31 days new statements get 503 `read-only`, and `policy apply` and the like end with an error. Receipts are given.
-  - Do: Put the clock right. If the service was off that long, start `serve` once with `--confirm-clock`.
-  - Limit: An error of less than 31 days is not found. Use a time service.
+  - Do: After the update look at the time in the line `CLOCK TAKEN`. If the service was off that long later, start it once with `--confirm-clock`.
+  - Limit: A quiet log with another form of checkpoint key, or a backup, needs that option after the update. Errors under 31 days are not found.
   - Docs: [The clock](crates/scitt-server/README.md#how-much-it-handles)
+- **`scitt-server`: a log that is read-only asks clients to come again after a minute.**
+  - Was: `Retry-After` was 1 second, for as long as it lasted.
+  - Effect: It is 60. While the witnesses are asked at a start it stays 1.
+- **`scitt-server`: `policy sign`, `keys sign` and `override sign` refuse a clock from before this release.**
+  - Effect: `apply` refuses a change that was signed more than 31 days after its own clock: that time is in the entry for good.
 - **`scitt-server`: `scitt_read_only` has the reason `clock` too.**
   - Effect: It is 1 while the clock is too far ahead. The journal says when this begins and when it ends.
 - **`scitt-server`: a log with entries from the future is told each day.**

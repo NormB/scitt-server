@@ -595,7 +595,8 @@ mod tests {
         drop(store);
         let (left, store) = start(600);
         assert_eq!((left, store.progress().starts, store.progress().since), (5, 1, 600));
-        let progress = Progress { left: Some(5), since: 600, starts: 1, complete: 500 };
+        let progress =
+            Progress { left: Some(5), since: 600, starts: 1, complete: 500, knows_clock: true };
         assert!(!warn(progress, 600 + LONG));
         assert!(warn(progress, 601 + LONG), "after a week");
         assert!(warn(Progress { starts: 4, ..progress }, 600), "after three starts");
