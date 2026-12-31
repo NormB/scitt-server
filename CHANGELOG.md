@@ -9,14 +9,6 @@ an older, shorter form.
 
 ## [Unreleased]
 
-### Added
-
-- **`scitt-conformance`: a new program tests any transparency service against RFC 10103.**
-  - Effect: 39 checks, each with its section and MUST or SHOULD, as text and JSON, with an exit status for CI.
-  - Do: Give it a statement or an issuer key that the service accepts. It makes one entry, or two after a 202.
-  - Limit: The program is not on crates.io: `cargo install --git` takes it. An `http` URL needs `--allow-http`.
-  - Docs: [Conformance](crates/scitt-conformance/README.md)
-
 ## [scitt-server 0.5.0] - 2027-01-01
 
 ### Changed
@@ -63,6 +55,16 @@ an older, shorter form.
   - Effect: `list::List` is the tree over the lines, `list::Proof` shows one file, `list::Series` finds gaps. `signer::random` gives 32 bytes.
   - Limit: The feature `list` is off by default.
   - Docs: [Specification](docs/spec.md#24-many-files-in-one-statement)
+
+## [scitt-conformance 0.1.0] - 2027-01-01
+
+### Added
+
+- **`scitt-conformance`: a new program tests any transparency service against RFC 10103.**
+  - Effect: 39 checks, each with its section and MUST or SHOULD, as text and JSON, with an exit status for CI.
+  - Do: Give it a statement or an issuer key that the service accepts. It makes one entry, or two after a 202.
+  - Limit: An `http` URL needs `--allow-http`.
+  - Docs: [Conformance](crates/scitt-conformance/README.md)
 
 ## [scitt-server 0.4.1] - 2026-12-31
 

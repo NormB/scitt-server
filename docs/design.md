@@ -597,7 +597,7 @@ and a formal model of it in its repository, which can be the starting point.
 |---|---|---|
 | `scitt` | Build and check statements; hash envelope; verify receipts (RFC 9162, and the CCF tree for interoperability); tree proofs; checkpoints, cosignatures; the SCRAPI client | Async runtime, sockets, files, policy |
 | `scitt-server` | HTTP, policy, storage, witnesses, operations | - |
-| `scitt-conformance` | Tests a service of anybody from outside; not published yet | Anything a user of a service needs |
+| `scitt-conformance` | Tests a service of anybody from outside | Anything a user of a service needs |
 
 The client performs no input or output: it says which request to send next and
 is given the answer. So sipnab keeps its blocking HTTP code, and vcon-server
