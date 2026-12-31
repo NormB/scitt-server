@@ -146,6 +146,7 @@ again.
 | `--max-waiting` | `4096` | The most requests at a time that use the log or wait for it. More get the status 503 |
 | `--check-all` | Off | Compare every entry before the start, and not only the newest 65,536. Without it the older ones follow while the service runs |
 | `--confirm-clock` | Off | Take the clock of this machine for right, after you have looked at it. Needed once if the service was off for more than 31 days: see [the clock](@/docs/monitoring.md#the-clock) |
+| `--allow-wrong-times` | Off | Register although the newest entry is more than an hour ahead of the clock. New entries get its wrong time: see [the clock](@/docs/monitoring.md#the-clock) |
 | `--witness-ca` | The authorities of the system | Trust only the certificate authorities in this PEM file when a witness is asked |
 | `--allow-classical-tls-to-witnesses` | Off | Ask witnesses without ML-KEM too, and over TLS 1.2 |
 | `--require-post-quantum-certificate-of-witnesses` | Off | Send something only to witnesses that have a [certificate](@/docs/tls.md#two-certificates) with ML-DSA |
@@ -304,6 +305,7 @@ Logs a signed policy. The service must be stopped.
 | `--require-post-quantum-certificate-of-witnesses` | Off | Send something only to witnesses that have a [certificate](@/docs/tls.md#two-certificates) with ML-DSA |
 | `--allow-http-to-witnesses` | Off | Ask witnesses that have an `http` URL with a loopback address too |
 | `--witness-monitoring` | The address in the policy | A URL of a witness in the policy, and the one where it shows the checkpoints that it signed. Can be repeated |
+| `--allow-wrong-times` | Off | Log the change although the newest entry is more than an hour ahead of the clock: see [the clock](@/docs/monitoring.md#the-clock) |
 
 ## scitt-server policy operator-keys
 
@@ -364,6 +366,7 @@ start on. Nothing is written if a private key is missing.
 | `--require-post-quantum-certificate-of-witnesses` | Off | Send something only to witnesses that have a [certificate](@/docs/tls.md#two-certificates) with ML-DSA |
 | `--allow-http-to-witnesses` | Off | Ask witnesses that have an `http` URL with a loopback address too |
 | `--witness-monitoring` | The address in the policy | A URL of a witness in the policy, and the one where it shows the checkpoints that it signed. Can be repeated |
+| `--allow-wrong-times` | Off | Log the change although the newest entry is more than an hour ahead of the clock: see [the clock](@/docs/monitoring.md#the-clock) |
 
 ## scitt-server override next
 
@@ -403,6 +406,7 @@ Logs a signed override, and starts a new anchor file. The service must be stoppe
 | `--require-post-quantum-certificate-of-witnesses` | Off | Send something only to witnesses that have a [certificate](@/docs/tls.md#two-certificates) with ML-DSA |
 | `--allow-http-to-witnesses` | Off | Ask witnesses that have an `http` URL with a loopback address too |
 | `--witness-monitoring` | The address in the policy | A URL of a witness in the policy, and the one where it shows the checkpoints that it signed. Can be repeated |
+| `--allow-wrong-times` | Off | Log the change although the newest entry is more than an hour ahead of the clock: see [the clock](@/docs/monitoring.md#the-clock) |
 
 ## scitt-server witness init
 

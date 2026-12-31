@@ -32,15 +32,15 @@ Download both, and compare them with their checksums:
 ```sh
 url=https://github.com/NormB/scitt-server/releases/download
 cpu=$(uname -m)-unknown-linux-musl
-curl -fsSLO $url/scitt-server-v0.4.1/scitt-server-0.4.1-$cpu.tar.gz
-curl -fsSLO $url/scitt-client-v0.4.1/scitt-client-0.4.1-$cpu.tar.gz
-curl -fsSL $url/scitt-server-v0.4.1/SHA256SUMS $url/scitt-client-v0.4.1/SHA256SUMS \
+curl -fsSLO $url/scitt-server-v0.5.0/scitt-server-0.5.0-$cpu.tar.gz
+curl -fsSLO $url/scitt-client-v0.5.0/scitt-client-0.5.0-$cpu.tar.gz
+curl -fsSL $url/scitt-server-v0.5.0/SHA256SUMS $url/scitt-client-v0.5.0/SHA256SUMS \
   | sha256sum -c --ignore-missing
 ```
 
 ```text
-scitt-server-0.4.1-<cpu>-unknown-linux-musl.tar.gz: OK
-scitt-client-0.4.1-<cpu>-unknown-linux-musl.tar.gz: OK
+scitt-server-0.5.0-<cpu>-unknown-linux-musl.tar.gz: OK
+scitt-client-0.5.0-<cpu>-unknown-linux-musl.tar.gz: OK
 ```
 
 `OK` means that the download is complete. It does not show who made the programs, because the list
@@ -59,8 +59,8 @@ done
 ```
 
 ```text
-scitt-client-0.4.1-<cpu>-unknown-linux-musl.tar.gz: made by the project
-scitt-server-0.4.1-<cpu>-unknown-linux-musl.tar.gz: made by the project
+scitt-client-0.5.0-<cpu>-unknown-linux-musl.tar.gz: made by the project
+scitt-server-0.5.0-<cpu>-unknown-linux-musl.tar.gz: made by the project
 ```
 
 Now unpack and install them:
@@ -68,17 +68,17 @@ Now unpack and install them:
 <!-- docs-test: system -->
 ```sh
 cpu=$(uname -m)-unknown-linux-musl
-tar -xzf scitt-server-0.4.1-$cpu.tar.gz
-tar -xzf scitt-client-0.4.1-$cpu.tar.gz
-sudo install scitt-server-0.4.1-$cpu/scitt-server \
-  scitt-client-0.4.1-$cpu/scitt-client /usr/local/bin/
+tar -xzf scitt-server-0.5.0-$cpu.tar.gz
+tar -xzf scitt-client-0.5.0-$cpu.tar.gz
+sudo install scitt-server-0.5.0-$cpu/scitt-server \
+  scitt-client-0.5.0-$cpu/scitt-client /usr/local/bin/
 scitt-server --version
 scitt-client --version
 ```
 
 ```text
-scitt-server 0.4.1
-scitt-client 0.4.1
+scitt-server 0.5.0
+scitt-client 0.5.0
 ```
 
 The two archives and the two directories that `tar` made can go now. On another system, or to build
