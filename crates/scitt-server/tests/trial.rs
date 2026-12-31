@@ -117,7 +117,10 @@ fn a_log_to_try_is_taken_for_no_other() {
     let place = Directory::new();
     let directory = place.path().join("try");
     std::fs::create_dir(&directory).expect("an empty directory");
-    drop(Trial::start(&directory, free_port()));
+    let trial = Trial::start(&directory, free_port());
+    let key = format!("--key {}/issuer.pem ", directory.display());
+    assert!(trial.said.contains(&key), "a plain path needs no quotes: {}", trial.said);
+    drop(trial);
     let log = directory.join("log");
     let name = Service::open(&log).expect("a log").name().to_owned();
     let id = name.strip_prefix(TRIAL_NAME).expect("the name of a log to try");

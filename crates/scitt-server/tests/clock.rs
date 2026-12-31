@@ -145,6 +145,7 @@ fn a_log_with_an_entry_from_the_future_waits_for_the_operator() {
     newer(3000);
     let server = start(&log, &[]);
     assert!(takes(&log, &server, "urn:example:1"), "less than an hour");
+    assert!(!messages(&log).contains("NOT NEEDED"), "nobody gave the option");
     drop(server);
     newer(400 * DAY);
 

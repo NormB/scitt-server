@@ -23,7 +23,7 @@ const PROGRAM_IS_NEWER: u64 = 1_798_502_400;
 
 /// How far the newest entry can be ahead of the clock while new ones are made, with
 /// its time. A clock that was set back a little hurts nobody.
-pub(crate) const MAX_AHEAD: u64 = 3600;
+const MAX_AHEAD: u64 = 3600;
 
 /// A log that is made more than ten years after this program most likely has a
 /// wrong clock.
@@ -213,9 +213,14 @@ impl Clock {
     }
 
     /// Lets entries be made while the newest one is ahead of the clock. Its time says
-    /// nothing about the clock then.
-    pub(crate) fn allow_wrong_times(&self) {
+    /// nothing about the clock then. Returns whether that was needed.
+    pub(crate) fn allow_wrong_times(&self, now: u64) -> bool {
         self.is_allowed.store(true, Relaxed);
+        self.is_behind(now)
+    }
+
+    fn is_behind(&self, now: u64) -> bool {
+        self.numbers.ahead_of(now) > MAX_AHEAD
     }
 
     pub(crate) fn allows_wrong_times(&self) -> bool {
@@ -231,7 +236,7 @@ impl Clock {
     /// the last good time.
     pub(crate) fn check(&self, now: u64) -> Result<(), Wrong> {
         let (seen, is_allowed) = (self.seen.load(Relaxed), self.allows_wrong_times());
-        if !is_allowed && self.numbers.ahead_of(now) > MAX_AHEAD {
+        if !is_allowed && self.is_behind(now) {
             return Err(Wrong::Behind { now, newest: self.numbers.not_before(now) });
         }
         let known = if is_allowed { seen } else { self.numbers.not_before(seen) };
@@ -400,7 +405,7 @@ mod tests {
         let told = clock.watch().expect("a clock").expect("a message");
         assert!(told.starts_with("READ-ONLY: ") && told.contains("--allow-wrong-times"), "{told}");
         assert!(told.contains("says 2000-01-01 ") && told.contains("time 2027-01-01 "), "{told}");
-        clock.allow_wrong_times();
+        assert!(clock.allow_wrong_times(Y2000));
         assert_eq!(clock.check(Y2000), Ok(()));
         assert!(clock.watch().expect("a clock").expect("a message").starts_with("READ-ONLY ended"));
     }
@@ -415,10 +420,10 @@ mod tests {
         assert!(matches!(clock.check(Y2027), Err(Wrong::Behind { .. })));
         std::fs::remove_file(test.directory.join("clock")).expect("the file");
         let clock = test.start(Y2099 + 10);
-        clock.allow_wrong_times();
+        assert!(!clock.allow_wrong_times(Y2099 + 10));
         assert!(matches!(clock.check(Y2099 + 10), Err(Wrong::Ahead { known: 0, .. })), "a jump");
         let clock = test.start(Y2027);
-        clock.allow_wrong_times();
+        assert!(clock.allow_wrong_times(Y2027));
         assert_eq!(clock.watch(), Ok(None));
         assert_eq!(test.file(), Some(format!("{Y2027}\n")));
         for wrong in [Y2027 + 31 * DAY + 1, Y2099, Y2150] {

@@ -1920,8 +1920,7 @@ fn serve(options: &ServeOptions) -> Outcome {
         service.confirm_clock()?;
         service.allow_wrong_times()?;
     }
-    let is_behind = !is_trial && options.allow_wrong_times && service.allow_wrong_times()?;
-    if options.allow_wrong_times && !is_trial && !is_behind {
+    if options.allow_wrong_times && !is_trial && !service.allow_wrong_times()? {
         eprintln!(
             "NOT NEEDED: --allow-wrong-times: no entry is an hour ahead of the clock. Leave it \
              out: with it, the log goes on when the clock is wrong."
@@ -1929,11 +1928,8 @@ fn serve(options: &ServeOptions) -> Outcome {
     }
     if options.confirm_clock && !is_trial {
         let (time, is_needed) = service.confirm_clock()?;
-        if !options.allow_wrong_times && service.clock_behind()? > 3600 {
-            eprintln!(
-                "NO EFFECT: --confirm-clock: the newest entry of the log is ahead of the clock. The \
-                 line with CLOCK says what helps."
-            );
+        if let Some(why) = service.wrong_clock()? {
+            eprintln!("NO EFFECT: --confirm-clock: {why}.");
         } else if is_needed {
             eprintln!(
                 "CLOCK CONFIRMED: {time} is taken for the right time, however long the log was \

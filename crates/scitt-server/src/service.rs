@@ -748,7 +748,7 @@ fn apply_change(
     let clock = Clock::new(directory, log.store.numbers(), is_from_before, Box::new(now));
     let now = clock.now()?;
     if is_allowed {
-        clock.allow_wrong_times();
+        clock.allow_wrong_times(now);
     }
     clock.check(now).map_err(|wrong| Error::new(format!("the log is read-only: {wrong}")))?;
     clock::check_signed(statement.issued_at(), now)?;
@@ -1239,8 +1239,18 @@ impl Service {
     ///
     /// Those of [`clock_behind`](Self::clock_behind).
     pub fn allow_wrong_times(&self) -> Result<bool, Error> {
-        self.clock.allow_wrong_times();
-        Ok(self.clock_behind()? > clock::MAX_AHEAD)
+        Ok(self.clock.allow_wrong_times(self.clock.now()?))
+    }
+
+    /// Why no entry can be made with the clock of this machine, and what helps. `None`
+    /// if one can.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`clock_behind`](Self::clock_behind).
+    pub fn wrong_clock(&self) -> Result<Option<String>, Error> {
+        let wrong = self.clock.check(self.clock.now()?).err();
+        Ok(wrong.map(|wrong| wrong.to_string()))
     }
 
     /// The time of the newest entry, for people.
