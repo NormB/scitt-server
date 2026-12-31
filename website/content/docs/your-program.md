@@ -47,7 +47,7 @@ tag 18. The first part, the protected header, is a map:
 | `258` | How the payload was hashed | `-16`, which is SHA-256 |
 
 The second part is an empty map, the third the SHA-256 of your file, the fourth the signature. The service
-refuses other labels, because they could hold content.
+refuses most other labels, because they could hold content.
 
 Three things go wrong most often:
 

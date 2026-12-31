@@ -70,8 +70,10 @@ twice and in two places, and add the archive of the program.
    so, and you can [get a new receipt](@/docs/first-statement.md#fetch-the-receipt-again) under the new key.
 3. **Register it again before a key ends.** If the issuer or the service changes its key, or one of the
    [algorithms](@/docs/cryptography.md) gets weak, sign and register the file again with the new one while the old one
-   still counts. Keep both receipts, and note until when each key was good: a receipt alone cannot show
-   that it is older than a later theft of the key.
+   still counts. That shows the file at the new time only. **To keep the old time, register the old statement too:** put it
+   and its receipt into one file with [`attach`](@/docs/client.md#scitt-client-attach), and sign and register that `.scitt`
+   file like any other. The new entry then shows that the old receipt was there before its key ended. Keep all of
+   them, and note until when each key was good.
 
 ## What it shows then
 

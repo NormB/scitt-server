@@ -55,8 +55,8 @@ app-1.0-x86_64.tar.gz: OK
 ```
 
 **Both commands are needed.** The first says that the list is yours and registered, the second that the files are
-those in the list. `--ignore-missing` leaves out what the user did not download. On macOS
-`shasum -a 256 --check` does the same.
+those in the list. `--ignore-missing` leaves out what the user did not download. **A file that the output does not name was not
+checked.** On macOS `shasum -a 256 --check` does the same.
 
 ## In a GitHub workflow
 

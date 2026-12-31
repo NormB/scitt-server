@@ -71,7 +71,7 @@ show that the capture is complete, or that nobody changed it before.
 
 ## Delete it
 
-Delete the capture, its copies and `call.note`. The entry stays in the log, and without the random number
+Delete the capture and `call.note`, and every copy of both: the random number is in the note. The entry stays in the log, and without the random number
 nobody can find out what it was about by trying.
 
 ## Check what sipnab registered
