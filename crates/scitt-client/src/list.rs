@@ -15,14 +15,15 @@ use scitt::signer::{self, Signer as _};
 use scitt::statement::{self, HashAlgorithm, Statement};
 use serde_json::{Value, json};
 
+use crate::close::{self, Close};
 use crate::commands::{
     self, algorithm_name, key_to_json, key_warnings, now, signed_statement, signing_algorithm,
     statement_to_json,
 };
 use crate::files::{self, NewFile};
 use crate::receipts::receipts_in;
-use crate::report::{Exit, Failure, Members, members};
-use crate::signer_command::KeyOptions;
+use crate::report::{Exit, Failure, Form, Members, members};
+use crate::signer_command::{Key, KeyOptions};
 use crate::subject;
 
 const NO_RECEIPT: &str = "The statement has no receipt in it, so nobody can see by this proof that \
@@ -43,7 +44,12 @@ Example, for three files:
   scitt-client list prove --list calls.list --statement calls.scitt \\
     --out call-2.proof call-2.vcon
   scitt-client verify --list-proof call-2.proof --file call-2.vcon \\
-    --issuer-key issuer.pem.pub --service-key service.pem";
+    --issuer-key issuer.pem.pub --service-key service.pem
+
+The first three steps in one, for a timer:
+  scitt-client list close --directory calls --series urn:example:calls \\
+    --key issuer.pem --issuer https://issuer.example \\
+    --url https://log.example --service-key service.pem call-1.vcon call-2.vcon";
 
 #[derive(Subcommand)]
 #[command(after_help = AFTER_HELP)]
@@ -61,6 +67,9 @@ pub(crate) enum ListCommand {
     /// Look at the statements about the lists of one series: whether one is missing
     /// between them, and whether two lists have one number
     Check(Check),
+    /// Make, sign and register the next list of a series, for a timer. It counts the
+    /// lists in a directory, and sends those again that wait for the service
+    Close(Box<Close>),
 }
 
 #[derive(Args)]
@@ -167,6 +176,14 @@ impl ListCommand {
             Self::Prove(_) => "list prove",
             Self::Remove(_) => "list remove",
             Self::Check(_) => "list check",
+            Self::Close(_) => "list close",
+        }
+    }
+
+    pub(crate) const fn form(&self) -> Form {
+        match self {
+            Self::Close(options) => options.form(),
+            _ => Form::Json,
         }
     }
 
@@ -177,6 +194,7 @@ impl ListCommand {
             Self::Prove(options) => prove(options),
             Self::Remove(options) => remove(options),
             Self::Check(options) => check(options),
+            Self::Close(options) => close::close(options),
         }
     }
 }
@@ -204,11 +222,16 @@ fn open(path: &Path) -> Result<BufReader<File>, Failure> {
     File::open(path).map(BufReader::new).map_err(|error| files::failure(path, &error))
 }
 
-/// The file beside `path` that is written first. Only one command at a time has it.
-fn beside(path: &Path) -> Result<NewFile, Failure> {
+/// The name of the file beside `path` that is written first.
+pub(crate) fn name_beside(path: &Path) -> PathBuf {
     let mut name = path.to_owned().into_os_string();
     name.push(".new");
-    NewFile::create_private(Path::new(&name)).map_err(|failure| {
+    name.into()
+}
+
+/// The file with that name. Only one command at a time has it.
+pub(crate) fn beside(path: &Path) -> Result<NewFile, Failure> {
+    NewFile::create_private(&name_beside(path)).map_err(|failure| {
         failure.and("If no other command is at work on this list, one was interrupted: delete it")
     })
 }
@@ -221,18 +244,31 @@ fn names_in(from: &Path) -> Result<impl Iterator<Item = Result<String, Failure>>
 }
 
 fn make(options: &Make) -> Result<Members, Failure> {
+    let from = options.files_from.as_deref();
+    let lines = write_list(&options.out, &options.files, from, options.keep_paths)?;
+    Ok(members(json!({ "list": shown(&options.out), "lines": lines })))
+}
+
+/// Writes the list of these files and of those that `from` names, and returns the number
+/// of its lines.
+pub(crate) fn write_list(
+    out: &Path,
+    given: &[PathBuf],
+    from: Option<&Path>,
+    keep_paths: bool,
+) -> Result<u64, Failure> {
     // Linking it at the end finds this out too, after all files were read.
-    if options.out.symlink_metadata().is_ok() {
-        return Err(files::failure(&options.out, &io::ErrorKind::AlreadyExists.into()));
+    if out.symlink_metadata().is_ok() {
+        return Err(files::failure(out, &io::ErrorKind::AlreadyExists.into()));
     }
-    let new = beside(&options.out)?;
+    let new = beside(out)?;
     let mut output = BufWriter::new(new.file());
     let mut list = List::new();
     let mut add = |path: &Path| {
         let name = shown(path);
         let digest = files::settled_digest(path, new.file())?;
         let short = path.file_name().map_or(path, Path::new);
-        let text = if options.keep_paths { path } else { short };
+        let text = if keep_paths { path } else { short };
         let text = text.to_str().ok_or_else(|| {
             Failure::new(Exit::Input, "note", format!("{name}: the name is not in UTF-8"))
         })?;
@@ -241,51 +277,81 @@ fn make(options: &Make) -> Result<Members, Failure> {
         let entry = entry.and_then(|entry| list.push(&entry).map(|()| entry));
         let entry = entry.map_err(|error| {
             let failure = Failure::input(&name, error);
-            if options.keep_paths || short == path {
+            if keep_paths || short == path {
                 return failure;
             }
             failure.and("Two files with one last part need --keep-paths")
         })?;
-        writeln!(output, "{entry}").map_err(|error| files::failure(&options.out, &error))
+        writeln!(output, "{entry}").map_err(|error| files::failure(out, &error))
     };
-    for path in &options.files {
+    for path in given {
         add(path)?;
     }
-    if let Some(from) = &options.files_from {
+    if let Some(from) = from {
         for name in names_in(from)? {
             add(Path::new(&name?))?;
         }
     }
-    output.flush().map_err(|error| files::failure(&options.out, &error))?;
+    output.flush().map_err(|error| files::failure(out, &error))?;
     drop(output);
-    new.keep_as(&options.out)?;
-    Ok(members(json!({ "list": shown(&options.out), "lines": list.len() })))
+    new.keep_as(out)?;
+    Ok(list.len())
+}
+
+/// Who signs the lists of a series.
+pub(crate) struct Signing<'a> {
+    pub(crate) key: &'a Key,
+    pub(crate) issuer: &'a str,
+    pub(crate) series: &'a str,
+    pub(crate) certificates: Option<&'a Path>,
+}
+
+/// The statement about a list.
+pub(crate) struct SignedList {
+    pub(crate) bytes: Vec<u8>,
+    statement: Statement,
+    lines: u64,
+    pub(crate) warnings: Vec<&'static str>,
+}
+
+impl Signing<'_> {
+    /// Reads the whole list and signs it with this number.
+    pub(crate) fn sign(&self, path: &Path, number: u64) -> Result<SignedList, Failure> {
+        let public_key = self.key.public_key();
+        let algorithm = signing_algorithm(public_key)?;
+        let list = List::read(open(path)?).map_err(|error| failed(path, error))?;
+        let draft = list
+            .draft(self.issuer, self.series, number, now())
+            .map_err(|error| Failure::input("the statement", error))?;
+        let mut warnings = key_warnings(public_key);
+        warnings.extend(subject::time_warning(self.series));
+        let draft =
+            commands::named(draft, public_key, self.certificates, self.issuer, &mut warnings)?;
+        let (bytes, statement) = signed_statement(draft, self.key, algorithm)?;
+        Ok(SignedList { bytes, statement, lines: list.len(), warnings })
+    }
 }
 
 fn sign(options: &Sign) -> Result<Members, Failure> {
     // The number after it takes nothing away from what a series looks like.
     subject::check(&options.series, options.allow_personal_subject)?;
     let key = options.key.open(files::read_private_key, files::read_public_key)?;
-    let algorithm = signing_algorithm(key.public_key())?;
-    let list = List::read(open(&options.list)?).map_err(|error| failed(&options.list, error))?;
-    let draft = list
-        .draft(&options.issuer, &options.series, options.number, now())
-        .map_err(|error| Failure::input("the statement", error))?;
-    let mut warnings = key_warnings(key.public_key());
-    warnings.extend(subject::time_warning(&options.series));
-    let certificates = options.certificates.as_deref();
-    let draft =
-        commands::named(draft, key.public_key(), certificates, &options.issuer, &mut warnings)?;
-    let (bytes, statement) = signed_statement(draft, &key, algorithm)?;
+    let signing = Signing {
+        key: &key,
+        issuer: &options.issuer,
+        series: &options.series,
+        certificates: options.certificates.as_deref(),
+    };
+    let signed = signing.sign(&options.list, options.number)?;
     let mut file = NewFile::create(&options.out)?;
-    file.write(&bytes)?;
+    file.write(&signed.bytes)?;
     file.keep()?;
-    let mut out = statement_to_json(statement.cose());
+    let mut out = statement_to_json(signed.statement.cose());
     out.append(&mut members(json!({
         "statement": shown(&options.out),
-        "lines": list.len(),
+        "lines": signed.lines,
         "key": key_to_json(key.public_key()),
-        "warnings": warnings,
+        "warnings": signed.warnings,
     })));
     Ok(out)
 }

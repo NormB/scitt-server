@@ -457,6 +457,39 @@ them, and whether two lists have one number. It checks no receipts.
 | `--issuer-key` | Required | The public key of the issuer, or several in one file if it changed |
 | `--allow-classical-signatures` | Off | Let signatures count that are not [post-quantum](@/docs/post-quantum.md) |
 
+## scitt-client list close
+
+Makes, signs and registers the next list of a series, for a timer. The files are named after the options. Without
+files it only sends the lists that wait. [With a timer](@/docs/lists.md#with-a-timer) shows it. From version 0.6 on.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--key` | This or `--signer-command` is needed | The file with the issuer's private key |
+| `--signer-command` | None | Get the signature from this program: for a [key in a device](@/docs/signers.md) |
+| `--public-key` | None | The public key of `--signer-command`. Every signature is checked with it |
+| `--signer-timeout` | `60` | The longest time for `--signer-command`, in seconds |
+| `--url` | Required | The service |
+| `--ca` | The authorities of the system | Trust only the certificate authorities in this PEM file |
+| `--allow-classical-tls` | Off | Allow TLS without ML-KEM, and TLS 1.2 |
+| `--require-post-quantum-certificate` | Off | Send nothing to a service without a [certificate](@/docs/tls.md#two-certificates) with ML-DSA |
+| `--allow-http` | Off | Allow an `http` URL, for a service on this machine only, such as one behind a proxy |
+| `--service-key` | Required | The public key of the service, or several in one file |
+| `--service-name` | None | Require that the receipt names this service |
+| `--keys-statement` | None | The signed statement of the service about its keys, which `fetch-keys` saves |
+| `--operator-key` | None | The public key of the operator, to check who signed that statement |
+| `--known-statement` | None | A statement about the keys that you have from before. An older one is refused |
+| `--timeout` | `60` | The longest time for all lists together, in seconds |
+| `--allow-classical-receipt` | Off | Take a receipt that is not signed with ML-DSA |
+| `--text` | Off | Print a few lines for people in place of JSON |
+| `--directory` | Required | The directory of this series, which only this command writes to. It is made if it is not there |
+| `--issuer` | Required | Who makes the statement, for example a URL of yours. Public for ever |
+| `--series` | Required | The name of the series, the same for all its lists. Public for ever |
+| `--next-number` | None | Go on with this number, once: after a restore, or in a new directory for a series that has lists |
+| `--allow-personal-subject` | Off | Take a series that looks like a telephone number, an email address or a SIP address |
+| `--certificates` | None | Your [certificate](@/docs/issuer-certificates.md) and those between it and the root, in one file. All are public for ever |
+| `--files-from` | None | Read more names of files from here, one on each line. `-` is standard input |
+| `--keep-paths` | Off | Take the names with their directories. They get into the list and into each proof |
+
 ## scitt-client inspect
 
 Shows what is in a statement, a receipt or a public key, and checks nothing. It has

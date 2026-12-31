@@ -11,6 +11,12 @@ an older, shorter form.
 
 ### Added
 
+- **`scitt-client`: `list close` makes, signs and registers the next list, for a timer.**
+  - Was: It took four commands, and you had to count the lists yourself.
+  - Effect: It counts them in a directory. A list that the service did not take is sent again by the next run.
+  - Do: If `closed` has a number, do not list these files again, also if the status is not 0.
+  - Limit: A disk image that is put back is not noticed, and a number can then be signed twice.
+  - Docs: [Many files in one statement](crates/scitt-client/README.md#many-files-in-one-statement)
 - **`scitt-client`: each release has the program for macOS too.**
   - Was: On macOS it had to be compiled.
   - Effect: One archive for Apple silicon and one for Intel, for macOS 11 and later, with checksums and attestation.

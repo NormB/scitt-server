@@ -18,10 +18,10 @@ default = ["aws-lc", "cli", "mcp"]
 # The command. Without it the crate is the library alone.
 cli = [
     "dep:base64", "dep:clap", "dep:rustix", "dep:serde", "dep:serde_json", "dep:zeroize",
-    "scitt/ccf", "scitt/list", "scitt/signer",
+    "rustix/fs", "scitt/ccf", "scitt/list", "scitt/signer",
 ]
 # The command `mcp`, a server for AI agents. It has no dependency of its own.
-mcp = ["cli", "rustix/fs"]
+mcp = ["cli"]
 
 # The cryptographic library, for the signatures and for TLS. A build has
 # exactly one: `scitt` stops one with none or both.

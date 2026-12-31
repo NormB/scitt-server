@@ -91,7 +91,6 @@ impl Failure {
     }
 
     /// How it ends, and the word for programs.
-    #[cfg(feature = "mcp")]
     pub(crate) const fn kind(&self) -> (Exit, &'static str) {
         (self.exit, self.error)
     }
@@ -258,9 +257,11 @@ pub(crate) fn print(command: &str, form: Form, result: Result<Members, Failure>)
 /// they never say more than it does. Warnings and the message of a failure are on
 /// standard error already.
 fn for_people(members: &Members) -> String {
-    let lines = match members.get("matches").and_then(Value::as_array) {
-        Some(matches) => lines_of_matches(members, matches),
-        None => lines_of_claims(members),
+    let list = |name: &str| members.get(name).and_then(Value::as_array);
+    let lines = match (list("matches"), list("waiting")) {
+        (Some(matches), _) => lines_of_matches(members, matches),
+        (None, Some(waiting)) => lines_of_closing(members, waiting),
+        (None, None) => lines_of_claims(members),
     };
     // A name in a statement can have a line feed, and what follows it would look
     // like a line of this program.
@@ -376,6 +377,24 @@ fn lines_of_matches(members: &Members, matches: &[Value]) -> Vec<String> {
     if let Some(next) = members.get("next_since").and_then(Value::as_str) {
         lines.push(format!("For the next run: --since {next}"));
     }
+    lines
+}
+
+/// What `list close` did.
+fn lines_of_closing(members: &Members, waiting: &[Value]) -> Vec<String> {
+    let numbers = |numbers: &[Value]| match numbers {
+        [] => "none".to_owned(),
+        some => some.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "),
+    };
+    let error = members.get("error").and_then(Value::as_str);
+    let registered = members["registered"].as_array().map_or(&[][..], Vec::as_slice);
+    let mut lines: Vec<_> = error.map(|error| format!("NOT OK: {error}")).into_iter().collect();
+    lines.push(match members["closed"].as_u64() {
+        Some(number) => format!("closed: list {number}, with {} files", members["lines"]),
+        None => "closed: no list".to_owned(),
+    });
+    lines.push(format!("registered now: {}", numbers(registered)));
+    lines.push(format!("waiting for the service: {}", numbers(waiting)));
     lines
 }
 

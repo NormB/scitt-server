@@ -11,6 +11,7 @@ compile_error!(
 mod arguments;
 mod attach;
 mod bundle;
+mod close;
 mod commands;
 mod digest;
 mod entry;
