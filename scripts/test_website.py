@@ -141,6 +141,49 @@ class Examples(unittest.TestCase):
             self.assertIn(example, compiled)
 
 
+class Fonts(unittest.TestCase):
+    """A web font that misses the first paint must not change the page later."""
+
+    # nav.js in a page with both families, where the first paint finds the
+    # status of each as given; prints the classes of <html> after it.
+    PAGE = """
+        const [script, ...status] = process.argv.slice(1);
+        const classes = new Set();
+        const classList = { add: (c) => classes.add(c), toggle: (c, on) => on ? classes.add(c) : classes.delete(c) };
+        const fonts = ['Inter', '"JetBrains Mono"'].map((family, i) => ({ family, status: status[i] }));
+        const document = { documentElement: { classList }, fonts, readyState: 'loading', addEventListener() {} };
+        let painted;
+        class PerformanceObserver { constructor(f) { painted = f; } observe() {} disconnect() {} }
+        const window = { matchMedia: () => ({}) };
+        new Function('document', 'window', 'PerformanceObserver', script)(document, window, PerformanceObserver);
+        const paint = (name) => painted({ getEntriesByName: (n) => n === name ? [{}] : [] }, new PerformanceObserver(painted));
+        paint('first-paint');
+        const early = classes.size;
+        paint('first-contentful-paint');
+        console.log(early, [...classes].sort().join(' '));
+    """
+
+    def test_only_a_family_that_missed_the_first_paint_leaves_its_stack(self):
+        script = (website.ROOT / "website/static/js/nav.js").read_text()
+        for status, expected in [
+            (("loaded", "loaded"), "1 js"),
+            (("loading", "loaded"), "1 js system-sans"),
+            (("loaded", "unloaded"), "1 js system-mono"),
+            (("loading", "loading"), "1 js system-mono system-sans"),
+        ]:
+            with self.subTest(status=status):
+                done = subprocess.run(["node", "-e", self.PAGE, script, *status], capture_output=True, text=True, check=True)
+                self.assertEqual(done.stdout.strip(), expected)
+
+    def test_each_stack_starts_at_the_variable_that_nav_js_changes(self):
+        style = (website.ROOT / "website/sass/style.scss").read_text()
+        for name, web, after in [("sans", "Inter", "system-ui"), ("mono", "JetBrains Mono", "ui-monospace")]:
+            with self.subTest(name=name):
+                self.assertIn(f"--{name}: var(--web-{name}), {after},", style)
+                self.assertIn(f".system-{name} {{ --web-{name}: {after}; }}", style)
+                self.assertEqual(style.count(f'"{web}"'), 2, "its @font-face and its variable")
+
+
 class Crates(unittest.TestCase):
     def problems(self, **crate):
         return list(website.unpublished([{"name": "scitt"} | crate], lambda name, version: (name, version) == ("scitt", "0.1.0")))

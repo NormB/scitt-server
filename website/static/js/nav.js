@@ -10,7 +10,24 @@
 // buttons stay hidden, and the links are shown as they always were.
 (function () {
   "use strict";
-  document.documentElement.classList.add("js");
+  var root = document.documentElement.classList;
+  root.add("js");
+  // A web font that was not there at the first paint stays out of this page
+  // view, so nothing on the screen moves when it comes (Web fonts, style.scss).
+  new PerformanceObserver(function (list, observer) {
+    if (!list.getEntriesByName("first-contentful-paint").length) {
+      return;
+    }
+    observer.disconnect();
+    var loaded = [];
+    document.fonts.forEach(function (face) {
+      if (face.status === "loaded") {
+        loaded.push(face.family.replace(/["']/g, ""));
+      }
+    });
+    root.toggle("system-sans", loaded.indexOf("Inter") < 0);
+    root.toggle("system-mono", loaded.indexOf("JetBrains Mono") < 0);
+  }).observe({ type: "paint", buffered: true });
   var narrow = window.matchMedia("(max-width: 52rem)");
   // One button that folds the element `linksId`.
   function fold(toggleId, linksId) {

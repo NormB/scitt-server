@@ -9,7 +9,10 @@
 // Both are files of this site, under the SIL OFL 1.1 beside them: Inter as one
 // variable file with every weight, and JetBrains Mono 400. `font-display:
 // optional`: a font that is late is not used for that page view, so nothing on
-// the screen moves when it lands; base.html preloads Inter.
+// the screen moves when it lands; base.html preloads Inter. Chromium keeps to
+// that for two seconds only and then takes a late font all the same, so nav.js
+// looks at the first paint and takes a family without a loaded face out of its
+// stack: --web-sans or --web-mono is then the name that comes next in it.
 @font-face {
   font-family: "Inter";
   font-weight: 100 900;
@@ -45,9 +48,13 @@
   --wash: rgba(147, 66, 12, 0.07);
   --shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 4px 16px rgba(15, 23, 42, 0.06);
   --radius: 10px;
-  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-  --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --web-sans: "Inter";
+  --web-mono: "JetBrains Mono";
+  --mono: var(--web-mono), ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --sans: var(--web-sans), system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
+.system-sans { --web-sans: system-ui; }
+.system-mono { --web-mono: ui-monospace; }
 // The dark theme: the background and surfaces of the related sites, with this
 // site's copper. Every text color is 4.5:1 or more on --bg, --panel and --raised.
 @media (prefers-color-scheme: dark) {
