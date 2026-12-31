@@ -520,7 +520,7 @@ fn warning_at(now: u64, registered_at: Option<u64>) -> Option<String> {
 pub(crate) struct Registration {
     pub(crate) key: PublicKey,
     pub(crate) algorithm: Algorithm,
-    log_name: Option<String>,
+    pub(crate) log_name: Option<String>,
     pub(crate) subject: Option<String>,
     pub(crate) registered_at: Option<u64>,
     /// Where the entry is in the log. It is not signed.

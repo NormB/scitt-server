@@ -74,6 +74,10 @@ mod verify;
 pub mod witness;
 
 pub use certificate::{MadeCertificates, make_certificate};
+/// How the name of a log to try begins (docs/spec.md, SRV-909). Such a log proves nothing
+/// to others, and each of its receipts says so.
+pub const TRIAL_NAME: &str = "urn:scitt-server:try:";
+
 pub use copies::{
     Filter, Followed, Found, PublicLog, Restored, SearchedCopy, Watch, export, follow, restore,
     search, verify_public,

@@ -80,8 +80,9 @@ cargo install --locked --git https://github.com/NormB/scitt-server scitt-server 
 scitt-server try ./first-log
 ```
 
-That makes a log for you alone, runs it on this machine, and says what to type next. It is
-not for use: every key is in that one directory. Remove it when you are done.
+That makes a log for you alone, runs it on this machine, and says what to type next. Its
+name begins with `urn:scitt-server:try:`, so each of its receipts says that it proves nothing
+to others. It never becomes a real one: remove the directory when you are done.
 
 The same by hand, with each step on its own:
 

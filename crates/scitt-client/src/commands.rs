@@ -51,6 +51,9 @@ const CLASSICAL_CERTIFICATE: &str = "One of the certificates is signed with a cl
 const NOT_IN_CERTIFICATE: &str = "Your certificate does not have the issuer as a URI among its \
     alternative names, so a service or a reader refuses the statement unless told otherwise.";
 
+/// How the name of a log begins that `scitt-server try` made.
+const TRIAL_NAME: &str = "urn:scitt-server:try:";
+
 const AFTER_HELP: &str = "\
 Every command prints one JSON object. With --text, register, fetch-entry, find and verify
 print a few lines for people instead. If it fails, a sentence goes to standard error, too, and `help` in the JSON has the
@@ -1598,6 +1601,13 @@ impl Claims {
             "registered",
             "The holder of the service key that you gave signed a log with this statement in it.",
         );
+        let start = receipt.log_name.as_deref().and_then(|name| name.get(..TRIAL_NAME.len()));
+        if start.is_some_and(|start| start.eq_ignore_ascii_case(TRIAL_NAME)) {
+            self.not_proven(
+                "log-to-try",
+                "Anything to others: this receipt is from a log to try, which scitt-server try made.",
+            );
+        }
         if receipt.subject.as_deref().is_some_and(|found| Some(found) != subject) {
             self.not_proven("subject", "The receipt names another subject than the statement.");
         }

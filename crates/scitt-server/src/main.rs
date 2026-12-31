@@ -30,7 +30,8 @@ use scitt::statement::{HashAlgorithm, Hasher};
 use scitt_server::witness::{self, EvidenceKind, Witness, WitnessOptions};
 use scitt_server::{
     Change, ClientLimits, Error, ErrorKind, Filter, Found, KeyChanges, KeyState, MadeCertificates,
-    Network, PolicyChanges, PublicLog, ReceiptKey, Service, Setup, Tls, Watch, WitnessAccess,
+    Network, PolicyChanges, PublicLog, ReceiptKey, Service, Setup, TRIAL_NAME, Tls, Watch,
+    WitnessAccess,
 };
 use signer_command::KeyOptions;
 use tokio::signal::unix::{SignalKind, signal};
@@ -107,7 +108,7 @@ enum Command {
         #[arg(long)]
         allow_http: bool,
         /// The name of the log in its receipts, a URI, for ever [default: the URL]
-        #[arg(long)]
+        #[arg(long, value_parser = name_of_a_log)]
         name: Option<String>,
         /// Where to keep the anchor file, best on another disk: it shows at a
         /// start that the log is not an older copy [default: beside the
@@ -944,6 +945,9 @@ static IS_READY: AtomicBool = AtomicBool::new(false);
 /// The line that says where the service listens.
 static LISTENING: OnceLock<String> = OnceLock::new();
 
+/// The issuer of a log to try.
+const TRIAL_ISSUER: &str = "https://issuer.example";
+
 /// What `try` says after that line.
 static NEXT: OnceLock<String> = OnceLock::new();
 
@@ -1196,67 +1200,128 @@ fn init(
 
 /// A log with all that belongs to it in one directory, and the service for it.
 fn try_out(directory: &Path, port: u16) -> Outcome {
-    const ISSUER: &str = "https://issuer.example";
     let (log, tls) = (directory.join("log"), directory.join("tls"));
-    let issuer = directory.join("issuer.pem");
-    if directory.symlink_metadata().is_ok() {
-        if ![&log, &tls, &issuer].iter().all(|path| path.exists()) {
-            let shown = directory.display();
-            return Err(format!(
-                "{shown} is there already, and it is not one that this command made to its end. \
-                 Take a new name, or remove it"
+    let is_new = directory.read_dir().map_or(true, |mut files| files.next().is_none());
+    if is_new {
+        make_trial(directory, &log, &tls, port)?;
+    }
+    let (name, url) = {
+        let service = Service::open(&log).map_err(|error| {
+            format!(
+                "{error}. If this command was interrupted when it made {}, remove that directory",
+                directory.display()
             )
-            .into());
-        }
-    } else {
-        // Before the port is in the address of the log for ever.
-        listen(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
-            .map_err(|error| format!("{error}. Take another port, such as --port 18443"))?;
-        DirBuilder::new()
-            .mode(0o700)
-            .create(directory)
-            .map_err(|error| format!("{}: {error}", directory.display()))?;
-        let names = ["localhost".to_owned()];
-        scitt_server::make_certificate(&tls, &names, 397, MadeCertificates::Both)?;
-        let key = scitt_server::make_key(&issuer, KeyType::MlDsa65)?;
-        let setup = Setup::new(&format!("https://localhost:{port}")).issuer(ISSUER, key);
-        scitt_server::init(&log, &setup)?;
+        })?;
+        (service.name().to_owned(), service.url().to_owned())
+    };
+    if !is_trial(&name) {
+        let shown = directory.display();
+        return Err(
+            format!("{shown} has a log that is not one to try. Take a new directory").into()
+        );
     }
 
-    let url = Service::open(&log)?.url().to_owned();
-    let place = in_a_shell(&std::path::absolute(directory)?);
+    let place = in_a_shell(directory);
     let next = format!(
         "
-THIS IS FOR TRYING, not for use: every key is in this one directory, also those that belong
-elsewhere, and nobody else trusts the certificate. Ctrl+C ends it, and the same command starts it
-again. To be rid of it, remove the directory.
+A LOG TO TRY, on this machine only. Its receipts are worth nothing to others.
 
-Now in another terminal, with scitt-client (https://scitt-server.com/docs/install/):
+  name of the log    {name}
+  address            {url}
+  files              {place}: keys, certificate, log. Delete it when you are done.
 
-  cd {place}
-  echo 'my first file' > file.txt
-  scitt-client sign --key issuer.pem --issuer {ISSUER} \\
-    --subject urn:example:file:1 --out file.statement file.txt
-  scitt-client register --text --url {url} --ca tls/ca.pem \\
-    --service-key log/receipt-public-key.pem --out file.receipt file.statement
-  scitt-client verify --text --statement file.statement --issuer-key issuer.pem.pub \\
-    --file file.txt --receipt file.receipt --service-key log/receipt-public-key.pem
+In a second terminal, in this directory, with scitt-client:
 
-Then change file.txt and run the last command again. What it all means:
-https://scitt-server.com/docs/getting-started/"
+  1. Sign a file:
+     echo hello > hello.txt
+     scitt-client sign --key {place}/issuer.pem --issuer {TRIAL_ISSUER} \\
+       --subject urn:example:hello --out hello.statement hello.txt
+
+  2. Register it, and get a receipt:
+     scitt-client register --text --url {url} --ca {place}/tls/ca.pem \\
+       --service-key {place}/log/receipt-public-key.pem \\
+       --out hello.receipt hello.statement
+
+  3. Check both, without the service:
+     scitt-client verify --text --statement hello.statement --file hello.txt \\
+       --issuer-key {place}/issuer.pem.pub --receipt hello.receipt \\
+       --service-key {place}/log/receipt-public-key.pem
+
+Then change hello.txt and do 3 again.
+A log for others, and scitt-client: https://scitt-server.com/docs/getting-started/
+It runs until Ctrl-C. The same command starts it again."
     );
     let _ = NEXT.set(next);
-    let listen = url.rsplit(':').next().unwrap_or_default();
+    let port = url.rsplit(':').next().unwrap_or_default();
     let mut options = vec!["scitt-server".into(), "serve".into(), "--data".into(), log.into()];
-    options.extend(["--listen".into(), OsString::from(format!("127.0.0.1:{listen}"))]);
-    for name in ["ml-dsa-cert.pem", "ml-dsa-key.pem", "cert.pem", "key.pem"] {
-        let option = if name.ends_with("key.pem") { "--tls-key" } else { "--tls-cert" };
-        options.extend([option.into(), tls.join(name).into()]);
+    options.extend(["--listen".into(), OsString::from(format!("127.0.0.1:{port}"))]);
+    for name in ["ml-dsa-", ""] {
+        for (option, end) in [("--tls-cert", "cert.pem"), ("--tls-key", "key.pem")] {
+            options.extend([option.into(), tls.join(format!("{name}{end}")).into()]);
+        }
     }
     match Arguments::try_parse_from(options)?.command {
         Command::Serve(options) => serve(&options),
         _ => unreachable!("the command is serve"),
     }
+}
+
+/// Makes the directory of [`try_out`]. The log comes last.
+fn make_trial(directory: &Path, log: &Path, tls: &Path, port: u16) -> Outcome {
+    let address = |port| SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    // Before the port is in the address of the log for ever.
+    if let Err(error) = listen(address(port)) {
+        let free = TcpListener::bind(address(0)).and_then(|listener| listener.local_addr());
+        let free = free.map(|free| format!(". This one is free: --port {}", free.port()));
+        return Err((error + &free.unwrap_or_default()).into());
+    }
+    if directory.symlink_metadata().is_err() {
+        let made = DirBuilder::new().mode(0o700).create(directory);
+        made.map_err(|error| format!("{}: {error}", directory.display()))?;
+    }
+    scitt_server::make_certificate(tls, &["localhost".to_owned()], 397, MadeCertificates::Both)?;
+    let key = scitt_server::make_key(&directory.join("issuer.pem"), KeyType::MlDsa65)?;
+    let random = hex(&scitt::signer::random()?);
+    // A UUID of version 4 (RFC 9562).
+    let name = format!(
+        "{TRIAL_NAME}{}-{}-4{}-a{}-{}",
+        &random[..8],
+        &random[8..12],
+        &random[13..16],
+        &random[17..20],
+        &random[20..32]
+    );
+    let setup = Setup::new(&format!("https://localhost:{port}")).name(&name);
+    scitt_server::init(log, &setup.issuer(TRIAL_ISSUER, key))?;
+    Ok(())
+}
+
+/// Whether this is the name of a log that `try` made.
+fn is_trial(name: &str) -> bool {
+    name.get(..TRIAL_NAME.len()).is_some_and(|start| start.eq_ignore_ascii_case(TRIAL_NAME))
+}
+
+/// The option `--name`.
+fn name_of_a_log(name: &str) -> Result<String, &'static str> {
+    if is_trial(name) {
+        return Err("this is the name of a log to try, which scitt-server try makes");
+    }
+    Ok(name.to_owned())
+}
+
+/// Keeps a log to try on this machine.
+fn check_trial(options: &ServeOptions) -> Result<(), String> {
+    let network = &options.network;
+    let is_open = !network.listen.ip().is_loopback()
+        || network.plain_http
+        || network.insecure_plain_http_on_network
+        || !options.connections.trusted_proxy.is_empty();
+    if is_open {
+        return Err("this is a log to try, and it is served on this machine only, with TLS and \
+                    without a proxy. Make one for others with init"
+            .to_owned());
+    }
+    Ok(())
 }
 
 /// The path as a word of a shell.
@@ -1763,6 +1828,9 @@ fn serve(options: &ServeOptions) -> Outcome {
         .quorum_limit(Duration::from_secs(options.quorum_warning.into()));
     let open = if options.check_all { Service::open_checked } else { Service::open_with_anchor };
     let service = open(&options.data, options.anchor.as_deref())?.witness_access(&access)?;
+    if is_trial(service.name()) {
+        check_trial(options)?;
+    }
     if options.confirm_clock {
         let (time, is_needed) = service.confirm_clock()?;
         if is_needed {
@@ -2103,6 +2171,9 @@ fn verify(data: Option<&Path>, from: &VerifyFrom, checkpoints: &[PathBuf]) -> Ou
         }
     };
     say!("ok: {}, {} entries", verified.name(), verified.size());
+    if is_trial(verified.name()) {
+        say!("This is a log to try. It proves nothing to others");
+    }
     say!("checkpoints: {}, all signed by the log", verified.checkpoints());
     if let Some(newest) = verified.newest() {
         say!(

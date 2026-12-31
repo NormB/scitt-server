@@ -414,6 +414,9 @@ fn verdict(proven: &[Value], not_proven: &[Value]) -> String {
         first.make_ascii_uppercase();
     }
     line.push('.');
+    if has(not_proven, "log-to-try") {
+        line.push_str(" By a log to try: this proves nothing to others.");
+    }
     if has(not_proven, "issuer-signature") {
         line.push_str(" The signature of the statement was NOT checked: verify does it.");
     }
