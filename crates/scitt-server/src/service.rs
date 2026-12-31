@@ -32,6 +32,7 @@ use crate::policy::{
 };
 use crate::rates::{ClientLimits, Rates, Reserved};
 use crate::reader::{Readers, State};
+use crate::refused::Refused;
 use crate::scan::{self, Background, Checked, Rest};
 use crate::state::{Known, Seal};
 use crate::store::{self, Entry, EntryProof, Maker, New, SharedStore, Standing, Store};
@@ -937,6 +938,7 @@ pub struct Service {
     last_damage_notice: Mutex<Option<Instant>>,
     /// Whether the operator was last told that a disk is almost full, and when.
     disk_notice: Mutex<(bool, Option<Instant>)>,
+    refused: Refused,
     /// Only a service that is offered over HTTP has limits.
     rates: Option<Rates>,
     pub(crate) anchor: PathBuf,
@@ -1096,6 +1098,7 @@ impl Service {
             clock,
             last_damage_notice: Mutex::new(None),
             disk_notice: Mutex::default(),
+            refused: Refused::default(),
             rates: None,
             _lock: lock,
         })
@@ -1354,6 +1357,22 @@ impl Service {
         }
     }
 
+    /// The refusal of a statement in the name of `issuer`. The operator hears of it if
+    /// the policy has that issuer: another name can be anything.
+    fn refuse(&self, issuer: &str, refusal: Refusal) -> RegisterError {
+        if self.has_issuer(issuer) {
+            self.refused.add(issuer, &refusal);
+        }
+        refusal.into()
+    }
+
+    /// Tells the operator whose statements were refused, and why.
+    pub(crate) fn tell_refused(&self) {
+        for line in self.refused.take(Instant::now()) {
+            eprintln!("{line}");
+        }
+    }
+
     /// The numbers for the operator, while `queue` requests use the log.
     pub(crate) fn metrics(&self, counts: &Counts, queue: usize) -> String {
         let disks = self.disks();
@@ -1429,8 +1448,10 @@ impl Service {
                     return Ok(Admitted::Known(known));
                 }
                 // Not the certificate is wrong then, but the clock.
-                let refusal = if is_time && is_far_ahead { far_ahead() } else { refusal };
-                return Err(refusal.into());
+                if is_time && is_far_ahead {
+                    return Err(far_ahead().into());
+                }
+                return Err(self.refuse(statement.issuer(), refusal));
             }
         };
         if is_far_ahead {
@@ -1449,7 +1470,8 @@ impl Service {
                 return Ok(Admitted::Known(known));
             }
             let reserved = rates.reserve(statement.issuer(), &id);
-            Some(reserved.map_err(|over| rates.refuse_issuer(over))?)
+            let refuse = |over| self.refuse(statement.issuer(), rates.refuse_issuer(over));
+            Some(reserved.map_err(refuse)?)
         } else {
             None
         };

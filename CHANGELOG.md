@@ -46,6 +46,11 @@ an older, shorter form.
 - **`scitt-server`: the journal says when a full disk stops the registration.**
   - Was: Only the answer 503 and the metric `scitt_read_only` said it.
   - Effect: A line with `READ-ONLY` names the disk and its free space, and another one tells the end.
+- **`scitt-server`: the journal says whose statements are refused, and why.**
+  - Was: Only the client saw the reason, and a metric had the number.
+  - Effect: A line with `REFUSED` for each issuer and reason, at most once a minute, with the number. Unknown issuers are never named.
+- **`scitt-server`: the refusal of an unknown `kid` says what it has to be.**
+  - Effect: It is the thumbprint of the key by RFC 9679. The first word of the answer stays `key`.
 
 ### Added
 

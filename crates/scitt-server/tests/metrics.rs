@@ -167,6 +167,32 @@ fn a_clock_behind_the_log_is_told_again_and_again() {
     common::witness::wait_until("the third warning", || count() >= 3);
 }
 
+/// SRV-317: the operator reads which partner is refused and why, and no name that
+/// the policy does not have.
+#[test]
+fn the_operator_hears_of_refusals_of_a_known_issuer() {
+    let log = Log::new(Algorithm::MlDsa65);
+    let mut command = program();
+    command.args(["serve", "--plain-http", "--listen", "127.0.0.1:0", "--data"]).arg(log.path());
+    let errors = log.beside("errors");
+    let file = std::fs::File::create(&errors).expect("a file");
+    let server = Server::run_with(command, file.into()).expect("it starts");
+    let stranger = scitt::signer::SigningKey::generate(scitt::key::KeyType::MlDsa65);
+    let stranger = stranger.expect("a key");
+    let sent = |issuer| {
+        let draft = common::draft(issuer, "urn:secret").key(stranger.public_key());
+        server.post(&common::sign(&stranger, draft)).word()
+    };
+    assert_eq!(sent("https://unknown.example"), "issuer");
+    assert_eq!(sent(ISSUER), "key");
+    let said = || std::fs::read_to_string(&errors).expect("the output");
+    common::witness::wait_until("the operator hears of it", || said().contains("REFUSED: "));
+    let (said, name) = (said(), format!("REFUSED: 1 statement in the name of {ISSUER:?}. "));
+    assert!(said.contains(&name), "{said}");
+    assert!(said.contains("The reason: key: ") && said.contains("RFC 9679"), "{said}");
+    assert!(!said.contains("unknown.example") && !said.contains("urn:secret"), "{said}");
+}
+
 /// SRV-307.
 #[test]
 fn with_little_free_disk_the_log_is_read_only() {

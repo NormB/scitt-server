@@ -1147,6 +1147,7 @@ impl Site for Service {
                 let watch = move || {
                     shared.site.watch_clock();
                     shared.site.watch_disks();
+                    shared.site.tell_refused();
                 };
                 let _ = tokio::task::spawn_blocking(watch).await;
             }
