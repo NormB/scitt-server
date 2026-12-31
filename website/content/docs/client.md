@@ -294,7 +294,8 @@ scitt-client find --url https://localhost:8443 --ca tls/ca.pem \
 `next_since` is the number of entries, a colon and the root of the log, which the next run compares. It moves on
 only when one run read and showed all new entries, so none is missed. With more than 20 that fit, give a higher
 `--limit`, or go on with `--before` and the same `--since`. After that, the number for the next run is
-`searched.log_size` of the first one.
+`newest` of the first one. The root is compared with what the service says itself: that finds an older log that
+grew again, and no service that lies.
 
 ## scitt-client fetch-proof
 
