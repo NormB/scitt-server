@@ -319,3 +319,12 @@ fn a_key_can_be_shared_between_threads() {
     fn shared<T: Send + Sync>() {}
     shared::<SigningKey>();
 }
+
+/// The lines of a list hide their files behind such numbers.
+#[test]
+fn random_numbers_are_new_each_time() {
+    let numbers = [(); 3].map(|()| scitt::signer::random().expect("a random number"));
+    assert!(numbers[0] != numbers[1] && numbers[1] != numbers[2] && numbers[0] != numbers[2]);
+    let is_flat = |number: &[u8; 32]| number.iter().all(|byte| *byte == number[0]);
+    assert!(!numbers.iter().any(is_flat), "{numbers:?}");
+}

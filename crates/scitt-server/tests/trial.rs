@@ -97,6 +97,8 @@ fn a_directory_with_something_and_a_port_that_is_taken_are_left_alone() {
     std::fs::write(other.join("mine"), "mine").expect("a file");
     assert!(refused(&other, free_port()).contains("try did not make it"));
     assert_eq!(other.read_dir().expect("a directory").count(), 1);
+    let told = refused(&other.join("mine"), free_port());
+    assert!(told.contains("Not a directory"), "{told}");
     // The log of somebody is under the name that it would have.
     let real = Log::new(Algorithm::MlDsa65);
     std::os::unix::fs::symlink(real.path(), other.join("log")).expect("a link");

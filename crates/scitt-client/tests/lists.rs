@@ -313,6 +313,13 @@ fn only_the_last_part_of_a_name_gets_into_the_list() {
     assert_eq!(error(&twice), (3, "note"));
     assert!(twice.stderr.contains("--keep-paths"), "{}", twice.stderr);
     assert_eq!(make("two", &["--keep-paths", "anna/1", "bert/1"]).1, ["anna/1", "bert/1"]);
+    // Where the option changes nothing, nobody is sent to it.
+    place.write("own", b"a file");
+    for files in [&["--keep-paths", "anna/1", "anna/1"][..], &["own", "own"]] {
+        let (twice, _) = make("three", files);
+        assert_eq!(error(&twice), (3, "note"));
+        assert!(!twice.stderr.contains("--keep-paths"), "{}", twice.stderr);
+    }
 }
 
 fn make_from(place: &Place, names: &[u8], out: &str) -> (i32, Value) {
@@ -409,6 +416,18 @@ fn no_proof_is_made_with_a_statement_about_another_list() {
     }
 }
 
+/// A list that somebody changed by hand: the message says where.
+#[test]
+fn a_line_that_is_there_twice_is_named() {
+    let place = with_list();
+    let list = String::from_utf8(place.read("list")).expect("a text");
+    let first = list.lines().next().expect("a line");
+    place.write("list", format!("{first}\n{first}\n").as_bytes());
+    let ended = prove(&place, "call-1", "again.proof");
+    assert_eq!(error(&ended), (3, "note"));
+    assert!(ended.stderr.contains("list, line 2: "), "{}", ended.stderr);
+}
+
 /// CLI-177.
 #[test]
 fn a_gap_in_a_series_and_a_number_with_two_lists_are_found() {
@@ -428,12 +447,16 @@ fn a_gap_in_a_series_and_a_number_with_two_lists_are_found() {
     let good = check(&["eight", "list.scitt", "statement"]);
     assert_eq!(good.status, 0, "one of them twice, and in any order: {good:?}");
     assert_eq!((&good.json["first"], &good.json["last"]), (&json!(7), &json!(8)));
+    assert_eq!(good.json["command"], "list check");
     assert!(good.stderr.contains("after the last one"), "{}", good.stderr);
 
     let gap = check(&["statement", "eight", "ten", "x"]);
     assert_eq!(error(&gap), (4, "list-missing"));
     assert_eq!(gap.json["missing"], json!([[9, 9], [11, 11]]));
-    assert!(gap.stderr.contains("list 9 is missing"), "{}", gap.stderr);
+    assert!(gap.stderr.contains("list 9 is missing, and more"), "{}", gap.stderr);
+    let gap = check(&["statement", "ten"]);
+    assert!(gap.stderr.contains("the lists 8 to 9 are missing"), "{}", gap.stderr);
+    assert!(!gap.stderr.contains("and more"), "{}", gap.stderr);
 
     let twice = check(&["eight", "eight-b", "ten"]);
     assert_eq!(error(&twice), (4, "list-twice"));

@@ -43,7 +43,7 @@ use std::ops::RangeInclusive;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
-use zeroize::{Zeroize as _, Zeroizing};
+use zeroize::Zeroizing;
 
 use crate::cbor::Value;
 use crate::checkpoint::{note, read_number};
@@ -102,7 +102,7 @@ fn read_hex(text: &str) -> Option<Hash> {
     let digits = <&[u8; 64]>::try_from(text.as_bytes()).ok()?;
     let mut hash = [0; 32];
     for (byte, pair) in hash.iter_mut().zip(digits.chunks_exact(2)) {
-        *byte = digit(pair[0])? << 4 | digit(pair[1])?;
+        *byte = digit(pair[0])? * 16 + digit(pair[1])?;
     }
     Some(hash)
 }
@@ -123,8 +123,9 @@ fn check_name(name: &str) -> Result<(), Error> {
 /// The line of one file: a random number, the digest of the file, and its name.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Line {
-    text: String,
-    random: Hash,
+    // The random number is erased when the line is dropped, also in the text.
+    text: Zeroizing<String>,
+    random: Zeroizing<Hash>,
     digest: Hash,
 }
 
@@ -146,13 +147,13 @@ impl Line {
         if *random == [0; 32] {
             return Err(note("the random number of a line is zero"));
         }
-        let mut text = String::with_capacity(Self::NAME + name.len());
+        let mut text = Zeroizing::new(String::with_capacity(Self::NAME + name.len()));
         // Room for all of it from the start, so that no copy is left behind.
         text.push_str(&Zeroizing::new(hex(random)));
         for part in [" ", ALGORITHM, " ", &hex(digest), " ", name] {
             text.push_str(part);
         }
-        Ok(Self { text, random: *random, digest: *digest })
+        Ok(Self { text, random: Zeroizing::new(*random), digest: *digest })
     }
 
     /// Reads a line without its line end.
@@ -196,14 +197,6 @@ impl Line {
     #[must_use]
     pub fn leaf_hash(&self) -> Hash {
         tree::leaf_hash(self.text.as_bytes())
-    }
-}
-
-/// The random number is erased, also in the text.
-impl Drop for Line {
-    fn drop(&mut self) {
-        self.text.zeroize();
-        self.random.zeroize();
     }
 }
 
@@ -407,7 +400,7 @@ impl List {
             if self.names.contains(&name) {
                 return Err(note(NAME_TWICE));
             }
-            if !self.randoms.insert(sha256(&[&line.random])) {
+            if !self.randoms.insert(sha256(&[line.random.as_slice()])) {
                 return Err(note("a list has a random number twice"));
             }
             self.names.insert(name);
@@ -664,7 +657,7 @@ impl fmt::Display for Proof {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let members = Members {
             format: PROOF_FORMAT.to_owned(),
-            line: self.line.text.clone(),
+            line: self.line.text.to_string(),
             size: self.size,
             place: self.place,
             path: self.path.iter().map(hex).collect(),

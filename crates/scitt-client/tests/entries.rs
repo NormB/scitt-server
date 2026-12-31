@@ -252,6 +252,27 @@ fn a_search_finds_what_fits_all_that_is_given() {
     assert_eq!(output.status.code(), Some(2), "it has to know what to look for");
 }
 
+/// CLI-164: more than the 4,096 newest entries are read only on demand.
+#[test]
+fn all_of_a_long_log_is_read_with_an_option() {
+    const SIZE: usize = 17 * 256;
+    let place = Place::with_statement();
+    let mut first = [None; 256];
+    let statement = place.read("statement");
+    first[5] = Some(statement.as_slice());
+    let (first, other, checkpoint) =
+        (file_of(&first), file_of(&[None; 256]), checkpoint(u64::try_from(SIZE).expect("a size")));
+    let server = Server::start(move |request, _| match request.path.as_str() {
+        "/tlog/1/checkpoint" => answer("200 OK", &[], &checkpoint),
+        "/tlog/1/statements/0" => answer("200 OK", &[], &first),
+        _ => answer("200 OK", &[], &other),
+    });
+    let ended = find(&place, &server, &["--file", "file"]);
+    assert_eq!((ended.status, ended.json["searched"]["entries"].as_u64()), (10, Some(4096)));
+    let ended = find(&place, &server, &["--file", "file", "--all"]);
+    assert_eq!((ended.status, indexes(&ended.json)), (0, vec![5]), "{ended:?}");
+}
+
 /// CLI-164.
 #[test]
 fn a_search_says_which_part_of_the_log_was_read() {

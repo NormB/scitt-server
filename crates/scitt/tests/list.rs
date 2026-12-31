@@ -288,6 +288,10 @@ fn wrong_proofs_are_not_read() {
         let error = Proof::read(&[before.as_bytes(), &good].concat()).expect_err("not first");
         assert_eq!(error.category(), Category::Note, "{before:?}");
     }
+    let mut full = good.trim_ascii_end().to_vec();
+    let spaces = vec![b' '; list::MAX_PROOF_LEN - full.len()];
+    full.splice(1..1, spaces);
+    Proof::read(&full).expect("as long as a proof can be");
     let long = vec![b' '; list::MAX_PROOF_LEN + 1];
     assert_eq!(Proof::read(&long).expect_err("too long").category(), Category::Limit);
     let deep = format!("{{\"format\":{}", "[".repeat(100_000));
