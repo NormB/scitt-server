@@ -1138,13 +1138,17 @@ impl Site for Service {
                 }
             }
         };
-        let clock = async {
+        let read_only = async {
             let mut seconds = tokio::time::interval(Duration::from_secs(1));
             loop {
                 seconds.tick().await;
                 let shared = Arc::clone(shared);
-                // It writes a file once an hour.
-                let _ = tokio::task::spawn_blocking(move || shared.site.watch_clock()).await;
+                // The first writes a file once an hour.
+                let watch = move || {
+                    shared.site.watch_clock();
+                    shared.site.watch_disks();
+                };
+                let _ = tokio::task::spawn_blocking(watch).await;
             }
         };
         let warnings = async {
@@ -1157,7 +1161,7 @@ impl Site for Service {
                 }
             }
         };
-        tokio::join!(Self::follow_witnesses(shared), failures, clock, warnings);
+        tokio::join!(Self::follow_witnesses(shared), failures, read_only, warnings);
     }
 
     async fn route(shared: Arc<Shared<Self>>, request: Request<Incoming>) -> Answer {

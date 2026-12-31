@@ -38,6 +38,9 @@ an older, shorter form.
   - Effect: It refuses a clock from before this release, and one ten years after it without `--confirm-clock`.
 - **`scitt-client`: `register`, `fetch-entry` and `verify` warn of a receipt from the future.**
   - Effect: The warning comes from one hour on, and has both times. The result and the exit status stay as they were.
+- **`scitt-server`: the journal says when a full disk stops the registration.**
+  - Was: Only the answer 503 and the metric `scitt_read_only` said it.
+  - Effect: A line with `READ-ONLY` names the disk and its free space, and another one tells the end.
 
 ### Added
 

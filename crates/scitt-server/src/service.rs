@@ -935,6 +935,8 @@ pub struct Service {
     clock: Arc<Clock>,
     /// When the operator was last told that a checkpoint is missing.
     last_damage_notice: Mutex<Option<Instant>>,
+    /// Whether the operator was last told that a disk is almost full, and when.
+    disk_notice: Mutex<(bool, Option<Instant>)>,
     /// Only a service that is offered over HTTP has limits.
     rates: Option<Rates>,
     pub(crate) anchor: PathBuf,
@@ -1093,6 +1095,7 @@ impl Service {
             min_free_disk: MIN_FREE_DISK,
             clock,
             last_damage_notice: Mutex::new(None),
+            disk_notice: Mutex::default(),
             rates: None,
             _lock: lock,
         })
@@ -1306,6 +1309,49 @@ impl Service {
         let too_low = low(log, self.min_free_disk)
             || low(anchor, self.min_free_disk.min(MIN_FREE_ANCHOR_DISK));
         Disks { log, anchor, too_low }
+    }
+
+    /// What the operator has to hear at the time `now` about the disks: when one is
+    /// almost full, and when there is room again. A disk at the limit can go up and
+    /// down, so it is at most one line a minute.
+    fn disk_news(&self, now: Instant) -> Option<String> {
+        let disks = self.disks();
+        let mut notice = self.disk_notice.lock().ok()?;
+        let is_soon = |last: Instant| now.duration_since(last) < Duration::from_secs(60);
+        if disks.too_low == notice.0 || notice.1.is_some_and(is_soon) {
+            return None;
+        }
+        *notice = (disks.too_low, Some(now));
+        if !disks.too_low {
+            return Some(
+                "READ-ONLY ended: the disks of the log and of its anchor file have room again."
+                    .to_owned(),
+            );
+        }
+        let (what, path, free, limit) = match disks.log {
+            Some(free) if free < self.min_free_disk => {
+                ("the log", self.directory.as_path(), free, self.min_free_disk)
+            }
+            _ => {
+                let limit = self.min_free_disk.min(MIN_FREE_ANCHOR_DISK);
+                let free = disks.anchor.unwrap_or_default();
+                ("the anchor file", files::parent(&self.anchor), free, limit)
+            }
+        };
+        Some(format!(
+            "READ-ONLY: the disk of {what}, at {}, has {} KiB free, and {} KiB are needed. Make room, \
+             and the log goes on by itself. Until then receipts are given, and nothing is registered.",
+            path.display(),
+            free >> 10,
+            limit.div_ceil(1024)
+        ))
+    }
+
+    /// Tells the operator what the disks do to the registration.
+    pub(crate) fn watch_disks(&self) {
+        if let Some(message) = self.disk_news(Instant::now()) {
+            eprintln!("{message}");
+        }
     }
 
     /// The numbers for the operator, while `queue` requests use the log.
@@ -1685,7 +1731,11 @@ mod tests {
             let found = rustix::fs::statvfs(path).expect("a file system");
             found.f_bavail.saturating_mul(found.f_frsize)
         };
-        let mut disks = [data, "/dev/shm".into()].map(|path| (free(&path), path));
+        // scripts/before-pr.sh puts the log in memory too.
+        let device = |path: &Path| path.metadata().expect("a directory").dev();
+        let others = ["/dev/shm", "/var/tmp"].map(PathBuf::from);
+        let other = others.into_iter().find(|other| device(other) != device(&data));
+        let mut disks = [data, other.expect("another disk")].map(|path| (free(&path), path));
         disks.sort();
         let [(less, small), (more, large)] = disks;
         assert!(less > MIN_FREE_ANCHOR_DISK, "this test needs {small:?} with some space");
@@ -1696,6 +1746,29 @@ mod tests {
         service.directory = small;
         service.anchor = large.join("log.anchor");
         assert!(service.disks().too_low, "the log needs all of its limit");
+
+        // The operator hears of the beginning and of the end, and not more often
+        // than once a minute.
+        let start = Instant::now();
+        let mut news = |limit, seconds| {
+            service.min_free_disk = limit;
+            service.disk_news(start + Duration::from_secs(seconds)).unwrap_or_default()
+        };
+        assert_eq!(news(1, 0), "", "nothing to tell");
+        let told = news(u64::MAX, 1);
+        assert!(told.starts_with("READ-ONLY: the disk of the log, at "), "{told}");
+        assert!(told.contains(" 18014398509481984 KiB are needed"), "{told}");
+        assert_eq!(news(u64::MAX, 100), "", "it is told already");
+        assert!(news(1, 100).starts_with("READ-ONLY ended: "));
+        assert_eq!(news(u64::MAX, 159), "", "too soon");
+        assert_eq!(news(1, 159), "", "it went by");
+        assert!(news(u64::MAX, 160).starts_with("READ-ONLY: "));
+        service.anchor = "/proc/log.anchor".into();
+        service.disk_notice = Mutex::default();
+        service.min_free_disk = 1;
+        let told = service.disk_news(start).unwrap_or_default();
+        assert!(told.starts_with("READ-ONLY: the disk of the anchor file, at /proc, "), "{told}");
+        assert!(told.contains(" has 0 KiB free, and 1 KiB are needed"), "{told}");
         drop((service, anchor));
         std::fs::remove_dir_all(&directory).expect("the directory");
     }

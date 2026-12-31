@@ -177,7 +177,17 @@ fn with_little_free_disk_the_log_is_read_only() {
     let location = reply.header("location").expect("a location").to_owned();
     drop(server);
     // 4 PiB.
-    let server = start(&log, &["--min-free-disk", &u32::MAX.to_string()]);
+    let mut command = program();
+    command.args(["serve", "--plain-http", "--listen", "127.0.0.1:0"]);
+    command.args(["--metrics", "127.0.0.1:0", "--data"]).arg(log.path());
+    command.args(["--min-free-disk", &u32::MAX.to_string()]);
+    let errors = log.beside("errors");
+    let file = std::fs::File::create(&errors).expect("a file");
+    let server = Server::run_with(command, file.into()).expect("it starts");
+    common::witness::wait_until("the operator hears why", || {
+        let told = std::fs::read_to_string(&errors).expect("the output");
+        told.contains("\nREAD-ONLY: the disk of the log, at ")
+    });
     let reply = server.post(&log.statement("urn:example:2"));
     assert_eq!((reply.status, reply.word().as_str()), (503, "read-only"), "a new statement");
     assert!(reply.header("retry-after").is_some(), "later");
