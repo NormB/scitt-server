@@ -88,6 +88,7 @@ fn a_receipt_of_a_log_to_try_is_called_one() {
         assert!(words(&ended.json, "proven").contains(&"registered".to_owned()));
         let said = words(&ended.json, "not_proven").contains(&"log-to-try".to_owned());
         assert_eq!(said, is_said, "{name}");
+        assert_eq!(ended.stderr.contains("proves nothing to others"), is_said, "{ended:?}");
         let first = text.lines().next().expect("a line");
         assert_eq!(first.contains("this proves nothing to others"), is_said, "{first}");
     }

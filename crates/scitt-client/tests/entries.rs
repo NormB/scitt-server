@@ -287,6 +287,53 @@ fn a_search_says_which_part_of_the_log_was_read() {
     assert_eq!(lines.len(), 3, "{text}");
 }
 
+/// CLI-168: a timer sees each new entry, and is told if entries are gone.
+#[test]
+fn a_search_from_an_entry_on_shows_what_is_new() {
+    let (place, server) = shown_log(|number| number != 1);
+    let issuer = ["--issuer", "https://issuer.example"];
+    let since = |index: &str, more: &[&str]| {
+        find(&place, &server, &[&issuer[..], &["--since", index], more].concat())
+    };
+    // Nothing older is read: the second file is not there.
+    let ended = since("512", &[]);
+    assert_eq!((ended.status, ended.json["error"].as_str()), (10, Some("nothing-new")));
+    assert_eq!(
+        (&ended.json["next_since"], &ended.json["next_before"]),
+        (&600.into(), &Value::Null)
+    );
+    assert_eq!(ended.json["searched"]["entries"], 88);
+    assert_eq!(since("600", &[]).json["next_since"], 600);
+    let broken = since("300", &[]);
+    assert_eq!((broken.status, &broken.json["next_since"]), (9, &300.into()), "not all was read");
+    let fewer = since("601", &[]);
+    assert_eq!((fewer.status, fewer.json["error"].as_str()), (4, Some("older-log")));
+    assert_eq!(fewer.json.get("next_since"), None);
+
+    let (place, server) = shown_log(|_| true);
+    let since = |index: &str, more: &[&str]| {
+        find(&place, &server, &[&issuer[..], &["--since", index], more].concat())
+    };
+    for (index, more, expected, next) in [
+        ("300", &[][..], &[300][..], 600),
+        ("301", &[], &[], 600),
+        ("0", &[], &[300, 5], 600),
+        // The older of the two was not shown, so the next run begins there again.
+        ("5", &["--limit", "1"], &[300], 5),
+    ] {
+        let ended = since(index, more);
+        assert_eq!(ended.status, if expected.is_empty() { 10 } else { 0 }, "{ended:?}");
+        assert_eq!(
+            (indexes(&ended.json).as_slice(), &ended.json["next_since"]),
+            (expected, &next.into())
+        );
+    }
+    let output =
+        place.output(&["find", "--url", &server.url(), "--file", "file", "--text", "--since", "9"]);
+    let text = String::from_utf8(output.stdout).expect("UTF-8");
+    assert!(text.ends_with("\nFor the next run: --since 600\n"), "{text}");
+}
+
 /// CLI-165.
 #[test]
 fn a_search_that_breaks_off_shows_what_it_found() {

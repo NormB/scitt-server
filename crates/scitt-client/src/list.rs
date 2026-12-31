@@ -3,6 +3,7 @@
 //! The commands `list`: many files in one statement (docs/spec.md, sections 20.7 and
 //! 24). No command opens a file by the name that a list has.
 
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{self, BufRead as _, BufReader, BufWriter, Write as _};
 use std::path::{Path, PathBuf};
@@ -70,7 +71,11 @@ pub(crate) struct Make {
     /// The file for the list. Keep it as long as somebody may ask for a proof
     #[arg(long, value_name = "LIST")]
     out: PathBuf,
-    /// The files. The name in the list is what you write here
+    /// Take the names as you write them, with their directories. They get into the list
+    /// and into each proof. Without this it is the last part only: 1.vcon for calls/1.vcon
+    #[arg(long)]
+    keep_paths: bool,
+    /// The files
     #[arg(value_name = "FILE", required_unless_present = "files_from")]
     files: Vec<PathBuf>,
 }
@@ -126,8 +131,12 @@ pub(crate) struct Remove {
     /// The list. It is replaced in one step
     #[arg(long, value_name = "LIST")]
     list: PathBuf,
+    /// Read more names from here, one on each line. `-` is standard input. Other users
+    /// of the machine can see what is on the command line
+    #[arg(long, value_name = "FILE")]
+    names_from: Option<PathBuf>,
     /// The names that the files have in the list. All of them are removed, or none
-    #[arg(value_name = "NAME", required = true)]
+    #[arg(value_name = "NAME", required_unless_present = "names_from")]
     names: Vec<String>,
 }
 
@@ -199,6 +208,13 @@ fn beside(path: &Path) -> Result<NewFile, Failure> {
     })
 }
 
+/// The lines of a file, or of standard input for `-`.
+fn names_in(from: &Path) -> Result<impl Iterator<Item = Result<String, Failure>>, Failure> {
+    let input: Box<dyn io::BufRead> =
+        if from == Path::new("-") { Box::new(io::stdin().lock()) } else { Box::new(open(from)?) };
+    Ok(input.lines().map(move |name| name.map_err(|error| files::failure(from, &error))))
+}
+
 fn make(options: &Make) -> Result<Members, Failure> {
     // Linking it at the end finds this out too, after all files were read.
     if options.out.symlink_metadata().is_ok() {
@@ -210,26 +226,29 @@ fn make(options: &Make) -> Result<Members, Failure> {
     let mut add = |path: &Path| {
         let name = shown(path);
         let digest = files::settled_digest(path, new.file())?;
-        let text = path.to_str().ok_or_else(|| {
+        let short = path.file_name().map_or(path, Path::new);
+        let text = if options.keep_paths { path } else { short };
+        let text = text.to_str().ok_or_else(|| {
             Failure::new(Exit::Input, "note", format!("{name}: the name is not in UTF-8"))
         })?;
         let random = signer::random().map_err(|error| Failure::input("the list", error))?;
         let entry = Line::new(&random, &digest, text).map(Entry::from);
         let entry = entry.and_then(|entry| list.push(&entry).map(|()| entry));
-        let entry = entry.map_err(|error| Failure::input(&name, error))?;
+        let entry = entry.map_err(|error| {
+            let failure = Failure::input(&name, error);
+            if options.keep_paths || short == path {
+                return failure;
+            }
+            failure.and("Two files with one last part need --keep-paths")
+        })?;
         writeln!(output, "{entry}").map_err(|error| files::failure(&options.out, &error))
     };
     for path in &options.files {
         add(path)?;
     }
     if let Some(from) = &options.files_from {
-        let input: Box<dyn io::BufRead> = if from == Path::new("-") {
-            Box::new(io::stdin().lock())
-        } else {
-            Box::new(open(from)?)
-        };
-        for name in input.lines() {
-            add(Path::new(&name.map_err(|error| files::failure(from, &error))?))?;
+        for name in names_in(from)? {
+            add(Path::new(&name?))?;
         }
     }
     output.flush().map_err(|error| files::failure(&options.out, &error))?;
@@ -326,11 +345,19 @@ fn remove(options: &Remove) -> Result<Members, Failure> {
     }
     let new = beside(path)?;
     let input = open(path)?;
-    let names: Vec<&str> = options.names.iter().map(String::as_str).collect();
+    let more = options.names_from.as_deref().map(names_in).transpose()?;
+    let more = more.into_iter().flatten().collect::<Result<Vec<_>, _>>()?;
+    let names: Vec<&str> = options.names.iter().chain(&more).map(String::as_str).collect();
     let list =
         list::remove(input, BufWriter::new(new.file()), &names).map_err(|error| match error {
+            // Without the name: output is kept in journals and mails.
             ListError::NoSuchName(place) => {
-                no_such_name(path, names[place]).and("Nothing was removed")
+                let (path, place) = (path.display(), place + 1);
+                let message = format!(
+                    "{path} has no file with name {place} of those that you gave, or no longer. \
+                     Nothing was removed"
+                );
+                Failure::new(Exit::Input, "name", message)
             }
             error => failed(path, error),
         })?;
@@ -338,7 +365,7 @@ fn remove(options: &Remove) -> Result<Members, Failure> {
     Ok(members(json!({
         "list": shown(path),
         "lines": list.len(),
-        "removed": options.names,
+        "removed": names.iter().collect::<BTreeSet<_>>().len(),
         "warnings": [COPIES],
     })))
 }

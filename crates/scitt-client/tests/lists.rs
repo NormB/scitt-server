@@ -179,11 +179,17 @@ fn a_removed_file_leaves_nothing_in_the_list_and_the_others_stay_good() {
 
     let missing = place.run(&["list", "remove", "--list", "list", "call-2", "call-9", "call-1"]);
     assert_eq!(error(&missing), (3, "name"));
-    assert!(missing.stderr.contains("call-9"), "{}", missing.stderr);
+    assert!(missing.stderr.contains("name 2 of those"), "{}", missing.stderr);
+    assert!(!missing.stderr.contains("call-"), "no name of a file: {}", missing.stderr);
     assert_eq!(place.read("list"), before.as_bytes(), "all of them or none");
     assert!(!place.has("list.new"));
 
-    place.ok(&["list", "remove", "--list", "list", "call-2"]);
+    place.write("names", b"call-2\n");
+    let names = ["--names-from", "names", "call-2"];
+    let removed = place.run(&[&["list", "remove", "--list", "list"], &names[..]].concat());
+    assert_eq!((removed.status, &removed.json["removed"]), (0, &json!(1)));
+    assert!(!format!("{removed:?}").contains("call-2"), "the output is kept somewhere");
+    std::fs::remove_file(place.path("names")).expect("the names");
     let mode = place.path("list").metadata().expect("the list").permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
     // The user deletes these two.
@@ -269,6 +275,27 @@ fn a_new_list_is_whole_private_and_never_the_same() {
         assert_eq!(error(&make("third", files)), ends, "{files:?}");
         assert!(!place.has("third") && !place.has("third.new"), "{files:?}");
     }
+}
+
+/// CLI-170: a directory can have the name of a person.
+#[test]
+fn only_the_last_part_of_a_name_gets_into_the_list() {
+    let place = Place::new();
+    for directory in ["anna", "bert"] {
+        std::fs::create_dir(place.path(directory)).expect("a directory");
+        place.write(&format!("{directory}/1"), directory.as_bytes());
+    }
+    let make = |out: &str, more: &[&str]| {
+        let ended = place.run(&[&["list", "make", "--out", out], more].concat());
+        let list = std::fs::read_to_string(place.path(out)).unwrap_or_default();
+        let names = list.lines().filter_map(|line| line.splitn(4, ' ').nth(3).map(str::to_owned));
+        (ended, names.collect::<Vec<_>>())
+    };
+    assert_eq!(make("one", &["./anna/1"]).1, ["1"]);
+    let (twice, _) = make("two", &["anna/1", "bert/1"]);
+    assert_eq!(error(&twice), (3, "note"));
+    assert!(twice.stderr.contains("--keep-paths"), "{}", twice.stderr);
+    assert_eq!(make("two", &["--keep-paths", "anna/1", "bert/1"]).1, ["anna/1", "bert/1"]);
 }
 
 fn make_from(place: &Place, names: &[u8], out: &str) -> (i32, Value) {
@@ -427,7 +454,8 @@ fn a_name_that_turns_the_line_around_is_shown_escaped() {
     assert_eq!(sign(&place, "second", "8", "eight").status, 0);
     let named = ["list", "prove", "--list", "second", "--statement", "eight", "--out", "p"];
     let made = place.output(&[&named[..], &[name]].concat());
-    let missing = place.output(&["list", "remove", "--list", "list", name]);
+    let missing = ["list", "prove", "--list", "list", "--statement", "statement", "--out", "q"];
+    let missing = place.output(&[&missing[..], &[name]].concat());
     let verify = [&VERIFY[..], &["--text", "--list-proof", "p", "--file", name]].concat();
     let shown = place.output(&verify);
     for output in [made, missing, shown] {

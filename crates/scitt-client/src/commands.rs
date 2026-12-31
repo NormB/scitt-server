@@ -51,9 +51,6 @@ const CLASSICAL_CERTIFICATE: &str = "One of the certificates is signed with a cl
 const NOT_IN_CERTIFICATE: &str = "Your certificate does not have the issuer as a URI among its \
     alternative names, so a service or a reader refuses the statement unless told otherwise.";
 
-/// How the name of a log begins that `scitt-server try` made.
-const TRIAL_NAME: &str = "urn:scitt-server:try:";
-
 const AFTER_HELP: &str = "\
 Every command prints one JSON object. With --text, register, fetch-entry, find and verify
 print a few lines for people instead. If it fails, a sentence goes to standard error, too, and `help` in the JSON has the
@@ -947,7 +944,7 @@ impl Asked {
         let mut claims = Claims::default();
         claims.not_proven("issuer-signature", "Not checked here: verify does it.");
         let registration = Registration::from(&receipt);
-        warnings.extend(receipts::clock_warning(registration.registered_at));
+        warnings.extend(receipts::warnings(&registration));
         claims.registered(&registration, Some(statement.subject()));
         claims.key_state(states, receipt.key());
         claims.signed(Part::Receipt, receipt.algorithm());
@@ -1107,7 +1104,7 @@ fn verify(options: &Verify) -> Result<Members, Failure> {
                 found.service.states.as_ref()?.not_named(&found.registration.key.thumbprint())
             });
             warnings.extend(not_named.map(str::to_owned));
-            warnings.extend(receipts::clock_warning(receipt.registered_at()));
+            warnings.extend(receipt.registration().into_iter().flat_map(receipts::warnings));
         }
         if let Some(proven) = &proven {
             warnings.extend(proven.warnings().map(str::to_owned));
@@ -1601,8 +1598,7 @@ impl Claims {
             "registered",
             "The holder of the service key that you gave signed a log with this statement in it.",
         );
-        let start = receipt.log_name.as_deref().and_then(|name| name.get(..TRIAL_NAME.len()));
-        if start.is_some_and(|start| start.eq_ignore_ascii_case(TRIAL_NAME)) {
+        if receipt.is_of_trial() {
             self.not_proven(
                 "log-to-try",
                 "Anything to others: this receipt is from a log to try, which scitt-server try made.",

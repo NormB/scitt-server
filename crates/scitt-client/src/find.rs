@@ -24,7 +24,10 @@ const FILE: u64 = bundle::LEN as u64;
 const AFTER_HELP: &str = "\
 Nothing that it finds is checked: fetch-entry gets an entry with a receipt that is.
 
-Exit status: 0 something fits, 6 the log waits for its witnesses, 7 no connection, 9 the service
+With --since, for a timer: keep `next_since` of the output, and give it to the next run. It
+stays the same until all new entries were read, so none is missed.
+
+Exit status: 0 something fits, 4 the log has fewer entries than --since says, 6 the log waits for its witnesses, 7 no connection, 9 the service
 does not show its log, 10 nothing fits: `no-match` if the whole log was read, else `not-all-read`.
 All of them: scitt-client --help and https://scitt-server.com/docs/errors/";
 
@@ -69,6 +72,11 @@ pub(crate) struct Find {
     /// to go on
     #[arg(long, value_name = "N")]
     before: Option<u64>,
+    /// Read only entries from this index on: `next_since` of an earlier search, or 0 the
+    /// first time, to see what is new. Then exit status 10 with `nothing-new` says that
+    /// nothing new fits
+    #[arg(long, value_name = "N", conflicts_with_all = ["before", "newest", "all"])]
+    since: Option<u64>,
     #[command(flatten)]
     pub(crate) print: Print,
 }
@@ -114,16 +122,19 @@ pub(crate) enum Reach {
     #[cfg(feature = "mcp")]
     Files(u64),
     Entries(u64),
+    /// The entries from this one on.
+    Since(u64),
     All,
 }
 
 impl Reach {
     /// The first entry that is read if the last one is before `end`.
-    const fn oldest(&self, end: u64) -> u64 {
+    fn oldest(&self, end: u64) -> u64 {
         match self {
             #[cfg(feature = "mcp")]
             Self::Files(files) => end.div_ceil(FILE).saturating_sub(*files) * FILE,
             Self::Entries(entries) => end.saturating_sub(*entries),
+            Self::Since(first) => end.min(*first),
             Self::All => 0,
         }
     }
@@ -337,13 +348,21 @@ pub(crate) fn find(options: &Find) -> Result<Members, Failure> {
             digests,
         },
         before: options.before,
-        reach: if options.all { Reach::All } else { Reach::Entries(options.newest) },
+        reach: match options.since {
+            Some(since) => Reach::Since(since),
+            None if options.all => Reach::All,
+            None => Reach::Entries(options.newest),
+        },
         limit: options.limit.into(),
     };
     let client = options.service.client(false, Vec::new())?;
     let warnings = json!(options.service.warnings());
     let mut found = search(&client, &question, &|| false, &tell)
         .map_err(|error| Failure::from(error).with("warnings", warnings.clone()))?;
+    if let Some(since) = options.since.filter(|&since| since > found.size) {
+        return Err(fewer(since, found.size).with("warnings", warnings));
+    }
+    let is_all_new = options.since.is_some_and(|since| found.from <= since);
 
     let matches = found.matches.iter().map(|found| {
         let mut out = statement_to_json(found.statement.cose());
@@ -354,15 +373,22 @@ pub(crate) fn find(options: &Find) -> Result<Members, Failure> {
     let mut out = members(json!({
         "matches": matches.collect::<Value>(),
         "searched": found.to_json(),
-        "next_before": found.next_before(),
+        "next_before": found.next_before().filter(|_| !is_all_new),
         "checked": false,
         "warnings": warnings,
     }));
+    if let Some(since) = options.since {
+        let next = if is_all_new { found.size } else { since };
+        out.insert("next_since".to_owned(), next.into());
+    }
     let failure = match found.broken.take() {
         Some(error) => {
             Some(Failure::from(error).and(&format!("Go on with --before {}", found.from)))
         }
-        None => found.matches.is_empty().then(|| nothing(&found)),
+        None => found.matches.is_empty().then(|| match options.since {
+            Some(since) => nothing_new(since, &found),
+            None => nothing(&found),
+        }),
     };
     match failure {
         None => Ok(out),
@@ -371,6 +397,24 @@ pub(crate) fn find(options: &Find) -> Result<Members, Failure> {
             Err(failure)
         }
     }
+}
+
+/// The log was longer before.
+fn fewer(since: u64, size: u64) -> Failure {
+    let message = format!(
+        "the log has {size} entries, and --since says that it had {since}: this is another log, or \
+         entries are lost. Keep what you have of it, and ask the operator"
+    );
+    Failure::new(Exit::Check, "older-log", &message)
+}
+
+fn nothing_new(since: u64, found: &Searched) -> Failure {
+    let message = format!(
+        "none of the {} entries from {since} on fits. That does not prove that there is none: a \
+         service can leave entries out",
+        found.end - found.from
+    );
+    Failure::new(Exit::NotAvailable, "nothing-new", &message)
 }
 
 /// Nothing fits: what that says depends on what was read.

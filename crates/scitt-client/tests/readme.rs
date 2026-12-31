@@ -91,7 +91,7 @@ fn the_commands_for_many_files_work() {
     let (status, printed) = run(&place, &server, commands("scitt-client list make"));
     assert_eq!(status, Some(0), "{printed:?}");
     assert_eq!(printed[5]["list"]["name"], "call-2.vcon");
-    assert_eq!(printed[6]["removed"][0], "call-2.vcon");
+    assert_eq!(printed[6]["removed"], 1);
 }
 
 /// CLI-108, CLI-109: the commands for later, after the key was withdrawn.

@@ -459,10 +459,15 @@ pub(crate) struct Checked<'a> {
 }
 
 impl Checked<'_> {
+    /// What the receipt says, if it counts.
+    pub(crate) fn registration(&self) -> Option<&Registration> {
+        let found = self.found.as_ref().filter(|_| matches!(self.outcome, Outcome::Registered));
+        found.map(|found| &found.registration)
+    }
+
     /// When a service registered the statement, if the receipt counts and says it.
     pub(crate) fn registered_at(&self) -> Option<u64> {
-        let found = self.found.as_ref().filter(|_| matches!(self.outcome, Outcome::Registered));
-        found.and_then(|found| found.registration.registered_at)
+        self.registration()?.registered_at
     }
 
     /// Whether the receipt rests on a withdrawn key, and `proof` shows that the
@@ -500,8 +505,20 @@ pub(crate) fn services_in<'a>(receipts: impl Iterator<Item = &'a Found<'a>>) -> 
     seen.len()
 }
 
-/// What to hear of a receipt that gives a time more than an hour ahead of the clock.
-pub(crate) fn clock_warning(registered_at: Option<u64>) -> Option<String> {
+/// How the name of a log begins that `scitt-server try` made.
+const TRIAL_NAME: &str = "urn:scitt-server:try:";
+
+/// What to hear of a receipt that counts.
+pub(crate) fn warnings(registration: &Registration) -> impl Iterator<Item = String> {
+    let trial = registration.is_of_trial().then(|| {
+        "The receipt is from a log to try, which scitt-server try made: it proves nothing to others"
+            .to_owned()
+    });
+    trial.into_iter().chain(clock_warning(registration.registered_at))
+}
+
+/// What to hear of one that gives a time more than an hour ahead of the clock.
+fn clock_warning(registered_at: Option<u64>) -> Option<String> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
     warning_at(now, registered_at)
 }
@@ -520,7 +537,7 @@ fn warning_at(now: u64, registered_at: Option<u64>) -> Option<String> {
 pub(crate) struct Registration {
     pub(crate) key: PublicKey,
     pub(crate) algorithm: Algorithm,
-    pub(crate) log_name: Option<String>,
+    log_name: Option<String>,
     pub(crate) subject: Option<String>,
     pub(crate) registered_at: Option<u64>,
     /// Where the entry is in the log. It is not signed.
@@ -541,6 +558,12 @@ impl From<&VerifiedReceipt<'_>> for Registration {
 }
 
 impl Registration {
+    /// Whether the log is one that proves nothing to others.
+    pub(crate) fn is_of_trial(&self) -> bool {
+        let start = self.log_name.as_deref().and_then(|name| name.get(..TRIAL_NAME.len()));
+        start.is_some_and(|start| start.eq_ignore_ascii_case(TRIAL_NAME))
+    }
+
     /// What the receipt says of the service, and what `states` says of its key.
     pub(crate) fn to_json(&self, states: Option<&KeyStates>) -> Value {
         json!({

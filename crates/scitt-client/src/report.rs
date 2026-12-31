@@ -355,7 +355,7 @@ fn lines_of_matches(members: &Members, matches: &[Value]) -> Vec<String> {
         format!("{read} of {size} entries")
     };
     // The words for a search that ended well and found nothing.
-    let is_an_end = |error: &&str| ["no-match", "not-all-read"].contains(error);
+    let is_an_end = |error: &&str| ["no-match", "not-all-read", "nothing-new"].contains(error);
     let broken = members.get("error").and_then(Value::as_str).filter(|error| !is_an_end(error));
     let mut lines: Vec<_> = broken.map(|error| format!("NOT OK: {error}")).into_iter().collect();
     lines.push(match matches.len() {
@@ -372,6 +372,9 @@ fn lines_of_matches(members: &Members, matches: &[Value]) -> Vec<String> {
     }
     if let Some(next) = members["next_before"].as_u64() {
         lines.push(format!("Older entries were not read. Go on with --before {next}"));
+    }
+    if let Some(next) = members.get("next_since") {
+        lines.push(format!("For the next run: --since {next}"));
     }
     lines
 }
