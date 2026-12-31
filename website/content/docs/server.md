@@ -192,7 +192,7 @@ keys.
 |---|---|---|
 | `--data` | Required | The directory of the log |
 | `--out` | Required | The directory of the copy. It must be empty or not exist. With `--keep` it is the directory for all copies, and each gets a name by its time |
-| `--keep` | None | Check the new copy, and then delete the oldest ones, so that this many are there. From version 0.5 on |
+| `--keep` | None | Check the new copy, and then delete those with the fewest entries, so that this many are there. From version 0.5 on |
 
 ```sh
 scitt-server backup --data ./log --out ./second-copy

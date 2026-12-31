@@ -245,7 +245,7 @@ what you look for.
 | `--newest` | `4096` | How many entries to read, from the newest back. That is about 15 MB with ML-DSA-65 |
 | `--all` | Off | Read the whole log |
 | `--before` | None | Begin before the entry with this number, to go on after an earlier search |
-| `--since` | None | Read only the entries from this number on, to see [what is new](#what-is-new). From version 0.5 on |
+| `--since` | None | `next_since` of an earlier run, or 0. Read only the entries from there on, to see [what is new](#what-is-new). From version 0.5 on |
 | `--text` | Off | Print a few lines for people in place of JSON. A script should read the JSON |
 
 ```sh
@@ -279,7 +279,7 @@ true
 <!-- docs-test: exit 10 -->
 ```sh
 scitt-client find --url https://localhost:8443 --ca tls/ca.pem \
-  --issuer https://issuer.example --since "$(jq .next_since seen.json)" 2>/dev/null | jq .error
+  --issuer https://issuer.example --since "$(jq -r .next_since seen.json)" 2>/dev/null | jq .error
 ```
 
 ```text
@@ -289,10 +289,12 @@ scitt-client find --url https://localhost:8443 --ca tls/ca.pem \
 - **0:** there are new entries. Did you make each of them? If not, [your key is not only yours](@/docs/keys.md#if-a-key-is-stolen).
 - **10, `nothing-new`:** keep the new `next_since` all the same.
 - **4, `older-log`:** the log has fewer entries than before. [Entries are lost](@/docs/errors.md#status-4), or it is
-  another log.
+  another log. With `other-log` it has as many, and they are not the same as before.
 
-`next_since` moves on only when all new entries were read and shown, so none is missed. With more than 20 new
-ones, give a higher `--limit`.
+`next_since` is the number of entries, a colon and the root of the log, which the next run compares. It moves on
+only when one run read and showed all new entries, so none is missed. With more than 20 that fit, give a higher
+`--limit`, or go on with `--before` and the same `--since`. After that, the number for the next run is
+`searched.log_size` of the first one.
 
 ## scitt-client fetch-proof
 
@@ -432,6 +434,7 @@ checks it.
 | `--list` | Required | The list |
 | `--statement` | Required | The statement about the list, with its receipts in it, as [`attach`](#scitt-client-attach) writes it |
 | `--out` | Required | The file for the proof. It has the name of the file in it |
+| `--names-from` | None | Read the name from here, one line, in place of the command line. `-` is standard input |
 
 ## scitt-client list remove
 

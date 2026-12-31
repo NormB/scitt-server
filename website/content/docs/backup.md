@@ -31,8 +31,8 @@ ok: https://localhost:8443, 5 entries
 
 ### Keep the last copies {#keep-the-last-copies}
 
-From version 0.5 on, `--keep` names each copy by its time, checks it as `verify` does, and then deletes the
-oldest ones:
+From version 0.5 on, `--keep` names each copy by its time, checks it as `verify` does, and then deletes
+older ones, those with the fewest entries first:
 
 ```sh
 scitt-server backup --data ./log --out ./backups --keep 7
@@ -43,8 +43,10 @@ copied to ./backups/log-<time>; the private keys are not in the copy
 ```
 
 It deletes a copy only if it made it with `--keep`, if there is no other file in it, and if the new one has all
-its entries. So when entries are lost, the copies that still have them stay, and it says `LEFT ALONE`. The disk
-needs room for one copy more than you keep.
+its entries. So when entries are lost, the copies that still have them stay, and it says `LEFT ALONE`. It does
+not compare the signatures of witnesses. The disk needs room for one copy more than you keep.
+
+Nobody else may be able to write in the directory of the copies: it refuses one that others can write to.
 
 [Run it under systemd](@/docs/systemd.md#back-it-up-every-night) has a timer that does this every
 night.
