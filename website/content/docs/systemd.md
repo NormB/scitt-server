@@ -305,8 +305,8 @@ Description=Copy of the log of scitt-server
 Type=oneshot
 User=scitt
 UMask=0077
-ExecStart=/bin/sh -c 'exec /usr/local/bin/scitt-server backup \
-  --data /var/lib/scitt-server/log --out /var/lib/scitt-server/backup-$$(date +%%Y%%m%%d-%%H%%M%%S)'
+ExecStart=/usr/local/bin/scitt-server backup \
+  --data /var/lib/scitt-server/log --out /var/lib/scitt-server/backups --keep 7
 ```
 
 And this as `/etc/systemd/system/scitt-backup.timer`:
@@ -330,23 +330,21 @@ Start the timer, and make a first copy now:
 sudo systemctl daemon-reload
 sudo systemctl enable --quiet --now scitt-backup.timer
 sudo systemctl start scitt-backup.service
-sudo sh -c 'ls -d /var/lib/scitt-server/backup-*'
+sudo sh -c 'ls -d /var/lib/scitt-server/backups/log-*'
 ```
 
 ```text
-/var/lib/scitt-server/backup-<time>
+/var/lib/scitt-server/backups/log-<time>
 ```
 
-Each copy is a whole log on the same disk, and nothing deletes it. So move the copies to another machine:
+Each copy is a whole log. [Seven of them](@/docs/backup.md#keep-the-last-copies) stay on this disk, and the
+disk needs room for one more. If the disk breaks, all are gone. So copy them to another machine too:
 
 <!-- docs-test: skip it needs a second machine -->
 ```sh
-sudo sh -c 'cd /var/lib/scitt-server && tar -cf - backup-*' | ssh backup.example 'cat > scitt-backup.tar'
+sudo sh -c 'cd /var/lib/scitt-server && tar -cf - backups' | ssh backup.example 'cat > scitt-backup.tar'
 ssh backup.example 'tar -tf scitt-backup.tar' | head
 ```
-
-If the second command lists the copies, delete them here with
-`sudo sh -c 'rm -r /var/lib/scitt-server/backup-*'`.
 
 ## Put a backup back
 
@@ -356,7 +354,7 @@ newest copy and the keys in its place:
 ```sh
 sudo systemctl stop scitt-server
 sudo mv /var/lib/scitt-server/log /var/lib/scitt-server/broken
-sudo sh -c 'cp -a "$(ls -d /var/lib/scitt-server/backup-* | tail -n 1)" /var/lib/scitt-server/log'
+sudo sh -c 'cp -a "$(ls -d /var/lib/scitt-server/backups/log-* | tail -n 1)" /var/lib/scitt-server/log'
 sudo tar -C /var/lib/scitt-server/log -xpf key-backup.tar
 sudo chown -R scitt:scitt /var/lib/scitt-server/log
 sudo systemctl start scitt-server

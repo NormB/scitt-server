@@ -245,6 +245,7 @@ what you look for.
 | `--newest` | `4096` | How many entries to read, from the newest back. That is about 15 MB with ML-DSA-65 |
 | `--all` | Off | Read the whole log |
 | `--before` | None | Begin before the entry with this number, to go on after an earlier search |
+| `--since` | None | Read only the entries from this number on, to see [what is new](#what-is-new). From version 0.5 on |
 | `--text` | Off | Print a few lines for people in place of JSON. A script should read the JSON |
 
 ```sh
@@ -259,6 +260,39 @@ scitt-client find --text --url https://localhost:8443 --ca tls/ca.pem --file rel
 An entry has to fit all options that you give. If nothing fits, the exit status is 10. The word is `no-match` if the
 whole log was read, and else `not-all-read`. **Neither proves that there is no such entry**: a service can leave
 entries out. To search often, or in a long log, [keep a copy](@/docs/copies.md).
+
+### What is new under your name {#what-is-new}
+
+Whoever has your key can sign in your name, and the log shows it. Look for that with a timer. The first run
+takes 0, and each later one `next_since` of the run before:
+
+```sh
+scitt-client find --url https://localhost:8443 --ca tls/ca.pem \
+  --issuer https://issuer.example --since 0 > seen.json
+jq '.matches | length > 0' seen.json
+```
+
+```text
+true
+```
+
+<!-- docs-test: exit 10 -->
+```sh
+scitt-client find --url https://localhost:8443 --ca tls/ca.pem \
+  --issuer https://issuer.example --since "$(jq .next_since seen.json)" 2>/dev/null | jq .error
+```
+
+```text
+"nothing-new"
+```
+
+- **0:** there are new entries. Did you make each of them? If not, [your key is not only yours](@/docs/keys.md#if-a-key-is-stolen).
+- **10, `nothing-new`:** keep the new `next_since` all the same.
+- **4, `older-log`:** the log has fewer entries than before. [Entries are lost](@/docs/errors.md#status-4), or it is
+  another log.
+
+`next_since` moves on only when all new entries were read and shown, so none is missed. With more than 20 new
+ones, give a higher `--limit`.
 
 ## scitt-client fetch-proof
 
@@ -361,12 +395,13 @@ scitt-client attach --statement release.statement --receipt release.receipt \
 ## scitt-client list make
 
 Makes a list of files, each with its digest and a random number, for its owner only. The files are named after the
-options; the name in the list is what you write. [Many files in one entry](@/docs/lists.md) shows all commands
+options; the name in the list is the last part of what you write. [Many files in one entry](@/docs/lists.md) shows all commands
 `list` together. From version 0.5 on.
 
 | Option | Default | Meaning |
 |---|---|---|
 | `--files-from` | None | Read more names of files from here, one on each line. `-` is standard input |
+| `--keep-paths` | Off | Take the names with their directories. They get into the list and into each proof |
 | `--out` | Required | The file for the list. It is there when all of it is written, or not at all |
 
 ## scitt-client list sign
@@ -401,11 +436,12 @@ checks it.
 ## scitt-client list remove
 
 Removes files from a list, named after the options: all of them, or none if one is not there. The proofs of the
-others stay good.
+others stay good. It prints how many lines it removed, and no name.
 
 | Option | Default | Meaning |
 |---|---|---|
 | `--list` | Required | The list. It is replaced in one step |
+| `--names-from` | None | Read more names from here, one on each line. `-` is standard input. Other users of the machine can see what is on the command line |
 
 ## scitt-client list check
 

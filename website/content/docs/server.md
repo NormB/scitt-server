@@ -32,7 +32,8 @@ them, and compares the tables with `scitt-server <command> --help`.
 ## scitt-server try
 
 Makes a key, a certificate and a log in a new or empty directory, runs the log, and says what to type next.
-Started again, it goes on with the same log. From version 0.5 on.
+Started again, it goes on with the same log, also after weeks: it takes the clock for right, and makes new
+certificates at each start. From version 0.5 on.
 
 **It is for this machine only,** and never becomes a real log: every key is in that one directory, also the
 [operator key](@/docs/keys.md), which belongs elsewhere. The name of the log begins with
@@ -190,7 +191,8 @@ keys.
 | Option | Default | Meaning |
 |---|---|---|
 | `--data` | Required | The directory of the log |
-| `--out` | Required | The directory of the copy. It must be empty or not exist |
+| `--out` | Required | The directory of the copy. It must be empty or not exist. With `--keep` it is the directory for all copies, and each gets a name by its time |
+| `--keep` | None | Check the new copy, and then delete the oldest ones, so that this many are there. From version 0.5 on |
 
 ```sh
 scitt-server backup --data ./log --out ./second-copy
@@ -199,6 +201,8 @@ scitt-server backup --data ./log --out ./second-copy
 ```text
 copied to ./second-copy; the private keys are not in the copy
 ```
+
+`--keep` deletes [only what it made](@/docs/backup.md#keep-the-last-copies).
 
 ## scitt-server follow
 

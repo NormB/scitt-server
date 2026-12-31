@@ -30,6 +30,10 @@ scitt-client list make --out calls.list call-1.vcon call-2.vcon call-3.vcon | jq
 `calls.list` is a text. Each line has a random number, the digest of the file and its name. **Keep it, and keep
 it private.** Nobody can make it again, and without it there are no new proofs.
 
+**The name is the last part of what you write,** `1.vcon` for `calls/anna/1.vcon`: a directory can have the name of
+a person, and the name is in the proof that you give away. `--keep-paths` takes all of it, for files that have
+the same last part.
+
 If there are many files, let another program name them, one on each line:
 `find calls -name '*.vcon' | scitt-client list make --files-from - --out calls.list`.
 
@@ -53,7 +57,9 @@ digest of a file, and not even how many there are.
 
 - **The name of the series** is the same for all its lists. Everybody can read it, so it
   [says nothing about a person](@/docs/personal-data.md#what-to-keep-out).
-- **The number** is 1 for the first list, then 2, and so on. Never sign two lists with one number.
+- **The number** is 1 for the first list, then 2, and so on. Never sign two lists with one number: no command
+  stops you. If you are not sure, ask the log:
+  `scitt-client find --url https://localhost:8443 --ca tls/ca.pem --all --subject urn:example:calls/1`.
 - **Each program that writes lists** has a series of its own. Two that share one would take the same number.
 - **If the answer of the service is lost,** send the same `calls.statement` again, and do not sign the list a
   second time. The same bytes are the same entry.
@@ -97,13 +103,13 @@ gave away:
 ```sh
 scitt-client list prove --list calls.list --statement calls.scitt --out call-3.proof call-3.vcon >/dev/null
 rm call-2.vcon call-2.proof
-scitt-client list remove --list calls.list call-2.vcon 2>/dev/null | jq -c .removed
+scitt-client list remove --list calls.list call-2.vcon 2>/dev/null | jq .removed
 scitt-client verify --list-proof call-3.proof --file call-3.vcon \
   --issuer-key issuer.pem.pub --service-key log/receipt-public-key.pem | jq .result
 ```
 
 ```text
-["call-2.vcon"]
+1
 "ok"
 ```
 
@@ -115,7 +121,9 @@ what it was about. But:
   old list for a while, as with every file that you delete.
 - **`removed` proves no deletion.** Nobody signs that line, and a list can have one from the start.
 
-Several names in one command are removed together, or none of them if one is not there.
+Several names in one command are removed together, or none of them if one is not there. Other users of the machine
+can see a command line, and the shell keeps it. `--names-from -` reads the names from standard input, one on
+each line.
 
 ## Find a missing list
 
@@ -157,7 +165,7 @@ A proof can also be checked without any program of ours, up to the digest that w
 |---|---|
 | `exists`, with a name that ends in `.new` | A command was interrupted, or another one is at work on this list. If none is, delete that file |
 | `file`, "changed while it was read" | Somebody still writes the file. List it when it is done |
-| `name` | The list has no such file. Write the name as it was in `list make`: `calls/1.vcon` and `./calls/1.vcon` are two names |
+| `name` | The list has no such file. Without `--keep-paths` the name is the last part only: `1.vcon` for `calls/1.vcon` |
 | `proof` | The statement is about another list |
 
 All words are in [errors](@/docs/errors.md#by-exit-status-of-scitt-client).
