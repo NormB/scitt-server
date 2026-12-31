@@ -77,7 +77,9 @@ fn the_oldest_copies_go_and_the_new_one_is_whole() {
     let there = names(&to);
     assert_eq!(there[..2], ["log-20200102-000000", "log-20200103-000000"], "{there:?}");
     assert_eq!(there.len(), 3, "{there:?}");
-    assert!(shown.contains(&there[2]) && shown.contains("deleted "), "{shown}");
+    assert!(shown.contains(&there[2]), "{shown}");
+    let deleted: Vec<_> = shown.lines().filter_map(|line| line.strip_prefix("deleted ")).collect();
+    assert_eq!(deleted, [to.join("log-20200101-000000").to_str().expect("a text")]);
     assert_eq!(verify(&to.join(&there[2]), &[]).expect("a good log").size(), 5);
 
     assert_eq!(keep(&log, &to.join(&there[2]), "1").0, Some(1), "a copy is not the place");
@@ -118,6 +120,9 @@ fn what_the_new_copy_does_not_have_is_never_deleted() {
     let unfinished = to.join("log-20200108-000000.new");
     std::fs::create_dir(&unfinished).expect("a directory");
     std::fs::write(unfinished.join("log.sqlite"), "mine").expect("a file");
+    // Another name keeps a copy, also one that `--keep` made.
+    std::fs::rename(older(&log, &to, 9), to.join("log-20200109")).expect("a name");
+    std::fs::create_dir(to.join("mine.new")).expect("a directory");
     register(&log, "urn:example:1");
     older(&log, &to, 4);
     backup(log.path(), &to.join("before-the-update")).expect("a copy with a name of its own");

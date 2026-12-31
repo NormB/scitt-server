@@ -46,6 +46,8 @@ fn takes(log: &Log, server: &Server, subject: &str) -> bool {
     }
     assert_eq!((reply.status, reply.word().as_str()), (503, "read-only"), "{subject}");
     assert_eq!(reply.header("retry-after"), Some("60"), "somebody has to do something first");
+    let told = String::from_utf8_lossy(&reply.body);
+    assert!(told.contains("the clock of the service is wrong, or "), "{told}");
     false
 }
 
@@ -155,7 +157,7 @@ fn a_log_with_an_entry_from_the_future_waits_for_the_operator() {
     assert!(metric(&server));
     wait_until("the operator hears of it", || messages(&log).contains("READ-ONLY: the clock"));
     let told = messages(&log);
-    assert!(told.contains("NO EFFECT: --confirm-clock"), "{told}");
+    assert!(told.contains("NO EFFECT: --confirm-clock: the clock of this machine "), "{told}");
     assert!(told.contains("CLOCK: ") && told.contains("--allow-wrong-times"), "{told}");
     drop(server);
 
