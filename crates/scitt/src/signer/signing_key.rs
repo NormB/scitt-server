@@ -35,6 +35,19 @@ pub struct SigningKey {
     public: PublicKey,
 }
 
+/// 32 bytes from the random numbers of the cryptographic library, for example for a
+/// line of a list. There is no other source if that one fails.
+///
+/// # Errors
+///
+/// [`Category::Key`] if the library has no random numbers, and
+/// [`Category::Unsupported`] if it is too old.
+pub fn random() -> Result<[u8; 32], Error> {
+    let mut out = [0; 32];
+    crypto::random(&mut out).map_err(|error| error.error("there are no random numbers"))?;
+    Ok(out)
+}
+
 impl SigningKey {
     /// A new key, from the random numbers of the cryptographic library.
     ///

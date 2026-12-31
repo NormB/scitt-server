@@ -11,7 +11,9 @@ use std::io::{self, BufReader, Read, repeat};
 use common::{bytes, cases, key_pair, text, vector_key, vectors};
 use proptest::prelude::*;
 use scitt::key::Algorithm;
-use scitt::list::{self, Entry, Line, Lines, List, ListError, MAX_LINES, Proof, file_digest};
+use scitt::list::{
+    self, Entry, Line, Lines, List, ListError, MAX_LINES, Proof, Series, file_digest,
+};
 use scitt::receipt::{Receipt, TrustedLog};
 use scitt::statement::{HashOnlyProfile, Statement};
 use scitt::tree::{Frontier, Hash};
@@ -109,6 +111,21 @@ fn a_removal_changes_its_own_lines_only() {
         let again = list::remove(after.as_bytes(), io::sink(), &names);
         assert!(matches!(again, Err(ListError::NoSuchName(0))), "{places:?}: it is gone");
     }
+}
+
+/// Its name can come again: nothing of the removed line is left in the list.
+#[test]
+fn a_removal_keeps_nothing_of_the_line() {
+    let (_, lines) = list_of(3);
+    let text = file(&lines.iter().map(|line| line.as_str().to_owned()).collect::<Vec<_>>());
+    let list = list::remove(text.as_bytes(), io::sink(), &["file 1"]).expect("a removal");
+    list.clone().push(&lines[1].clone().into()).expect("the name is not known any more");
+    let kept = list.clone().push(&lines[0].clone().into());
+    assert_eq!(kept.expect_err("still there").category(), Category::Note);
+
+    let twice = format!("{text}{}\n", lines[1].as_str());
+    let error = list::remove(twice.as_bytes(), io::sink(), &["file 1"]).expect_err("twice");
+    assert!(matches!(error, ListError::Line(4, _)), "{error:?}");
 }
 
 #[test]
@@ -213,6 +230,9 @@ fn a_random_number_is_not_shown_by_debug() {
     let shown = format!("{:?} {:?}", line, Entry::from(line.clone()));
     assert!(shown.contains("a call"), "{shown}");
     assert!(!shown.contains(&line.as_str()[..64]) && !shown.contains("random"), "{shown}");
+    let (list, _) = list_of(3);
+    let root = hex::encode(list.root());
+    assert_eq!(format!("{list:?}"), format!("List {{ len: 3, root: \"{root}\", .. }}"));
 }
 
 /// The proof of a case, checked against `file` with the key of the issuer.
@@ -262,6 +282,11 @@ fn wrong_proofs_are_not_read() {
     for case in cases(&vectors, "reject_proofs") {
         let error = Proof::read(&bytes(case, "proof")).expect_err(text(case, "name"));
         assert_eq!(error.category().as_str(), text(case, "error"), "{}: {error}", case["name"]);
+    }
+    let good = bytes(&cases(&vectors, "accept")[0], "proof");
+    for before in [" ", "\n", "\u{feff}"] {
+        let error = Proof::read(&[before.as_bytes(), &good].concat()).expect_err("not first");
+        assert_eq!(error.category(), Category::Note, "{before:?}");
     }
     let long = vec![b' '; list::MAX_PROOF_LEN + 1];
     assert_eq!(Proof::read(&long).expect_err("too long").category(), Category::Limit);
@@ -331,6 +356,38 @@ fn a_list_is_signed_and_checked() {
         let draft = list.draft(ISSUER, series, number, 0);
         assert_eq!(draft.expect_err("no such number").category(), Category::Claims);
     }
+}
+
+/// LIB-940, LIB-941.
+#[test]
+fn a_series_says_what_is_missing_and_what_is_there_twice() {
+    let (signer, key) = key_pair(Algorithm::Ed25519);
+    let sign = |issuer: &str, series: &str, number: u64, size: u32| {
+        let draft = list_of(size).0.draft(issuer, series, number, 1_798_000_000);
+        let unsigned = draft.expect("a draft").key(&key).prepare(Algorithm::Ed25519);
+        let unsigned = unsigned.expect("a statement");
+        let bytes = unsigned.finish(&signer.sign(&unsigned.to_be_signed()));
+        Statement::read(&bytes.expect("a statement")).expect("a statement")
+    };
+    let mut series = Series::new();
+    assert_eq!((series.numbers(), series.missing().count()), (None, 0));
+    let mut add = |statement: &Statement| {
+        series.add(&statement.verify(&key).expect("signed")).map(|list| list.number)
+    };
+    // In any order, and the third one twice.
+    for (number, size) in [(3, 3), (9, 1), (2, 2), (3, 3), (5, 5), (9, 2), (i64::MAX as u64, 0)] {
+        assert_eq!(add(&sign(ISSUER, "urn:example:calls", number, size)), Ok(number));
+    }
+    for (issuer, name) in
+        [(ISSUER, "urn:example:other"), ("https://b.example", "urn:example:calls")]
+    {
+        let error = add(&sign(issuer, name, 4, 1)).expect_err("another series");
+        assert_eq!(error.category(), Category::Claims);
+    }
+    assert_eq!(series.numbers(), Some(2..=i64::MAX as u64));
+    let missing: Vec<_> = series.missing().collect();
+    assert_eq!(missing, [4..=4, 6..=8, 10..=i64::MAX as u64 - 1]);
+    assert_eq!(series.twice().collect::<Vec<_>>(), [9]);
 }
 
 proptest! {

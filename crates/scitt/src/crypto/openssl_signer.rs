@@ -75,6 +75,11 @@ fn seed_of_pkcs8(der: &[u8]) -> Option<&[u8]> {
     (seed.len() == SEED_LEN).then_some(seed)
 }
 
+pub(crate) fn random(out: &mut [u8]) -> Result<(), KeyError> {
+    check_version()?;
+    openssl::rand::rand_priv_bytes(out).map_err(|_| KeyError::Invalid)
+}
+
 impl SigningKey {
     pub(crate) fn generate(key_type: KeyType) -> Result<Self, KeyError> {
         check_version()?;

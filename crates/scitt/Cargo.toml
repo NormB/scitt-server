@@ -27,7 +27,7 @@ signer = ["dep:zeroize"]
 # assigned.
 ccf = []
 # Lists of files, with proofs in JSON.
-list = ["dep:serde", "dep:serde_json"]
+list = ["dep:serde", "dep:serde_json", "dep:zeroize"]
 
 [package.metadata.docs.rs]
 features = ["aws-lc", "ccf", "list", "signer"]

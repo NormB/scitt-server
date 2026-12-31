@@ -35,13 +35,15 @@
 //! and is deleted with the file. Whoever has it can try which file the hash of
 //! a removed line belongs to.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::{self, BufRead, Read as _, Write};
+use std::ops::RangeInclusive;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
+use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::cbor::Value;
 use crate::checkpoint::{note, read_number};
@@ -68,6 +70,8 @@ const ALGORITHM: &str = "sha256";
 const REMOVED: &str = "removed ";
 const PROOF_FORMAT: &str = "scitt-list-proof/1";
 
+const NAME_TWICE: &str = "a list has a name twice";
+
 /// The bytes of the longest line, without its line end.
 const MAX_LINE_LEN: usize = 64 + 1 + ALGORITHM.len() + 1 + 64 + 1 + MAX_NAME_LEN;
 
@@ -75,7 +79,8 @@ const fn proof(rule: &'static str) -> Error {
     Error::new(Category::Proof, rule)
 }
 
-/// The digest that a line has of a file: its SHA-256.
+/// The digest that a line has of a file: its SHA-256. For a large file,
+/// [`HashAlgorithm::hasher`] takes the content piece by piece.
 #[must_use]
 pub fn file_digest(content: &[u8]) -> Hash {
     sha256(&[content])
@@ -141,7 +146,12 @@ impl Line {
         if *random == [0; 32] {
             return Err(note("the random number of a line is zero"));
         }
-        let text = format!("{} {ALGORITHM} {} {name}", hex(random), hex(digest));
+        let mut text = String::with_capacity(Self::NAME + name.len());
+        // Room for all of it from the start, so that no copy is left behind.
+        text.push_str(&Zeroizing::new(hex(random)));
+        for part in [" ", ALGORITHM, " ", &hex(digest), " ", name] {
+            text.push_str(part);
+        }
         Ok(Self { text, random: *random, digest: *digest })
     }
 
@@ -186,6 +196,14 @@ impl Line {
     #[must_use]
     pub fn leaf_hash(&self) -> Hash {
         tree::leaf_hash(self.text.as_bytes())
+    }
+}
+
+/// The random number is erased, also in the text.
+impl Drop for Line {
+    fn drop(&mut self) {
+        self.text.zeroize();
+        self.random.zeroize();
     }
 }
 
@@ -294,7 +312,7 @@ impl<R: BufRead> Lines<R> {
     }
 
     fn read(&mut self) -> Result<Option<Entry>, ListError> {
-        let mut line = Vec::new();
+        let mut line = Zeroizing::new(Vec::with_capacity(MAX_LINE_LEN + 1));
         let limit = u64::try_from(MAX_LINE_LEN + 1).unwrap_or(u64::MAX);
         self.input.by_ref().take(limit).read_until(b'\n', &mut line)?;
         if line.is_empty() {
@@ -332,13 +350,25 @@ const fn too_many() -> Error {
 
 /// The tree over the lines of a list. It keeps no line, only hashes: about 130
 /// bytes for each.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct List {
     /// The hashes of the complete subtrees, by their level.
     levels: Vec<Vec<Hash>>,
     /// The SHA-256 of each name.
     names: BTreeSet<Hash>,
+    /// The SHA-256 of each random number, so that none of them is kept.
     randoms: BTreeSet<Hash>,
+}
+
+/// Its size and its root.
+impl fmt::Debug for List {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let root = hex(&self.root());
+        f.debug_struct("List")
+            .field("len", &self.len())
+            .field("root", &root)
+            .finish_non_exhaustive()
+    }
 }
 
 impl List {
@@ -375,9 +405,9 @@ impl List {
         if let Entry::Line(line) = entry {
             let name = sha256(&[line.name().as_bytes()]);
             if self.names.contains(&name) {
-                return Err(note("a list has a name twice"));
+                return Err(note(NAME_TWICE));
             }
-            if !self.randoms.insert(line.random) {
+            if !self.randoms.insert(sha256(&[&line.random])) {
                 return Err(note("a list has a random number twice"));
             }
             self.names.insert(name);
@@ -482,7 +512,8 @@ fn head(size: u64, root: &Hash) -> String {
 /// It reports a missing name after the last line, so `output` is a new file
 /// that takes the place of the old one only after success. **The file, its
 /// proof and every other copy of its random number are for the caller to
-/// delete.**
+/// delete:** also the old list, of which a disk or a snapshot can keep the blocks,
+/// and the buffer of `input`.
 ///
 /// # Errors
 ///
@@ -495,13 +526,16 @@ pub fn remove(
     let (mut list, mut found) = (List::new(), BTreeSet::new());
     for (number, entry) in (1..).zip(Lines::new(input)) {
         let mut entry = entry?;
-        list.push(&entry).map_err(|error| ListError::Line(number, error))?;
         if let Entry::Line(line) = &entry {
             if let Some(name) = names.iter().find(|name| **name == line.name()) {
-                found.insert(*name);
+                if !found.insert(*name) {
+                    return Err(ListError::Line(number, note(NAME_TWICE)));
+                }
+                // Before it gets into `list`, which keeps a hash of each name.
                 entry = Entry::Removed(line.leaf_hash());
             }
         }
+        list.push(&entry).map_err(|error| ListError::Line(number, error))?;
         writeln!(output, "{entry}")?;
     }
     output.flush()?;
@@ -550,8 +584,11 @@ impl Proof {
             return Err(Error::new(Category::Limit, "a proof has at most 1,048,576 bytes"));
         }
         // This also refuses an array with the same values, which serde would read.
-        if !text.strip_suffix(b"\n").unwrap_or(text).ends_with(b"}") {
-            return Err(note("a proof is one JSON object and at most one line end"));
+        let object = text.strip_suffix(b"\n").unwrap_or(text);
+        if !(object.starts_with(b"{") && object.ends_with(b"}")) {
+            return Err(note(
+                "a proof is one JSON object with nothing before it, and at most one line end after it",
+            ));
         }
         let members: Members = serde_json::from_slice(text)
             .map_err(|_| note("a proof is not JSON with exactly its six members"))?;
@@ -596,8 +633,9 @@ impl Proof {
     /// `statement` is about.
     ///
     /// `statement` is the one of [`statement`](Self::statement), read and
-    /// verified with the key of its issuer. Whether a log has it is said by its
-    /// receipt alone.
+    /// verified with the key of its issuer. **This looks at no receipt.** Whether a
+    /// log has the list, and since when, is said by a
+    /// [receipt](crate::receipt::Receipt) of the statement alone: check one too.
     ///
     /// # Errors
     ///
@@ -708,6 +746,66 @@ pub struct Listed<'a> {
     /// Its number of lines. It can have lines without a file, so this is not the
     /// number of files.
     pub size: u64,
-    /// The place of the line, from 0 on.
+    /// The place of the line in the proof, from 0 on. A list can have the leaf of
+    /// this line a second time, as a removed one, so another place can be shown too.
     pub place: u64,
+}
+
+/// The lists of one series that somebody has, to find what is missing between them
+/// and which number was signed twice.
+///
+/// **It cannot find that the newest list is missing**, or one before the first that
+/// was added: nothing here says that there should be one.
+#[derive(Debug, Clone, Default)]
+pub struct Series {
+    /// The issuer, and the name of the series.
+    name: Option<(String, String)>,
+    /// The heads that were signed under each number.
+    lists: BTreeMap<u64, BTreeSet<Hash>>,
+}
+
+impl Series {
+    /// A series of which no list is known yet.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self { name: None, lists: BTreeMap::new() }
+    }
+
+    /// Adds the statement about a list. The same list twice is no fault.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`ListStatement::read`], and [`Category::Claims`] if it is of
+    /// another issuer or another series than the first one.
+    pub fn add<'a>(
+        &mut self,
+        statement: &VerifiedStatement<'a>,
+    ) -> Result<ListStatement<'a>, Error> {
+        let list = ListStatement::read(statement)?;
+        let (issuer, series) = (statement.issuer(), list.series);
+        let name = self.name.get_or_insert_with(|| (issuer.to_owned(), series.to_owned()));
+        if (name.0.as_str(), name.1.as_str()) != (issuer, series) {
+            let rule = "the list is of another issuer or another series";
+            return Err(Error::new(Category::Claims, rule));
+        }
+        self.lists.entry(list.number).or_default().insert(list.payload);
+        Ok(list)
+    }
+
+    /// The smallest and the largest number.
+    #[must_use]
+    pub fn numbers(&self) -> Option<RangeInclusive<u64>> {
+        Some(*self.lists.keys().next()?..=*self.lists.keys().next_back()?)
+    }
+
+    /// The numbers between the smallest and the largest that no list has.
+    pub fn missing(&self) -> impl Iterator<Item = RangeInclusive<u64>> + '_ {
+        let pairs = self.lists.keys().zip(self.lists.keys().skip(1));
+        pairs.filter(|(before, after)| *after - *before > 1).map(|(b, a)| b + 1..=a - 1)
+    }
+
+    /// The numbers under which different lists were signed.
+    pub fn twice(&self) -> impl Iterator<Item = u64> + '_ {
+        self.lists.iter().filter(|(_, heads)| heads.len() > 1).map(|(number, _)| *number)
+    }
 }

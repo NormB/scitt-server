@@ -24,6 +24,7 @@
 //! SigningKey::to_pkcs8(&self) -> Result<impl AsRef<[u8]>, SignerError>;  // Erased, too
 //! SigningKey::raw_public_key(&self) -> &[u8];
 //! SigningKey::sign(&self, message: &[u8]) -> Result<Vec<u8>, SignerError>;
+//! fn random(out: &mut [u8]) -> Result<(), KeyError>;
 //! ```
 //!
 //! `out` has the length of the hash. `bytes` has the length of the key type;
@@ -59,7 +60,7 @@ mod signer_backend;
 
 pub(crate) use backend::{Hasher, VerifyingKey, sha256};
 #[cfg(feature = "signer")]
-pub(crate) use signer_backend::SigningKey;
+pub(crate) use signer_backend::{SigningKey, random};
 
 use crate::statement::HashAlgorithm;
 use crate::{Category, Error};
