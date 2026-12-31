@@ -674,6 +674,17 @@ pub(crate) fn signing_algorithm(key: &PublicKey) -> Result<Algorithm, Failure> {
     })
 }
 
+/// Whether a content type has the parameter of a list of files, `scitt-list`, however
+/// it is written.
+fn is_of_a_list(content_type: &str) -> bool {
+    let mut parameters = content_type.split(';').skip(1);
+    parameters.any(|parameter| {
+        let name = parameter.split('=').next().unwrap_or_default();
+        let name = name.trim_matches(|c: char| c.is_whitespace() || c == '"');
+        name.eq_ignore_ascii_case("scitt-list")
+    })
+}
+
 /// A statement about `digest`, of now, without the key of the issuer.
 pub(crate) fn draft_about(
     issuer: &str,
@@ -681,6 +692,11 @@ pub(crate) fn draft_about(
     digest: &GivenDigest,
     content_type: Option<&str>,
 ) -> Result<Draft, Failure> {
+    if content_type.is_some_and(is_of_a_list) {
+        let message = "the content type with scitt-list is kept for lists of files, from 0.5.0 \
+                       on: no other file is signed with it";
+        return Err(Failure::new(Exit::Input, "content-type", message));
+    }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     let draft = Draft::hash_envelope(issuer, subject, digest.hash, &digest.bytes)
         .map_err(|error| Failure::input("the statement", error))?

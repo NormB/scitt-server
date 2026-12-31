@@ -105,6 +105,32 @@ fn a_public_key_in_the_place_of_the_private_one_is_called_one() {
     }
 }
 
+/// CLI-167.
+#[test]
+fn the_content_type_of_a_list_is_signed_for_no_file() {
+    let place = Place::with_statement();
+    let sign = |content_type: &str| {
+        let named = ["sign", "--key", "key", "--issuer", "i", "--subject", "s/1"];
+        let rest = ["--content-type", content_type, "--out", "other", "file"];
+        place.run(&[&named[..], &rest].concat())
+    };
+    for content_type in [
+        "text/plain; scitt-list=1",
+        "text/plain;scitt-list=1",
+        "TEXT/PLAIN ;\tSCITT-List = 2",
+        "text/plain; charset=utf-8; scitt-list=\"1\"",
+        "text/plain; \"scitt-list\"=1",
+        "application/json; scitt-list",
+    ] {
+        let ended = sign(content_type);
+        let found = (ended.status, ended.json["error"].as_str());
+        assert_eq!(found, (3, Some("content-type")), "{content_type}");
+        assert!(!place.has("other"), "{content_type}");
+    }
+    let ended = sign("application/scitt-list+json; title=scitt-list");
+    assert_eq!(ended.status, 0, "only the parameter is kept: {ended:?}");
+}
+
 /// CLI-159.
 #[test]
 fn a_personal_subject_is_signed_only_if_that_is_allowed() {

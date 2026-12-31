@@ -71,6 +71,9 @@ an older, shorter form.
   - Effect: It is the key under which the statement verified, as `type`, `thumbprint` and `post_quantum`.
 - **`scitt-client`: `register`, `fetch-entry` and `verify` warn of a receipt from the future.**
   - Effect: The warning comes from one hour on, and has both times. The result and the exit status stay as they were.
+- **`scitt-client`: `sign` refuses a content type with `scitt-list`.**
+  - Effect: The status is 3 with the word `content-type`, and the tools of `mcp` refuse it too. It is kept for lists of files, from 0.5.0.
+  - Do: Give the file another content type, such as `text/plain`.
 
 ## [scitt-server 0.4.0] - 2026-12-29
 

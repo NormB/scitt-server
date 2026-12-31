@@ -747,6 +747,10 @@ fn an_agent_registers_finds_and_checks_an_entry() {
     for (arguments, word) in [
         (json!({ "subject": "urn:other:1", "file": "file" }), "subject"),
         (json!({ "subject": "urn:agent:tel:+15550100199", "file": "file" }), "personal-subject"),
+        (
+            json!({ "subject": "urn:agent:1", "file": "file", "content_type": "text/plain; scitt-list=1" }),
+            "content-type",
+        ),
         (json!({ "subject": "", "file": "file" }), "arguments"),
         (json!({ "subject": "urn:agent:\n", "file": "file" }), "arguments"),
         (json!({ "subject": subject }), "arguments"),
