@@ -8,7 +8,7 @@ group = "reference"
 +++
 
 Use this page to talk to a service without `scitt-client`: from `curl`, from another language, or through a
-gateway. The bodies are in COSE and CBOR, which are binary formats. **`curl` checks nothing**: to know that a
+gateway. [Register from your own program](@/docs/your-program.md) shows how to make a statement. The bodies are in COSE and CBOR, which are binary formats. **`curl` checks nothing**: to know that a
 receipt is good, use [`scitt-client verify`](@/docs/client.md#scitt-client-verify) or the
 [library](@/docs/library.md).
 

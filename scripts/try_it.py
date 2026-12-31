@@ -58,8 +58,8 @@ GUIDES = [
     ["issuer-certificates"],
     ["signers"],
     ["personal-data"],
-    # It registers a statement, and the pages of the first guide count the entries.
-    ["getting-started", "first-statement", "captures"],
+    # They register statements, and the pages of the first guide count the entries.
+    ["getting-started", "first-statement", "captures", "your-program", "release", "keep"],
 ]
 SYSTEM = [["systemd"], ["container"]]
 # Pages whose commands all have a reason not to run.
