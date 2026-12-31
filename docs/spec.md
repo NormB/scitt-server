@@ -6,7 +6,7 @@ the choices in [decisions.md](decisions.md).
 
 **Part 1, the library, is complete.** Part 2, the server, is complete enough
 to start building it; what is open is listed in section 19. Part 4, the
-witness, says what `scitt-server witness` does. Part 6 is about copies of a log.
+witness, says what `scitt-server witness` does. Part 6 is about copies of a log, part 7 about lists of files.
 
 ## 1. Conventions
 
@@ -60,7 +60,7 @@ one fault, so the order of checks does not matter for them.
 | `certificate-time` | A certificate had expired at the time that counts, or was not valid yet |
 | `certificate-name` | The issuer's certificate does not have the name of the issuer |
 | `limit` | A size limit is exceeded |
-| `note` | A checkpoint, proof file or witness policy is malformed |
+| `note` | A checkpoint, proof file, witness policy or list of files is malformed |
 | `quorum` | A valid checkpoint has too few witnesses for the policy |
 | `url` | The address of a service has a wrong form, or is not on its host |
 
@@ -727,6 +727,7 @@ n starts again at 0 when polling begins.
 | `refusals.json` | Refuse each with its category. `statements_accept` is read at the SCITT level; `cose_level` is the result at the COSE level where it differs |
 | `client.json` | Give exactly these actions for these events |
 | `client-algorithm.json` | The same, for runs that ask for an algorithm (LIB-616 to LIB-619) |
+| `list.json` | With the feature of section 24: compute the leaves, root, head, payload and every path of `lists`; give the lines of `removed_from_7` and the same head; read and write each `accept` and check it with its file and key. Refuse `reject_lists` with the line and its category, `reject_proofs` when they are read, and `reject_with_statement`, which are signed by `issuer-ed25519`, when they are checked |
 | scitt-cose | Section 5.5 |
 
 A change of one bit in the protected header, payload or signature of an
@@ -1559,6 +1560,74 @@ is secret, and no command here needs a private key.
 | SRV-742 | It MUST compare the result with every state that it can know: the anchor file, and each `--checkpoint FILE`. If one of them is larger, the entries up to it are still missing: what was found MUST be kept, the exit status is 3, and the text MUST name both sizes. If one has another root, nothing MUST be written, and the status is 4. If there is no anchor file, it MUST say that nothing shows yet that this is the newest state, and that somebody can hold a newer one. | SRV-706; SRV-222 | A checkpoint of a larger size, and of a fork; no anchor file |
 | SRV-743 | If the directory has the keys but no database, it MUST make the database from the source, with `--url`, and with `--anchor` for an anchor file at another place (SRV-709). The checkpoint key in the directory MUST be the one of the log. The database MUST be made under another name, in transactions of limited size, and MUST get its name when all of it is checked; a run that was killed MUST go on where it was. Entries that are added to a database that is there MUST be one transaction. If the write-ahead log of the lost database is still there, `restore` MUST refuse: it can have entries, and SQLite would add it to the new database. | Own | Kills at random moments; another key |
 
+---
+
+## Part 7: a list of files
+
+## 24. Many files in one statement
+
+A list has one line for each file. Its issuer signs one digest over all of them, and
+the log gets one entry. Each file is checked alone, with a proof of its own, and each
+line can be removed without a change of the others. The tree is that of
+[RFC 9162][9162], the statement a hash envelope of [RFC 9995][9995]. Ours are the
+form of a line, the head and the names in the proof. In the library it is the feature
+`list`.
+
+### 24.1 A line
+
+```text
+<random> <algorithm> <digest> <name>
+```
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| LIB-901 | A list is a file of lines. Each has the four fields above with one space between them, and MUST end with one LF, the last one too. All hexadecimal digits are lower case. The bytes of a line without its LF are what is hashed: there is no other form to compute, and a reader MUST refuse every other one, with the number of the line. | Own | `reject_lists` |
+| LIB-902 | `random` is 32 bytes in 64 digits, from the random source of the system, new for each line. It MUST NOT be made from a key, a seed, a counter or the file: whoever knows the rule could undo every removal. Nobody can check that from outside. 32 bytes of zero MUST be refused. | Own | `random-*`; review |
+| LIB-903 | `algorithm` is `sha256`, and no other. `digest` is the SHA-256 of the bytes of the file, in 64 digits. | Own | `digest-*`, `algorithm-in-capitals`, `sha-512`, `md5` |
+| LIB-904 | `name` is the rest of the line: UTF-8, 1 to 1,024 bytes, without U+0000 to U+001F, U+007F to U+009F, U+2028 and U+2029, and without a space at its start or end. Names are compared byte by byte and not normalised, so `é` in its two forms makes two names. | Own | The lists; the names in `reject_lists` |
+| LIB-905 | A name is only text: no command opens a file by the name in a list, and every output for people MUST show control characters and marks of direction escaped. | Own | Own test in the client |
+| LIB-906 | A list MUST NOT have a name or a random number twice, and has at most 1,048,576 lines. A proof cannot show whether that holds. An input without an end MUST be refused with memory that is bounded. | Own | `same-name`, `same-random-number`; own test |
+
+### 24.2 Tree, head and statement
+
+The leaf of a line is `H(0x00 || line)`, and the tree is that of section 4.2 in the
+order of the lines. The **head** has three lines, each with its LF: `scitt-list/1`, the
+number of lines in decimal without a leading zero, and the root in 64 digits.
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| LIB-910 | The statement is a hash envelope with the SHA-256 of the head as its payload and `-16` as label 258. Label 259 MUST be `text/plain; scitt-list=1` in exactly these bytes, else the statement is not about a list and is refused as `header`. | 9995; Own | `lists`; `content-type-*`, `head-*` |
+| LIB-911 | `iat` MUST be there: it is the time when the list was closed. | Own | `no-time` |
+| LIB-912 | `sub` is the name of the series, a slash and the number of the list in it, from 1 to 2^63 - 1 in decimal without a sign or a leading zero. The number is what follows the last slash. The name of the series is not empty, the same for all its lists, and says nothing about persons: whoever reads the log sees it. | Own | `subject-*`, `slash-in-the-series` |
+| LIB-913 | No program may sign a file of somebody else under this content type. Else he could hand in a head as a file, and get a list of his own signed. | Own | Own test in the client |
+
+### 24.3 The proof for one line
+
+One JSON object in UTF-8 with exactly these members, none twice, without a byte order
+mark, and with nothing after it but at most one LF:
+
+| Member | Value |
+|---|---|
+| `format` | `scitt-list-proof/1` |
+| `line` | The line without its LF |
+| `size`, `place` | The number of lines, and the place of this one from 0 on: whole numbers without fraction, exponent or leading zero |
+| `path` | The hashes from the leaf to the root, each in 64 digits. `[]` for a list of one line, where RFC 9942 would want one hash at least |
+| `statement` | The statement with its receipts in the header 394, in base64url without padding |
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| LIB-920 | A reader MUST refuse everything else. Before it computes a hash it MUST check that `size` is 1 to 1,048,576, that `place` is less, and that the path has the length for both. A proof of more than 1,048,576 bytes is `limit`. | Own | `reject_proofs`; own test |
+| LIB-921 | To check a proof: compare the digest in the line with that of the file; compute the root from line, place, size and path; write the head; compare its SHA-256 with the payload; and check LIB-910 to LIB-912 and the signature. This needs no list, no other line and no network. | 9162 2.1.3.2; Own | `accept`, `reject_with_statement`; each bit of a proof changed |
+| LIB-922 | A checked proof says that the issuer signed a list with this file. Only a receipt says that a log has it, and the result MUST NOT say so without one. The proof tells its reader the number of lines and the place of this one, and nothing about another line. | Own | Type of the result; review |
+
+### 24.4 Removal
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| LIB-930 | A line is removed by writing `removed`, a space and its leaf in 64 digits in its place. The root, the head and the proofs of all other lines stay as they were. This is the same before and after the list is signed. | Own | `removed_from_7` |
+| LIB-931 | Several names in one command are removed together or not at all, and a name that is not there is an error. | Own | Own test |
+| LIB-932 | The documentation MUST say that a `removed` line proves no removal: nobody signs it, and a list can have one from the start. It MUST say that the leaf can be personal data until every copy of the random number is gone: in the list, in backups and in proofs that were given out. | Own | Review |
+
 [sc]: https://github.com/action-state-group/scitt-cose/tree/9131dcfa2f730938478a2604248dd1fe17c59d75/test-vectors
 [ccf]: https://datatracker.ietf.org/doc/html/draft-ietf-scitt-receipts-ccf-profile-08
 [tiles]: https://github.com/C2SP/C2SP/blob/tlog-tiles/v1.0.0/tlog-tiles.md
@@ -1568,3 +1637,5 @@ is secret, and no command here needs a private key.
 [cosig]: https://github.com/C2SP/C2SP/blob/tlog-cosignature/v1.1.0/tlog-cosignature.md
 [pol]: https://c2sp.org/tlog-policy
 [tp]: https://c2sp.org/tlog-proof
+[9162]: https://www.rfc-editor.org/rfc/rfc9162.html
+[9995]: https://www.rfc-editor.org/rfc/rfc9995.html

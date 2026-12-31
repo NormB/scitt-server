@@ -2087,6 +2087,227 @@ def client_vectors():
     }, "cases": out}
 
 
+# --- a list of files (docs/spec.md, section 24) ------------------------------
+
+
+LIST_TYPE = "text/plain; scitt-list=1"
+LIST_NAMES = ["a", "x" * 1024, "a call with spaces.vcon", "Gespr\u00e4ch.vcon", "Gespra\u0308ch.vcon",
+              "../../etc/passwd", "7f3a9c", "\"quoted\\name\"", "\u901a\u8a71.vcon"]
+
+
+def list_file(n):
+    return b"scitt-server list file %d" % n
+
+
+def list_line(n, name=None, random=None, algorithm="sha256", digest=None):
+    random = random or sha256(b"scitt-server list vector %d" % n).hex()
+    return "%s %s %s %s" % (random, algorithm, digest or sha256(list_file(n)).hex(), name or LIST_NAMES[n])
+
+
+def list_leaves(lines):
+    return [bytes.fromhex(line[8:]) if line.startswith("removed ") else sha256(b"\x00" + line.encode()) for line in lines]
+
+
+def list_head(leaves):
+    return "scitt-list/1\n%d\n%s\n" % (len(leaves), mth(leaves).hex())
+
+
+def base64url(data):
+    return base64.urlsafe_b64encode(data).decode().rstrip("=")
+
+
+def list_vectors():
+    lines = [list_line(n) for n in range(9)]
+    seven = lines[:7]
+    leaves = list_leaves(seven)
+    payload = sha256(list_head(leaves).encode())
+    subject = "urn:example:calls:7f3a9c/42"
+
+    def signed(key=ISSUER_ED, sub=subject, drop=(), content=LIST_TYPE, algorithm=-16, payload=payload):
+        return statement(key, header={15: claims(set={2: sub}, drop=drop), 258: algorithm, 259: content}, payload=payload)
+
+    def member(n, of=leaves, line=None, **over):
+        out = {"format": "scitt-list-proof/1", "line": line or seven[n], "size": len(of), "place": n,
+               "path": [h.hex() for h in path(n, of)], "statement": base64url(signed()["bytes"])}
+        out.update(over)
+        return out
+
+    def text(value):
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":")) + "\n"
+
+    lists = [
+        {"size": n, "lines": lines[:n], "leaves": list_leaves(lines[:n]), "root": mth(list_leaves(lines[:n])),
+         "head": list_head(list_leaves(lines[:n])), "payload": sha256(list_head(list_leaves(lines[:n])).encode()),
+         "paths": [path(m, list_leaves(lines[:n])) for m in range(n)]}
+        for n in (0, 1, 2, 3, 4, 5, 7, 8, 9)
+    ]
+
+    removed = []
+    for places in ([0], [3], [6], [0, 3, 6], list(range(7))):
+        left = ["removed " + leaves[n].hex() if n in places else line for n, line in enumerate(seven)]
+        assert list_leaves(left) == leaves
+        removed.append({"places": places, "lines": left})
+
+    # A proof with a statement and a receipt under ML-DSA-65.
+    whole = signed(ISSUER_65)
+    entry = sha256(sign1(whole["protected"], {}, payload, whole["bytes"][-3309:]))
+    assert whole["bytes"] == sign1(whole["protected"], {}, payload, whole["bytes"][-3309:])
+    tree = LEAVES[:7]
+    tree[4] = sha256(b"\x00" + entry)
+    header = enc({1: LOG_65.alg, 4: thumbprint(LOG_65.cose), 15: {1: LOG_ISS, 2: subject, 6: IAT + 60}, 395: 1})
+    receipt = sign1(header, {396: {-1: [enc([7, 4, path(4, tree)])]}}, None, LOG_65.sign(to_be_signed(header, mth(tree))))
+    transparent = sign1(whole["protected"], {394: [receipt]}, payload, whole["bytes"][-3309:])
+
+    bad_lists = []
+
+    def bad_list(name, line, error, data):
+        bad_lists.append({"name": name, "line": line, "error": error, "list": data.encode() if isinstance(data, str) else data})
+
+    def second(name, error, line):
+        bad_list(name, 2, error, lines[0].encode() + b"\n" + (line.encode() if isinstance(line, str) else line) + b"\n")
+
+    random, digest = lines[1].split(" ")[0], sha256(list_file(1)).hex()
+    second("cr-lf", "note", list_line(1, "b") + "\r")
+    second("tab", "note", list_line(1, "a\tb"))
+    second("tab-between", "note", list_line(1, "b").replace(" sha256", "\tsha256"))
+    second("nul", "note", list_line(1, "a\0b"))
+    second("delete", "note", list_line(1, "a\x7fb"))
+    second("next-line", "note", list_line(1, "a\u0085b"))
+    second("last-c1-control", "note", list_line(1, "a\u009fb"))
+    second("line-separator", "note", list_line(1, "a\u2028b"))
+    second("paragraph-separator", "note", list_line(1, "a\u2029b"))
+    second("space-at-the-start", "note", list_line(1, " b"))
+    second("space-at-the-end", "note", list_line(1, "b "))
+    second("no-name", "note", list_line(1, "b")[:-1])
+    second("no-name-and-no-space", "note", list_line(1, "b")[:-2])
+    second("name-too-long", "note", list_line(1, "x" * 1025))
+    second("not-utf-8", "note", list_line(1, "b").encode() + b"\xff")
+    second("surrogate", "note", list_line(1, "b").encode() + b"\xed\xa0\x80")
+    second("empty-line", "note", "")
+    second("space-before-the-line", "note", " " + list_line(1))
+    second("random-in-capitals", "note", list_line(1, random=random.upper()))
+    second("random-with-63-digits", "note", list_line(1, random=random[1:]))
+    second("random-with-65-digits", "note", list_line(1, random="0" + random))
+    second("random-of-zeros", "note", list_line(1, random="0" * 64))
+    second("digest-in-capitals", "note", list_line(1, digest=digest.upper()))
+    second("digest-with-62-digits", "note", list_line(1, digest=digest[2:]))
+    second("algorithm-in-capitals", "unsupported", list_line(1, algorithm="SHA256"))
+    second("sha-512", "unsupported", list_line(1, algorithm="sha512"))
+    second("md5", "unsupported", list_line(1, algorithm="md5"))
+    second("same-name", "note", list_line(1, "a"))
+    second("same-random-number", "note", list_line(1, random=lines[0].split(" ")[0]))
+    second("removed-in-capitals", "note", "removed " + leaves[1].hex().upper())
+    second("removed-with-63-digits", "note", "removed " + leaves[1].hex()[1:])
+    second("removed-with-a-name", "note", "removed " + leaves[1].hex() + " a")
+    second("removed-without-a-hash", "note", "removed")
+    bad_list("byte-order-mark", 1, "note", b"\xef\xbb\xbf" + lines[0].encode() + b"\n")
+    bad_list("no-last-lf", 2, "note", lines[0] + "\n" + lines[2])
+    bad_list("only-lf", 1, "note", "\n")
+
+    bad_proofs = []
+
+    def bad_proof(name, error, value):
+        if isinstance(value, dict):
+            value = text(value)
+        bad_proofs.append({"name": name, "error": error, "proof": value.encode("utf-8") if isinstance(value, str) else value})
+
+    good = text(member(2))
+    fields = json.loads(good)
+    bad_proof("another-format", "unsupported", member(2, format="scitt-list-proof/2"))
+    bad_proof("unknown-member", "note", member(2, more=1))
+    for name in fields:
+        bad_proof("without-" + name, "note", {k: v for k, v in fields.items() if k != name})
+    bad_proof("member-twice", "note", good.replace('"size":7', '"size":7,"size":7'))
+    bad_proof("array", "note", text(list(fields.values())))
+    bad_proof("byte-order-mark", "note", b"\xef\xbb\xbf" + good.encode())
+    bad_proof("two-lf", "note", good + "\n")
+    bad_proof("cr-lf", "note", good[:-1] + "\r\n")
+    bad_proof("space-after", "note", good[:-1] + " ")
+    bad_proof("second-object", "note", good[:-1] + "{}")
+    bad_proof("not-utf-8", "note", good.encode().replace(b"spaces", b"spac\xff"))
+    bad_proof("empty", "note", "")
+    for name, number in (("fraction", "7.0"), ("exponent", "7e0"), ("negative", "-7"), ("leading-zero", "07"), ("as-text", '"7"'), ("null", "null"), ("plus", "+7"), ("huge", "9" * 40)):
+        bad_proof("size-" + name, "note", good.replace('"size":7', '"size":' + number))
+    bad_proof("place-fraction", "note", good.replace('"place":2', '"place":2.0'))
+    bad_proof("place-negative-zero", "note", text(member(0)).replace('"place":0', '"place":-0'))
+    bad_proof("size-0", "proof", member(2, size=0, place=0, path=[]))
+    bad_proof("size-over-the-limit", "limit", member(2, size=1048577, path=["00" * 32] * 20))
+    bad_proof("place-is-the-size", "proof", member(2, place=7))
+    bad_proof("place-over-the-size", "proof", member(2, place=8))
+    bad_proof("path-too-short", "proof", member(2, path=fields["path"][:-1]))
+    bad_proof("path-too-long", "proof", member(2, path=fields["path"] + ["00" * 32]))
+    bad_proof("path-of-21", "proof", member(2, size=1048576, path=["00" * 32] * 21))
+    bad_proof("path-of-the-last", "proof", member(6, path=fields["path"]))
+    bad_proof("hash-with-63-digits", "note", member(2, path=[fields["path"][0][1:]] + fields["path"][1:]))
+    bad_proof("hash-in-capitals", "note", member(2, path=[fields["path"][0].upper()] + fields["path"][1:]))
+    bad_proof("hash-as-number", "note", member(2, path=[1, 2, 3]))
+    bad_proof("path-as-text", "note", member(2, path=fields["path"][0]))
+    bad_proof("line-with-nul", "note", member(2, line=seven[2] + "\0"))
+    bad_proof("line-with-lf", "note", member(2, line=seven[2] + "\n"))
+    bad_proof("line-with-a-lone-surrogate", "note", good.replace("spaces", "\\ud800"))
+    bad_proof("line-removed", "note", member(2, line="removed " + leaves[2].hex()))
+    bad_proof("line-is-an-inner-node", "note", member(0, line=(leaves[0] + leaves[1]).hex(), path=fields["path"][:2]))
+    bad_proof("line-sha-512", "unsupported", member(2, line=list_line(2, algorithm="sha512")))
+    bad_proof("statement-with-padding", "note", member(2, statement=base64.urlsafe_b64encode(b"1234").decode()))
+    bad_proof("statement-with-bits-at-its-end", "note", member(2, statement="0oR"))
+    bad_proof("statement-in-base64", "note", member(2, statement="+/+/"))
+    bad_proof("statement-with-a-line-end", "note", member(2, statement=fields["statement"][:4] + "\n" + fields["statement"][4:]))
+
+    # Read without a fault, and refused with the file and the statement.
+    wrong = []
+
+    def refuse(name, error, proof_, n=2):
+        wrong.append({"name": name, "error": error, "file": list_file(n), "proof": text(proof_).encode()})
+
+    def by(**change):
+        return member(2, statement=base64url(signed(**change)["bytes"]))
+
+    refuse("another-file", "proof", member(2), 3)
+    refuse("path-of-another-line", "proof", member(2, path=[h.hex() for h in path(3, leaves)]))
+    refuse("another-place", "proof", member(2, place=3))
+    refuse("another-size", "proof", member(2, size=8))
+    refuse("another-list", "proof", member(2, of=list_leaves(lines[:5])))
+    refuse("another-name", "proof", member(2, line=list_line(2, "b")))
+    refuse("head-as-a-file", "header", by(content="text/plain"))
+    refuse("no-content-type", "header", member(2, statement=base64url(statement(
+        ISSUER_ED, header={15: claims(set={2: subject})}, drop=(259,), payload=payload)["bytes"])))
+    refuse("content-type-as-a-number", "header", by(content=0))
+    for name, content in (("capitals", "Text/Plain; scitt-list=1"), ("no-space", "text/plain;scitt-list=1"), ("two-spaces", "text/plain;  scitt-list=1"),
+                          ("quotes", 'text/plain; scitt-list="1"'), ("space-at-the-end", LIST_TYPE + " "), ("charset", "text/plain; charset=utf-8; scitt-list=1"),
+                          ("version-2", "text/plain; scitt-list=2")):
+        refuse("content-type-" + name, "header", by(content=content))
+    refuse("head-under-sha-512", "unsupported", by(algorithm=-44, payload=hashlib.sha512(list_head(leaves).encode()).digest()))
+    refuse("head-with-a-leading-zero", "proof", by(payload=sha256(list_head(leaves).replace("\n7\n", "\n07\n").encode())))
+    refuse("head-with-a-plus", "proof", by(payload=sha256(list_head(leaves).replace("\n7\n", "\n+7\n").encode())))
+    refuse("head-with-cr-lf", "proof", by(payload=sha256(list_head(leaves).replace("\n", "\r\n").encode())))
+    refuse("no-time", "claims", by(drop=(6,)))
+    for name, sub in (("no-number", "urn:example:calls"), ("number-0", "urn:example:calls/0"), ("number-with-a-zero", "urn:example:calls/01"),
+                      ("number-with-a-plus", "urn:example:calls/+1"), ("slash-at-the-end", "urn:example:calls/"), ("no-series", "/1"),
+                      ("number-over-the-limit", "urn:example:calls/9223372036854775808")):
+        refuse("subject-" + name, "claims", by(sub=sub))
+
+    return {
+        "rule": "the random number of line n is the SHA-256 of 'scitt-server list vector <n>', and its file is the text 'scitt-server list file <n>'",
+        "content_type": LIST_TYPE,
+        "lists": lists,
+        "removed_from_7": removed,
+        "accept": [
+            {"name": "ml-dsa-65-with-receipt", "key": "issuer-pq65", "service_key": "receipt-pq65", "entry": entry, "file": list_file(2),
+             "series": "urn:example:calls:7f3a9c", "number": 42, "place": 2, "size": 7, "proof": text(member(2, statement=base64url(transparent))).encode()},
+            {"name": "slash-in-the-series", "key": "issuer-ed25519", "file": list_file(0),
+             "series": "a/1", "number": 2, "place": 0, "size": 7, "proof": text(member(0, statement=base64url(signed(sub="a/1/2")["bytes"]))).encode()},
+            {"name": "one-line", "key": "issuer-ed25519", "file": list_file(0),
+             "series": "urn:example:calls:7f3a9c", "number": 42, "place": 0, "size": 1,
+             "proof": text(member(0, of=leaves[:1], statement=base64url(signed(payload=lists[1]["payload"])["bytes"]))).encode()},
+            {"name": "no-lf-at-the-end", "key": "issuer-ed25519", "file": list_file(6),
+             "series": "urn:example:calls:7f3a9c", "number": 42, "place": 6, "size": 7, "proof": text(member(6))[:-1].encode()},
+        ],
+        "reject_lists": bad_lists,
+        "reject_proofs": bad_proofs,
+        "reject_with_statement": wrong,
+    }
+
+
 def main():
     rsa_cases, rsa_key, refused_rsa = rsa_vectors()
     refusals, refused = refusal_vectors()
@@ -2104,6 +2325,7 @@ def main():
     write("rsa.json", rsa_cases)
     write("refusals.json", refusals)
     write("tree.json", tree_vectors())
+    write("list.json", list_vectors())
     receipts = receipt_vectors(sha256(STATEMENT))
     write("receipt.json", receipts)
     write("ccf.json", ccf_vectors(sha256(STATEMENT)))
