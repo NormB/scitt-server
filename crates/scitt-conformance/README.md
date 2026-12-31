@@ -1,16 +1,13 @@
 # scitt-conformance
 
 Tests any [SCITT](https://www.rfc-editor.org/rfc/rfc9943.html) transparency service
-from outside against RFC 10103, the SCITT Reference APIs (SCRAPI), and the receipts
-that it gives against RFC 9942 and RFC 9943. One check for each requirement, each
-with its section and whether it is a MUST or a SHOULD.
+from outside against [RFC 10103](https://www.rfc-editor.org/rfc/rfc10103.html), the
+SCITT Reference APIs (SCRAPI), and the receipts that it gives against RFC 9942 and
+RFC 9943. One check for each requirement, each with its section and whether it is a
+MUST or a SHOULD.
 
 It is a program of this project, and no official test of the IETF or of its SCITT
 working group.
-
-RFC 10103 waits for its publication. The program follows the
-[final text](https://www.rfc-editor.org/authors/rfc10103.txt) that the RFC Editor
-has.
 
 **Use it on a service of yours, or with the consent of its operator.**
 

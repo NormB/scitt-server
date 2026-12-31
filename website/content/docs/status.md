@@ -34,7 +34,7 @@ No independent audit of the design or the code has been made. The
 
 | Part | What works |
 |---|---|
-| Interface | The four resources of SCRAPI 11, and read-only ones for the whole log |
+| Interface | The four resources of RFC 10103, and read-only ones for the whole log |
 | Post-quantum by default | ML-KEM for connections, ML-DSA for signatures, and for [certificates](@/docs/tls.md#two-certificates) if you have them. Every weaker choice is an [option by name](@/docs/post-quantum.md) |
 | Statements | Hashes only, signed with ML-DSA, or with a classical algorithm by an issuer that the policy names for it. [By key or by certificate](@/docs/issuer-certificates.md) |
 | Receipts | COSE receipts with ML-DSA-65 or ML-DSA-87, and with ES256 for clients that ask for it |
@@ -74,4 +74,4 @@ No dates are promised. The [design](@/docs/design.md) has the reasons and the
 | [RFC 9943](https://www.rfc-editor.org/rfc/rfc9943.html) | The SCITT architecture | Published |
 | [RFC 9942](https://www.rfc-editor.org/rfc/rfc9942.html) | COSE receipts | Published |
 | [RFC 9995](https://www.rfc-editor.org/rfc/rfc9995.html) | Statements over a hash | Published |
-| [SCRAPI](https://datatracker.ietf.org/doc/draft-ietf-scitt-scrapi/) | The HTTP interface | Approved, waiting to be published as an RFC |
+| [RFC 10103](https://www.rfc-editor.org/rfc/rfc10103.html) | The HTTP interface, also called SCRAPI | Published |

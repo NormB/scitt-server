@@ -17,7 +17,7 @@ answers each with a receipt that can be checked offline. The proposal:
 
 | Topic | Proposal |
 |---|---|
-| Interface | All of SCRAPI 11, plus read-only resources for auditors |
+| Interface | All of SCRAPI (RFC 10103), plus read-only resources for auditors |
 | What is logged | Signed statements over a **hash** only ([RFC 9995][rfc9995]); everything else is refused by default |
 | Log | RFC 9162 SHA-256 tree in SQLite, one writer for each log and readers beside it, served as [C2SP tiles][tiles] |
 | Receipts | COSE receipts ([RFC 9942][rfc9942]) |
@@ -117,12 +117,10 @@ that auditors or mirrors took are out of reach. D7 asks for a decision.
 
 ## 3. SCRAPI
 
-Base: [draft-ietf-scitt-scrapi-11][scrapi], 26 June 2026. It is approved and
-in the RFC Editor's queue; the [datatracker][scrapi-dt] showed "Awaiting
-Publisher" on 21 December 2026. So its content is close to fixed. It was not
-always so: revision 10
-answered a running registration with 303 and 302, revision 11 with 202 and
-204.
+Base: [RFC 10103][scrapi], December 2026, which was
+draft-ietf-scitt-scrapi-11. Services made for older drafts can differ: revision 10
+answered a running registration with 303 and 302, revision 11 and the RFC with 202
+and 204.
 
 | Resource | Answers | Notes |
 |---|---|---|
@@ -141,8 +139,8 @@ disk. The normal answer is 201. The service answers 202 when the operator
 requires witness cosignatures before a receipt and they have not arrived
 within the wait limit (2 seconds by default).
 
-**Errors** are RFC 9290 problem details with the draft's own titles where one
-fits:
+**Errors** are RFC 9290 problem details with the RFC's own titles where one
+fits. "Invalid locator" is ours: the draft had it, and the RFC has it no more.
 
 | Condition | Status | Title |
 |---|---|---|
@@ -154,8 +152,7 @@ fits:
 | Too many requests | 429 with `Retry-After` | Too Many Requests |
 | Queue full, or log in read-only state | 503 with `Retry-After` | Own title |
 
-**What SCRAPI 11 leaves open.** It marks nothing as likely to change. It does
-not define:
+**What SCRAPI leaves open.** It does not define:
 
 - Client authentication (section 4.3) and what a policy contains (section 1.1).
 - How a detached payload reaches the service (section 2.3).
@@ -163,9 +160,6 @@ not define:
   for auditors.
 - The form of an EntryID, a size limit, or how a key is marked as compromised.
 - Finer error causes: [issue 215][scrapi-215] is open.
-- Its examples show the receipt's `kid` as text and the inclusion path as one
-  byte string; RFC 9942 has a byte string and an array. The examples are not
-  normative; we follow RFC 9942.
 
 **Additions outside SCRAPI**, all read-only:
 
@@ -677,7 +671,7 @@ if other work takes the time.
 | Stage | Entry | Exit | Size | Weeks |
 |---|---|---|---|---|
 | **1. Library** `scitt` | D1, D2, D3, D10, D17 decided | All vectors pass; sipnab uses it and checks its receipts; verifies receipts of two other services | 2,000 to 3,000 lines | 3 to 5 |
-| **2. Server** | Stage 1; SCRAPI RFC published or its text re-read; D4 to D7 and D11 to D13 decided | Conformance tests pass; killed at random points 10,000 times without losing an acknowledged entry; restored old backup refused through the anchor file; sipnab registers with it in CI | 3,500 to 5,500 lines | 5 to 8 |
+| **2. Server** | Stage 1; SCRAPI published and read again; D4 to D7 and D11 to D13 decided | Conformance tests pass; killed at random points 10,000 times without losing an acknowledged entry; restored old backup refused through the anchor file; sipnab registers with it in CI | 3,500 to 5,500 lines | 5 to 8 |
 | **3. Trustworthy** | Stage 2 in the owner's use for a month | Cosigned by 2 witnesses run by others; follower, rotation, successor and restore each rehearsed; outside review done, its findings fixed or published | 2,000 to 3,000 lines | 3 to 5, plus the review |
 | **4. First independent operator** | Stage 3 | Somebody else runs it for 3 months, upgrades once, restores once in rehearsal; 1.0 | Mostly guides | 1 to 2, plus the 3 months |
 
@@ -697,7 +691,7 @@ witnesses in the log's own service
 
 | Risk | Assessment | Answer |
 |---|---|---|
-| The standard changes | Low for SCRAPI, which waits for publication. Real for the entry rule and statement identifiers | One module for each; raise the entry rule with the working group first |
+| The standard changes | Low for SCRAPI, which is an RFC. Real for the entry rule and statement identifiers | One module for each; raise the entry rule with the working group first |
 | Nobody hosts one | The main risk. Others already run public services: capsule-anchor's answered with 83,026 entries, and [one more][markovian] offers tiles, witnesses and receipts | The library is useful with any of them. Look for a second operator early |
 | One maintainer, who also has sipnab and vcon-server | High | Stage 1 replaces code instead of adding a product; each stage is useful alone |
 | The first users share one owner | An owner's own log proves little to others | Independent witnesses; aim for stage 4 |
@@ -748,7 +742,7 @@ Decided on 22 December 2026:
 | Source | Revision and date |
 |---|---|
 | RFCs | [9943][rfc9943] architecture, June 2026; [9942][rfc9942] receipts, June 2026, with [three errata reported][errata] and none verified; [9995][rfc9995] hash envelope, July 2026; [9162][rfc9162] Merkle tree, December 2021 |
-| [SCRAPI][scrapi] | -11, 26 June 2026; compared with -09 and -10 |
+| [SCRAPI][scrapi] | RFC 10103, December 2026; compared with the drafts -09, -10 and -11 |
 | [CCF profile][ccf-profile] | -08, 17 December 2026 |
 | [vCon lifecycle][lifecycle] | -02, 1 November 2026, individual draft |
 | [Statement identification][ident] | -07, December 2026, individual draft |
@@ -763,8 +757,7 @@ No code was copied from any of them.
 [rfc9995]: https://www.rfc-editor.org/rfc/rfc9995.html
 [rfc9162]: https://www.rfc-editor.org/rfc/rfc9162.html
 [errata]: https://www.rfc-editor.org/errata_search.php?rfc=9942
-[scrapi]: https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11
-[scrapi-dt]: https://datatracker.ietf.org/doc/draft-ietf-scitt-scrapi/history/
+[scrapi]: https://www.rfc-editor.org/rfc/rfc10103.html
 [scrapi-215]: https://github.com/ietf-wg-scitt/draft-ietf-scitt-scrapi/issues/215
 [ccf-profile]: https://datatracker.ietf.org/doc/html/draft-ietf-scitt-receipts-ccf-profile-08
 [lifecycle]: https://datatracker.ietf.org/doc/html/draft-howe-vcon-lifecycle-02

@@ -913,7 +913,7 @@ def receipt_vectors(entry):
     reject("proof-not-wrapped", "proof", "the proof is an array, not a byte string", make(LOG_P256, proofs=[[7, 4, p]]))
     reject("proof-long-integer", "encoding", "a tree size not in its shortest form",
            make(LOG_P256, proofs=[b"\x83\x18\x07\x04" + enc(p)]))
-    reject("path-not-array", "proof", "the path as one byte string, as SCRAPI's examples print it",
+    reject("path-not-array", "proof", "the path as one byte string, as the drafts of SCRAPI printed it",
            make(LOG_P256, 2, 0, proofs=[enc([2, 0, LEAVES[1]])]))
     reject("extra-proof-type", "proof", "a consistency proof (-2) beside the inclusion proof",
            make(LOG_P256, vdp={-1: [enc([7, 4, p])], -2: [enc([4, 7, []])]}))
@@ -926,7 +926,7 @@ def receipt_vectors(entry):
     reject("alg-of-other-key", "key", "alg -19 with a P-256 key", make(LOG_P256, phdr={1: -19}))
     reject("ml-dsa-other-set", "key", "alg -49 with an ML-DSA-87 key", make(LOG_65), key="receipt-pq87")
     reject("wrong-key", "signature", "signed by another key", make(LOG_ED), key="issuer-ed25519")
-    reject("kid-text", "header", "kid as text, as SCRAPI's examples print it", make(LOG_P256, phdr={4: "kid1"}))
+    reject("kid-text", "header", "kid as text, as the drafts of SCRAPI printed it", make(LOG_P256, phdr={4: "kid1"}))
     reject("iss-not-text", "claims", "iss as a byte string", make(LOG_P256, phdr={15: {1: b"x", 2: SUB}}))
     reject("iat-float", "encoding", "iat as a float", make(LOG_P256, phdr={15: {1: LOG_ISS, 2: SUB, 6: Raw(b"\xf9\x3c\x00")}}))
     reject("crit-unknown", "critical", "crit names a label not understood", make(LOG_P256, phdr={2: [1000], 1000: 1}))

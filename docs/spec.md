@@ -38,8 +38,7 @@ witness, says what `scitt-server witness` does. Part 6 is about copies of a log.
 | 9943 | [RFC 9943](https://www.rfc-editor.org/rfc/rfc9943.html), SCITT architecture |
 | 9964 | [RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html), ML-DSA in COSE |
 | 9995 | [RFC 9995](https://www.rfc-editor.org/rfc/rfc9995.html), hash envelope |
-| SCRAPI | [draft-ietf-scitt-scrapi-11](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11) |
-| 10103 | [RFC 10103](https://www.rfc-editor.org/authors/rfc10103.txt), the final text of SCRAPI; it waits for its publication |
+| SCRAPI, 10103 | [RFC 10103](https://www.rfc-editor.org/rfc/rfc10103.html), the SCITT Reference APIs |
 
 ### Error categories
 
@@ -963,7 +962,7 @@ crash: it is ignored, and removed before the next line is written.
 | No. | Requirement | Source | Test |
 |---|---|---|---|
 | SRV-401 | The four resources of SCRAPI MUST be served: `/.well-known/scitt-keys`, `/.well-known/scitt-keys/{kid}`, `POST /entries`, `GET /entries/{id}`. | SCRAPI 2.1 to 2.4 | Conformance program (section 22): `keys-status`, `key-base64url`, `register-status`, `resolve-status` |
-| SRV-402 | `{id}` is the entry, 64 lowercase hexadecimal digits. Any other form is 400 "Invalid locator". | SCRAPI 2.3.3; form: Own (D2) | Conformance program (section 22): `entry-unknown`, `register-location` |
+| SRV-402 | `{id}` is the entry, 64 lowercase hexadecimal digits. Any other form is 400 "Invalid locator". | SCRAPI 2.4.3 (a 4xx); form and title: Own (D2) | Conformance program (section 22): `entry-unknown`, `register-location` |
 | SRV-403 | `POST` MUST answer 201 with the receipt, `Location` and `Content-Type: application/cose`; 202 only as in SRV-507. | SCRAPI 2.3.1, 2.3.2 | Conformance program (section 22): `register-*` |
 | SRV-404 | `Location` MUST be the absolute URL of `/entries/{id}`, made from the configured public URL, not from the request. | SCRAPI 2.3.1; Own | Own test with a false `Host` |
 | SRV-405 | `GET /entries/{id}` MUST answer 200 with a fresh receipt; 204 with `Retry-After` and `Cache-Control: no-store` while SRV-507 holds it back; 404 otherwise. | SCRAPI 2.4 | Conformance program (section 22): `resolve-*`, `entry-unknown` |
@@ -1194,7 +1193,6 @@ on a 14-core arm64 at 2.6 GHz.
 | No. | Point | Needed before |
 |---|---|---|
 | O-1 | The entry rule (LIB-302) after the working group has been asked. Logs made with 0.1.0 or later keep the rule of LIB-302 for good, whatever the answer is. Another answer would mean new logs, and verifiers that know both rules | Release 1.0 of the library |
-| O-2 | SCRAPI as an RFC: read again and compare with section 7 and 13 | Stage 2 |
 | O-5 | Media types of service statements in new logs: `application/json`, or registered ones. A log made with 0.1.0 or later keeps `application/json` for good for the types that 0.1.0 has. It is a registered type and true of the payload, whose `type` and `version` say what it is; other types of statements can have another one | First public log |
 | O-7 | One `GET /entries/{id}` over several logs of one service: the newest log first is assumed | Stage 3 |
 | O-8 | Whether `sub` may be missing from a receipt after a removal (SRV-804): 9943 section 6 requires it | SRV-804 |
@@ -1417,8 +1415,7 @@ it.
 ## 22. `scitt-conformance`
 
 A program that tests any transparency service from outside against
-[RFC 10103][10103], the final text of SCRAPI as the RFC Editor has it before its
-publication, and the receipts that come against RFC 9942 and
+[RFC 10103][10103] (SCRAPI), and the receipts that come against RFC 9942 and
 RFC 9943. It is a crate of its own and not a command of `scitt-client`: it sends
 wrong requests on purpose, which a client for users must not do, it has to show
 what the library hides (the headers and bytes of each answer), and whoever tests a
@@ -1500,7 +1497,7 @@ Those for a problem and for `Retry-After` look at every answer of the run.
 | 10103 4.4.2.3 | MUST | Nothing that is not signed, such as a request header, decides about a registration: a test can show that one header does not, never that none does |
 | 10103 5.2 | SHOULD | The shortest time between two requests fits the service: a matter of its operation |
 
-[10103]: https://www.rfc-editor.org/authors/rfc10103.txt
+[10103]: https://www.rfc-editor.org/rfc/rfc10103.html
 
 ## Part 6: copies of a log
 

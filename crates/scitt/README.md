@@ -19,7 +19,7 @@ checkpoints, beside the classical ones that others use.
 | `policy` | Which logs and witnesses a caller trusts, and how many witnesses are enough |
 | `post_quantum` | One answer to whether a statement, its receipt and its checkpoint are all signed with ML-DSA ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)) |
 | `log_proof` | One file that proves an entry and its position with a cosigned checkpoint |
-| `client` | Registers a statement with a service ([SCRAPI](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11)): it says which request to send next, and the caller sends it with an HTTP library of its choice |
+| `client` | Registers a statement with a service ([RFC 10103](https://www.rfc-editor.org/rfc/rfc10103.html)): it says which request to send next, and the caller sends it with an HTTP library of its choice |
 | `tree` | The SHA-256 Merkle tree of [RFC 9162](https://www.rfc-editor.org/rfc/rfc9162.html#section-2.1): roots, inclusion and consistency proofs |
 | `tile` | The files in which a log serves its tree |
 | `key` | Public keys and the signature algorithms |

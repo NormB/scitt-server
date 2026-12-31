@@ -25,7 +25,7 @@ option or an exit status. To learn it, [get started](@/docs/getting-started.md) 
 | Give an AI agent these tools | [`mcp`](#scitt-client-mcp) |
 
 It works with any service that follows
-[SCRAPI](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11), not only with
+[RFC 10103](https://www.rfc-editor.org/rfc/rfc10103.html), not only with
 scitt-server. The examples go on from [your first statement](@/docs/first-statement.md): the service
 runs. A test runs them, and compares the tables with `scitt-client <command> --help`.
 

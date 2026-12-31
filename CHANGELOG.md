@@ -57,7 +57,7 @@ an older, shorter form.
 - **`scitt-conformance`: a new program tests any transparency service against RFC 10103.**
   - Effect: 39 checks, each with its section and MUST or SHOULD, as text and JSON, with an exit status for CI.
   - Do: Give it a statement or an issuer key that the service accepts. It makes one entry, or two after a 202.
-  - Limit: That RFC waits for its publication. The program is not on crates.io: `cargo install --git` takes it. An `http` URL needs `--allow-http`.
+  - Limit: The program is not on crates.io: `cargo install --git` takes it. An `http` URL needs `--allow-http`.
   - Docs: [Conformance](crates/scitt-conformance/README.md)
 
 ## [scitt-server 0.4.0] - 2026-12-29

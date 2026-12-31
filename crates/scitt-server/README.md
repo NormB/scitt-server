@@ -268,7 +268,7 @@ sudo -u scitt-witness scitt-server witness init --data /var/lib/scitt-witness/st
 
 | Part | What there is | Documentation |
 |---|---|---|
-| Interface | The resources of [draft-ietf-scitt-scrapi-11](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11), and errors as problem details of [RFC 9290](https://www.rfc-editor.org/rfc/rfc9290.html) | [HTTP interface](https://scitt-server.com/docs/http-api/), and for programs [OpenAPI](https://github.com/NormB/scitt-server/blob/main/contract/openapi.json) |
+| Interface | The resources of [RFC 10103](https://www.rfc-editor.org/rfc/rfc10103.html), and errors as problem details of [RFC 9290](https://www.rfc-editor.org/rfc/rfc9290.html) | [HTTP interface](https://scitt-server.com/docs/http-api/), and for programs [OpenAPI](https://github.com/NormB/scitt-server/blob/main/contract/openapi.json) |
 | Hashes only | A statement with content, or with a header that could hold some, is refused | [Policy and issuers](https://scitt-server.com/docs/policy/) |
 | Policy | Who may register is an entry of the log. The operator signs each change with a key that the service does not have | [Policy and issuers](https://scitt-server.com/docs/policy/) |
 | Issuers by certificate | The policy can name a root in place of a key | [Certificates of issuers](#certificates-of-issuers) |

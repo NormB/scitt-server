@@ -86,7 +86,7 @@ localhost:8443/tlog/1
 ## All addresses
 
 The first four are those of
-[draft-ietf-scitt-scrapi-11](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11).
+[RFC 10103](https://www.rfc-editor.org/rfc/rfc10103.html), the SCITT Reference APIs.
 The others are read-only additions, for those who check the whole log.
 
 | Request | Answer |

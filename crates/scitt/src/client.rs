@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The scitt-server contributors
 //! A client of the
-//! [SCITT Reference APIs](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11)
+//! [SCITT Reference APIs, RFC 10103](https://www.rfc-editor.org/rfc/rfc10103.html)
 //! that does no input or output.
 //!
 //! A [`Registration`] says what to do next: send a request, wait, or stop. The
