@@ -283,7 +283,7 @@ scitt-client register --url https://localhost:8443 --ca tls/ca.pem \
 ```
 
 ```text
-scitt-client register: the service refused the statement: 400 Rejected: key: the issuer has no key with this kid
+scitt-client register: the service refused the statement: 400 Rejected: key: the issuer has no key with this kid: it is the thumbprint of the key, RFC 9679
 ```
 
 The log knows this name, but with another key. (`kid` is short for *key identifier*.) Sign with the
@@ -552,7 +552,7 @@ The word is `quorum`. The proof has too few signatures of the [witnesses that yo
 
 - An answer with 400 or more: [errors of the HTTP interface](@/docs/http-api.md#errors) has each word, and how
   to read the body with `curl`.
-- `READ-ONLY`: [backup and the anchor file](@/docs/backup.md#the-anchor-file).
+- `READ-ONLY`: [backup and the anchor file](@/docs/backup.md#the-anchor-file), or with `the clock` [the clock](@/docs/monitoring.md#the-clock).
 - All capitals at the start of a line: [what the service says](@/docs/monitoring.md#what-it-says).
 - `scitt-server follow` ends with 1, 3, 4 or 5: [what to do](@/docs/copies.md#get-a-message).
 

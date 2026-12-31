@@ -23,9 +23,9 @@ container and as your own user, so the files belong to you:
 mkdir data
 scitt-client keygen --out data/issuer.pem >/dev/null
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/data:/var/lib/scitt-server" \
-  ghcr.io/normb/scitt-server:0.4.0 cert create --name localhost --dir tls >/dev/null
+  ghcr.io/normb/scitt-server:0.4.1 cert create --name localhost --dir tls >/dev/null
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/data:/var/lib/scitt-server" \
-  ghcr.io/normb/scitt-server:0.4.0 init --data log --url https://localhost:8443 \
+  ghcr.io/normb/scitt-server:0.4.1 init --data log --url https://localhost:8443 \
   --issuer https://issuer.example issuer.pem.pub
 ```
 
@@ -49,7 +49,7 @@ mv data/log/operator-key.pem data/issuer.pem .
 docker run -d --name scitt-log --restart on-failure:5 --stop-timeout 30 \
   --read-only --cap-drop ALL --security-opt no-new-privileges \
   --user "$(id -u):$(id -g)" -v "$PWD/data:/var/lib/scitt-server" \
-  -p 127.0.0.1:8443:8443 ghcr.io/normb/scitt-server:0.4.0 \
+  -p 127.0.0.1:8443:8443 ghcr.io/normb/scitt-server:0.4.1 \
   serve --data log --listen 0.0.0.0:8443 --metrics 127.0.0.1:9090 \
   --tls-cert tls/ml-dsa-cert.pem --tls-key tls/ml-dsa-key.pem
 ```
@@ -113,7 +113,7 @@ Save this as `compose.yaml` beside `data`:
 ```yaml
 services:
   scitt:
-    image: ghcr.io/normb/scitt-server:0.4.0
+    image: ghcr.io/normb/scitt-server:0.4.1
     command: >-
       serve --data log --listen 0.0.0.0:8443 --metrics 127.0.0.1:9090
       --tls-cert tls/ml-dsa-cert.pem --tls-key tls/ml-dsa-key.pem
@@ -176,7 +176,7 @@ Stop it with `docker compose down`. The directory `data` stays.
 
 <!-- docs-test: skip it needs an account at GitHub -->
 ```sh
-gh attestation verify oci://ghcr.io/normb/scitt-server:0.4.0 --repo NormB/scitt-server \
+gh attestation verify oci://ghcr.io/normb/scitt-server:0.4.1 --repo NormB/scitt-server \
   --signer-workflow NormB/scitt-server/.github/workflows/release.yml
 ```
 

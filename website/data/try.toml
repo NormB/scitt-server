@@ -30,6 +30,10 @@ Signed, registered and not changed.
 issuer: https://issuer.example
 subject: urn:example:release:2.1
 entry: <entry>
+issuer key: <thumbprint> (ml-dsa-65)
+service: https://localhost:8443
+registered at: <time>, by the clock of the service
+service key: <thumbprint> (ml-dsa-65)
 Proven:
 …
 Not proven:
@@ -47,6 +51,7 @@ scitt-client verify --text --statement release.statement --issuer-key issuer.pem
 output = '''
 scitt-client verify: release.txt is not the file of this statement
 NOT OK: file-digest
+issuer key: <thumbprint> (ml-dsa-65)
 Proven:
 …
 exit status: 4'''

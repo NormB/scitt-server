@@ -173,7 +173,7 @@ after it can change. No error repeats a part of the request.
 | `damaged` | 500 | Internal Server Error | Only for `tlog-proof`: the checkpoint for this proof cannot be read. Tell the operator |
 | `storage` | 500 | Internal Server Error | The log failed, and the statement may or may not be in it. The service stops |
 | `queue` | 503 | Service Unavailable | Too many requests wait, or too many long answers are not sent yet. Try again after `Retry-After` |
-| `read-only` | 503 | Service Unavailable | The disk is almost full, or the [anchor file](@/docs/backup.md) does not confirm the log |
+| `read-only` | 503 | Service Unavailable | The disk is almost full, the [clock](@/docs/monitoring.md#the-clock) is far ahead of the log, or the [anchor file](@/docs/backup.md) does not confirm the log |
 
 Other rules of the hash-only form are 400 `Rejected` too: `hash-algorithm`,
 `digest-length`, `header-not-allowed`, `header-length`, `claim-not-allowed`,

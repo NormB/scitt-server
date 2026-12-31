@@ -7,10 +7,17 @@ weight = 40
 group = "how-to"
 +++
 
-**From 0.2 or 0.3 to 0.4.0**, read this part only. It is enough to
+**From 0.2, 0.3 or 0.4.0 to 0.4.1**, read this part only. It is enough to
 [install the new program](@/docs/install.md) and to start the service again.
 
-**If you keep a [copy of a log](@/docs/copies.md):** the first `follow` of 0.4 converts it, and 0.3.0 cannot read it
+**If the file of `--tls-cert` has two certificates:** the service gives clients both from 0.4.1 on, not only the first.
+Before that, give the clients the authority of the ML-DSA certificate too.
+
+**Look at the clock.** The journal has a line `CLOCK TAKEN` with the time that the first start takes for right. If it is wrong,
+stop the service at once and put the clock right: the time of an entry cannot be changed. More is on the page about
+[the clock](@/docs/monitoring.md#the-clock).
+
+**If you keep a [copy of a log](@/docs/copies.md) of 0.2 or 0.3:** the first `follow` of 0.4 converts it, and 0.3.0 cannot read it
 after that. The [README](https://github.com/NormB/scitt-server/blob/main/crates/scitt-server/README.md#before-you-upgrade-to-04)
 says what to keep. A log does not change.
 

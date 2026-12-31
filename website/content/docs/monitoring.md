@@ -32,6 +32,7 @@ curl -s http://127.0.0.1:9090/metrics | grep '^scitt_read_only'
 ```text
 scitt_read_only{reason="disk"} 0
 scitt_read_only{reason="anchor"} 0
+scitt_read_only{reason="clock"} 0
 ```
 
 No issuer, subject or address is in the numbers.
@@ -84,7 +85,7 @@ curl -s http://127.0.0.1:9090/metrics | grep -c '^# TYPE'
 
 | Metric | Meaning | Look when |
 |---|---|---|
-| `scitt_read_only` | 1 if nothing is registered; `reason` is `disk` or `anchor`, and with witnesses `witness` or `witnesses-unasked` | It is 1. For `anchor` and `witness`, read [backup](@/docs/backup.md) before you do anything |
+| `scitt_read_only` | 1 if nothing is registered; `reason` is `disk`, `anchor` or `clock`, and with witnesses `witness` or `witnesses-unasked` | It is 1. For `anchor` and `witness`, read [backup](@/docs/backup.md) before you do anything. For `clock`, see [the clock](#the-clock) |
 | `scitt_disk_free_bytes` | Free space for the log and for the anchor file, by `disk` | It nears 256 MiB for `log`, or 1 MiB for `anchor` |
 | `scitt_commit_seconds` | Time to write a batch of entries and sync it | It grows: the disk is slow |
 | `scitt_queue` | Requests that use the log or wait for it | It nears `--max-waiting`. More get the status 503 |
@@ -115,7 +116,14 @@ The service writes to standard error, which under systemd is the journal:
 
 | Message | Meaning |
 |---|---|
-| `READ-ONLY: ...` | The anchor file does not confirm the log, and why |
+| `READ-ONLY: ...` | Nothing is registered, and why: the anchor file does not confirm the log, a disk is almost full, or the clock is far ahead |
+| `READ-ONLY ended: ...` | The disk has room again, or the clock is right again |
+| `REFUSED: ...` | Statements in the name of an issuer of your policy were refused, how many and why. At most once a minute for each issuer and reason. Somebody else can have sent them |
+| `CLOCK: ...` | The newest entry is ahead of the clock: see [the clock](#the-clock). At the start and once a day |
+| `CLOCK TAKEN: ...` | Once, after an update from 0.4.0 or older: the time that is taken for right. Look whether it is |
+| `CLOCK CONFIRMED: ...` | At a start with `--confirm-clock`. Leave it out at the next one |
+| `NOT NEEDED: --confirm-clock ...` | It is still in the command. Take it out: with it every start takes the clock for right |
+| `KEY WITHOUT A CERTIFICATE: ...`, `CERTIFICATE WITHOUT A KEY: ...` | One is not used, because the other is missing in its file |
 | `INSECURE: plain HTTP on ...` | At every start with `--insecure-plain-http-on-network` |
 | `Plain HTTP: ...` | At every start with `--plain-http` or the option before: a proxy in front has to require ML-KEM |
 | `WRONG ADDRESS: ...` | The log was made with an address of another scheme, `http` or `https`, than the one it is served at. That is in its answers |
@@ -136,6 +144,20 @@ The service writes to standard error, which under systemd is the journal:
 A process that ends by itself has the reason in its last line. After a failed
 write it always ends: nobody knows then what is on the disk, and the next start
 checks the newest entries before it answers.
+
+## The clock
+
+Every entry has the time of its registration, and that never goes back. One entry with a year that is too late would
+give every later one that year too. So the service takes nothing new while its clock is more than 31 days ahead of the
+last good time that it knows. It gives receipts all the same, and the journal has both times:
+
+- **The clock is wrong.** Put it right. The service goes on by itself.
+- **The clock is right,** and the service was off for that long. Start it once with `--confirm-clock`, and leave
+  that out afterwards. If the clock was more than 31 days behind for a time, the right one needs it too.
+
+An error of less than 31 days is not found, nor are several such steps. Use a time service such as `chrony` or `systemd-timesyncd`, and watch
+`scitt_clock_behind_seconds`. If the log has entries from the future already, `verify` counts them. **From version 0.5.0
+on such a log registers only with an option that says so.**
 
 ## Is it up?
 
