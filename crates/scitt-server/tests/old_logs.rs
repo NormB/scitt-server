@@ -147,6 +147,9 @@ fn copy(version: &Path) -> (Directory, Place) {
         fs::write(place.at(file), pem).expect(file);
         mode(&place.at(file), 0o600);
     }
+    // As if its service had run until now: these logs get older than 31 days.
+    let now = std::time::UNIX_EPOCH.elapsed().expect("a clock").as_secs();
+    fs::write(place.at("log/clock"), format!("{now}\n")).expect("the last good time");
     (directory, place)
 }
 

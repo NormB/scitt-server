@@ -504,6 +504,12 @@ fn day_of(seconds: u64) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
+/// A time in seconds since 1970, by the calendar, for people.
+pub(crate) fn utc(seconds: u64) -> String {
+    let (hour, minute, second) = (seconds % DAY / 3600, seconds % 3600 / 60, seconds % 60);
+    format!("{} {hour:02}:{minute:02}:{second:02} UTC", day_of(seconds))
+}
+
 /// Year, month and day of a day since 1970.
 const fn date(days: u64) -> (u64, u64, u64) {
     // Counted from 1 March of the year 0, so that a leap day is the last one.

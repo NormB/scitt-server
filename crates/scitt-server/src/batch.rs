@@ -71,7 +71,8 @@ impl Queue {
     }
 }
 
-type Clock = Box<dyn Fn() -> Result<u64, Error> + Send + Sync>;
+/// The time for new entries, or why there can be none now.
+type Clock = Box<dyn Fn() -> Result<u64, RegisterError> + Send + Sync>;
 
 struct Shared {
     queue: Mutex<Queue>,
@@ -89,7 +90,7 @@ impl Shared {
 
     /// Makes one commit, and tells those who wait for it.
     fn write(&self, (statements, waiting): (Vec<New>, Vec<Done>)) {
-        let written = (self.now)().map_err(RegisterError::from).and_then(|time| {
+        let written = (self.now)().and_then(|time| {
             let mut store = self.store.lock()?;
             // A witness can have shown a newer state while these waited.
             store.standing()?.check()?;
@@ -164,7 +165,7 @@ impl Writer {
     pub(crate) fn start(
         store: Arc<SharedStore>,
         signer: Signer,
-        now: impl Fn() -> Result<u64, Error> + Send + Sync + 'static,
+        now: impl Fn() -> Result<u64, RegisterError> + Send + Sync + 'static,
     ) -> Result<Self, Error> {
         let shared = Arc::new(Shared {
             queue: Mutex::default(),

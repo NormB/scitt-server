@@ -22,6 +22,14 @@ an older, shorter form.
 - **`scitt-server`: key exchanges have the names of RFC 10024 in messages.**
   - Effect: A refused TLS client is told with `SecP256r1MLKEM768` and `SecP384r1MLKEM1024`, which began with a small letter before.
   - Do: Change a search of the log for the old names.
+- **`scitt-server`: nothing is registered while the clock is far ahead of the log.**
+  - Was: One entry with a wrong year gave every later entry that year, for good.
+  - Effect: At more than 31 days new statements get 503 `read-only`, and `policy apply` and the like end with an error. Receipts are given.
+  - Do: Put the clock right. If the service was off that long, start `serve` once with `--confirm-clock`.
+  - Limit: An error of less than 31 days is not found. Use a time service.
+  - Docs: [The clock](crates/scitt-server/README.md#how-much-it-handles)
+- **`scitt-server`: `scitt_read_only` has the reason `clock` too.**
+  - Effect: It is 1 while the clock is too far ahead. The journal says when this begins and when it ends.
 
 ### Added
 

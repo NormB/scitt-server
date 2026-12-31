@@ -317,6 +317,17 @@ measurements, the machine, the commands and what limits each number.
 | `--max-connections` | 4096 | Connections at a time; more clients wait. The service raises its own limit of open files for them, as far as the system lets it, and says so if that is too low |
 | `--max-waiting` | 4096 | Requests that use the log or wait for it. One more gets 503. Registrations have three quarters of these places at most |
 | `--check-all` | Off | Compare every entry before the service starts |
+| `--confirm-clock` | Off | Take the clock of this machine for right, after you have looked at it |
+
+**The clock.** The time of an entry never goes back, so one entry with a year that is too
+late would give every later one that year too. While the clock is more than 31 days ahead
+of the last good time that the log knows, nothing is registered: a new statement gets 503,
+and receipts are given as before. The journal has a line with `READ-ONLY` and both times.
+If the clock is wrong, put it right, and the service goes on by itself. If it is right,
+because the service was switched off for that long, start it once with `--confirm-clock`.
+A log that is quiet while the service runs needs nothing: the file `clock` in its directory
+says each hour that the clock was good. An error of less than 31 days is not found, so use a
+time service.
 
 **A start** compares the newest 65,536 entries, so it takes about as long for a log of any
 size. It says how many older entries are left. Those are compared while the service runs:

@@ -95,6 +95,14 @@ fn a_registered_statement_keeps_its_receipt() {
     let service = Service::open(empty.path()).expect("the log");
     let error = service.register(&vectors.statement("past")).map(|_| ()).expect_err("expired");
     assert!(error.to_string().contains("certificate-time"), "{error}");
+    drop(service);
+    // SRV-314: while the clock is far ahead, nobody is told that a certificate ended.
+    let db = Connection::open(empty.database()).expect("the database");
+    db.execute("UPDATE entry SET time = time - 40 * 86400", []).expect("a change");
+    db.execute("DELETE FROM state", []).expect("a change");
+    let service = Service::open(empty.path()).expect("the log");
+    let error = service.register(&vectors.statement("past")).map(|_| ()).expect_err("no entry");
+    assert!(error.to_string().contains("read-only"), "{error}");
 }
 
 /// SRV-725, SRV-226: `follow`, `export`, `verify --from` and `restore` judge an

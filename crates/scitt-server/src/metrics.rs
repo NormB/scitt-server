@@ -182,6 +182,8 @@ pub(crate) struct Now {
     pub(crate) disks: Disks,
     /// The anchor file does not confirm the state of the log.
     pub(crate) unconfirmed: bool,
+    /// The clock is too far ahead for a new entry.
+    pub(crate) far_ahead: bool,
 }
 
 /// The rate limits, and what they did.
@@ -508,7 +510,8 @@ pub(crate) fn text(
     };
     let free: Vec<_> = free.into_iter().filter_map(line).collect();
     out.metric("disk_free_bytes", "gauge", "Free space for the log and its anchor file.", &free);
-    let mut reasons = vec![("disk", now.disks.too_low), ("anchor", now.unconfirmed)];
+    let mut reasons =
+        vec![("disk", now.disks.too_low), ("anchor", now.unconfirmed), ("clock", now.far_ahead)];
     if let Some(state) = witnesses {
         reasons.extend([("witness", state.contradict), ("witnesses-unasked", state.are_asked)]);
     }

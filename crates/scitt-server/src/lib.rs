@@ -49,6 +49,7 @@ mod batch;
 mod capacity;
 mod certificate;
 mod checkpoint;
+mod clock;
 mod copies;
 mod cosigners;
 mod error;
