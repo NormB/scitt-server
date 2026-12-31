@@ -504,4 +504,26 @@ fn a_proof_is_checked_by_hand() {
     let proof = String::from_utf8(place.read("call-1.proof")).expect("a text");
     place.write("moved", proof.replace("\"place\":0", "\"place\":1").as_bytes());
     assert_eq!(run(&place, "moved", "call-1").0, Some(1));
+
+    // Somebody else wrote the proof: what is no number or no hash is never computed with.
+    let proof: Value = serde_json::from_str(&proof).expect("JSON");
+    let command = "SECONDS[$(touch ran)]";
+    for (member, value) in [
+        ("size", json!(command)),
+        ("size", json!(format!("3\n{command}"))),
+        ("size", json!("99999999999999999999")),
+        ("size", json!("0x3")),
+        ("place", json!(command)),
+        ("place", json!("last")),
+        ("path", json!([command])),
+        ("path", json!(["11"])),
+    ] {
+        let mut proof = proof.clone();
+        proof[member] = value;
+        place.write("changed", proof.to_string().as_bytes());
+        let (status, shown) = run(&place, "changed", "call-1");
+        assert_eq!(status, Some(1), "{proof}");
+        assert!(shown.starts_with("NOT OK: ") && shown.contains("is no "), "{shown}");
+        assert!(!place.has("ran"), "a command of the proof ran: {proof}");
+    }
 }

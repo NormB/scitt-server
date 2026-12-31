@@ -19,6 +19,9 @@ member() { jq -j ".$1" "$proof"; }
 proof=$1 file=$2
 [ "$(member format)" = scitt-list-proof/1 ] || fail "this is another format"
 size=$(member size) place=$(member place)
+# Somebody else wrote the proof, and bash computes with these two: numbers only.
+[[ $size =~ ^[1-9][0-9]{0,6}$ ]] || fail "the size is no number of lines"
+[[ $place =~ ^(0|[1-9][0-9]{0,6})$ ]] || fail "the place is no number of a line"
 
 # 1. The line: a random number, the name of the hash, the digest of the file, its name.
 read -r _ algorithm digest _ <<< "$(member line)"
@@ -32,9 +35,10 @@ hash=$( { printf '\0'; member line; } | sha256)
 #    (RFC 9162, section 2.1.3.2).
 node() { echo "01$1$2" | xxd -r -p | sha256; }
 at=$place last=$((size - 1))
-[ "$at" -ge 0 ] && [ "$at" -le "$last" ] || fail "there is no such place"
+[ "$at" -le "$last" ] || fail "there is no such place"
 while read -r other; do
     [ -n "$other" ] || continue
+    [[ $other =~ ^[0-9a-f]{64}$ ]] || fail "a part of the path is no hash"
     [ "$last" -gt 0 ] || fail "the path is too long"
     if [ $((at % 2)) = 1 ] || [ "$at" = "$last" ]; then
         hash=$(node "$other" "$hash")
