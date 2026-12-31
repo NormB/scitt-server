@@ -9,6 +9,16 @@ an older, shorter form.
 
 ## [Unreleased]
 
+### Added
+
+- **`scitt-conformance`: a new program tests any transparency service against RFC 10103.**
+  - Effect: 39 checks, each with its section and MUST or SHOULD, as text and JSON, with an exit status for CI.
+  - Do: Give it a statement or an issuer key that the service accepts. It makes one entry, or two after a 202.
+  - Limit: The program is not on crates.io: `cargo install --git` takes it. An `http` URL needs `--allow-http`.
+  - Docs: [Conformance](crates/scitt-conformance/README.md)
+
+## [scitt-server 0.5.0] - 2027-01-01
+
 ### Changed
 
 - **`scitt-server`: breaking: a log with an entry from the future registers nothing.**
@@ -30,6 +40,11 @@ an older, shorter form.
   - Limit: Copies of another log, made without `--keep`, with other files, or with entries that the new one lacks stay. It says which.
 - **`scitt-server`: the help of `init`, `serve` and `backup` has an example.**
   - Effect: Each error that ends a command names the page that says what to do.
+
+## [scitt-client 0.5.0] - 2027-01-01
+
+### Added
+
 - **`scitt-client`: `find --since N` shows what is new, for a timer.**
   - Effect: `next_since` of the output is the number for the next run. Status 10 says that nothing new fits, 4 that entries are gone or changed.
   - Do: Look for your own name as issuer: an entry that you did not make means that somebody else has your key.
@@ -39,15 +54,15 @@ an older, shorter form.
   - Do: Keep the list: without it there are no new proofs. `list remove` takes a file out, and the others stay good.
   - Limit: A removed line proves no deletion. `list check` cannot see that the newest list of a series is missing.
   - Docs: [Many files in one statement](crates/scitt-client/README.md#many-files-in-one-statement)
+
+## [scitt 0.3.0] - 2027-01-01
+
+### Added
+
 - **`scitt`: lists of files and random numbers, with the features `list` and `signer`.**
   - Effect: `list::List` is the tree over the lines, `list::Proof` shows one file, `list::Series` finds gaps. `signer::random` gives 32 bytes.
   - Limit: The feature `list` is off by default.
   - Docs: [Specification](docs/spec.md#24-many-files-in-one-statement)
-- **`scitt-conformance`: a new program tests any transparency service against RFC 10103.**
-  - Effect: 39 checks, each with its section and MUST or SHOULD, as text and JSON, with an exit status for CI.
-  - Do: Give it a statement or an issuer key that the service accepts. It makes one entry, or two after a 202.
-  - Limit: The program is not on crates.io: `cargo install --git` takes it. An `http` URL needs `--allow-http`.
-  - Docs: [Conformance](crates/scitt-conformance/README.md)
 
 ## [scitt-server 0.4.1] - 2026-12-31
 
