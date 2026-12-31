@@ -11,6 +11,9 @@ an older, shorter form.
 
 ### Added
 
+- **`scitt-server`: `try DIRECTORY` makes a log to try and runs it, with one command.**
+  - Effect: Key, certificate and log are in one new directory. It prints the commands to sign, register and check a first file.
+  - Limit: It is not for use: all keys are in one place, and it listens on 127.0.0.1 only.
 - **`scitt-client`: `list` puts many files in one statement, each checked alone and removable.**
   - Effect: One entry for thousands of files. `list prove` writes the proof for one, and `verify --list-proof` checks it without a network.
   - Do: Keep the list: without it there are no new proofs. `list remove` takes a file out, and the others stay good.

@@ -1180,7 +1180,7 @@ on a 14-core arm64 at 2.6 GHz.
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
-| SRV-901 | Commands: `init`, `serve`, `policy`, `keys`, `backup`, `restore`, `verify`, `follow`, `search`, `export`, `successor`, `remove`, `override`, `witness`, `cert`. | Own | Help text |
+| SRV-901 | Commands: `try`, `init`, `serve`, `policy`, `keys`, `backup`, `restore`, `verify`, `follow`, `search`, `export`, `successor`, `remove`, `override`, `witness`, `cert`. | Own | Help text |
 | SRV-902 | An unknown setting, or one of the wrong type, MUST stop the start. | Own | Own test |
 | SRV-903 | `iss`, `sub`, certificates, tokens and addresses MUST NOT be in metrics. Logs MUST NOT hold statements or tokens. | Own | Own test searches the output |
 | SRV-904 | Metrics MUST include: entries; refusals by first word, and those of each limit for clients; these limits; addresses forgotten too early (section 13.1.1); queue; commit time; age of the newest cosignature of each witness; free disk; read-only and why; entries that the running check has not come to, and when the last whole check ended (SRV-308); entries that wait for a receipt (SRV-516); numbers that could not be read; when each certificate ends, if there is one. | Own | Own test |
@@ -1188,6 +1188,7 @@ on a 14-core arm64 at 2.6 GHz.
 | SRV-906 | The entry rule, the tree and the form of service statements MUST NOT change within a log. From 0.1.0 on, a program MUST open every log, anchor file, key file and state of a witness that a released version made, or MUST have a command that converts it (SRV-905). What an entry was accepted for stays a reason to accept it: a stricter rule holds for new entries only. A later version MAY add types and versions of service statements. Each statement is read by the form that it names, and what is logged MUST NOT be read in another way. A program MUST refuse a log with a type or a version that it does not know, and MUST say so. | Own (D2) | A log and a witness of every released version from 0.1.0 on, in CI |
 | SRV-907 | `unsafe` MUST be forbidden in the crate. | Own | Compile-time |
 | SRV-908 | If the policy asks for no witness, the start page MUST say so. `--help` and the documentation MUST say that a log has none unless its policy names them. The documentation MUST say what users have to trust the operator for, and whether an independent audit has been made. | Own (D16) | Own test |
+| SRV-909 | `try DIRECTORY` MUST make a key of an issuer, certificates and a log for that issuer in a new directory that only its owner can read, and serve it on 127.0.0.1 only, with TLS. It MUST say that this is not for use and why, and give the next commands as they have to be typed. Started again, it MUST go on with the same log. It MUST NOT change a directory that it did not make to its end, and MUST NOT make one if the port is taken. | Own | Own test; the page runs the commands |
 
 ## 19. Open points
 

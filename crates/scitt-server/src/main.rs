@@ -6,11 +6,13 @@ mod arguments;
 mod signer_command;
 
 use std::collections::HashSet;
+use std::ffi::OsString;
 use std::fmt::{Display, Formatter, Write as _};
-use std::fs::File;
+use std::fs::{DirBuilder, File};
 use std::io::{Read as _, Write as _};
-use std::net::{Ipv6Addr, SocketAddr, TcpListener};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
 use std::num::NonZeroU32;
+use std::os::unix::fs::DirBuilderExt as _;
 use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -78,6 +80,18 @@ struct Arguments {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Try it: make a log with everything that it needs in a new directory, run it
+    /// on this machine only, and say what to do next. Not for use: all keys are in
+    /// that one directory. The same command starts it again.
+    Try {
+        /// The directory. Remove it, and everything is gone.
+        #[arg(value_name = "DIRECTORY")]
+        directory: PathBuf,
+        /// The port on this machine, for a new directory. It is in the address of the
+        /// log and stays.
+        #[arg(long, default_value_t = 8443, value_parser = clap::value_parser!(u16).range(1024..))]
+        port: u16,
+    },
     /// Make a new log: database, keys, and a policy that names the issuers.
     Init {
         /// The directory of the log. It must be empty or not exist.
@@ -930,6 +944,9 @@ static IS_READY: AtomicBool = AtomicBool::new(false);
 /// The line that says where the service listens.
 static LISTENING: OnceLock<String> = OnceLock::new();
 
+/// What `try` says after that line.
+static NEXT: OnceLock<String> = OnceLock::new();
+
 /// Ends the program at SIGINT and SIGTERM until the service is ready, which can take
 /// long: the first start of a backup checks the whole log. The first process of a container gets
 /// neither signal without a handler. If a service is started, a SIGHUP does nothing
@@ -975,6 +992,9 @@ fn say_ready() {
     {
         eprintln!("scitt-server: standard output: {error}");
     }
+    if let Some(text) = NEXT.get() {
+        let _ = print_line(format_args!("{text}"));
+    }
     let Some(socket) = std::env::var_os("NOTIFY_SOCKET") else { return };
     let sent = UnixDatagram::unbound().and_then(|from| from.send_to(b"READY=1", &socket));
     if let Err(error) = sent {
@@ -984,13 +1004,16 @@ fn say_ready() {
 
 fn main() -> ExitCode {
     let arguments: Arguments = arguments::read();
-    let starts_service =
-        matches!(arguments.command, Command::Serve(_) | Command::Witness(WitnessCommand::Serve(_)));
+    let starts_service = matches!(
+        arguments.command,
+        Command::Try { .. } | Command::Serve(_) | Command::Witness(WitnessCommand::Serve(_))
+    );
     if let Err(error) = watch_signals(starts_service) {
         eprintln!("scitt-server: signals: {error}");
         return ExitCode::FAILURE;
     }
     let done = match arguments.command {
+        Command::Try { directory, port } => try_out(&directory, port),
         Command::Init {
             data,
             url,
@@ -1169,6 +1192,78 @@ fn init(
         );
     }
     Ok(())
+}
+
+/// A log with all that belongs to it in one directory, and the service for it.
+fn try_out(directory: &Path, port: u16) -> Outcome {
+    const ISSUER: &str = "https://issuer.example";
+    let (log, tls) = (directory.join("log"), directory.join("tls"));
+    let issuer = directory.join("issuer.pem");
+    if directory.symlink_metadata().is_ok() {
+        if ![&log, &tls, &issuer].iter().all(|path| path.exists()) {
+            let shown = directory.display();
+            return Err(format!(
+                "{shown} is there already, and it is not one that this command made to its end. \
+                 Take a new name, or remove it"
+            )
+            .into());
+        }
+    } else {
+        // Before the port is in the address of the log for ever.
+        listen(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
+            .map_err(|error| format!("{error}. Take another port, such as --port 18443"))?;
+        DirBuilder::new()
+            .mode(0o700)
+            .create(directory)
+            .map_err(|error| format!("{}: {error}", directory.display()))?;
+        let names = ["localhost".to_owned()];
+        scitt_server::make_certificate(&tls, &names, 397, MadeCertificates::Both)?;
+        let key = scitt_server::make_key(&issuer, KeyType::MlDsa65)?;
+        let setup = Setup::new(&format!("https://localhost:{port}")).issuer(ISSUER, key);
+        scitt_server::init(&log, &setup)?;
+    }
+
+    let url = Service::open(&log)?.url().to_owned();
+    let place = in_a_shell(&std::path::absolute(directory)?);
+    let next = format!(
+        "
+THIS IS FOR TRYING, not for use: every key is in this one directory, also those that belong
+elsewhere, and nobody else trusts the certificate. Ctrl+C ends it, and the same command starts it
+again. To be rid of it, remove the directory.
+
+Now in another terminal, with scitt-client (https://scitt-server.com/docs/install/):
+
+  cd {place}
+  echo 'my first file' > file.txt
+  scitt-client sign --key issuer.pem --issuer {ISSUER} \\
+    --subject urn:example:file:1 --out file.statement file.txt
+  scitt-client register --text --url {url} --ca tls/ca.pem \\
+    --service-key log/receipt-public-key.pem --out file.receipt file.statement
+  scitt-client verify --text --statement file.statement --issuer-key issuer.pem.pub \\
+    --file file.txt --receipt file.receipt --service-key log/receipt-public-key.pem
+
+Then change file.txt and run the last command again. What it all means:
+https://scitt-server.com/docs/getting-started/"
+    );
+    let _ = NEXT.set(next);
+    let listen = url.rsplit(':').next().unwrap_or_default();
+    let mut options = vec!["scitt-server".into(), "serve".into(), "--data".into(), log.into()];
+    options.extend(["--listen".into(), OsString::from(format!("127.0.0.1:{listen}"))]);
+    for name in ["ml-dsa-cert.pem", "ml-dsa-key.pem", "cert.pem", "key.pem"] {
+        let option = if name.ends_with("key.pem") { "--tls-key" } else { "--tls-cert" };
+        options.extend([option.into(), tls.join(name).into()]);
+    }
+    match Arguments::try_parse_from(options)?.command {
+        Command::Serve(options) => serve(&options),
+        _ => unreachable!("the command is serve"),
+    }
+}
+
+/// The path as a word of a shell.
+fn in_a_shell(path: &Path) -> String {
+    let path = path.display().to_string();
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || "/._-".contains(c);
+    if path.chars().all(is_plain) { path } else { format!("'{}'", path.replace('\'', "'\\''")) }
 }
 
 /// The option `--listen` for a service on this machine, if it has to be there.

@@ -77,6 +77,15 @@ It needs Linux or another Unix, and a C compiler to build it. The command
 ```sh
 cargo install --locked --git https://github.com/NormB/scitt-server scitt-server scitt-client
 
+scitt-server try ./first-log
+```
+
+That makes a log for you alone, runs it on this machine, and says what to type next. It is
+not for use: every key is in that one directory. Remove it when you are done.
+
+The same by hand, with each step on its own:
+
+```sh
 scitt-client keygen --out issuer.pem
 scitt-server cert create --name localhost --dir ./tls
 scitt-server init --data ./log --url https://localhost:8443 \
