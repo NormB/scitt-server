@@ -18,6 +18,10 @@ Make a new, empty directory and run every command in it.
 After each command you see what it prints. There, `<words>` stand for text that is different on
 your machine, and `…` for lines that are left out here.
 
+**In a hurry?** After step 1, `scitt-server try ./try` does the steps 2 to 4 for you, and says what to type
+next. From version 0.5 on; [more about it](@/docs/server.md#scitt-server-try). The steps below show what each part
+is for.
+
 ## 1. Install the programs
 
 `scitt-server` is the service that keeps the log. `scitt-client` signs, registers and checks.

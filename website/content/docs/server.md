@@ -12,6 +12,7 @@ Look here for an option of `scitt-server` or an exit status. To learn it,
 
 | You want to | Command |
 |---|---|
+| Try it with one command | [`try`](#scitt-server-try) |
 | Make a log | [`init`](#scitt-server-init), and [`cert create`](#scitt-server-cert-create) for a certificate to try it |
 | Run the service | [`serve`](#scitt-server-serve) |
 | Check the log | [`verify`](#scitt-server-verify) |
@@ -27,6 +28,63 @@ decides who may register is the [policy](@/docs/policy.md) in the log.
 
 The examples go on from [your first statement](@/docs/first-statement.md): the service runs. A test runs
 them, and compares the tables with `scitt-server <command> --help`.
+
+## scitt-server try
+
+Makes a key, a certificate and a log in a new or empty directory, runs the log, and says what to type next.
+Started again, it goes on with the same log. From version 0.5 on.
+
+**It is for this machine only,** and never becomes a real log: every key is in that one directory, also the
+[operator key](@/docs/keys.md), which belongs elsewhere. The name of the log begins with
+`urn:scitt-server:try:`, so each receipt says what it is, and `scitt-client` says that it proves nothing to
+others. Whoever forwards the port to a network can still show the log to others.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--port` | `8443` | The port on this machine, for a new directory. It is in the address of the log and stays |
+
+<!-- docs-test: background starts it again -->
+```sh
+scitt-server try ./try --port 9443
+```
+
+```text
+…
+listening on 127.0.0.1:9443, https
+
+A LOG TO TRY, on this machine only. Its receipts are worth nothing to others.
+
+  name of the log    urn:scitt-server:try:<uuid>
+  address            https://localhost:9443
+  files              ./try: keys, certificate, log. Delete it when you are done.
+
+In a second terminal, in this directory, with scitt-client:
+
+  1. Sign a file:
+     echo hello > hello.txt
+     scitt-client sign --key ./try/issuer.pem --issuer https://issuer.example \
+       --subject urn:example:hello --out hello.statement hello.txt
+…
+```
+
+The three steps that it says, and what the last one answers:
+
+```sh
+echo hello > hello.txt
+scitt-client sign --key ./try/issuer.pem --issuer https://issuer.example \
+  --subject urn:example:hello --out hello.statement hello.txt >/dev/null
+scitt-client register --text --url https://localhost:9443 --ca ./try/tls/ca.pem \
+  --service-key ./try/log/receipt-public-key.pem \
+  --out hello.receipt hello.statement >/dev/null
+scitt-client verify --text --statement hello.statement --file hello.txt \
+  --issuer-key ./try/issuer.pem.pub --receipt hello.receipt \
+  --service-key ./try/log/receipt-public-key.pem
+```
+
+```text
+Signed, registered and not changed. By a log to try: this proves nothing to others.
+…
+```
 
 ## scitt-server init
 
