@@ -439,13 +439,14 @@ Nothing was sent. A file or an option breaks a rule:
 | `keys-statement` | The file of `--keys-statement` is not one that `fetch-keys` saved, or there is one too many |
 | `policy` | The file of `--known-policy` is not one that `fetch-witness-policy` saved |
 | `service-name`, `require-receipts` | Give a `--service-key` for each service: one for each `--service-name`, and as many as `--require-receipts` asks for |
-| `note`, `no-log`, `no-statement` | The file of `--witness-policy` or `--proof` is not whole. [Proofs](@/docs/proofs.md) shows how both are made |
+| `note`, `no-log`, `no-statement` | The file of `--witness-policy` or `--proof` is not whole. [Proofs](@/docs/proofs.md) shows how both are made. For the commands `list`: a list or a proof has a wrong form, a name twice, or a name that no list can have |
 | `chain`, `certificate-time` | A file with [certificates](@/docs/issuer-certificates.md#what-has-to-hold) cannot be used |
 | `proof`, `critical` | A part of the statement or the receipt breaks a rule that the message names. Get the file again |
 | `claim-length`, `claim-character`, `header-length`, `certificates` | `sign` wrote nothing: a name is too long or has a control character, or there are too many certificates |
 | `personal-subject` | `sign` wrote nothing: the subject looks like a telephone number, an email address or a SIP address. Take one that [says nothing about a person](@/docs/personal-data.md#what-to-keep-out). From version 0.3 on, which also has `--allow-personal-subject` |
 | `content-type` | `sign` wrote nothing: `scitt-list` in a content type is kept for lists of files, from version 0.5 on. Give the file another content type. From version 0.4.1 on |
 | `entry` | The address of `--resume` is not one of an entry: `/entries/` and 64 characters |
+| `name` | The list has no file with this name, or it was removed. `list remove` changed nothing. From version 0.5 on |
 | `limit` | A file, a name or a list is longer than allowed. The message says how much is allowed |
 | `unsupported` | The file uses something that this version does not know |
 
@@ -465,6 +466,8 @@ Nothing was sent. A file or an option breaks a rule:
 | `issuer`, `other-log` | The receipt or the list of keys is of another service. Compare `--service-name` and `--service-key` |
 | `chain`, `certificate-time`, `certificate-name` | The [certificate of the issuer](@/docs/issuer-certificates.md#what-has-to-hold) |
 | `old-keys-statement`, `old-policy` | You have a newer one. Somebody shows you an old state: ask the operator |
+| `list-missing` | `list check` found no list for a number in between. The message names it. Ask the issuer for that list. From version 0.5 on |
+| `list-twice` | The issuer signed two different lists with one number. Keep both files, and ask the issuer. From version 0.5 on |
 | `keys-contradiction`, `policy-contradiction` | The service signed two lists that contradict each other. Keep both files, and ask the operator |
 
 ### 5: refused {#status-5}

@@ -94,6 +94,7 @@ cosign.
 | `fetch-witness-policy` | Makes a witness policy of what the log says of itself. **The log chose these witnesses, not you** |
 | `attach` | Puts receipts, also of several services, into a new file with the statement. It checks nothing |
 | `verify` | Checks the issuer's signature by key or by [certificate](#certificates), the file or its digest, and [the receipts](#statements-with-receipts) in the statement and in files. Only post-quantum signatures (ML-DSA, FIPS 204) count, unless you say otherwise. It needs no network |
+| `list make`, `list sign`, `list prove`, `list remove`, `list check` | Put [many files in one statement](#many-files-in-one-statement). Each is checked alone, and can be removed |
 | `inspect` | Shows what is in a statement, a receipt or a public key, and checks nothing |
 | `mcp` | Gives these checks to [an AI agent](#for-an-ai-agent), as tools |
 
@@ -284,6 +285,56 @@ One of the first four is needed, and an entry has to fit all that you give.
 - If the service stops answering in the middle, the output has what was found before.
 - To search often, or in a long log, keep a copy of it with
   [`scitt-server follow`](https://github.com/NormB/scitt-server/blob/main/crates/scitt-server/README.md#copies-of-a-log).
+
+## Many files in one statement
+
+An entry of its own for each file makes a log large, and it stays for ever. A list has
+one line for each file, and the log gets one entry for the whole list:
+
+```sh
+scitt-client list make --out calls.list call-1.vcon call-2.vcon call-3.vcon
+scitt-client list sign --list calls.list --series urn:example:calls --number 1 \
+  --key issuer.pem --issuer https://you.example --out calls.statement
+scitt-client register --url "$SERVICE" --service-key service.pem \
+  --out calls.receipt calls.statement
+scitt-client attach --statement calls.statement --receipt calls.receipt --out calls.scitt
+scitt-client list prove --list calls.list --statement calls.scitt \
+  --out call-2.proof call-2.vcon
+
+# Whoever has this file and its proof needs nothing of the others, and no network.
+scitt-client verify --list-proof call-2.proof --file call-2.vcon \
+  --issuer-key issuer.pem.pub --service-key service.pem
+
+# Later: the file, its proof and its line go. The proofs of the others stay good.
+rm call-2.vcon call-2.proof
+scitt-client list remove --list calls.list call-2.vcon
+```
+
+- **Public** are the name of the series, the number, the time and one digest. The names
+  and digests of the files are in the list and in the proofs only. The name of the
+  series says nothing about a person.
+- **The list is private, and nobody can make it again.** Without it there are no new
+  proofs. Each line has a random number, so that nobody can guess what a removed line
+  was about.
+- **A removed line proves no deletion.** Nobody signs it, and a list can have one from the
+  start. Until every copy of the random number is gone, also in backups and in proofs
+  that you gave away, somebody can show what the line was about. A disk or a snapshot can
+  keep the blocks of the old list.
+- **A proof tells its reader** the number of lines of the list, the place of this one, and
+  its name.
+- **Without a receipt `verify` fails** with `not-registered`: a list alone says nothing
+  about a log or a time. No proof says that the list has every file.
+- **One series for each writer, and each number once.** `list check` takes the statements
+  of a series and finds a missing number and two lists with one number. It cannot see that
+  the newest list is missing: whoever expects one every hour has to look for it. So sign an
+  empty list, too: `list make --files-from /dev/null`.
+- `--files-from -` reads the names from standard input, one on each line. If a command was
+  interrupted, a file `calls.list.new` can be left: delete it.
+
+A proof can be checked without this program, up to the digest that was signed:
+[check-proof.sh](https://github.com/NormB/scitt-server/blob/main/docs/lists/check-proof.sh)
+needs `sha256sum`, `xxd` and `jq`. The form is in the
+[specification](https://github.com/NormB/scitt-server/blob/main/docs/spec.md#24-many-files-in-one-statement).
 
 ## A digest in place of the file
 

@@ -1334,6 +1334,21 @@ which keys count and what may be registered.
 | CLI-165 | What `find` shows MUST be marked as not checked. If an answer fails after others were read, the output MUST have what was found before, and where to go on. | MCP-152 | Own test: the third file is missing |
 | CLI-166 | If more than one file has to be read and standard error is a terminal, `find` MUST say there how many entries it reads, and about how many bytes that is. | Own | By hand |
 
+### 20.7 `list`: many files in one statement
+
+The form of a list, of its statement and of a proof is that of section 24.
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| CLI-170 | `list make` MUST write a new list that only its owner can read, with a line for each file in the order given. The name is what the user wrote. The list MUST get its name in one step, when all of it is on the disk, and MUST NOT take the place of a file. The random numbers are those of the cryptographic library; if it has none, there MUST NOT be a list. A file that is not a regular one, or that changes while it is read, MUST end the command without a list. A list without files is one. | LIB-902; Own | Own test: a kill at many moments; a pipe; the same files twice |
+| CLI-171 | `list sign` MUST read the whole list from the disk before it signs, and MUST refuse one that breaks a rule, with the number of the line. The time is that of the machine. The help MUST say that a number is signed once. CLI-159 holds for the name of the series. | LIB-910 to LIB-912 | Own test |
+| CLI-172 | `list prove` MUST write the proof for one name, in a file that only its owner can read. It MUST refuse a statement that is not about this list. If the statement has no receipt in it, it MUST warn. | LIB-920 | Own test |
+| CLI-174 | `verify --list-proof` MUST check the file or digest with the proof (LIB-921), and the statement in it as any other, with its receipts and those of `--receipt`. It MUST NOT end well without a receipt that counts: a list alone says nothing about a log or a time. It MUST show the series, the number, the time, the name and the line, and MUST say that the list can lack a file. | LIB-922 | Own test: each part changed; no receipt; no service key |
+| CLI-175 | `list remove` MUST remove all names or none, and MUST put the new list in the place of the old one in one step, when it is on the disk. It MUST refuse a link, and MUST NOT run beside another command that writes the same list. | LIB-930, LIB-931 | Own test: a kill at many moments; each file that is left is searched |
+| CLI-176 | It MUST say that the file, its proof and the copies of the list in backups are still there. | LIB-932 | Own test |
+| CLI-177 | `list check` MUST take statements about lists of one series, check the signature of each, and find a number that is missing between them and a number with two different lists (LIB-940, LIB-941). Each MUST end with exit code 4, and MUST name the numbers and the files. It MUST say that it cannot see a list that is missing at the end, and that it checked no receipt. CLI-104 holds. | Own | Own test: a gap, two lists with one number, a new key |
+| CLI-178 | [lists/check-proof.sh](lists/check-proof.sh) MUST check a proof up to the digest that was signed with `sha256sum`, `xxd` and `jq` alone, so that nobody needs a program of this project for it. | Own | Own test runs it |
+
 ## Part 4: the witness
 
 ## 21. `scitt-server witness`
@@ -1599,7 +1614,7 @@ number of lines in decimal without a leading zero, and the root in 64 digits.
 | LIB-910 | The statement is a hash envelope with the SHA-256 of the head as its payload and `-16` as label 258. Label 259 MUST be `text/plain; scitt-list=1` in exactly these bytes, else the statement is not about a list and is refused as `header`. | 9995; Own | `lists`; `content-type-*`, `head-*` |
 | LIB-911 | `iat` MUST be there: it is the time when the list was closed. | Own | `no-time` |
 | LIB-912 | `sub` is the name of the series, a slash and the number of the list in it, from 1 to 2^63 - 1 in decimal without a sign or a leading zero. The number is what follows the last slash. The name of the series is not empty, the same for all its lists, and says nothing about persons: whoever reads the log sees it. | Own | `subject-*`, `slash-in-the-series` |
-| LIB-913 | No program may sign a file of somebody else under this content type. Else he could hand in a head as a file, and get a list of his own signed. | Own | Own test in the client |
+| LIB-913 | No program may sign a file of somebody else under this content type. Else he could hand in a head as a file, and get a list of his own signed. | Own | CLI-167 |
 
 ### 24.3 The proof for one line
 
@@ -1627,6 +1642,13 @@ mark, and with nothing after it but at most one LF:
 | LIB-930 | A line is removed by writing `removed`, a space and its leaf in 64 digits in its place. The root, the head and the proofs of all other lines stay as they were. This is the same before and after the list is signed. | Own | `removed_from_7` |
 | LIB-931 | Several names in one command are removed together or not at all, and a name that is not there is an error. | Own | Own test |
 | LIB-932 | The documentation MUST say that a `removed` line proves no removal: nobody signs it, and a list can have one from the start. It MUST say that the leaf can be personal data until every copy of the random number is gone: in the list, in backups and in proofs that were given out. | Own | Review |
+
+### 24.5 A series
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| LIB-940 | Whoever has several statements of one issuer and one series can see which numbers are missing between the smallest and the largest. A list that is missing before or after them cannot be seen so, and the documentation MUST say it. | Own | Own test: a gap of one and of several |
+| LIB-941 | Two lists with one number and different heads are a fault of the issuer, and both MUST be told. The same list twice is none, also in two entries. | Own | Own test |
 
 [sc]: https://github.com/action-state-group/scitt-cose/tree/9131dcfa2f730938478a2604248dd1fe17c59d75/test-vectors
 [ccf]: https://datatracker.ietf.org/doc/html/draft-ietf-scitt-receipts-ccf-profile-08

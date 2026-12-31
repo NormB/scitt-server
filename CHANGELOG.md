@@ -11,9 +11,14 @@ an older, shorter form.
 
 ### Added
 
-- **`scitt`: many files in one statement, each checked alone and removable, with the feature `list`.**
-  - Effect: `list::List` is the tree over the lines, `list::Proof` shows one file without the others.
-  - Limit: The feature is off by default. `scitt-client` has no command for it yet.
+- **`scitt-client`: `list` puts many files in one statement, each checked alone and removable.**
+  - Effect: One entry for thousands of files. `list prove` writes the proof for one, and `verify --list-proof` checks it without a network.
+  - Do: Keep the list: without it there are no new proofs. `list remove` takes a file out, and the others stay good.
+  - Limit: A removed line proves no deletion. `list check` cannot see that the newest list of a series is missing.
+  - Docs: [Many files in one statement](crates/scitt-client/README.md#many-files-in-one-statement)
+- **`scitt`: lists of files and random numbers, with the features `list` and `signer`.**
+  - Effect: `list::List` is the tree over the lines, `list::Proof` shows one file, `list::Series` finds gaps. `signer::random` gives 32 bytes.
+  - Limit: The feature `list` is off by default.
   - Docs: [Specification](docs/spec.md#24-many-files-in-one-statement)
 - **`scitt-conformance`: a new program tests any transparency service against RFC 10103.**
   - Effect: 39 checks, each with its section and MUST or SHOULD, as text and JSON, with an exit status for CI.

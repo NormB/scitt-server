@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use scitt::Category;
 use scitt::certificate::{CertificatePath, KeyPurpose, PathRules, TrustAnchor};
 use scitt::key::{Algorithm, PublicKey};
-use scitt::statement::{CoseStatement, HashAlgorithm, Statement};
+use scitt::statement::{CoseStatement, HashAlgorithm, Statement, VerifiedStatement};
 use serde_json::{Value, json};
 
 use crate::commands::{Claims, key_to_json};
@@ -60,8 +60,13 @@ impl Issuer {
         claims: &mut Claims,
         out: &mut Members,
     ) -> Result<Signed<'a>, Failure> {
-        let Self::Roots(roots, rules) = self else {
-            return self.check_cose(statement.cose(), allow_classical, claims, out);
+        let (roots, rules) = match self {
+            Self::Roots(roots, rules) => (roots, rules),
+            Self::Key(key) => {
+                let verified = statement.verify(key).map_err(wrong_signature)?;
+                signed_by_key(key, verified.algorithm(), allow_classical, claims, out);
+                return Ok(Signed::of(verified));
+            }
         };
         let of_receipt = registered.is_some();
         let time = registered.unwrap_or_else(|| {
@@ -111,7 +116,7 @@ impl Issuer {
         );
         claims
             .not_proven("revocation", "That no certificate was revoked. No list of those is read.");
-        Ok(Signed { algorithm: verified.algorithm(), envelope: verified.hash_envelope() })
+        Ok(Signed::of(verified))
     }
 
     /// The same for a statement that need not follow the rules of RFC 9943. That
@@ -127,29 +132,42 @@ impl Issuer {
             let message = "certificates are only checked in a statement that follows RFC 9943";
             return Err(Failure::new(Exit::Input, "chain", message));
         };
-        let verified = statement
-            .verify(key)
-            .map_err(|error| Failure::check("the signature of the issuer", error))?;
-        out.insert("issuer_key".to_owned(), key_to_json(key));
-        if allow_classical || verified.algorithm().is_post_quantum() {
-            claims.proven(
-                "issuer-signature",
-                "The holder of the issuer key that you gave signed this statement.",
-            );
-        } else {
-            claims.not_proven(
-                "issuer-signature",
-                "That the holder of the issuer key signed this statement. The signature verifies, \
-                 and it is classical: it counts only with --allow-classical-signatures.",
-            );
-        }
-        claims.not_proven(
-            "issuer-identity",
-            "That this key belongs to the issuer that the statement names. You say so by giving \
-             it.",
-        );
-        Ok(Signed { algorithm: verified.algorithm(), envelope: verified.hash_envelope() })
+        let verified = statement.verify(key).map_err(wrong_signature)?;
+        let (algorithm, envelope) = (verified.algorithm(), verified.hash_envelope());
+        signed_by_key(key, algorithm, allow_classical, claims, out);
+        Ok(Signed { algorithm, envelope, verified: None })
     }
+}
+
+fn wrong_signature(error: scitt::Error) -> Failure {
+    Failure::check("the signature of the issuer", error)
+}
+
+/// What a signature that verifies under `key` shows.
+fn signed_by_key(
+    key: &PublicKey,
+    algorithm: Algorithm,
+    allow_classical: bool,
+    claims: &mut Claims,
+    out: &mut Members,
+) {
+    out.insert("issuer_key".to_owned(), key_to_json(key));
+    if allow_classical || algorithm.is_post_quantum() {
+        claims.proven(
+            "issuer-signature",
+            "The holder of the issuer key that you gave signed this statement.",
+        );
+    } else {
+        claims.not_proven(
+            "issuer-signature",
+            "That the holder of the issuer key signed this statement. The signature verifies, and \
+             it is classical: it counts only with --allow-classical-signatures.",
+        );
+    }
+    claims.not_proven(
+        "issuer-identity",
+        "That this key belongs to the issuer that the statement names. You say so by giving it.",
+    );
 }
 
 /// What a statement says whose signature verifies.
@@ -157,6 +175,18 @@ pub(crate) struct Signed<'a> {
     pub(crate) algorithm: Algorithm,
     /// The digest that it is about, if it is about one.
     pub(crate) envelope: Result<Option<(HashAlgorithm, &'a [u8])>, scitt::Error>,
+    /// The whole of it, if it follows the rules of RFC 9943.
+    pub(crate) verified: Option<VerifiedStatement<'a>>,
+}
+
+impl<'a> Signed<'a> {
+    fn of(verified: VerifiedStatement<'a>) -> Self {
+        Self {
+            algorithm: verified.algorithm(),
+            envelope: verified.hash_envelope(),
+            verified: Some(verified),
+        }
+    }
 }
 
 /// What good certificates show.

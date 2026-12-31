@@ -278,6 +278,9 @@ fn lines_of_claims(members: &Members) -> Vec<String> {
     }];
     let named = ["issuer", "subject", "entry", "location", "receipt", "statement"];
     lines.extend(named.iter().filter_map(|name| Some(format!("{name}: {}", text(name)?))));
+    if let Some(list) = members.get("list").filter(|list| list.is_object()) {
+        lines.extend(lines_of_list(list));
+    }
     if let Some(key) = members.get("issuer_key") {
         lines.push(format!("issuer key: {}", key_for_people(key)));
     }
@@ -304,6 +307,23 @@ fn lines_of_claims(members: &Members) -> Vec<String> {
         }
     }
     lines
+}
+
+/// The list that a file is in, and where.
+fn lines_of_list(list: &Value) -> [String; 3] {
+    let text = |name: &str| list[name].as_str().unwrap_or_default();
+    let closed = utc(list["closed_at"].as_u64().unwrap_or_default());
+    [
+        format!("name in the list: {}", text("name")),
+        format!(
+            "list: number {} of {}, line {} of {}",
+            list["number"],
+            text("series"),
+            list["line"],
+            list["lines"]
+        ),
+        format!("list closed at: {closed}, by the word of the issuer"),
+    ]
 }
 
 /// The service that signed a receipt, its time and its key.

@@ -438,6 +438,7 @@ impl Server {
             services: &self.services,
             sources: &sources,
             proof: None,
+            listed: None,
             required: self.required,
             allow_classical: self.allow_classical,
         };

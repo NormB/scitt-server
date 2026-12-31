@@ -5,6 +5,7 @@
 
 mod common;
 
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
@@ -71,6 +72,26 @@ fn the_commands_for_several_receipts_work() {
     let receipts = printed[1]["receipts"].as_array().expect("a list");
     let results: Vec<_> = receipts.iter().map(|receipt| receipt["result"].as_str()).collect();
     assert_eq!(results, [Some("registered"); 2]);
+}
+
+/// CLI-170 to CLI-175.
+#[test]
+fn the_commands_for_many_files_work() {
+    let place = Place::with_statement();
+    place.write("issuer.pem", &place.read("key"));
+    place.write("issuer.pem.pub", &place.read("key.pub"));
+    let private = std::fs::Permissions::from_mode(0o600);
+    std::fs::set_permissions(place.path("issuer.pem"), private).expect("a mode");
+    for name in ["call-1.vcon", "call-2.vcon", "call-3.vcon"] {
+        place.write(name, name.as_bytes());
+    }
+    let log = Log::new(KeyType::MlDsa65);
+    place.write("service.pem", log.0.public_key().to_pem().as_bytes());
+    let server = place.serve(move |request, _| log.created(&request.body));
+    let (status, printed) = run(&place, &server, commands("scitt-client list make"));
+    assert_eq!(status, Some(0), "{printed:?}");
+    assert_eq!(printed[5]["list"]["name"], "call-2.vcon");
+    assert_eq!(printed[6]["removed"][0], "call-2.vcon");
 }
 
 /// CLI-108, CLI-109: the commands for later, after the key was withdrawn.

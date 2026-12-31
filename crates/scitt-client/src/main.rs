@@ -19,6 +19,7 @@ mod find;
 mod issuer;
 mod json_error;
 mod keys;
+mod list;
 mod log_policy;
 #[cfg(feature = "mcp")]
 mod mcp;
