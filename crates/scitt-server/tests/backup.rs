@@ -163,6 +163,21 @@ fn nothing_is_deleted_for_a_copy_that_is_no_good_log() {
 }
 
 #[test]
+fn a_file_that_cannot_be_deleted_is_named() {
+    let log = Log::new(Algorithm::MlDsa65);
+    let place = Directory::new();
+    let to = place_for(&place);
+    let unfinished = to.join("log-20200101-000000.new");
+    let stays = unfinished.join("log.sqlite-shm");
+    std::fs::create_dir_all(&stays).expect("a directory");
+    std::fs::write(unfinished.join(MARK), "").expect("the mark");
+    let (status, shown, errors) = keep(&log, &to, "1");
+    assert_eq!((status, shown.as_str()), (Some(1), ""), "{errors}");
+    assert!(errors.contains(stays.to_str().expect("a text")), "{errors}");
+    assert_eq!(names(&to), ["log-20200101-000000.new"]);
+}
+
+#[test]
 fn a_directory_that_others_write_to_or_that_is_in_use_is_refused() {
     let log = Log::new(Algorithm::MlDsa65);
     let place = Directory::new();
