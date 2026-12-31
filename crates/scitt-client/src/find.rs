@@ -24,8 +24,8 @@ use crate::report::{Exit, Failure, Members, hex, members};
 /// The entries of one file with statements.
 const FILE: u64 = bundle::LEN as u64;
 
-const NOT_COMPARED: &str = "The service does not say which root its log had at --since, so nobody \
-    compared whether it is still the same log";
+const NOT_COMPARED: &str = "Nobody compared whether this is still the same log: --since has no root, or \
+    the service does not say which one it had there";
 
 const AFTER_HELP: &str = "\
 Nothing that it finds is checked: fetch-entry gets an entry with a receipt that is.
@@ -33,7 +33,8 @@ Nothing that it finds is checked: fetch-entry gets an entry with a receipt that 
 With --since, for a timer: keep `next_since` of the output, and give it to the next run. It
 stays the same until one run has read all new entries, so none is missed. If --limit left
 some out, give a higher one, or go on with --before and the same --since. After the last of
-these runs the next --since is `log_size` of the first.
+these runs the next --since is `newest` of the first. The root is compared with what the service
+says itself: that finds an older log that grew again, and no service that lies.
 
 Exit status: 0 something fits, 4 the log has fewer entries
 than --since says, or another root, 6 the log waits for its witnesses, 7 no connection, 9 the service
@@ -427,7 +428,9 @@ pub(crate) fn find(options: &Find) -> Result<Members, Failure> {
         out.insert("registered_at".to_owned(), found.registered_at.into());
         Value::Object(out)
     });
+    let newest = Since { index: found.size, root: Some(hex(&found.root)) }.to_string();
     let mut out = members(json!({
+        "newest": newest,
         "matches": matches.collect::<Value>(),
         "searched": found.to_json(),
         "next_before": found.next_before().filter(|_| !is_all_new),
@@ -436,11 +439,8 @@ pub(crate) fn find(options: &Find) -> Result<Members, Failure> {
     }));
     if let Some(since) = &options.since {
         // After --before nobody knows here whether the newer ones were read.
-        let next = if is_all_new && found.end == found.size {
-            Since { index: found.size, root: Some(hex(&found.root)) }.to_string()
-        } else {
-            since.to_string()
-        };
+        let next =
+            if is_all_new && found.end == found.size { newest.clone() } else { since.to_string() };
         out.insert("next_since".to_owned(), next.into());
     }
     let failure = match found.broken.take() {
@@ -468,7 +468,7 @@ fn is_same_log(client: &Client, since: &Since, found: &Searched) -> Result<bool,
     if index > found.size {
         return Err(fewer(index, found.size));
     }
-    let Some(root) = &since.root else { return Ok(true) };
+    let Some(root) = &since.root else { return Ok(index == 0) };
     let now = if index == found.size { Some(found.root) } else { root_at(client, index) };
     if now.is_some_and(|now| hex(&now) != *root) {
         let message = format!(

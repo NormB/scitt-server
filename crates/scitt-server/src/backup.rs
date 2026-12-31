@@ -5,7 +5,7 @@
 use std::fs::DirEntry;
 use std::io::ErrorKind;
 use std::num::NonZeroUsize;
-use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -108,8 +108,10 @@ pub fn backup_and_keep(directory: &Path, to: &Path, keep: NonZeroUsize) -> Resul
     }
     // They could put a link to the log in the place of a copy that is deleted.
     let found = to.metadata().map_err(Error::file(to))?;
-    if found.permissions().mode() & 0o022 != 0 {
-        let text = "others can write in this directory. chmod go-w, or take another one";
+    let is_ours = [rustix::process::geteuid().as_raw(), 0].contains(&found.uid());
+    if !is_ours || found.permissions().mode() & 0o022 != 0 {
+        let text = "others can write in this directory. chmod go-w, or take another one that is \
+                    yours";
         return Err(Error::new(format!("{}: {text}", to.display())));
     }
     let _lock = WriteLock::take_for(to, "another backup is at work in this directory")?;

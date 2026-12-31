@@ -347,7 +347,7 @@ fn a_search_from_an_entry_on_compares_the_root() {
         let since = format!("{index}:{}", root.repeat(32));
         find(&place, &server, &["--file", "file", "--since", &since])
     };
-    let warned = |ended: &Ended| ended.stderr.contains("nobody compared");
+    let warned = |ended: &Ended| ended.stderr.contains("Nobody compared");
     let same = since("300", "07");
     assert!(same.status == 0 && !warned(&same), "{same:?}");
     for index in ["300", "600"] {
@@ -357,6 +357,11 @@ fn a_search_from_an_entry_on_compares_the_root() {
     }
     let unknown = since("200", "08");
     assert!(unknown.status == 0 && warned(&unknown), "{unknown:?}");
+    assert_eq!(unknown.json["newest"], format!("600:{}", "07".repeat(32)));
+    for (index, is_warned) in [("0", false), ("5", true)] {
+        let plain = find(&place, &server, &["--file", "file", "--since", index]);
+        assert!(plain.status == 0 && warned(&plain) == is_warned, "{plain:?}");
+    }
     for wrong in ["5:07", "x", "5:"] {
         let url = server.url();
         let output = place.output(&["find", "--url", &url, "--file", "file", "--since", wrong]);
