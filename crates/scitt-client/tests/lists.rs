@@ -573,6 +573,13 @@ fn a_proof_is_checked_by_hand() {
     place.write("moved", proof.replace("\"place\":0", "\"place\":1").as_bytes());
     assert_eq!(run(&place, "moved", "call-1").0, Some(1));
 
+    // A program that is not there says nothing about the proof.
+    let mut command = Command::new("/bin/bash");
+    command.arg(&script).args(["call-1.proof", "call-1"]).current_dir(place.path(""));
+    let output = command.env("PATH", place.path("")).output().expect("bash");
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.stdout, b"NOT CHECKED: sha256sum is not installed\n");
+
     // Somebody else wrote the proof: what is no number or no hash is never computed with.
     let proof: Value = serde_json::from_str(&proof).expect("JSON");
     let command = "SECONDS[$(touch ran)]";

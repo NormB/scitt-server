@@ -28,7 +28,9 @@ server=(-p scitt-server --no-default-features --features openssl --locked)
 cargo clippy "${library[@]}" --all-targets -- -D warnings
 cargo test "${library[@]}" --no-fail-fast
 cargo clippy "${client[@]}" --all-targets -- -D warnings
-cargo test "${client[@]}" --no-fail-fast
+# That test needs xxd and jq, which the container of CI does not have, and no OpenSSL:
+# scripts/check-rust.sh runs it.
+cargo test "${client[@]}" --no-fail-fast -- --skip a_proof_is_checked_by_hand
 cargo clippy "${server[@]}" --all-targets -- -D warnings
 cargo test "${server[@]}" --no-fail-fast
 

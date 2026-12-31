@@ -16,6 +16,10 @@ fail() { echo "NOT OK: $1"; exit 1; }
 sha256() { sha256sum | cut -d ' ' -f 1; }
 member() { jq -j ".$1" "$proof"; }
 
+for program in sha256sum xxd jq; do
+    command -v "$program" > /dev/null || { echo "NOT CHECKED: $program is not installed"; exit 2; }
+done
+
 proof=$1 file=$2
 [ "$(member format)" = scitt-list-proof/1 ] || fail "this is another format"
 size=$(member size) place=$(member place)
