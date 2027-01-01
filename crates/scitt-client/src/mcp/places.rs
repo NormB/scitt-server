@@ -146,7 +146,9 @@ mod tests {
     #[test]
     fn a_file_is_below_a_directory_and_behind_no_link() {
         let root = tempfile::tempdir().expect("a directory");
-        let at = |name: &str| root.path().join(name);
+        // On macOS the usual place is behind a link.
+        let directory = root.path().canonicalize().expect("a path");
+        let at = |name: &str| directory.join(name);
         std::fs::create_dir_all(at("in/sub")).expect("directories");
         std::fs::create_dir(at("in-too")).expect("a directory");
         for name in ["in/file", "in/sub/file", "out", "in-too/file"] {

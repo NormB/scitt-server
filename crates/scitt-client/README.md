@@ -94,7 +94,7 @@ cosign.
 | `fetch-witness-policy` | Makes a witness policy of what the log says of itself. **The log chose these witnesses, not you** |
 | `attach` | Puts receipts, also of several services, into a new file with the statement. It checks nothing |
 | `verify` | Checks the issuer's signature by key or by [certificate](#certificates), the file or its digest, and [the receipts](#statements-with-receipts) in the statement and in files. Only post-quantum signatures (ML-DSA, FIPS 204) count, unless you say otherwise. It needs no network |
-| `list make`, `list sign`, `list prove`, `list remove`, `list check` | Put [many files in one statement](#many-files-in-one-statement). Each is checked alone, and can be removed |
+| `list make`, `list sign`, `list prove`, `list remove`, `list check`, `list close` | Put [many files in one statement](#many-files-in-one-statement). Each is checked alone, and can be removed |
 | `inspect` | Shows what is in a statement, a receipt or a public key, and checks nothing |
 | `mcp` | Gives these checks to [an AI agent](#for-an-ai-agent), as tools |
 
@@ -323,6 +323,21 @@ scitt-client verify --list-proof call-2.proof --file call-2.vcon \
 rm call-2.vcon call-2.proof
 scitt-client list remove --list calls.list call-2.vcon
 ```
+
+**With a timer,** `list close` does the first four steps in one, counts the lists, and sends
+those again that wait for the service:
+
+```sh
+scitt-client list close --directory calls --series urn:example:calls \
+  --key issuer.pem --issuer https://you.example \
+  --url "$SERVICE" --service-key service.pem call-1.vcon call-2.vcon call-3.vcon
+```
+
+- It keeps `1.list`, `1.statement` and `1.scitt` in the directory, then `2.list`, and so on.
+- **If `closed` has a number, the files are in that list, whatever the status is.** Do not
+  list them again: the next run sends what is in `waiting`.
+- One directory for each series, and one series for each directory. After a restore give
+  `--next-number` once. An image of a whole disk that is put back is not noticed.
 
 - **Public** are the name of the series, the number, the time and one digest. The names
   and digests of the files are in the list and in the proofs only. The name of the

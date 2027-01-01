@@ -553,6 +553,7 @@ impl Command {
             Self::FetchEntry(options) => options.asking.form(),
             Self::Find(options) => options.print.form(),
             Self::Verify(options) => options.print.form(),
+            Self::List(command) => command.form(),
             _ => Form::Json,
         }
     }

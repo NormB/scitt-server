@@ -1358,6 +1358,18 @@ The form of a list, of its statement and of a proof is that of section 24.
 | CLI-177 | `list check` MUST take statements about lists of one series, check the signature of each, and find a number that is missing between them and a number with two different lists (LIB-940, LIB-941). Each MUST end with exit code 4, and MUST name the numbers and the files. It MUST say that it cannot see a list that is missing at the end, and that it checked no receipt. CLI-104 holds. | Own | Own test: a gap, two lists with one number, a new key |
 | CLI-178 | [lists/check-proof.sh](lists/check-proof.sh) MUST check a proof up to the digest that was signed with `sha256sum`, `xxd` and `jq` alone, so that nobody needs a program of this project for it. It MUST look at the form of each number and hash of the proof before it computes with it. If one of the three is not installed, it MUST say so, with another status than for a wrong proof. | Own | Own test runs it |
 
+### 20.8 `list close`: the next list of a series
+
+For a timer: it does in one run what `list make`, `list sign`, `register` and `attach` do.
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| CLI-190 | `list close` MUST make the next list by CLI-170, sign it by CLI-171, send it, and check its receipt as `register` does. Without files, and without `--files-from`, it MUST make no list and MUST only send those that wait. The other `list` commands MUST take its files as they are. | Own | Own test: two runs, an empty list, a run without files |
+| CLI-191 | All that it knows MUST be in `--directory`, for its owner only: `N.list`, `N.statement` and `N.scitt` for the list N, and `series.json` with the issuer and the series. Another issuer or series MUST be refused. A second command in the same directory MUST be refused (`busy`), and MUST change nothing. The number of a new list MUST be higher than that of each file there. | Own | Own test: two commands at once, another series |
+| CLI-192 | The signed bytes MUST be on the disk before they are sent, and MUST be sent again without a change until there is a receipt that counts. Lists that wait MUST be sent from the oldest on. If the service refuses one, the next one MUST be sent all the same; after any other failure none. The exit code is that of `register` for the first failure. The output MUST have in `closed` the number of the list of this run, also if it could not be sent, in `registered` those that got a receipt now, and in `waiting` those without one. `--timeout` holds for all of them together. | Own | Own test: a service that is away, a refusal, a wrong receipt; the bytes are compared |
+| CLI-193 | A run that is interrupted MUST leave nothing that stops the next one, which MUST finish what is there. A file that cannot be read MUST end the run without a list, and its number stays free. | Own | Own test: each file that can be left |
+| CLI-194 | `series.json` MUST hold its own inode number. If it has another one, or if it is missing beside lists, the directory was restored or copied and can be older than the log: no list MUST be made (`restored`) until the user gives a number with `--next-number`, which MUST be higher than that of each list there. The documentation MUST say that an image of a whole disk is not noticed. | Own: a number is signed once | Own test: a copy, a missing file, a number that is taken |
+
 ## Part 4: the witness
 
 ## 21. `scitt-server witness`

@@ -9,6 +9,25 @@ an older, shorter form.
 
 ## [Unreleased]
 
+### Added
+
+- **`scitt-client`: `list close` makes, signs and registers the next list, for a timer.**
+  - Was: It took four commands, and you had to count the lists yourself.
+  - Effect: It counts them in a directory. A list that the service did not take is sent again by the next run.
+  - Do: If `closed` has a number, do not list these files again, also if the status is not 0.
+  - Limit: A disk image that is put back is not noticed, and a number can then be signed twice.
+  - Docs: [Many files in one statement](crates/scitt-client/README.md#many-files-in-one-statement)
+- **`scitt-client`: each release has the program for macOS too.**
+  - Was: On macOS it had to be compiled.
+  - Effect: One archive for Apple silicon and one for Intel, for macOS 11 and later, with checksums and attestation.
+  - Limit: Apple has not signed it. A browser marks the file, and macOS then asks before it runs. `curl` does not.
+
+### Fixed
+
+- **`docs/lists/check-proof.sh` refused good proofs on macOS and Alpine Linux.**
+  - Was: It said `NOT OK: the path does not lead to what was signed`, because `grep` there has a limit of 255.
+  - Do: Take the new script, and check again what it refused there. It never accepted a wrong proof for this.
+
 ## [scitt-client 0.5.1] - 2027-01-01
 
 ### Changed

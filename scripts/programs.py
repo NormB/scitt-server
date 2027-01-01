@@ -41,6 +41,10 @@ RUST_IMAGE = f"rust:{RUST}-alpine@sha256:44819b27be4c97b0e4d7203bd2e02c4820f9770
 BUILDKIT = "moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c"
 ARCHES = {"x86_64": "amd64", "aarch64": "arm64"}
 PLATFORMS = {"amd64": "linux/amd64", "arm64": "linux/arm64"}
+# What macOS calls its machines, and what Rust calls them.
+MACS = {"arm64": "aarch64", "x86_64": "x86_64"}
+# The oldest macOS that the program runs on: the first one on Apple silicon.
+MACOS = "11.0"
 
 # Where a crate has the license file that is not at its top or not in it. The two are of
 # one project with one license.
@@ -66,6 +70,8 @@ def output(*command, **options):
 def target_of(system, machine):
     if system == "Linux" and machine in ARCHES:
         return f"{machine}-unknown-linux-musl"
+    if system == "Darwin" and machine in MACS:
+        return f"{MACS[machine]}-apple-darwin"
     raise Refused(f"there is no release for {system} on {machine}")
 
 
@@ -179,9 +185,25 @@ def in_container(target, *command):
     )  # fmt: skip
 
 
+def compile_program(crate, target):
+    """The program, in WORK/build. On Linux it is static. On macOS there is no container,
+    and it uses the library of the system."""
+    command = ("cargo", "build", "--release", "--frozen", "--package", crate, "--bin", crate, "--target", target)
+    if target.endswith("-apple-darwin"):
+        run(*command, env=os.environ | {"CARGO_TARGET_DIR": str(WORK / "build"), "MACOSX_DEPLOYMENT_TARGET": MACOS})
+        return
+    in_container(
+        target, "sh", "-euc",
+        'mkdir -p /build/unwind; cp "$(rustc --print target-libdir)/self-contained/libunwind.a" /build/unwind/',
+    )  # fmt: skip
+    in_container(target, *command)
+
+
 def build(crate):
     if crate not in CRATES:
         raise Refused(f"{crate} has no program")
+    if crate != "scitt-client" and platform.system() == "Darwin":
+        raise Refused(f"{crate} is for Linux only")
     channel = tomllib.loads((ROOT / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
     if channel != RUST:
         raise Refused(f"rust-toolchain.toml has Rust {channel}, and this script an image with {RUST}")
@@ -192,11 +214,7 @@ def build(crate):
     # What is compiled comes from this directory, and so do the license texts.
     os.environ["CARGO_HOME"] = str(WORK / "cargo")
     run("cargo", "fetch", "--locked")
-    in_container(
-        target, "sh", "-euc",
-        'mkdir -p /build/unwind; cp "$(rustc --print target-libdir)/self-contained/libunwind.a" /build/unwind/',
-    )  # fmt: skip
-    in_container(target, "cargo", "build", "--release", "--frozen", "--package", crate, "--bin", crate, "--target", target)
+    compile_program(crate, target)
 
     tree = output(
         "cargo", "tree", "--frozen", "--package", crate, "--target", target,

@@ -5,6 +5,8 @@
 #
 #   scripts/try-programs.sh archives   unpacks the archives for this machine, then
 #                                      init, serve, register and verify
+#   scripts/try-programs.sh client     unpacks scitt-client alone, signs a file and
+#                                      verifies it. For macOS, which has no server
 #   scripts/try-programs.sh image      sends the image through a registry on this
 #                                      machine, and does the same with docker run.
 #                                      Needs docker, skopeo and jq
@@ -19,7 +21,8 @@ built="$PWD/target/programs"
 tmp="$(mktemp -d)"
 cleanup=()
 finish() {
-  for command in "${cleanup[@]}"; do eval "$command" >/dev/null 2>&1 || true; done
+  # The bash of macOS calls an empty list unset.
+  for command in ${cleanup[@]+"${cleanup[@]}"}; do eval "$command" >/dev/null 2>&1 || true; done
   rm -rf "$tmp"
 }
 trap finish EXIT
@@ -28,6 +31,8 @@ fail() { echo "try-programs: $*" >&2; exit 1; }
 case "$(uname -sm)" in
   "Linux x86_64") target=x86_64-unknown-linux-musl ;;
   "Linux aarch64") target=aarch64-unknown-linux-musl ;;
+  "Darwin arm64") target=aarch64-apple-darwin ;;
+  "Darwin x86_64") target=x86_64-apple-darwin ;;
   *) fail "nothing is built for this machine" ;;
 esac
 
@@ -43,6 +48,14 @@ unpack() { # crate -> its directory in $tmp
   jq -e --arg name "$1" '.metadata.component.name == $name and (.components | length > 10)' \
     "$built/release/$1"-[0-9]*-"$target.cdx.json" >/dev/null || fail "the SBOM of $1 is wrong"
   "$tmp/$1/$1" --version
+  if [ "$(uname -s)" = Darwin ]; then
+    # Nothing of Homebrew, which another machine does not have.
+    if otool -L "$tmp/$1/$1" | tail -n +2 | grep -vE '^[[:space:]]+(/usr/lib|/System/Library)/'; then
+      fail "$1 needs a library that is not part of macOS"
+    fi
+    vtool -show-build "$tmp/$1/$1" | grep -qE '(minos|version) 11\.0$' || fail "$1 is not for macOS 11"
+    return
+  fi
   if readelf --program-headers "$tmp/$1/$1" | grep INTERP; then
     fail "$1 is not static"
   fi
@@ -106,6 +119,16 @@ archives() {
   kill "$!"
   wait "$!" || fail "the server did not end well"
   has_entries "$("$server" verify --data "$log")"
+}
+
+client_alone() {
+  unpack scitt-client
+  make_statement
+  local verify=(verify --statement "$tmp/release.statement" --issuer-key "$tmp/issuer.pem.pub" --file "$tmp/release.txt")
+  client "${verify[@]}" | jq -e '.proven | tostring | contains("issuer-signature") and contains("file")' >/dev/null ||
+    fail "the statement does not verify"
+  echo "another file" > "$tmp/release.txt"
+  if client "${verify[@]}" >/dev/null 2>&1; then fail "another file was accepted"; fi
 }
 
 publish() { HOME="$tmp/user" scripts/publish-image.sh "$@"; }
@@ -260,6 +283,7 @@ systemd() {
 
 case "${1:-}" in
   archives | image | systemd) "$1" ;;
-  *) echo "usage: scripts/try-programs.sh archives | image | systemd" >&2; exit 2 ;;
+  client) client_alone ;;
+  *) echo "usage: scripts/try-programs.sh archives | client | image | systemd" >&2; exit 2 ;;
 esac
 echo "try-programs: $1: ok"

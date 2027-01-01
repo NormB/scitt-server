@@ -181,6 +181,7 @@ fn is_gone(place: &Place, name: &str) -> bool {
 /// terminal that is so for everything it started, and nothing holds standard
 /// error open: `output` returns when the last one has closed it.
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "it needs setsid and /proc")]
 fn a_program_that_hangs_is_ended() {
     let key = SigningKey::generate(KeyType::MlDsa65).expect("a key");
     let place = place(&key);
@@ -208,6 +209,7 @@ fn a_program_that_hangs_is_ended() {
 /// CLI-142, CLI-145: at a terminal the program can ask for a PIN, and is ended
 /// all the same.
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "it needs script of util-linux and /proc")]
 fn a_program_can_use_the_terminal() {
     let key = SigningKey::generate(KeyType::MlDsa65).expect("a key");
     let place = place(&key);
