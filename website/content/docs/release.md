@@ -81,7 +81,7 @@ jobs:
     env:
       SERVICE: https://log.example
       ISSUER: https://you.example
-      CLIENT: 0.5.0
+      CLIENT: 0.5.1
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       TAG: ${{ github.event.release.tag_name }}
