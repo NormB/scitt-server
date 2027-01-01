@@ -69,7 +69,6 @@ digest of a file, and not even how many there are.
 From version 0.6 of `scitt-client` on, one command does all of this, and counts the lists. It keeps them in a
 directory of their own:
 
-<!-- docs-test: skip from version 0.6 on -->
 ```sh
 scitt-client list close --directory calls --series urn:example:pbx-1 \
   --key issuer.pem --issuer https://issuer.example \
