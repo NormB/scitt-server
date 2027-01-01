@@ -71,7 +71,7 @@ class Fake(release_log.GitHub):
 class Releases(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        release_log.PATIENCE = (1, 0)
+        release_log.PATIENCE, release_log.SETTLED = (1, 0), (5, 0.5)
         cls.shared = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.shared.cleanup)
         shared = pathlib.Path(cls.shared.name)
@@ -172,7 +172,38 @@ class Releases(unittest.TestCase):
         self.assertEqual(self.git("ls-tree", "--name-only", "release-log").split(),
                          ["README.md", "files", "keys", "log.anchor", "receipts"])
 
+    def test_new_writes_every_file_for_its_owner_only(self):
+        home, made = self.root / "home", []
+        really = {name: getattr(release_log, name) for name in ("programs", "compare_clock")}
+        opened = pathlib.Path.write_text
+
+        def write_text(path, *arguments, **options):
+            done = opened(path, *arguments, **options)
+            made.append((path.name, path.stat().st_mode & 0o077))  # before any chmod
+            return done
+
+        before, arguments = os.umask(0o022), sys.argv
+        release_log.programs, release_log.compare_clock = lambda _: self.bin, lambda _: None
+        pathlib.Path.write_text = write_text
+        sys.argv = ["release_log.py", "new", "--files-only", "--repo", REPO, "--home", str(home), "--tags", "v*"]
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(release_log.main(), 0)
+        finally:
+            os.umask(before)
+            sys.argv, pathlib.Path.write_text = arguments, opened
+            for name, function in really.items():
+                setattr(release_log, name, function)
+        self.assertIn(("secret.json", 0), made)
+        files = [home, *home.rglob("*")]
+        self.assertIn(home / "operator-key.pem", files)
+        self.assertEqual([str(path) for path in files if path.stat().st_mode & 0o077], [])
+
     def test_jobs_at_once_make_one_log(self):
+        # The winner holds the lock of the branch for a while: the others are refused before it has moved.
+        hook = self.root / "remote.git/hooks/reference-transaction"
+        hook.write_text('#!/bin/sh\n[ "$1" != prepared ] || sleep 1\n')
+        hook.chmod(0o755)
         tags = [f"v{number}" for number in range(4)]
         for tag in tags:
             self.release(tag, app=tag)

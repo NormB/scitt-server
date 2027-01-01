@@ -53,6 +53,7 @@ PUBLIC = ["issuer-public-key.pem", "receipt-public-key.pem", "checkpoint-public-
 KNOWN = 20  # how many checkpoints of published releases are compared, and of drafts
 ROUNDS = 20
 PATIENCE = (6, 10)  # how often, and after how many seconds, the checkpoints are looked for again
+SETTLED = (5, 2)  # how often, and after how many seconds, a branch that took no push is looked at
 START = 300  # seconds that the log may take to start
 CLOCK = 300  # seconds
 
@@ -361,11 +362,14 @@ class Log:
                            env=self.github.git_env)
         if not status:
             return True
-        now = git(self.state, "ls-remote", self.github.remote, f"refs/heads/{self.branch}", env=self.github.git_env)[1]
-        if now.split("\t")[0] == before:
-            raise Refused(f"the branch {self.branch} did not take the entry, so nothing was registered. Does the job have "
-                          f"`contents: write`?\n{text}")
-        return False
+        # A faster job can hold the branch before it has moved it.
+        for _ in range(SETTLED[0]):
+            now = git(self.state, "ls-remote", self.github.remote, f"refs/heads/{self.branch}", env=self.github.git_env)[1]
+            if now.split("\t")[0] != before:
+                return False
+            time.sleep(SETTLED[1])
+        raise Refused(f"the branch {self.branch} did not take the entry, so nothing was registered. Does the job have "
+                      f"`contents: write`?\n{text}")
 
     def add(self):
         release = self.github.release(self.tag)
@@ -516,7 +520,6 @@ def new(arguments):
 def add(environ):
     # The programs that this one starts must not have them.
     secret, token = environ.pop("RELEASE_LOG_KEYS", ""), environ.pop("RELEASE_LOG_TOKEN", "")
-    os.umask(0o077)
     with tempfile.TemporaryDirectory(dir=environ.get("RUNNER_TEMP")) as directory:
         work = pathlib.Path(directory)
         (work / "bin").mkdir()
@@ -532,6 +535,7 @@ def add(environ):
 
 
 def main():
+    os.umask(0o077)  # each file is for its owner only from its first byte on
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     one = commands.add_parser("new", help="make the log and its keys, and set up the repository")
