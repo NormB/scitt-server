@@ -153,6 +153,7 @@ scitt-server verify --data ./restored --checkpoint kept.txt
 
 ```text
 scitt-server: the log has 5 entries, and a checkpoint that was given has 6: entries are lost
+What to do: https://scitt-server.com/docs/errors/
 ```
 
 **The way out is to get the lost entries back** from somebody who has them: the operator of a
