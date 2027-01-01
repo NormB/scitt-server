@@ -63,8 +63,15 @@ signed=$(printf 'scitt-list/1\n%s\n%s\n' "$size" "$hash" | sha256)
 base64=$(member statement | tr -- '-_' '+/')
 while [ $((${#base64} % 4)) != 0 ]; do base64+='='; done
 statement=$(echo "$base64" | base64 -d | xxd -p | tr -d '\n')
-end='(590ced.{6618}|591213.{9254}|5840.{128}|5860.{192})$'
-grep -Eq "5820$signed$end" <<< "$statement" || fail "the path does not lead to what was signed"
+# grep and bash cannot look for a repetition this long on every system: macOS stops at 255.
+found=no
+for form in '590ced 6618' '591213 9254' '5840 128' '5860 192'; do
+    read -r head length <<< "$form"
+    wanted=5820$signed$head
+    start=$((${#statement} - length - ${#wanted}))
+    if [ "$start" -ge 0 ] && [ "${statement:start:${#wanted}}" = "$wanted" ]; then found=yes; fi
+done
+[ "$found" = yes ] || fail "the path does not lead to what was signed"
 
 # 6. The signed headers say that this is a list: 259, a text of 24 bytes.
 case $statement in

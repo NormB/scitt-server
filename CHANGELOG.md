@@ -22,6 +22,12 @@ an older, shorter form.
   - Effect: One archive for Apple silicon and one for Intel, for macOS 11 and later, with checksums and attestation.
   - Limit: Apple has not signed it. A browser marks the file, and macOS then asks before it runs. `curl` does not.
 
+### Fixed
+
+- **`docs/lists/check-proof.sh` refused good proofs on macOS and Alpine Linux.**
+  - Was: It said `NOT OK: the path does not lead to what was signed`, because `grep` there has a limit of 255.
+  - Do: Take the new script, and check again what it refused there. It never accepted a wrong proof for this.
+
 ## [scitt-client 0.5.1] - 2027-01-01
 
 ### Changed

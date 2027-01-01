@@ -78,7 +78,7 @@ STEPS = {
     ("programs.yml", "build / actions/upload-artifact 3"): ("b9235ab4", REPORT),
     ("programs.yml", "macos / actions/checkout"): ("aaccb973", SETUP),
     ("programs.yml", "macos / Install the toolchain"): ("b27cbaf0", SETUP),
-    ("programs.yml", "macos / Run the tests of scitt-client, with a service"): ("2bc8aae8", "only GitHub: it needs macOS"),
+    ("programs.yml", "macos / Run the tests of scitt-client, with a service"): ("e5b41042", "only GitHub: it needs macOS"),
     ("programs.yml", "macos / Build scitt-client"): ("a5d0bf77", "only GitHub: it needs macOS"),
     ("programs.yml", "macos / Unpack the archive and use the program"): ("6368e3e8", "only GitHub: it needs macOS"),
     ("programs.yml", "macos / actions/upload-artifact"): ("97e25090", REPORT),
