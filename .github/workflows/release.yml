@@ -334,7 +334,6 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I scripts/release.py notes "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
-          prerelease=()
-          case "$VERSION" in *-*) prerelease=(--prerelease) ;; esac
+          kind="$(python3 -I scripts/release.py kind "$GITHUB_REF_NAME")"
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
-            --title "$CRATE $VERSION" --notes-file "$RUNNER_TEMP/notes.md" "${prerelease[@]}"
+            --title "$CRATE $VERSION" --notes-file "$RUNNER_TEMP/notes.md" "$kind"

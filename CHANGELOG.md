@@ -9,6 +9,8 @@ an older, shorter form.
 
 ## [Unreleased]
 
+## [scitt-client 0.6.0] - 2027-01-01
+
 ### Added
 
 - **`scitt-client`: `list close` makes, signs and registers the next list, for a timer.**

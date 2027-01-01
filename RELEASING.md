@@ -21,7 +21,7 @@ example `scitt-v0.1.0`. A signed tag on a commit of `main` starts
    with the attested one
 7. for `scitt-server`, gives the image the version as its tag
 8. creates a GitHub release with the crate file, the programs, their SBOMs, the checksums
-   and the attestation
+   and the attestation. Only a release of `scitt-server` becomes the "latest" one
 
 The upload to crates.io is the step that cannot be undone, so everything that is built is
 built before it. If a program or the image fails, nothing is published: at most an image

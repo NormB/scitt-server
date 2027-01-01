@@ -58,6 +58,13 @@ class Release(unittest.TestCase):
             with self.subTest(version=version), self.assertRaises(release.Refused):
                 release.notes(text, "scitt", version)
 
+    def test_only_a_release_of_the_server_is_the_latest(self):
+        self.assertEqual(release.kind("scitt-server", "0.6.0"), "--latest=true")
+        for crate in ["scitt", "scitt-client", "scitt-conformance"]:
+            self.assertEqual(release.kind(crate, "0.6.0"), "--latest=false")
+        for crate in ["scitt-server", "scitt-client"]:
+            self.assertEqual(release.kind(crate, "0.6.0-rc.1"), "--prerelease")
+
     def test_checksum_from_the_index(self):
         index = '{"vers":"0.1.0","cksum":"aa"}\n{"vers":"0.1.1","cksum":"bb"}\n'
         self.assertEqual(release.checksum(index, "0.1.1"), "bb")

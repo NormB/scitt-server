@@ -7,6 +7,8 @@
                                     published, and CHANGELOG.md has a section
                                     for it. Prints crate= and version= lines
   release.py notes TAG              prints that section
+  release.py kind TAG               prints the option of `gh release create` that says
+                                    what kind of release it is
   release.py published CRATE VERSION
                                     prints the SHA-256 crates.io holds for that
                                     version, or nothing when it has no such
@@ -62,6 +64,14 @@ def notes(changelog, crate, version):
     return text
 
 
+def kind(crate, version):
+    """GitHub shows one release of the repository as the latest. Without an option that is
+    the newest one, whatever crate it is of: here it is always one of the server."""
+    if "-" in version:
+        return "--prerelease"
+    return "--latest=true" if crate == "scitt-server" else "--latest=false"
+
+
 def checksum(index, version):
     """The SHA-256 of `version` in an index file of crates.io, which holds
     one JSON object a line; None when it is not there."""
@@ -97,10 +107,12 @@ def main(argv):
                 print(f"crate={crate}\nversion={version}")
             case ["notes", tag]:
                 print(notes((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), *parse(tag)))
+            case ["kind", tag]:
+                print(kind(*parse(tag)))
             case ["published", crate, version]:
                 print(checksum(fetch_index(crate), version) or "")
             case _:
-                raise Refused("usage: release.py check TAG | notes TAG | published CRATE VERSION")
+                raise Refused("usage: release.py check TAG | notes TAG | kind TAG | published CRATE VERSION")
     except (Refused, OSError, subprocess.CalledProcessError) as error:
         print(f"release: {error}", file=sys.stderr)
         return 1
