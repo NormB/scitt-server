@@ -374,7 +374,7 @@
           "type": "string"
         },
         "subject": {
-          "description": "What the statement is about, for example urn:example:release:2.1. Printable ASCII. Public for ever.",
+          "description": "What the statement is about, for example urn:example:release:2.1. Printable ASCII. Public for ever. Take a UUID of version 4: those of versions 1, 6, 7 and 8 can tell when they were made.",
           "maxLength": 256,
           "minLength": 1,
           "type": "string"

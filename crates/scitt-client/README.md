@@ -21,7 +21,7 @@ signatures for years. Many services do not know ML-DSA yet:
 [Post-quantum](https://scitt-server.com/docs/post-quantum/) has more.
 
 ```sh
-cargo install --locked scitt-client@0.5.0
+cargo install --locked scitt-client@0.5.1
 ```
 
 The command is for Unix. Building it needs a C compiler, for the cryptographic
@@ -110,6 +110,14 @@ random bits then.
 SIP address, with status 3 and `personal-subject`. `--allow-personal-subject` takes
 it. This is a guess by the form of the text: it does not find a name, or a number
 that is written like any other.
+
+`sign` and `list sign` warn of a UUID of version 1, 6 or 7, which holds the time at which
+it was made, and of one of version 8, which can hold it. They sign all the same: for a
+release it does no harm. For a call it says when that was, so take one of version 4.
+
+`register` gives the same warnings, and one for a subject that looks personal, for each
+statement that it sends, because another program can have signed it. It sends it all the
+same, so the warning is for the next one.
 
 ### Before you upgrade to 0.3
 
@@ -614,7 +622,7 @@ keys. Only the command reads what the statement says.
 
 ```toml
 [dependencies]
-scitt-client = { version = "0.5.0", default-features = false, features = ["aws-lc"] }
+scitt-client = { version = "0.5.1", default-features = false, features = ["aws-lc"] }
 ```
 
 Without the default features `cli` and `mcp` the command and its dependencies are left
@@ -637,7 +645,7 @@ A build has one cryptographic library, for the signatures and for TLS:
   the feature `openssl`:
 
   ```sh
-  cargo install --locked scitt-client@0.5.0 \
+  cargo install --locked scitt-client@0.5.1 \
     --no-default-features --features mcp,openssl
   ```
 

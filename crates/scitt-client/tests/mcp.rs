@@ -900,6 +900,22 @@ fn an_agent_registers_a_personal_subject_if_the_user_allows_it() {
     is(&words(&found), "verified", "registered");
 }
 
+/// MCP-155.
+#[test]
+fn an_agent_is_told_of_a_time_in_a_uuid() {
+    let place = Place::with_statement();
+    let url = real_service(&place);
+    let mut session = Session::start(&place, &writer(&url, &[]));
+    for (id, warnings) in
+        [("919108f7-52d1-4320-9bac-f847db4148a8", 0), ("017f22e2-79b0-7cc3-98c4-dc0c0c07398f", 1)]
+    {
+        let arguments = json!({ "subject": format!("urn:agent:{id}"), "file": "file" });
+        let found = session.good("scitt_register_statement", arguments);
+        is(&words(&found), "verified", "registered");
+        assert_eq!(found["warnings"].as_array().map(Vec::len), Some(warnings), "{found}");
+    }
+}
+
 /// MCP-133.
 #[test]
 fn the_keys_of_the_service_itself_prove_nothing() {

@@ -31,6 +31,54 @@ impl Personal {
     }
 }
 
+const TIME_IN_UUID: &str = "The subject has a UUID that holds the time at which it was made, and \
+    what is registered is public for ever. If it is about a call, everybody can read when that \
+    was. A random UUID, of version 4, does not say it.";
+
+const MAYBE_TIME_IN_UUID: &str = "The subject has a UUID of version 8, which can hold the time at \
+    which it was made, as those of vCons do, and what is registered is public for ever. If it is \
+    about a call, everybody can read when that was. A random UUID, of version 4, does not say it.";
+
+const SIGNED_PERSONAL: &str = "The subject looks like a telephone number, an email address or a \
+    SIP address, and what is registered is public for ever. Next time take one that says nothing \
+    about a person, such as a random UUID.";
+
+/// What there is to say about the subject of a statement that is signed already, also by
+/// another program. It is no reason to refuse it: sign is where that is decided.
+pub(crate) fn warnings(subject: &str) -> impl Iterator<Item = &'static str> {
+    let personal = find(subject).map(|_| SIGNED_PERSONAL);
+    personal.into_iter().chain(time_warning(subject))
+}
+
+/// What there is to say about a time in a UUID of the subject. For a release such a
+/// UUID does no harm, so this refuses nothing.
+pub(crate) fn time_warning(subject: &str) -> Option<&'static str> {
+    if uuid_versions(subject).any(|version| b"167".contains(&version)) {
+        Some(TIME_IN_UUID)
+    } else if uuid_versions(subject).any(|version| version == b'8') {
+        Some(MAYBE_TIME_IN_UUID)
+    } else {
+        None
+    }
+}
+
+/// The version, as a digit, of each UUID in the text that has the variant of
+/// [RFC 9562 section 4.1](https://www.rfc-editor.org/rfc/rfc9562.html#section-4.1).
+fn uuid_versions(text: &str) -> impl Iterator<Item = u8> + '_ {
+    let bytes = text.as_bytes();
+    let is_apart = |byte: &u8| !byte.is_ascii_alphanumeric();
+    bytes.windows(36).enumerate().filter_map(move |(at, found)| {
+        let is_whole = bytes[..at].last().is_none_or(is_apart)
+            && bytes.get(at + found.len()).is_none_or(is_apart);
+        let has_form = found.iter().enumerate().all(|(place, byte)| match place {
+            8 | 13 | 18 | 23 => *byte == b'-',
+            19 => b"89abAB".contains(byte),
+            _ => byte.is_ascii_hexdigit(),
+        });
+        (is_whole && has_form).then(|| found[14])
+    })
+}
+
 /// Refuses a subject that looks personal. The message does not repeat it: messages
 /// end up in logs.
 pub(crate) fn check(subject: &str, is_allowed: bool) -> Result<(), Failure> {
@@ -286,6 +334,45 @@ mod tests {
             "",
         ] {
             assert_eq!(find(subject), None, "{subject}");
+        }
+    }
+
+    #[test]
+    fn a_time_in_a_uuid_is_told() {
+        for (subject, warning) in [
+            // The examples of RFC 9562, appendix A and B.
+            ("urn:uuid:C232AB00-9414-11EC-B3C8-9F6BDECED846", Some(TIME_IN_UUID)),
+            ("urn:uuid:1EC9414C-232A-6B00-B3C8-9F6BDECED846", Some(TIME_IN_UUID)),
+            ("urn:uuid:017F22E2-79B0-7CC3-98C4-DC0C0C07398F", Some(TIME_IN_UUID)),
+            ("urn:uuid:2489E9AD-2EE2-8E00-8EC9-32D5F69181C0", Some(MAYBE_TIME_IN_UUID)),
+            ("urn:uuid:919108f7-52d1-4320-9bac-f847db4148a8", None),
+            ("urn:uuid:2ed6657d-e927-568b-95e1-2665a8aea6a2", None),
+            ("urn:uuid:5df41881-3aed-3515-88a7-2f4a814cf09e", None),
+            // Alone, in the middle, with each variant, and after one that is random.
+            ("017f22e2-79b0-7cc3-88c4-dc0c0c07398f", Some(TIME_IN_UUID)),
+            ("https://example.org/017f22e2-79b0-7cc3-a8c4-dc0c0c07398f/1", Some(TIME_IN_UUID)),
+            ("é017f22e2-79b0-7cc3-b8c4-dc0c0c07398fé", Some(TIME_IN_UUID)),
+            (
+                "919108f7-52d1-4320-9bac-f847db4148a8/017f22e2-79b0-7cc3-98c4-dc0c0c07398f",
+                Some(TIME_IN_UUID),
+            ),
+            (
+                "2489e9ad-2ee2-8e00-8ec9-32d5f69181c0/017f22e2-79b0-7cc3-98c4-dc0c0c07398f",
+                Some(TIME_IN_UUID),
+            ),
+            // Another variant, a part of something longer, and no UUID.
+            ("urn:uuid:017f22e2-79b0-7cc3-c8c4-dc0c0c07398f", None),
+            ("urn:uuid:017f22e2-79b0-7cc3-78c4-dc0c0c07398f", None),
+            ("a017f22e2-79b0-7cc3-98c4-dc0c0c07398f", None),
+            ("017f22e2-79b0-7cc3-98c4-dc0c0c07398fa", None),
+            ("017f22e2-79b0-7cc3-98c4-dc0c0c07398", None),
+            ("017f22e2-79b0-7cc3-98c4-dc0c0c07398g", None),
+            ("017f22e2:79b0-7cc3-98c4-dc0c0c07398f", None),
+            ("017f22e2-79b0-7cc3-98c4:dc0c0c07398f", None),
+            ("urn:example:release:2.1", None),
+            ("", None),
+        ] {
+            assert_eq!(time_warning(subject), warning, "{subject}");
         }
     }
 

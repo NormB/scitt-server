@@ -145,6 +145,8 @@ name. Therefore:
 
 - Give the agent a key and an issuer name of its own.
 - `--allow-subject` says how a subject has to begin. End it with a separator.
+- If the subject has a UUID that tells when it was made, the result says so in `warnings`.
+  The entry is there by then, so tell the agent to take random ones, of version 4.
 - `--max-entries` is the most statements of one run, 10 without the option. A new start
   begins at 0, and a program can start the server again.
 - The same subject and digest are sent once in a run. A second call gets the name of the

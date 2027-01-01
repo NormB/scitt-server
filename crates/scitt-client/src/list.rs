@@ -272,6 +272,7 @@ fn sign(options: &Sign) -> Result<Members, Failure> {
         .draft(&options.issuer, &options.series, options.number, now())
         .map_err(|error| Failure::input("the statement", error))?;
     let mut warnings = key_warnings(key.public_key());
+    warnings.extend(subject::time_warning(&options.series));
     let certificates = options.certificates.as_deref();
     let draft =
         commands::named(draft, key.public_key(), certificates, &options.issuer, &mut warnings)?;

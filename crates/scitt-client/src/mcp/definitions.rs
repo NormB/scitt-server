@@ -248,7 +248,8 @@ fn register() -> Value {
                     "minLength": 1,
                     "maxLength": 256,
                     "description": "What the statement is about, for example \
-                        urn:example:release:2.1. Printable ASCII. Public for ever.",
+                        urn:example:release:2.1. Printable ASCII. Public for ever. Take a UUID of \
+                        version 4: those of versions 1, 6, 7 and 8 can tell when they were made.",
                 },
                 "file": text("The file that the statement is about: a path below a directory \
                     that the server was started with."),

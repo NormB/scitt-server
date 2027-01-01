@@ -388,6 +388,12 @@ fn a_list_is_signed_as_it_is_or_not_at_all() {
     let personal = ["--series", "tel:+15550100199", "--number", "1", "--out", "nine"];
     let named = ["list", "sign", "--key", "key", "--issuer", "i", "--list", "list"];
     assert_eq!(error(&place.run(&[&named[..], &personal].concat())), (3, "personal-subject"));
+    // CLI-179: a time in the name of the series.
+    assert_eq!(json["warnings"], json!([]));
+    let series = "urn:uuid:017f22e2-79b0-7cc3-98c4-dc0c0c07398f";
+    let timed = ["--series", series, "--number", "1", "--out", "timed"];
+    let warnings = &place.ok(&[&named[..], &timed].concat())["warnings"];
+    assert_eq!(warnings.as_array().map(Vec::len), Some(1), "{warnings}");
     for number in ["0", "-1", "9223372036854775808"] {
         let rest = ["--series", "s", "--number", number, "--out", "nine"];
         let status = place.output(&[&named[..], &rest].concat()).status;

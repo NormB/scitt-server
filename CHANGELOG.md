@@ -9,6 +9,22 @@ an older, shorter form.
 
 ## [Unreleased]
 
+## [scitt-client 0.5.1] - 2027-01-01
+
+### Changed
+
+- **`scitt-client`: `sign` and `list sign` warn of a UUID that tells when it was made.**
+  - Was: Such a UUID was signed without a word. For a call it says when that began.
+  - Effect: `warnings` has a text for versions 1, 6, 7 and 8. The statement is signed, and the exit status stays.
+  - Do: Take a UUID of version 4 for a call. For a release any version is fine.
+  - Limit: Only UUIDs with hyphens are found, and no other form of a time.
+- **`scitt-client`: `register` warns of a subject that looks personal or holds a time.**
+  - Was: Only `sign` looked at it, and other programs sign statements too.
+  - Effect: `warnings` has a text for each. The statement is sent, and the exit status stays.
+  - Do: Look at the first one before you register many: an entry is for ever.
+- **`scitt-client`: the tool of `mcp` that registers has `warnings` in its result.**
+  - Effect: It has the same text, and the tool tells the agent beforehand which UUID to take.
+
 ## [scitt-server 0.5.0] - 2027-01-01
 
 ### Changed
