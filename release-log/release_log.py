@@ -47,7 +47,7 @@ PROGRAMS = {
     }),
 }
 SUMS, RECEIPT, CHECKPOINT = "SHA256SUMS", "SHA256SUMS.scitt", "release-log.checkpoint"
-ENVIRONMENT, SECRET = "release-log", "RELEASE_LOG_KEYS"
+ENVIRONMENT, SETTING = "release-log", "RELEASE_LOG_KEYS"
 PRIVATE = ["issuer-key.pem", "receipt-key.pem", "checkpoint-key.pem"]
 PUBLIC = ["issuer-public-key.pem", "receipt-public-key.pem", "checkpoint-public-keys.txt"]
 KNOWN = 20  # how many checkpoints of published releases are compared, and of drafts
@@ -134,10 +134,17 @@ class GitHub:
             raise Refused(f"gh api {words[-1]}: {done.stderr.decode(errors='replace').strip()}")
         return done.stdout
 
+    def pages(self, what):
+        """Each page of a list. gh writes one after the other, and some versions join lists to one."""
+        text, at, decoder = self.api("--paginate", f"repos/{self.repo}/{what}?per_page=100").decode(), 0, json.JSONDecoder()
+        while text[at:].strip():
+            page, length = decoder.raw_decode(text[at:].lstrip())
+            at = len(text) - len(text[at:].lstrip()) + length
+            yield page
+
     def releases(self):
         """All releases, with drafts: the token of a job that may write sees them."""
-        pages = json.loads(self.api("--paginate", "--slurp", f"repos/{self.repo}/releases?per_page=100"))
-        return [release for page in pages for release in page]
+        return [release for page in self.pages("releases") for release in page]
 
     def release(self, tag):
         found = [release for release in self.releases() if release["tag_name"] == tag]
@@ -216,7 +223,7 @@ class Log:
                 (work / "keys" / name).chmod(0o600)
         except (ValueError, KeyError, TypeError) as error:
             # Without its text: that could have a part of the secret.
-            raise Refused(f"the secret {SECRET} is empty or not what `release_log.py new` made ({type(error).__name__}). "
+            raise Refused(f"the secret {SETTING} is empty or not what `release_log.py new` made ({type(error).__name__}). "
                           f"Does the job have `environment: {ENVIRONMENT}`, and may this tag use it?") from None
         self.subject = self.about["subjects"] + urllib.parse.quote(tag, safe="/")
         self.state = work / "state"
@@ -365,7 +372,7 @@ class Log:
         files = self.work / "files"
         files.mkdir()
         assets = {asset["name"]: asset for asset in release["assets"]}
-        if release["immutable"] and not {SUMS, RECEIPT, CHECKPOINT} <= set(assets):
+        if release.get("immutable") and not {SUMS, RECEIPT, CHECKPOINT} <= set(assets):
             raise Refused(f"the release {self.tag} is published and immutable, so no file can be added, and nothing was "
                           "registered. Register the next one while it is a draft: "
                           "https://scitt-server.com/docs/release-log/#if-a-workflow-of-yours-makes-the-release")
@@ -408,6 +415,7 @@ class Log:
         if missing:
             self.github.upload(self.tag, missing)
         print("the release has " + ", ".join((SUMS, RECEIPT, CHECKPOINT)))
+        print(f"what your users give to --subject: {self.subject}")
 
 
 def make(repo, home, branch, bin_dir):
@@ -450,8 +458,7 @@ def set_up(github, home, branch, tags):
     """The settings of the repository. Each step can be there already from a run that stopped.
     The keys go into the environment only when nothing but the tags can use it."""
     base = f"repos/{github.repo}"
-    environments = json.loads(github.api("--paginate", "--slurp", f"{base}/environments?per_page=100"))
-    there = [one for page in environments for one in page["environments"] if one["name"] == ENVIRONMENT]
+    there = [one for page in github.pages("environments") for one in page["environments"] if one["name"] == ENVIRONMENT]
     if not there or not (there[0]["deployment_branch_policy"] or {}).get("custom_branch_policies"):
         github.api("--method", "PUT", f"{base}/environments/{ENVIRONMENT}",
                    data={"deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True}})
@@ -470,14 +477,13 @@ def set_up(github, home, branch, tags):
     if (found := who()) != wanted:
         raise Refused(f"the environment {ENVIRONMENT} has to be for {sorted(wanted)}, and is for {sorted(found)}. No key was "
                       "given away. Change that in the settings of the repository, or name other tags")
-    must("the secret was not set", "gh", "secret", "set", SECRET, "--env", ENVIRONMENT, "--repo", github.repo,
+    must("the secret was not set", "gh", "secret", "set", SETTING, "--env", ENVIRONMENT, "--repo", github.repo,
          input=(home / "secret.json").read_text(), env=github.env)
     status, text = git(home / "branch", "push", "--quiet", github.remote, f"{branch}:refs/heads/{branch}", env=github.git_env)
     if status:
         raise Refused(f"the branch was not pushed:\n{text}")
     name = f"The log in {branch}"
-    if name not in [one["name"] for page in json.loads(github.api("--paginate", "--slurp", f"{base}/rulesets?per_page=100"))
-                    for one in page]:
+    if name not in [one["name"] for page in github.pages("rulesets") for one in page]:
         github.api("--method", "POST", f"{base}/rulesets", data={
             "name": name, "target": "branch", "enforcement": "active",
             "conditions": {"ref_name": {"include": [f"refs/heads/{branch}"], "exclude": []}},
@@ -491,7 +497,7 @@ def new(arguments):
     if not arguments.files_only:
         print(f"This changes {arguments.repo} at GitHub:\n"
               f"  - a branch {arguments.branch} with the log, and a rule that nobody may delete it or push it by force\n"
-              f"  - an environment {ENVIRONMENT} with the secret {SECRET}, for the tags {' '.join(arguments.tags)} alone")
+              f"  - an environment {ENVIRONMENT} with the secret {SETTING}, for the tags {' '.join(arguments.tags)} alone")
         if input("Go on? [yes/no] ").strip() != "yes":
             raise Refused("nothing was done")
     if not home.exists():
@@ -503,7 +509,7 @@ def new(arguments):
         set_up(GitHub(arguments.repo, token), home, arguments.branch, arguments.tags)
     print(f"Done. In {home}:\n"
           "  operator-key.pem   take it off this machine, and keep it: it alone can change who may register\n"
-          f"  secret.json        the value of {SECRET}. Keep a copy offline: without it the log ends\n"
+          f"  secret.json        the value of {SETTING}. Keep a copy offline: without it the log ends\n"
           "  public-keys        for your users: put them into your repository and on your website")
 
 

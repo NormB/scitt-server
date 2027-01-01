@@ -269,10 +269,15 @@ fn verified_needs_the_issuer_and_the_service() {
         out
     };
     is(&session.verdict(tool, with("file", "other".into())), "not-verified", "file-digest");
-    assert!(found["not_proven"].as_array().is_some_and(|all| all.contains(&json!("subject"))));
+    assert!(
+        found["not_proven"].as_array().is_some_and(|all| all.contains(&json!("wanted-subject")))
+    );
+    let text = |found: &Value| found["explanation"].as_str().unwrap_or_default().to_owned();
+    assert!(text(&found).contains("NO subject was given"), "{found}");
     let found = session.good(tool, with("subject", "urn:example:1".into()));
+    assert!(!text(&found).contains("NO subject"), "{found}");
     is(&words(&found), "verified", "all-checks-passed");
-    assert!(found["proven"].as_array().is_some_and(|all| all.contains(&json!("subject"))));
+    assert!(found["proven"].as_array().is_some_and(|all| all.contains(&json!("wanted-subject"))));
     is(&session.verdict(tool, with("subject", "urn:example:2".into())), "not-verified", "subject");
     let found = session.good(tool, with("receipts", json!([])));
     is(&words(&found), "could-not-check", "no-receipt");

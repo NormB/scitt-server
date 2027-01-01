@@ -483,9 +483,12 @@ impl Server {
         };
         if verdict == Verdict::Verified {
             text.push_str(what_was_compared(kind));
-            if about.subject.is_some() {
-                text.push_str(" Its subject is the one that you gave.");
-            }
+            text.push_str(if about.subject.is_some() {
+                " Its subject is the one that you gave."
+            } else {
+                " NO subject was given to compare: look at the one that it names, because a \
+                 statement about an older version passes too."
+            });
             if matches!(issuer, Issuer::Roots(..)) {
                 text.push_str(" Whether a certificate of the issuer was revoked was not checked.");
             }

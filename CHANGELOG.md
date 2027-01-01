@@ -15,11 +15,10 @@ an older, shorter form.
   - Effect: The log is a branch of your repository. Each release gets a signed list with its receipt, which users check offline.
   - Do: Run `release_log.py new` once, and add a job.
   - Limit: Until somebody from outside follows the log, it is your own word. Witnesses cannot sign it yet.
-  - Docs: [A log for your releases](https://scitt-server.com/docs/release-log/)
 - **`scitt-client`: `verify --subject` compares what a statement is about.**
   - Was: A statement about an older release passed every check, and only a person could see it in the output.
-  - Effect: Another subject ends with status 4 and `subject`. Without the option `not_proven` says that none was compared.
-  - Do: Give the name and version that you wanted. A script that compares the whole list `not_proven` sees a new word.
+  - Effect: Another subject ends with status 4 and `subject`. Without the option, `not_proven` and the first line of `--text` say so.
+  - Do: Give the name and version that you wanted. A script that compares all of `not_proven` sees the new word `wanted-subject`.
   - Docs: [The JSON and the exit statuses](crates/scitt-client/README.md#output-and-exit-status)
 
 ## [scitt-client 0.6.0] - 2027-01-01

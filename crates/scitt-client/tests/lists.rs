@@ -78,7 +78,9 @@ fn each_file_of_a_list_is_checked_alone() {
         assert_eq!((&list["series"], &list["number"]), (&json!("urn:example:calls"), &json!(7)));
         assert_eq!((&list["name"], &list["line"]), (&json!(name), &json!(at + 1)));
         assert_eq!((&list["lines"], &list["closed_at"]), (&json!(3), &ended.json["issued_at"]));
-        assert!(text.starts_with("Signed, registered and not changed.\n"), "{text}");
+        let first =
+            "Signed, registered and not changed. The subject was NOT compared: none was given.";
+        assert_eq!(text.lines().next(), Some(first), "{text}");
         let line = format!("\nlist: number 7 of urn:example:calls, line {} of 3\n", at + 1);
         assert!(text.contains(&line), "{text}");
 

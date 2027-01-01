@@ -151,7 +151,7 @@ class Releases(unittest.TestCase):
     def test_releases_one_after_the_other(self):
         first, second = self.release("v1", app="one"), self.release("a b/v2+ö", app="two", other="three")
         self.add("v1")
-        self.add("a b/v2+ö")
+        self.assertIn("--subject: https://github.com/someone/app/releases/tag/a%20b/v2%2B%C3%B6", self.add("a b/v2+ö"))
         self.assertEqual(self.entries(), 4)
         for directory in (first, second):
             self.assertTrue(self.checked(directory))
@@ -325,10 +325,10 @@ class Releases(unittest.TestCase):
                 answer = {"deployment_branch_policy": policy_of()}
             elif "/environments?" in path:
                 found = {"name": "release-log", "deployment_branch_policy": policy_of()}
-                answer = [{"environments": [found] if kept["policy"] else []}]
+                answer = {"environments": [found] if kept["policy"] else []}
             elif "rulesets?" in path:
-                answer = [[]]
-            return json.dumps(answer)
+                answer = []
+            return json.dumps(answer).encode()
 
         github.api = api
         return github
@@ -404,6 +404,11 @@ class Releases(unittest.TestCase):
         (self.root / "releases/immutable1").rename(self.root / "releases/v1")  # as it was as a draft
         self.add("v1")
         self.assertEqual(self.entries(), 3)
+
+    def test_the_pages_of_a_list(self):
+        for text, pages in [(b"", []), (b"[]", [[]]), (b"[1,2]\n[3]\n", [[1, 2], [3]]), (b'{"a":[1]}{"a":[2]}', [{"a": [1]}, {"a": [2]}])]:
+            self.github.api = lambda *_, text=text: text
+            self.assertEqual(list(self.github.pages("releases")), pages)
 
     def test_no_right_to_push(self):
         self.release("v1", app="one")

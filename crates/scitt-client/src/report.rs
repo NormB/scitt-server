@@ -451,6 +451,9 @@ fn verdict(proven: &[Value], not_proven: &[Value]) -> String {
         line.push_str(given);
         line.push_str(" was given.");
     }
+    if has(not_proven, "wanted-subject") {
+        line.push_str(" The subject was NOT compared: none was given.");
+    }
     line
 }
 

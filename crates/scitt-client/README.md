@@ -68,7 +68,7 @@ The last command says what is proven and what is not:
 
 ```json
 {
-  "proven": ["issuer-signature", "subject", "file", "registered"],
+  "proven": ["issuer-signature", "wanted-subject", "file", "registered"],
   "not_proven": [
     "issuer-identity", "truth", "service-identity", "time", "position", "one-log", "newest",
     "key-state"

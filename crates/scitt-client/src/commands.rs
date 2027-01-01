@@ -1345,9 +1345,9 @@ fn check_statement(
             let message = format!("the statement {found}, and not about {given:?}");
             return Err(Failure::new(Exit::Check, "subject", message));
         }
-        claims.proven("subject", "The subject of the statement is the one that you gave.");
+        claims.proven("wanted-subject", "The subject of the statement is the one that you gave.");
     } else {
-        claims.not_proven("subject", "No subject was given, so none was compared.");
+        claims.not_proven("wanted-subject", "No subject was given, so none was compared.");
     }
     if let Some(proof) = question.listed {
         out.insert("list".to_owned(), check_listed(question, proof, signed, claims)?);

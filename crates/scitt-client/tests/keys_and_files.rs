@@ -284,7 +284,7 @@ fn verify_says_what_is_proven_and_what_is_not() {
 
     let json = place.ok(&VERIFY);
     assert_eq!(words(&json, "proven"), ["issuer-signature"]);
-    let not_proven = ["issuer-identity", "truth", "subject", "file", "registered"];
+    let not_proven = ["issuer-identity", "truth", "wanted-subject", "file", "registered"];
     assert_eq!(words(&json, "not_proven"), not_proven);
 
     let receipt = ["--receipt", "receipt", "--service-key", "service.pem"];
@@ -294,7 +294,7 @@ fn verify_says_what_is_proven_and_what_is_not() {
     let not_proven = [
         "issuer-identity",
         "truth",
-        "subject",
+        "wanted-subject",
         "service-identity",
         "time",
         "position",
@@ -313,8 +313,8 @@ fn verify_says_what_is_proven_and_what_is_not() {
 fn verify_compares_the_subject() {
     let place = Place::with_statement();
     let json = place.ok(&verify(&["--subject", "urn:example:1", "--file", "file"]));
-    assert_eq!(words(&json, "proven"), ["issuer-signature", "subject", "file"]);
-    assert!(!words(&json, "not_proven").contains(&"subject".to_owned()), "{json}");
+    assert_eq!(words(&json, "proven"), ["issuer-signature", "wanted-subject", "file"]);
+    assert!(!words(&json, "not_proven").contains(&"wanted-subject".to_owned()), "{json}");
 
     // No beginning, no pattern, no other case, and the file is not looked at any more.
     for given in
