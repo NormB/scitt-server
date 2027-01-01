@@ -42,7 +42,9 @@ a log can announce for later. Whoever has a copy keeps it in any case.
 
 `scitt-client` 0.2 signs any subject that you give it. From 0.3 on, `sign` refuses one
 that looks like a telephone number, an email address or a SIP address, unless you allow
-it. It cannot find a name.
+it. It cannot find a name. From 0.5.1 on, `sign` also warns of a UUID with a time in it,
+and signs all the same. `register` warns of both then, also if another program signed the
+statement.
 
 **The entry has a time of its own,** which you cannot leave out. Even with a random
 subject and digest it says that something happened at about that time. If that is too
