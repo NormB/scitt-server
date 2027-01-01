@@ -81,6 +81,11 @@ VERSIONED = re.compile(
 EXPIRES = re.compile(r"^Expires: (\S+)$", re.M)
 
 
+# The action in release-log/. A page names it by a commit: a branch or a tag can change, and
+# the keys of a reader would go to whatever it is then.
+ACTION = re.compile(r"scitt-server/(?:release-log@([^\s`]*)|([^/\s]*)/release-log/release_log\.py)")
+
+
 def page_link(target, directory):
     """A link of a document in `directory`, as the site needs it."""
     path, _, fragment = target.partition("#")
@@ -262,6 +267,10 @@ def check(out, today, versions):
     for name, text in sorted(texts.items()):
         if m := ADDRESS.search(UNTOUCHED.sub("", text)):
             yield f"{name} has {m[0]!r} outside the email_off marks"
+        for m in ACTION.finditer(re.sub(r"<[^>]*>", "", text)):
+            commit = m[1] or m[2] or ""
+            if not re.fullmatch(r"[0-9a-f]{40}", commit):
+                yield f"{name} names the action of release-log/ by {commit!r}, and not by a commit"
         # The changelog, the design and the page on the upgrade name older ones.
         old = name in ("docs/changelog/index.html", "docs/upgrade/index.html")
         if name.startswith("docs/") and not old or name == "index.html":

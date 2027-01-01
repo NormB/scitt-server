@@ -279,6 +279,14 @@ class Check(unittest.TestCase):
                 self.write("docs/index.html", text.format("0.1.0-alpha.2"))
                 self.assertEqual(len(self.problems()), 1)
 
+    def test_the_action_is_named_by_a_commit(self):
+        for action in ("<span>NormB/scitt-server</span>/release-log@{}", "https://x.example/NormB/scitt-server/{}/release-log/release_log.py"):
+            self.write("docs/index.html", f"<p>{action.format('0123456789' * 4)} it</p>")
+            self.assertEqual(self.problems(), [])
+            for other in ("COMMIT", "main", "v1", "0123456"):
+                self.write("docs/index.html", f"<p>{action.format(other)} it</p>")
+                self.assertEqual(len(self.problems()), 1, other)
+
     def test_style_sheet_from_another_site(self):
         self.write("index.html", "", '<link rel="stylesheet" href="https://example.com/a.css">')
         self.assertTrue(any("another site" in p for p in self.problems()))
