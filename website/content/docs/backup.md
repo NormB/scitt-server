@@ -28,6 +28,26 @@ ok: https://localhost:8443, 5 entries
 ```
 
 `--out` is a new directory each time. Move it to another machine.
+
+### Keep the last copies {#keep-the-last-copies}
+
+From version 0.5 on, `--keep` names each copy by its time, checks it as `verify` does, and then deletes
+older ones, those with the fewest entries first:
+
+```sh
+scitt-server backup --data ./log --out ./backups --keep 7
+```
+
+```text
+copied to ./backups/log-<time>; the private keys are not in the copy
+```
+
+It deletes a copy only if it made it with `--keep`, if there is no other file in it, and if the new one has all
+its entries. So when entries are lost, the copies that still have them stay, and it says `LEFT ALONE`. It does
+not compare the signatures of witnesses. The disk needs room for one copy more than you keep.
+
+Nobody else may be able to write in the directory of the copies: it refuses one that others can write to.
+
 [Run it under systemd](@/docs/systemd.md#back-it-up-every-night) has a timer that does this every
 night.
 
@@ -133,6 +153,7 @@ scitt-server verify --data ./restored --checkpoint kept.txt
 
 ```text
 scitt-server: the log has 5 entries, and a checkpoint that was given has 6: entries are lost
+What to do: https://scitt-server.com/docs/errors/
 ```
 
 **The way out is to get the lost entries back** from somebody who has them: the operator of a

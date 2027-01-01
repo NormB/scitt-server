@@ -37,7 +37,7 @@ A test runs the commands of this page on Ubuntu, in this order.
 ```
 
 ```text
-scitt-server 0.4.1
+scitt-server 0.5.0
 ```
 
 If you built it with cargo, copy it there first:
@@ -112,7 +112,7 @@ again when you let another issuer in.
 Save this as `/etc/systemd/system/scitt-server.service`, for example with
 `sudoedit /etc/systemd/system/scitt-server.service`. The archive that you
 [downloaded](@/docs/install.md#take-the-program) has the same file. If you still have it, this is
-enough: `sudo install -m 0644 scitt-server-0.4.1-*/systemd/scitt-server.service /etc/systemd/system/`.
+enough: `sudo install -m 0644 scitt-server-0.5.0-*/systemd/scitt-server.service /etc/systemd/system/`.
 If you used other directories, change them in these lines:
 
 | Line | What it says |
@@ -305,8 +305,8 @@ Description=Copy of the log of scitt-server
 Type=oneshot
 User=scitt
 UMask=0077
-ExecStart=/bin/sh -c 'exec /usr/local/bin/scitt-server backup \
-  --data /var/lib/scitt-server/log --out /var/lib/scitt-server/backup-$$(date +%%Y%%m%%d-%%H%%M%%S)'
+ExecStart=/usr/local/bin/scitt-server backup \
+  --data /var/lib/scitt-server/log --out /var/lib/scitt-server/backups --keep 7
 ```
 
 And this as `/etc/systemd/system/scitt-backup.timer`:
@@ -330,23 +330,21 @@ Start the timer, and make a first copy now:
 sudo systemctl daemon-reload
 sudo systemctl enable --quiet --now scitt-backup.timer
 sudo systemctl start scitt-backup.service
-sudo sh -c 'ls -d /var/lib/scitt-server/backup-*'
+sudo sh -c 'ls -d /var/lib/scitt-server/backups/log-*'
 ```
 
 ```text
-/var/lib/scitt-server/backup-<time>
+/var/lib/scitt-server/backups/log-<time>
 ```
 
-Each copy is a whole log on the same disk, and nothing deletes it. So move the copies to another machine:
+Each copy is a whole log. [Seven of them](@/docs/backup.md#keep-the-last-copies) stay on this disk, and the
+disk needs room for one more. If the disk breaks, all are gone. So copy them to another machine too:
 
 <!-- docs-test: skip it needs a second machine -->
 ```sh
-sudo sh -c 'cd /var/lib/scitt-server && tar -cf - backup-*' | ssh backup.example 'cat > scitt-backup.tar'
+sudo sh -c 'cd /var/lib/scitt-server && tar -cf - backups' | ssh backup.example 'cat > scitt-backup.tar'
 ssh backup.example 'tar -tf scitt-backup.tar' | head
 ```
-
-If the second command lists the copies, delete them here with
-`sudo sh -c 'rm -r /var/lib/scitt-server/backup-*'`.
 
 ## Put a backup back
 
@@ -356,7 +354,7 @@ newest copy and the keys in its place:
 ```sh
 sudo systemctl stop scitt-server
 sudo mv /var/lib/scitt-server/log /var/lib/scitt-server/broken
-sudo sh -c 'cp -a "$(ls -d /var/lib/scitt-server/backup-* | tail -n 1)" /var/lib/scitt-server/log'
+sudo sh -c 'cp -a "$(ls -d /var/lib/scitt-server/backups/log-* | tail -n 1)" /var/lib/scitt-server/log'
 sudo tar -C /var/lib/scitt-server/log -xpf key-backup.tar
 sudo chown -R scitt:scitt /var/lib/scitt-server/log
 sudo systemctl start scitt-server
@@ -407,7 +405,7 @@ GitHub tells you of a new one if you choose Watch, Custom, Releases at the
 <!-- docs-test: skip there is no newer version in the test -->
 ```sh
 sudo systemctl start scitt-backup.service
-sudo install scitt-server-0.4.1-*/scitt-server /usr/local/bin/
+sudo install scitt-server-0.5.0-*/scitt-server /usr/local/bin/
 sudo systemctl restart scitt-server
 ```
 

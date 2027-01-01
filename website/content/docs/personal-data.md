@@ -46,8 +46,7 @@ it. It cannot find a name.
 
 **The entry has a time of its own,** which you cannot leave out. Even with a random
 subject and digest it says that something happened at about that time. If that is too
-much, register later, or many records at once: one statement about a file with all their
-digests.
+much, register later, or many records at once: [one entry for a list of files](@/docs/lists.md).
 
 ## What the sources say
 

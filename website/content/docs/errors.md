@@ -108,11 +108,12 @@ makes the files, and [TLS](@/docs/tls.md) says how a real service gets them.
 scitt-server init --data ./cert-try --url https://localhost:9444 \
   --issuer https://issuer.example issuer.pem.pub >/dev/null 2>&1
 scitt-server serve --data ./cert-try --listen 127.0.0.1:9444 \
-  --tls-cert cert.pem --tls-key key.pem 2>&1 | tail -n 1
+  --tls-cert cert.pem --tls-key key.pem 2>&1 | tail -n 2
 ```
 
 ```text
 scitt-server: cert.pem: No such file or directory (os error 2)
+What to do: https://scitt-server.com/docs/errors/
 ```
 
 There is no such file in this directory, and the service ended. The files that `cert create` made are in
@@ -128,6 +129,7 @@ scitt-server serve --data ./lgo \
 
 ```text
 scitt-server: ./lgo: there is no log here
+What to do: https://scitt-server.com/docs/errors/
 ```
 
 The directory after `--data` is wrong, or you are in another directory than the one where you ran
@@ -143,6 +145,7 @@ scitt-server serve --data ./log \
 
 ```text
 scitt-server: ./log: another process uses this directory. If that is the service, stop it first
+What to do: https://scitt-server.com/docs/errors/
 ```
 
 The service runs already, perhaps in another terminal: `pgrep -a scitt-server` shows it. One log
@@ -161,6 +164,7 @@ scitt-server serve --data ./port-try \
 ```text
 …
 scitt-server: 127.0.0.1:8443: Address in use (os error <number>)
+What to do: https://scitt-server.com/docs/errors/
 ```
 
 Another program has port 8443. Stop it, or take another port for the service. The port is also in

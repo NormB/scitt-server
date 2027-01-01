@@ -7,8 +7,12 @@ weight = 40
 group = "how-to"
 +++
 
-**From 0.2, 0.3 or 0.4.0 to 0.4.1**, read this part only. It is enough to
+**From 0.2, 0.3 or 0.4 to 0.5.0**, read this part only. It is enough to
 [install the new program](@/docs/install.md) and to start the service again.
+
+**If the log has an entry from the future,** the service registers nothing after the update. Look before it: 0.4.1 says so
+in `scitt-server verify --data ./log`, in a line with `TIMES`. What to do is on the page about
+[the clock](@/docs/monitoring.md#the-clock).
 
 **If the file of `--tls-cert` has two certificates:** the service gives clients both from 0.4.1 on, not only the first.
 Before that, give the clients the authority of the ML-DSA certificate too.

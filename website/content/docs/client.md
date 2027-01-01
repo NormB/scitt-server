@@ -245,6 +245,7 @@ what you look for.
 | `--newest` | `4096` | How many entries to read, from the newest back. That is about 15 MB with ML-DSA-65 |
 | `--all` | Off | Read the whole log |
 | `--before` | None | Begin before the entry with this number, to go on after an earlier search |
+| `--since` | None | `next_since` of an earlier run, or 0. Read only the entries from there on, to see [what is new](#what-is-new). From version 0.5 on |
 | `--text` | Off | Print a few lines for people in place of JSON. A script should read the JSON |
 
 ```sh
@@ -259,6 +260,42 @@ scitt-client find --text --url https://localhost:8443 --ca tls/ca.pem --file rel
 An entry has to fit all options that you give. If nothing fits, the exit status is 10. The word is `no-match` if the
 whole log was read, and else `not-all-read`. **Neither proves that there is no such entry**: a service can leave
 entries out. To search often, or in a long log, [keep a copy](@/docs/copies.md).
+
+### What is new under your name {#what-is-new}
+
+Whoever has your key can sign in your name, and the log shows it. Look for that with a timer. The first run
+takes 0, and each later one `next_since` of the run before:
+
+```sh
+scitt-client find --url https://localhost:8443 --ca tls/ca.pem \
+  --issuer https://issuer.example --since 0 > seen.json
+jq '.matches | length > 0' seen.json
+```
+
+```text
+true
+```
+
+<!-- docs-test: exit 10 -->
+```sh
+scitt-client find --url https://localhost:8443 --ca tls/ca.pem \
+  --issuer https://issuer.example --since "$(jq -r .next_since seen.json)" 2>/dev/null | jq .error
+```
+
+```text
+"nothing-new"
+```
+
+- **0:** there are new entries. Did you make each of them? If not, [your key is not only yours](@/docs/keys.md#if-a-key-is-stolen).
+- **10, `nothing-new`:** keep the new `next_since` all the same.
+- **4, `older-log`:** the log has fewer entries than before. [Entries are lost](@/docs/errors.md#status-4), or it is
+  another log. With `other-log` it has as many, and they are not the same as before.
+
+`next_since` is the number of entries, a colon and the root of the log, which the next run compares. It moves on
+only when one run read and showed all new entries, so none is missed. With more than 20 that fit, give a higher
+`--limit`, or go on with `--before` and the same `--since`. After that, the number for the next run is
+`newest` of the first one. The root is compared with what the service says itself: that finds an older log that
+grew again, and no service that lies.
 
 ## scitt-client fetch-proof
 
@@ -299,7 +336,8 @@ prints what is proven and what is not.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--statement` | None | The statement. Needed unless the file of `--proof` has it |
+| `--statement` | Required without `--proof` or `--list-proof` | The statement |
+| `--list-proof` | None | The proof that the file is in a [list of files](@/docs/lists.md). The statement is in it |
 | `--issuer-key` | This or `--issuer-root` is needed | The public key of the issuer |
 | `--issuer-root` | None | The [certificate](@/docs/issuer-certificates.md) under which the one in the statement has to be, or several in one file |
 | `--issuer-purpose` | Code signing | Require a certificate for this purpose, an object identifier. Can be repeated: one is enough |
@@ -356,6 +394,68 @@ scitt-client attach --statement release.statement --receipt release.receipt \
 ```text
 "ok"
 ```
+
+## scitt-client list make
+
+Makes a list of files, each with its digest and a random number, for its owner only. The files are named after the
+options; the name in the list is the last part of what you write. [Many files in one entry](@/docs/lists.md) shows all commands
+`list` together. From version 0.5 on.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--files-from` | None | Read more names of files from here, one on each line. `-` is standard input |
+| `--keep-paths` | Off | Take the names with their directories. They get into the list and into each proof |
+| `--out` | Required | The file for the list. It is there when all of it is written, or not at all |
+
+## scitt-client list sign
+
+Signs a statement about a whole list. Nothing of a file or its name is in it.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--key` | This or `--signer-command` is needed | The file with the issuer's private key |
+| `--signer-command` | None | Get the signature from this program: for a [key in a device](@/docs/signers.md) |
+| `--public-key` | None | The public key of `--signer-command`. Every signature is checked with it |
+| `--signer-timeout` | `60` | The longest time for `--signer-command`, in seconds |
+| `--list` | Required | The list |
+| `--issuer` | Required | Who makes the statement, for example a URL of yours. Public for ever |
+| `--series` | Required | The name of the series, the same for all its lists. Public for ever |
+| `--number` | Required | The number of this list in the series, from 1 on. Never sign two lists with one. Public for ever |
+| `--allow-personal-subject` | Off | Take a series that looks like a telephone number, an email address or a SIP address |
+| `--certificates` | None | Your [certificate](@/docs/issuer-certificates.md) and those between it and the root, in one file. All are public for ever |
+| `--out` | Required | The file for the statement |
+
+## scitt-client list prove
+
+Writes the proof for one file of a list, named after the options. [`verify --list-proof`](#scitt-client-verify)
+checks it.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--list` | Required | The list |
+| `--statement` | Required | The statement about the list, with its receipts in it, as [`attach`](#scitt-client-attach) writes it |
+| `--out` | Required | The file for the proof. It has the name of the file in it |
+| `--names-from` | None | Read the name from here, one line, in place of the command line. `-` is standard input |
+
+## scitt-client list remove
+
+Removes files from a list, named after the options: all of them, or none if one is not there. The proofs of the
+others stay good. It prints how many lines it removed, and no name.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--list` | Required | The list. It is replaced in one step |
+| `--names-from` | None | Read more names from here, one on each line. `-` is standard input. Other users of the machine can see what is on the command line |
+
+## scitt-client list check
+
+Looks at the statements about the lists of one series, named after the options: whether one is missing between
+them, and whether two lists have one number. It checks no receipts.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--issuer-key` | Required | The public key of the issuer, or several in one file if it changed |
+| `--allow-classical-signatures` | Off | Let signatures count that are not [post-quantum](@/docs/post-quantum.md) |
 
 ## scitt-client inspect
 

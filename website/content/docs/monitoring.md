@@ -120,8 +120,11 @@ The service writes to standard error, which under systemd is the journal:
 | `READ-ONLY ended: ...` | The disk has room again, or the clock is right again |
 | `REFUSED: ...` | Statements in the name of an issuer of your policy were refused, how many and why. At most once a minute for each issuer and reason. Somebody else can have sent them |
 | `CLOCK: ...` | The newest entry is ahead of the clock: see [the clock](#the-clock). At the start and once a day |
-| `CLOCK TAKEN: ...` | Once, after an update from 0.4.0 or older: the time that is taken for right. Look whether it is |
+| `CLOCK TAKEN: ...` | The time that is taken for right, because the log had none to compare with: once after an update from 0.4.0 or older, and with `--allow-wrong-times` if the file `clock` is missing. Look whether it is right |
 | `CLOCK CONFIRMED: ...` | At a start with `--confirm-clock`. Leave it out at the next one |
+| `WRONG TIMES ALLOWED: ...` | At each start with `--allow-wrong-times`, and once a day, while an entry is more than an hour ahead of the clock |
+| `NOT NEEDED: --allow-wrong-times ...` | No entry is ahead of the clock. Take it out: with it the log goes on when the clock is wrong |
+| `NO EFFECT: --confirm-clock ...` | The newest entry is ahead of the clock, and this option does not help: see [the clock](#the-clock) |
 | `NOT NEEDED: --confirm-clock ...` | It is still in the command. Take it out: with it every start takes the clock for right |
 | `KEY WITHOUT A CERTIFICATE: ...`, `CERTIFICATE WITHOUT A KEY: ...` | One is not used, because the other is missing in its file |
 | `INSECURE: plain HTTP on ...` | At every start with `--insecure-plain-http-on-network` |
@@ -156,8 +159,17 @@ last good time that it knows. It gives receipts all the same, and the journal ha
   that out afterwards. If the clock was more than 31 days behind for a time, the right one needs it too.
 
 An error of less than 31 days is not found, nor are several such steps. Use a time service such as `chrony` or `systemd-timesyncd`, and watch
-`scitt_clock_behind_seconds`. If the log has entries from the future already, `verify` counts them. **From version 0.5.0
-on such a log registers only with an option that says so.**
+`scitt_clock_behind_seconds`.
+
+**An entry from the future.** If the newest entry is more than an hour ahead of the clock, nothing new is taken either.
+`scitt-server verify` counts such entries in a line with `TIMES`. Look at the clock first:
+
+- **The clock is wrong now.** Put it right. The service goes on by itself.
+- **The entry is wrong:** the clock was wrong when it was made. No command takes it out. If it is only some days ahead,
+  you can wait: the service goes on when the clock has passed it. Else make a new log with `scitt-server init`, in a new
+  directory and with another name. If you must go
+  on with this one, start it each time with `--allow-wrong-times`: every new entry gets the wrong time of that one
+  until the clock has passed it.
 
 ## Is it up?
 

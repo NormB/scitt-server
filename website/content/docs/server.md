@@ -12,6 +12,7 @@ Look here for an option of `scitt-server` or an exit status. To learn it,
 
 | You want to | Command |
 |---|---|
+| Try it with one command | [`try`](#scitt-server-try) |
 | Make a log | [`init`](#scitt-server-init), and [`cert create`](#scitt-server-cert-create) for a certificate to try it |
 | Run the service | [`serve`](#scitt-server-serve) |
 | Check the log | [`verify`](#scitt-server-verify) |
@@ -27,6 +28,64 @@ decides who may register is the [policy](@/docs/policy.md) in the log.
 
 The examples go on from [your first statement](@/docs/first-statement.md): the service runs. A test runs
 them, and compares the tables with `scitt-server <command> --help`.
+
+## scitt-server try
+
+Makes a key, a certificate and a log in a new or empty directory, runs the log, and says what to type next.
+Started again, it goes on with the same log, also after weeks: it takes the clock for right, and makes new
+certificates at each start. From version 0.5 on.
+
+**It is for this machine only,** and never becomes a real log: every key is in that one directory, also the
+[operator key](@/docs/keys.md), which belongs elsewhere. The name of the log begins with
+`urn:scitt-server:try:`, so each receipt says what it is, and `scitt-client` says that it proves nothing to
+others. Whoever forwards the port to a network can still show the log to others.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--port` | `8443` | The port on this machine, for a new directory. It is in the address of the log and stays |
+
+<!-- docs-test: background starts it again -->
+```sh
+scitt-server try ./try --port 9443
+```
+
+```text
+…
+listening on 127.0.0.1:9443, https
+
+A LOG TO TRY, on this machine only. Its receipts are worth nothing to others.
+
+  name of the log    urn:scitt-server:try:<uuid>
+  address            https://localhost:9443
+  files              ./try: keys, certificate, log. Delete it when you are done.
+
+In a second terminal, in this directory, with scitt-client:
+
+  1. Sign a file:
+     echo hello > hello.txt
+     scitt-client sign --key ./try/issuer.pem --issuer https://issuer.example \
+       --subject urn:example:hello --out hello.statement hello.txt
+…
+```
+
+The three steps that it says, and what the last one answers:
+
+```sh
+echo hello > hello.txt
+scitt-client sign --key ./try/issuer.pem --issuer https://issuer.example \
+  --subject urn:example:hello --out hello.statement hello.txt >/dev/null
+scitt-client register --text --url https://localhost:9443 --ca ./try/tls/ca.pem \
+  --service-key ./try/log/receipt-public-key.pem \
+  --out hello.receipt hello.statement >/dev/null
+scitt-client verify --text --statement hello.statement --file hello.txt \
+  --issuer-key ./try/issuer.pem.pub --receipt hello.receipt \
+  --service-key ./try/log/receipt-public-key.pem
+```
+
+```text
+Signed, registered and not changed. By a log to try: this proves nothing to others.
+…
+```
 
 ## scitt-server init
 
@@ -87,6 +146,7 @@ again.
 | `--max-waiting` | `4096` | The most requests at a time that use the log or wait for it. More get the status 503 |
 | `--check-all` | Off | Compare every entry before the start, and not only the newest 65,536. Without it the older ones follow while the service runs |
 | `--confirm-clock` | Off | Take the clock of this machine for right, after you have looked at it. Needed once if the service was off for more than 31 days: see [the clock](@/docs/monitoring.md#the-clock) |
+| `--allow-wrong-times` | Off | Register although the newest entry is more than an hour ahead of the clock. New entries get its wrong time: see [the clock](@/docs/monitoring.md#the-clock) |
 | `--witness-ca` | The authorities of the system | Trust only the certificate authorities in this PEM file when a witness is asked |
 | `--allow-classical-tls-to-witnesses` | Off | Ask witnesses without ML-KEM too, and over TLS 1.2 |
 | `--require-post-quantum-certificate-of-witnesses` | Off | Send something only to witnesses that have a [certificate](@/docs/tls.md#two-certificates) with ML-DSA |
@@ -132,7 +192,8 @@ keys.
 | Option | Default | Meaning |
 |---|---|---|
 | `--data` | Required | The directory of the log |
-| `--out` | Required | The directory of the copy. It must be empty or not exist |
+| `--out` | Required | The directory of the copy. It must be empty or not exist. With `--keep` it is the directory for all copies, and each gets a name by its time |
+| `--keep` | None | Check the new copy, and then delete those with the fewest entries, so that this many are there. From version 0.5 on |
 
 ```sh
 scitt-server backup --data ./log --out ./second-copy
@@ -141,6 +202,8 @@ scitt-server backup --data ./log --out ./second-copy
 ```text
 copied to ./second-copy; the private keys are not in the copy
 ```
+
+`--keep` deletes [only what it made](@/docs/backup.md#keep-the-last-copies).
 
 ## scitt-server follow
 
@@ -242,6 +305,7 @@ Logs a signed policy. The service must be stopped.
 | `--require-post-quantum-certificate-of-witnesses` | Off | Send something only to witnesses that have a [certificate](@/docs/tls.md#two-certificates) with ML-DSA |
 | `--allow-http-to-witnesses` | Off | Ask witnesses that have an `http` URL with a loopback address too |
 | `--witness-monitoring` | The address in the policy | A URL of a witness in the policy, and the one where it shows the checkpoints that it signed. Can be repeated |
+| `--allow-wrong-times` | Off | Log the change although the newest entry is more than an hour ahead of the clock: see [the clock](@/docs/monitoring.md#the-clock) |
 
 ## scitt-server policy operator-keys
 
@@ -302,6 +366,7 @@ start on. Nothing is written if a private key is missing.
 | `--require-post-quantum-certificate-of-witnesses` | Off | Send something only to witnesses that have a [certificate](@/docs/tls.md#two-certificates) with ML-DSA |
 | `--allow-http-to-witnesses` | Off | Ask witnesses that have an `http` URL with a loopback address too |
 | `--witness-monitoring` | The address in the policy | A URL of a witness in the policy, and the one where it shows the checkpoints that it signed. Can be repeated |
+| `--allow-wrong-times` | Off | Log the change although the newest entry is more than an hour ahead of the clock: see [the clock](@/docs/monitoring.md#the-clock) |
 
 ## scitt-server override next
 
@@ -341,6 +406,7 @@ Logs a signed override, and starts a new anchor file. The service must be stoppe
 | `--require-post-quantum-certificate-of-witnesses` | Off | Send something only to witnesses that have a [certificate](@/docs/tls.md#two-certificates) with ML-DSA |
 | `--allow-http-to-witnesses` | Off | Ask witnesses that have an `http` URL with a loopback address too |
 | `--witness-monitoring` | The address in the policy | A URL of a witness in the policy, and the one where it shows the checkpoints that it signed. Can be repeated |
+| `--allow-wrong-times` | Off | Log the change although the newest entry is more than an hour ahead of the clock: see [the clock](@/docs/monitoring.md#the-clock) |
 
 ## scitt-server witness init
 

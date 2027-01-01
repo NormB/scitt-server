@@ -1,7 +1,7 @@
 +++
 title = "Captures and vCons"
 description = "Show later that a capture file or a vCon is unchanged: sign it, register it, check it without a network, and check the receipts that sipnab keeps."
-weight = 17
+weight = 16
 
 [extra]
 group = "how-to"
@@ -123,6 +123,7 @@ sipnab signed something.
 
 ## Next
 
+- [Many files in one entry](@/docs/lists.md): for more than a few calls a day.
 - [One file with its receipts](@/docs/receipts.md): hand out one file in place of two.
 - [Prove it with witnesses](@/docs/proofs.md): that the log shows everybody the same.
 - [Personal data and the law](@/docs/personal-data.md): what must not go into a log.
