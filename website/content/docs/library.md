@@ -24,7 +24,7 @@ version. The feature `ccf` is an exception, because a draft without an assigned 
 ```toml
 [dependencies]
 scitt = "0.3.0"
-scitt-client = { version = "0.5.1", default-features = false, features = ["aws-lc"] }
+scitt-client = { version = "0.6.0", default-features = false, features = ["aws-lc"] }
 ```
 
 ## Check a receipt

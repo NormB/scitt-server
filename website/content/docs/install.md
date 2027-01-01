@@ -12,7 +12,7 @@ aarch64: it needs nothing else.
 
 | Way | Needs |
 |---|---|
-| [Program](#take-the-program) | Linux on x86_64 or aarch64, of any age |
+| [Program](#take-the-program) | Linux on x86_64 or aarch64, of any age. From version 0.6 on `scitt-client` also for [macOS](#on-macos) |
 | [Container](@/docs/container.md) | Docker or another program for containers. It has the service only |
 | [cargo](#install-with-cargo) | Linux or another Unix, Rust and a C compiler |
 
@@ -27,14 +27,14 @@ Download both programs and compare them with their checksums:
 url=https://github.com/NormB/scitt-server/releases/download
 cpu=$(uname -m)-unknown-linux-musl
 curl -fsSLO $url/scitt-server-v0.5.0/scitt-server-0.5.0-$cpu.tar.gz
-curl -fsSLO $url/scitt-client-v0.5.1/scitt-client-0.5.1-$cpu.tar.gz
-curl -fsSL $url/scitt-server-v0.5.0/SHA256SUMS $url/scitt-client-v0.5.1/SHA256SUMS \
+curl -fsSLO $url/scitt-client-v0.6.0/scitt-client-0.6.0-$cpu.tar.gz
+curl -fsSL $url/scitt-server-v0.5.0/SHA256SUMS $url/scitt-client-v0.6.0/SHA256SUMS \
   | sha256sum -c --ignore-missing
 ```
 
 ```text
 scitt-server-0.5.0-<cpu>-unknown-linux-musl.tar.gz: OK
-scitt-client-0.5.1-<cpu>-unknown-linux-musl.tar.gz: OK
+scitt-client-0.6.0-<cpu>-unknown-linux-musl.tar.gz: OK
 ```
 
 If a line does not say `OK`, the download is broken: delete the file and get it again. Now
@@ -43,22 +43,45 @@ unpack and install them:
 <!-- docs-test: system -->
 ```sh
 tar -xzf scitt-server-0.5.0-*.tar.gz
-tar -xzf scitt-client-0.5.1-*.tar.gz
+tar -xzf scitt-client-0.6.0-*.tar.gz
 sudo install scitt-server-0.5.0-*/scitt-server \
-  scitt-client-0.5.1-*/scitt-client /usr/local/bin/
+  scitt-client-0.6.0-*/scitt-client /usr/local/bin/
 scitt-server --version
 scitt-client --version
 ```
 
 ```text
 scitt-server 0.5.0
-scitt-client 0.5.1
+scitt-client 0.6.0
 ```
 
 You can delete the archives and the directories now. The programs are static, so they need no library of the system. The archive of the server also has
 [systemd units](@/docs/systemd.md). Beside each archive on the
 [page of the releases](https://github.com/NormB/scitt-server/releases) is a list of the crates in
 the program (SBOM).
+
+### On macOS
+
+From version 0.6 on, each release of `scitt-client` has a program for macOS 11 and later, for Apple silicon and for
+Intel. The server is for Linux only. Take the number of the
+[newest release](https://github.com/NormB/scitt-server/releases) as `version`:
+
+<!-- docs-test: skip it needs macOS -->
+```sh
+version=...
+url=https://github.com/NormB/scitt-server/releases/download/scitt-client-v$version
+cpu=$(uname -m | sed s/arm64/aarch64/)-apple-darwin
+curl -fsSLO $url/scitt-client-$version-$cpu.tar.gz
+curl -fsSL $url/SHA256SUMS | grep $cpu.tar.gz | shasum -a 256 -c
+tar -xzf scitt-client-$version-$cpu.tar.gz
+sudo mkdir -p /usr/local/bin
+sudo install scitt-client-$version-$cpu/scitt-client /usr/local/bin/
+scitt-client --version
+```
+
+**Take `curl`, not a browser.** Apple has not signed the program. A browser marks what it loads, and macOS does not
+start a marked program without asking you. If you have it from a browser, check it with `shasum` first, and then take
+the mark away: `xattr -d com.apple.quarantine scitt-client`.
 
 ## Install with cargo
 
@@ -73,7 +96,7 @@ sudo apt-get install -y -qq build-essential curl jq openssl >/dev/null
 
 ```sh
 cargo install --quiet --locked scitt-server@0.5.0
-cargo install --quiet --locked scitt-client@0.5.1
+cargo install --quiet --locked scitt-client@0.6.0
 ```
 
 Both print nothing if all went well. The programs are in `~/.cargo/bin`. Check the result:
@@ -85,7 +108,7 @@ scitt-client --version
 
 ```text
 scitt-server 0.5.0
-scitt-client 0.5.1
+scitt-client 0.6.0
 ```
 
 ## Build on OpenSSL
@@ -98,7 +121,7 @@ as in Debian 13:
 ```sh
 sudo apt-get install -y -qq libssl-dev pkg-config
 cargo install --locked scitt-server@0.5.0 --no-default-features --features openssl
-cargo install --locked scitt-client@0.5.1 --no-default-features --features cli,openssl
+cargo install --locked scitt-client@0.6.0 --no-default-features --features cli,openssl
 ```
 
 [Cryptography](@/docs/cryptography.md) has the differences.
