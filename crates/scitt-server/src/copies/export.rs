@@ -108,6 +108,21 @@ pub fn export(directory: &Path, to: &Path) -> Result<u64, Error> {
     }
 }
 
+/// The name of the log in `directory`, or of the one that a copy there is of.
+///
+/// # Errors
+///
+/// [`Error`] if there is neither, or if it cannot be read.
+pub fn name_of(directory: &Path) -> Result<String, Error> {
+    let copied = directory.join(files::COPY);
+    let db = if files::is_file(&copied)? {
+        copy::open_to_read(&copied)?
+    } else {
+        store::open_to_read(&directory.join(files::DATABASE))?
+    };
+    Ok(store::rules(&db)?.policy.name().to_owned())
+}
+
 /// Refuses a directory with other files than an export. One that was cut off can
 /// have no checkpoint yet.
 fn check_directory(to: &Path) -> Result<(), Error> {

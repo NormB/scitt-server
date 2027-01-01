@@ -2,5 +2,9 @@
 # because the program does the same with it, goes into `exclude_re` with the reason.
 test_tool = "nextest"
 # As in scripts/check-rust.sh. The code for OpenSSL is in no build with AWS-LC.
-features = ["scitt/ccf", "scitt/signer"]
+features = ["scitt/ccf", "scitt/list", "scitt/signer"]
 exclude_globs = ["**/crypto/openssl*.rs"]
+exclude_re = [
+    # What a type shows to developers: no user reads it, and no code.
+    'impl std::fmt::Debug for (Writer|Clock|Seal)>',
+]

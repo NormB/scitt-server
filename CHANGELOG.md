@@ -9,12 +9,61 @@ an older, shorter form.
 
 ## [Unreleased]
 
+## [scitt-server 0.5.0] - 2027-01-01
+
+### Changed
+
+- **`scitt-server`: breaking: a log with an entry from the future registers nothing.**
+  - Was: New entries got the time of that entry, for as long as the clock was behind it.
+  - Effect: At more than an hour new statements get 503 `read-only`, and `policy apply` and the like fail. Receipts are given.
+  - Do: Before the update run `scitt-server verify` and look for `TIMES`. Then put the clock right, make a new log, or give `--allow-wrong-times`.
+  - Limit: With the option each new entry has the wrong time, and certificates are checked against it.
+  - Docs: [The clock](crates/scitt-server/README.md#how-much-it-handles)
+
+### Added
+
+- **`scitt-server`: `try DIRECTORY` makes a log to try and runs it, with one command.**
+  - Effect: Key, certificate and log are in one new directory. It prints the commands to sign, register and check a first file.
+  - Limit: It is for this machine only. The name of the log and each receipt say that it is one to try.
+- **`scitt-server`: `backup --keep N` keeps the last N copies and deletes older ones.**
+  - Was: Each copy needed a new directory, and nothing deleted one, so a timer could fill the disk.
+  - Effect: It names each copy by its time, checks it, and only then deletes.
+  - Do: Give a directory for all copies with `--out`.
+  - Limit: Copies of another log, made without `--keep`, with other files, or with entries that the new one lacks stay. It says which.
+- **`scitt-server`: the help of `init`, `serve` and `backup` has an example.**
+  - Effect: Each error that ends a command names the page that says what to do.
+
+## [scitt-client 0.5.0] - 2027-01-01
+
+### Added
+
+- **`scitt-client`: `find --since N` shows what is new, for a timer.**
+  - Effect: `next_since` of the output is the number for the next run. Status 10 says that nothing new fits, 4 that entries are gone or changed.
+  - Do: Look for your own name as issuer: an entry that you did not make means that somebody else has your key.
+  - Docs: [Entries of a log](crates/scitt-client/README.md#entries-of-a-log)
+- **`scitt-client`: `list` puts many files in one statement, each checked alone and removable.**
+  - Effect: One entry for thousands of files. `list prove` writes the proof for one, and `verify --list-proof` checks it without a network.
+  - Do: Keep the list: without it there are no new proofs. `list remove` takes a file out, and the others stay good.
+  - Limit: A removed line proves no deletion. `list check` cannot see that the newest list of a series is missing.
+  - Docs: [Many files in one statement](crates/scitt-client/README.md#many-files-in-one-statement)
+
+## [scitt 0.3.0] - 2027-01-01
+
+### Added
+
+- **`scitt`: lists of files and random numbers, with the features `list` and `signer`.**
+  - Effect: `list::List` is the tree over the lines, `list::Proof` shows one file, `list::Series` finds gaps. `signer::random` gives 32 bytes.
+  - Limit: The feature `list` is off by default.
+  - Docs: [Specification](docs/spec.md#24-many-files-in-one-statement)
+
+## [scitt-conformance 0.1.0] - 2027-01-01
+
 ### Added
 
 - **`scitt-conformance`: a new program tests any transparency service against RFC 10103.**
   - Effect: 39 checks, each with its section and MUST or SHOULD, as text and JSON, with an exit status for CI.
   - Do: Give it a statement or an issuer key that the service accepts. It makes one entry, or two after a 202.
-  - Limit: The program is not on crates.io: `cargo install --git` takes it. An `http` URL needs `--allow-http`.
+  - Limit: An `http` URL needs `--allow-http`.
   - Docs: [Conformance](crates/scitt-conformance/README.md)
 
 ## [scitt-server 0.4.1] - 2026-12-31

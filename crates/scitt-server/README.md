@@ -77,6 +77,17 @@ It needs Linux or another Unix, and a C compiler to build it. The command
 ```sh
 cargo install --locked --git https://github.com/NormB/scitt-server scitt-server scitt-client
 
+scitt-server try ./first-log
+```
+
+That makes a log for you alone, runs it on this machine, and says what to type next. Its
+name begins with `urn:scitt-server:try:`, so each of its receipts says that it proves nothing
+to others. It never becomes a real one: remove the directory when you are done. Started again
+after weeks, it goes on: it takes the clock for right, and makes new certificates each time.
+
+The same by hand, with each step on its own:
+
+```sh
 scitt-client keygen --out issuer.pem
 scitt-server cert create --name localhost --dir ./tls
 scitt-server init --data ./log --url https://localhost:8443 \
@@ -183,10 +194,10 @@ distribution.
 beside it a list of its crates (SBOM, CycloneDX):
 
 ```sh
-gh release download scitt-server-v0.4.1 --repo NormB/scitt-server
+gh release download scitt-server-v0.5.0 --repo NormB/scitt-server
 sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf "scitt-server-0.4.1-$(uname -m)-unknown-linux-musl.tar.gz"
-sudo install "scitt-server-0.4.1-$(uname -m)-unknown-linux-musl/scitt-server" /usr/local/bin/
+tar -xzf "scitt-server-0.5.0-$(uname -m)-unknown-linux-musl.tar.gz"
+sudo install "scitt-server-0.5.0-$(uname -m)-unknown-linux-musl/scitt-server" /usr/local/bin/
 ```
 
 [Checking a release](https://github.com/NormB/scitt-server/blob/main/RELEASING.md#checking-a-release)
@@ -197,7 +208,7 @@ authorities, but no shell. It runs as the user 65532, or as the one that you nam
 directory `tls` has the certificate of the service and its key:
 
 ```sh
-IMAGE=ghcr.io/normb/scitt-server:0.4.1
+IMAGE=ghcr.io/normb/scitt-server:0.5.0
 mkdir data
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/data:/var/lib/scitt-server" \
   -v "$PWD/issuer.pem.pub:/issuer.pub:ro" "$IMAGE" \
@@ -236,7 +247,7 @@ What to back up, to another machine:
 
 | What | How |
 |---|---|
-| The log | `docker exec scitt-log scitt-server backup --data log --out backup`, then copy `data/backup`. Each time to a new directory |
+| The log | `docker exec scitt-log scitt-server backup --data log --out backups --keep 7`, then copy `data/backups`. It checks the new copy and keeps the last 7 |
 | The private keys of the service | Once, and after each change of the keys: `receipt-key*.pem` and `checkpoint-key*.pem` in `data/log`. They are not in the copy that `backup` makes |
 | `operator-key.pem` | Once, when `init` has made it |
 | The directory `tls` | After each renewal, if you cannot get a new certificate |
@@ -318,6 +329,7 @@ measurements, the machine, the commands and what limits each number.
 | `--max-waiting` | 4096 | Requests that use the log or wait for it. One more gets 503. Registrations have three quarters of these places at most |
 | `--check-all` | Off | Compare every entry before the service starts |
 | `--confirm-clock` | Off | Take the clock of this machine for right, after you have looked at it |
+| `--allow-wrong-times` | Off | Register although the newest entry is more than an hour ahead of the clock. New entries get its wrong time |
 
 **The clock.** The time of an entry never goes back, so one entry with a year that is too
 late would give every later one that year too. While the clock is more than 31 days ahead
@@ -334,6 +346,16 @@ has no such file. It takes the clock for right once, up to the end of 2036, and 
 checkpoints is not here in the usual form, and a backup, do not say which version kept
 them: after 31 quiet days they need `--confirm-clock` at that start. An error of less than 31 days
 is not found, nor are several such steps one after the other, so use a time service.
+
+If the newest entry is more than an hour ahead of the clock, nothing is registered either:
+the clock is wrong now, or it was when that entry was made. If it is wrong now, put it right,
+and the service goes on by itself. If the entry is wrong, no command takes it out. Make a new
+log, or start this one each time with `--allow-wrong-times`: every new entry then gets that
+time until the clock has passed it, and certificates are checked against it. `policy apply`,
+`keys apply` and `override apply` have the option too. Receipts are given in every case.
+A clock that was two days ahead while entries were made costs two days without new ones after
+it is put right. With the option the file `clock` alone says which times are good. If it is
+missing, the first time up to the end of 2036 is taken, and `CLOCK TAKEN` says which.
 
 **A start** compares the newest 65,536 entries, so it takes about as long for a log of any
 size. It says how many older entries are left. Those are compared while the service runs:
@@ -360,7 +382,8 @@ size. It says how many older entries are left. Those are compared while the serv
 
 - A policy has at most 4 MiB, which is about 1,500 issuers with ML-DSA-65 keys.
 - One process serves one log. Start one for each log, behind a proxy that knows the hosts.
-- `backup` copies the whole log each time.
+- `backup` copies the whole log each time, and with `--keep` it reads all of the copy to
+  check it. The disk needs room for one copy more than you keep.
 
 ## Keys
 

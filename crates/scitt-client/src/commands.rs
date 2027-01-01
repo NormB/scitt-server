@@ -11,6 +11,7 @@ use scitt::certificate::{self, KeyPurpose};
 use scitt::checkpoint::{KeyLine, SignatureType};
 use scitt::client::Options as Limits;
 use scitt::key::{Algorithm, KeyType, PublicKey};
+use scitt::list::Proof as ListProof;
 use scitt::post_quantum::Part;
 use scitt::receipt::{Receipt, TrustedLog};
 use scitt::signer::{Signer as _, SigningKey};
@@ -29,6 +30,7 @@ use crate::files::{self, NewFile};
 use crate::find::{self, Find};
 use crate::issuer::{Issuer, Signed};
 use crate::keys::{self, KeyStates, KeysStatement, Newness, State, StatesOptions};
+use crate::list::{self, ListCommand};
 use crate::proof::{self, FetchProof, FetchWitnessPolicy, ProofFile, ProofOptions, Proven};
 use crate::receipts::{self, Checked, MAX_RECEIPTS, Outcome, ReceiptOptions, Registration, Source};
 use crate::report::{Exit, Failure, Form, Members, cbor_to_json, hex, map_to_json, members};
@@ -151,6 +153,10 @@ pub(crate) enum Command {
     Attach(Attach),
     /// Check a statement, and its file and receipts, without a network
     Verify(Verify),
+    /// Many files in one statement: make a list of them, sign it, write a proof for one
+    /// file, and remove files from it
+    #[command(subcommand)]
+    List(Box<ListCommand>),
     /// Show what is in a statement, a receipt or a public key. Nothing is
     /// checked
     Inspect(Inspect),
@@ -463,9 +469,13 @@ impl From<ReceiptAlgorithm> for Algorithm {
 #[derive(Args)]
 #[command(after_help = AFTER_VERIFY)]
 pub(crate) struct Verify {
-    /// The statement. It can be left out if the file of --proof has it
-    #[arg(long, value_name = "FILE", required_unless_present = "proof")]
+    /// The statement. It can be left out if the file of --proof or --list-proof has it
+    #[arg(long, value_name = "FILE", required_unless_present_any = ["proof", "list_proof"])]
     statement: Option<PathBuf>,
+    /// The proof that the file or digest is in a list of files, as list prove writes
+    /// it. The statement about the list is in it
+    #[arg(long, value_name = "PROOF", conflicts_with_all = ["statement", "allow_nonconforming"])]
+    list_proof: Option<PathBuf>,
     /// The public key of the issuer. It must have come to you in a way you
     /// trust
     #[arg(
@@ -529,6 +539,7 @@ impl Command {
             Self::FetchWitnessPolicy(_) => "fetch-witness-policy",
             Self::Attach(_) => "attach",
             Self::Verify(_) => "verify",
+            Self::List(command) => command.name(),
             Self::Inspect(_) => "inspect",
             #[cfg(feature = "mcp")]
             Self::Mcp(_) => "mcp",
@@ -558,6 +569,7 @@ impl Command {
             Self::FetchWitnessPolicy(options) => proof::fetch_policy(options),
             Self::Attach(options) => attach::attach(options),
             Self::Verify(options) => verify(options),
+            Self::List(command) => command.run(),
             Self::Inspect(options) => inspect(options),
             #[cfg(feature = "mcp")]
             Self::Mcp(options) => crate::mcp::run(options),
@@ -595,7 +607,7 @@ fn keygen(options: &Keygen) -> Result<Members, Failure> {
 }
 
 /// What to say about a key with which somebody will sign.
-fn key_warnings(key: &PublicKey) -> Vec<&'static str> {
+pub(crate) fn key_warnings(key: &PublicKey) -> Vec<&'static str> {
     if key.key_type().is_post_quantum() { Vec::new() } else { vec![CLASSICAL_KEY] }
 }
 
@@ -614,15 +626,8 @@ fn sign(options: &Sign) -> Result<Members, Failure> {
     let (issuer, subject) = (options.issuer.as_str(), options.subject.as_str());
     let mut draft = draft_about(issuer, subject, &digest, options.content_type.as_deref())?;
     let mut warnings = key_warnings(key.public_key());
-    draft = match &options.certificates {
-        None => draft.key(key.public_key()),
-        Some(path) => {
-            let (certificates, more) =
-                read_own_certificates(path, &options.issuer, key.public_key())?;
-            warnings.extend(more);
-            draft.certificates(certificates)
-        }
-    };
+    let certificates = options.certificates.as_deref();
+    draft = named(draft, key.public_key(), certificates, issuer, &mut warnings)?;
     let (bytes, statement) = signed_statement(draft, &key, algorithm)?;
     let mut file = NewFile::create(&options.out)?;
     file.write(&bytes)?;
@@ -634,6 +639,21 @@ fn sign(options: &Sign) -> Result<Members, Failure> {
     out.insert("key".to_owned(), key_to_json(key.public_key()));
     out.insert("warnings".to_owned(), json!(warnings));
     Ok(out)
+}
+
+/// The draft with the key by which a reader finds the issuer, or with the certificates
+/// for it.
+pub(crate) fn named(
+    draft: Draft,
+    key: &PublicKey,
+    certificates: Option<&Path>,
+    issuer: &str,
+    warnings: &mut Vec<&'static str>,
+) -> Result<Draft, Failure> {
+    let Some(path) = certificates else { return Ok(draft.key(key)) };
+    let (certificates, more) = read_own_certificates(path, issuer, key)?;
+    warnings.extend(more);
+    Ok(draft.certificates(certificates))
 }
 
 /// The certificates of the user, for `key`, and what there is to say about them.
@@ -685,6 +705,12 @@ fn is_of_a_list(content_type: &str) -> bool {
     })
 }
 
+/// The time in seconds since 1970, by the clock of this machine.
+pub(crate) fn now() -> i64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    i64::try_from(now.as_secs()).unwrap_or(i64::MAX)
+}
+
 /// A statement about `digest`, of now, without the key of the issuer.
 pub(crate) fn draft_about(
     issuer: &str,
@@ -693,14 +719,13 @@ pub(crate) fn draft_about(
     content_type: Option<&str>,
 ) -> Result<Draft, Failure> {
     if content_type.is_some_and(is_of_a_list) {
-        let message = "the content type with scitt-list is kept for lists of files, from 0.5.0 \
-                       on: no other file is signed with it";
+        let message = "the content type with scitt-list is kept for lists of files: list sign \
+                       signs those, and no other file is signed with it";
         return Err(Failure::new(Exit::Input, "content-type", message));
     }
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     let draft = Draft::hash_envelope(issuer, subject, digest.hash, &digest.bytes)
         .map_err(|error| Failure::input("the statement", error))?
-        .issued_at(i64::try_from(now.as_secs()).unwrap_or(i64::MAX));
+        .issued_at(now());
     Ok(match content_type {
         Some(content_type) => draft.preimage_content_type(content_type),
         None => draft,
@@ -919,7 +944,7 @@ impl Asked {
         let mut claims = Claims::default();
         claims.not_proven("issuer-signature", "Not checked here: verify does it.");
         let registration = Registration::from(&receipt);
-        warnings.extend(receipts::clock_warning(registration.registered_at));
+        warnings.extend(receipts::warnings(&registration));
         claims.registered(&registration, Some(statement.subject()));
         claims.key_state(states, receipt.key());
         claims.signed(Part::Receipt, receipt.algorithm());
@@ -987,22 +1012,39 @@ fn read_statement(
     }
 }
 
+/// The statement of `verify`: from its own file, or from one of the proofs.
+fn statement_of(
+    options: &Verify,
+    proof: Option<&ProofFile>,
+    listed: Option<&ListProof>,
+) -> Result<(CoseStatement, Result<Statement, scitt::Error>), Failure> {
+    let nonconforming = options.allow_nonconforming;
+    if let (Some(listed), Some(path)) = (listed, &options.list_proof) {
+        if options.file.is_none() && options.digest.is_none() {
+            let message = "--list-proof needs the file that it is for: --file, or --digest";
+            return Err(Failure::new(Exit::Input, "file", message));
+        }
+        let name = format!("the statement in {}", path.display());
+        return read_statement(&name, listed.statement(), nonconforming);
+    }
+    match (&options.statement, proof) {
+        (Some(path), _) => {
+            let bytes = files::read(path, statement::MAX_LEN)?;
+            read_statement(&path.display().to_string(), &bytes, nonconforming)
+        }
+        (None, Some(proof)) => read_statement(&proof.name(), proof.statement()?, nonconforming),
+        (None, None) => Err(Failure::new(Exit::Input, "file", "there is no statement")),
+    }
+}
+
 fn verify(options: &Verify) -> Result<Members, Failure> {
     const NO_KEY: &str = "The statement has receipts, and none was checked: with --service-key you \
         say which service you trust.";
     const DEFAULT: &str = "--require-post-quantum does nothing: it is the default now, and a later \
         version will not have the option.";
     let proof = options.proof.read()?;
-    let (statement, conforming) = match (&options.statement, &proof) {
-        (Some(path), _) => {
-            let bytes = files::read(path, statement::MAX_LEN)?;
-            read_statement(&path.display().to_string(), &bytes, options.allow_nonconforming)?
-        }
-        (None, Some(proof)) => {
-            read_statement(&proof.name(), proof.statement()?, options.allow_nonconforming)?
-        }
-        (None, None) => return Err(Failure::new(Exit::Input, "file", "there is no statement")),
-    };
+    let listed = options.list_proof.as_deref().map(list::read_proof).transpose()?;
+    let (statement, conforming) = statement_of(options, proof.as_ref(), listed.as_ref())?;
     let broken = conforming.as_ref().err().copied();
     let roots = options.issuer_root.as_deref();
     let issuer = Issuer::read(options.issuer_key.as_deref(), roots, &options.issuer_purpose)?;
@@ -1050,7 +1092,9 @@ fn verify(options: &Verify) -> Result<Members, Failure> {
         services: &services,
         sources: &sources,
         proof: proof.as_ref(),
-        required: options.receipts.trust.required(),
+        listed: listed.as_ref(),
+        // A list has lines from its issuer alone: only a receipt says since when.
+        required: options.receipts.trust.required().max(usize::from(listed.is_some())),
         allow_classical: options.allow_classical_signatures,
     };
     let Findings { checked, proven, claims, certificates: mut out, ended } = question.answer();
@@ -1060,7 +1104,7 @@ fn verify(options: &Verify) -> Result<Members, Failure> {
                 found.service.states.as_ref()?.not_named(&found.registration.key.thumbprint())
             });
             warnings.extend(not_named.map(str::to_owned));
-            warnings.extend(receipts::clock_warning(receipt.registered_at()));
+            warnings.extend(receipt.registration().into_iter().flat_map(receipts::warnings));
         }
         if let Some(proven) = &proven {
             warnings.extend(proven.warnings().map(str::to_owned));
@@ -1108,6 +1152,8 @@ pub(crate) struct Question<'a> {
     pub(crate) services: &'a [receipts::Service],
     pub(crate) sources: &'a [Source],
     pub(crate) proof: Option<&'a ProofFile>,
+    /// The way from the file or digest to the statement, if that is about a list.
+    pub(crate) listed: Option<&'a ListProof>,
     /// How many services have to have registered it.
     pub(crate) required: usize,
     pub(crate) allow_classical: bool,
@@ -1140,7 +1186,7 @@ impl<'a> Question<'a> {
             Ok(statement) => self.issuer.check(statement, registered, allowed, &mut claims, out),
             Err(_) => self.issuer.check_cose(self.statement, allowed, &mut claims, out),
         };
-        let signed = signed.and_then(|signed| check_statement(&self, &signed, &mut claims));
+        let signed = signed.and_then(|signed| check_statement(&self, &signed, &mut claims, out));
         if let Err(failure) = signed {
             return Findings {
                 checked: None,
@@ -1264,6 +1310,7 @@ fn check_statement(
     question: &Question<'_>,
     signed: &Signed<'_>,
     claims: &mut Claims,
+    out: &mut Members,
 ) -> Result<(), Failure> {
     claims.signed(Part::Statement, signed.algorithm);
     claims.not_proven("truth", "That what the issuer states is true.");
@@ -1271,6 +1318,10 @@ fn check_statement(
         let text =
             format!("That this is a statement as RFC 9943 defines it. It breaks a rule: {rule}.");
         claims.not_proven("conforming", &text);
+    }
+    if let Some(proof) = question.listed {
+        out.insert("list".to_owned(), check_listed(question, proof, signed, claims)?);
+        return Ok(());
     }
 
     if let Compared::File(digest_of_file, path) = question.compared {
@@ -1302,6 +1353,68 @@ fn check_statement(
     }
     claims.not_proven("file", "No file was given, so none was compared.");
     Ok(())
+}
+
+/// Checks that the file or digest is in the list that the statement is about, and says
+/// where.
+fn check_listed(
+    question: &Question<'_>,
+    proof: &ListProof,
+    signed: &Signed<'_>,
+    claims: &mut Claims,
+) -> Result<Value, Failure> {
+    let no_list = || Failure::new(Exit::Check, "header", "the statement is not about a list");
+    let verified = signed.verified.as_ref().ok_or_else(no_list)?;
+    let own = proof.line().digest();
+    let another = |word, name: String| {
+        let message = format!("{name} is not the file of this proof");
+        Err(Failure::new(Exit::Check, word, message))
+    };
+    match question.compared {
+        Compared::File(digest_of_file, path) => {
+            if digest_of_file(HashAlgorithm::Sha256)? != own {
+                return another("file-digest", path.display().to_string());
+            }
+        }
+        Compared::Digest(given) if given.hash != HashAlgorithm::Sha256 => {
+            let message = format!(
+                "a list has sha-256 digests, and you gave one of {}: they cannot be compared",
+                hash_name(given.hash)
+            );
+            return Err(Failure::new(Exit::Check, "digest-algorithm", message));
+        }
+        Compared::Digest(given) => {
+            if given.bytes != own {
+                return another("digest", given.to_string());
+            }
+        }
+        Compared::Nothing => return another("file", "nothing".to_owned()),
+    }
+    let found = proof.check(own, verified).map_err(|error| Failure::check("the list", error))?;
+    if let Compared::File(..) = question.compared {
+        claims.proven(
+            "file",
+            "The file is, byte for byte, one of the list that the statement is about.",
+        );
+    } else {
+        claims.proven(
+            "digest",
+            "The digest that you gave is in the list that the statement is about.",
+        );
+        claims.not_proven("file", digest::TO_COMPARE);
+    }
+    claims.not_proven(
+        "whole-list",
+        "That the list has every file that it should have. Its issuer can leave one out.",
+    );
+    Ok(json!({
+        "series": found.list.series,
+        "number": found.list.number,
+        "closed_at": found.list.closed_at,
+        "name": proof.line().name(),
+        "line": found.place + 1,
+        "lines": found.size,
+    }))
 }
 
 /// The digest that a statement is about.
@@ -1485,6 +1598,12 @@ impl Claims {
             "registered",
             "The holder of the service key that you gave signed a log with this statement in it.",
         );
+        if receipt.is_of_trial() {
+            self.not_proven(
+                "log-to-try",
+                "Anything to others: this receipt is from a log to try, which scitt-server try made.",
+            );
+        }
         if receipt.subject.as_deref().is_some_and(|found| Some(found) != subject) {
             self.not_proven("subject", "The receipt names another subject than the statement.");
         }

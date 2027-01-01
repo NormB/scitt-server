@@ -105,7 +105,7 @@ mod signing_key;
 #[cfg(all(feature = "openssl", not(feature = "aws-lc"), feature = "signer"))]
 pub(crate) use signing_key::der_item;
 #[cfg(feature = "signer")]
-pub use signing_key::{PrivatePem, SigningKey};
+pub use signing_key::{PrivatePem, SigningKey, random};
 
 use crate::key::{Algorithm, KeyType, PublicKey};
 use crate::tree::Hash;

@@ -21,7 +21,7 @@ signatures for years. Many services do not know ML-DSA yet:
 [Post-quantum](https://scitt-server.com/docs/post-quantum/) has more.
 
 ```sh
-cargo install --locked scitt-client@0.4.1
+cargo install --locked scitt-client@0.5.0
 ```
 
 The command is for Unix. Building it needs a C compiler, for the cryptographic
@@ -94,6 +94,7 @@ cosign.
 | `fetch-witness-policy` | Makes a witness policy of what the log says of itself. **The log chose these witnesses, not you** |
 | `attach` | Puts receipts, also of several services, into a new file with the statement. It checks nothing |
 | `verify` | Checks the issuer's signature by key or by [certificate](#certificates), the file or its digest, and [the receipts](#statements-with-receipts) in the statement and in files. Only post-quantum signatures (ML-DSA, FIPS 204) count, unless you say otherwise. It needs no network |
+| `list make`, `list sign`, `list prove`, `list remove`, `list check` | Put [many files in one statement](#many-files-in-one-statement). Each is checked alone, and can be removed |
 | `inspect` | Shows what is in a statement, a receipt or a public key, and checks nothing |
 | `mcp` | Gives these checks to [an AI agent](#for-an-ai-agent), as tools |
 
@@ -269,6 +270,7 @@ scitt-client find --url "$SERVICE" --issuer https://you.example \
 | `--newest N` | How many entries of the log to read, from the newest back: 4096, unless you say another number |
 | `--all` | Read the whole log |
 | `--before N` | Begin before the entry with this index, to go on after an earlier search |
+| `--since N[:ROOT]` | Read only the entries from this index on: what is new since the last run |
 
 One of the first four is needed, and an entry has to fit all that you give.
 
@@ -282,8 +284,67 @@ One of the first four is needed, and an entry has to fit all that you give.
   whole log was read, and else `not-all-read`. **Neither proves that there is no such
   entry**: a service can leave entries out.
 - If the service stops answering in the middle, the output has what was found before.
+- **To hear of new entries under your name,** start `find --issuer NAME --since N` with a timer:
+  0 the first time, then `next_since` of the output before. The status is 10 with
+  `nothing-new` if there is none, and 4 with `older-log` if the log has fewer entries than
+  before, or with `other-log` if it had another root then. If `--limit` left some out, `next_since` stays: give a higher limit, or go on with
+  `--before`. An entry that you did not make means that somebody else has your key.
 - To search often, or in a long log, keep a copy of it with
   [`scitt-server follow`](https://github.com/NormB/scitt-server/blob/main/crates/scitt-server/README.md#copies-of-a-log).
+
+## Many files in one statement
+
+An entry of its own for each file makes a log large, and it stays for ever. A list has
+one line for each file, and the log gets one entry for the whole list:
+
+```sh
+scitt-client list make --out calls.list call-1.vcon call-2.vcon call-3.vcon
+scitt-client list sign --list calls.list --series urn:example:calls --number 1 \
+  --key issuer.pem --issuer https://you.example --out calls.statement
+scitt-client register --url "$SERVICE" --service-key service.pem \
+  --out calls.receipt calls.statement
+scitt-client attach --statement calls.statement --receipt calls.receipt --out calls.scitt
+scitt-client list prove --list calls.list --statement calls.scitt \
+  --out call-2.proof call-2.vcon
+
+# Whoever has this file and its proof needs nothing of the others, and no network.
+scitt-client verify --list-proof call-2.proof --file call-2.vcon \
+  --issuer-key issuer.pem.pub --service-key service.pem
+
+# Later: the file, its proof and its line go. The proofs of the others stay good.
+rm call-2.vcon call-2.proof
+scitt-client list remove --list calls.list call-2.vcon
+```
+
+- **Public** are the name of the series, the number, the time and one digest. The names
+  and digests of the files are in the list and in the proofs only. The name of the
+  series says nothing about a person.
+- **The list is private, and nobody can make it again.** Without it there are no new
+  proofs. Each line has a random number, so that nobody can guess what a removed line
+  was about.
+- **A removed line proves no deletion.** Nobody signs it, and a list can have one from the
+  start. Until every copy of the random number is gone, also in backups and in proofs
+  that you gave away, somebody can show what the line was about. A disk or a snapshot can
+  keep the blocks of the old list.
+- **A proof tells its reader** the number of lines of the list, the place of this one, and
+  its name.
+- **Without a receipt `verify` fails** with `not-registered`: a list alone says nothing
+  about a log or a time. No proof says that the list has every file.
+- **One series for each writer, and each number once.** `list check` takes the statements
+  of a series and finds a missing number and two lists with one number. It cannot see that
+  the newest list is missing: whoever expects one every hour has to look for it. So sign an
+  empty list, too: `list make --files-from /dev/null`.
+- **The name in the list is the last part of what you write,** `1.vcon` for `calls/1.vcon`.
+  `--keep-paths` takes all of it: then the directories are in the list and in each proof.
+- `--files-from -`, and `--names-from -` for `list remove` and `list prove`, read the names from standard
+  input, one on each line. What is on the command line, other users of the machine can see.
+  `list remove` prints how many lines it removed, and no name.
+- If a command was interrupted, a file `calls.list.new` can be left: delete it.
+
+A proof can be checked without this program, up to the digest that was signed:
+[check-proof.sh](https://github.com/NormB/scitt-server/blob/main/docs/lists/check-proof.sh)
+needs `sha256sum`, `xxd` and `jq`. The form is in the
+[specification](https://github.com/NormB/scitt-server/blob/main/docs/spec.md#24-many-files-in-one-statement).
 
 ## A digest in place of the file
 
@@ -485,7 +546,7 @@ because a later version can word these lines in another way.
 | 7 | Nothing was registered now: no connection, none with ML-KEM, or the service is too busy |
 | 8 | Unknown whether it is registered: the answer was lost, or `--resume` got none that says it. After `--resume`, `location` is for the next try |
 | 9 | The service does not keep to the protocol, or for `find` it does not show its log (`not-offered`) |
-| 10 | No receipt under the algorithm of `--algorithm`, or no proof: this says nothing about whether the statement is registered. For `fetch-entry`: no such entry (`no-entry`). For `find`: nothing fits (`no-match`, or `not-all-read` if there is more to read) |
+| 10 | No receipt under the algorithm of `--algorithm`, or no proof: this says nothing about whether the statement is registered. For `fetch-entry`: no such entry (`no-entry`). For `find`: nothing fits (`no-match`, `not-all-read` if there is more to read, or `nothing-new` with `--since`) |
 | 11 | Only `verify`: every check passed, and a signature that is needed is classical. `--allow-classical-signatures` lets it count |
 | 12 | The statement **is** registered, and only a classical receipt came. It is checked and saved |
 | 13 | Every signature that was checked verifies, and the receipt rests on a withdrawn key alone. That proves no registration, though there may be an entry |
@@ -553,7 +614,7 @@ keys. Only the command reads what the statement says.
 
 ```toml
 [dependencies]
-scitt-client = { version = "0.4.1", default-features = false, features = ["aws-lc"] }
+scitt-client = { version = "0.5.0", default-features = false, features = ["aws-lc"] }
 ```
 
 Without the default features `cli` and `mcp` the command and its dependencies are left
@@ -576,7 +637,7 @@ A build has one cryptographic library, for the signatures and for TLS:
   the feature `openssl`:
 
   ```sh
-  cargo install --locked scitt-client@0.4.1 \
+  cargo install --locked scitt-client@0.5.0 \
     --no-default-features --features mcp,openssl
   ```
 

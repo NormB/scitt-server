@@ -73,6 +73,27 @@ fn a_receipt_from_the_future_is_said() {
     }
 }
 
+/// CLI-123: the result stays, so that a newcomer learns the real commands.
+#[test]
+fn a_receipt_of_a_log_to_try_is_called_one() {
+    let trial = format!("{}0b7c3f52-6d0e-4b0e-9a55-2f4f8c1d7e90", scitt_server::TRIAL_NAME);
+    for (name, is_said) in [(NAME, false), (&trial, true)] {
+        let log = Log::new(KeyType::MlDsa65);
+        let place = place(&log);
+        place.write("receipt", &log.receipt_as(name, &place.read("statement")));
+        let verify = ["verify", "--statement", "statement", "--issuer-key", "key.pub"];
+        let verify = [&verify[..], &["--receipt", "receipt", "--service-key", "service.pem"]];
+        let (ended, text) = place.verify_for_people(&verify.concat());
+        assert_eq!(ended.status, 0, "{ended:?}");
+        assert!(words(&ended.json, "proven").contains(&"registered".to_owned()));
+        let said = words(&ended.json, "not_proven").contains(&"log-to-try".to_owned());
+        assert_eq!(said, is_said, "{name}");
+        assert_eq!(ended.stderr.contains("proves nothing to others"), is_said, "{ended:?}");
+        let first = text.lines().next().expect("a line");
+        assert_eq!(first.contains("this proves nothing to others"), is_said, "{first}");
+    }
+}
+
 #[test]
 fn a_checked_receipt_is_saved_and_the_file_is_never_sent() {
     for kind in [KeyType::MlDsa65, KeyType::MlDsa87] {

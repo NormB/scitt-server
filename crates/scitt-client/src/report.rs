@@ -278,6 +278,9 @@ fn lines_of_claims(members: &Members) -> Vec<String> {
     }];
     let named = ["issuer", "subject", "entry", "location", "receipt", "statement"];
     lines.extend(named.iter().filter_map(|name| Some(format!("{name}: {}", text(name)?))));
+    if let Some(list) = members.get("list").filter(|list| list.is_object()) {
+        lines.extend(lines_of_list(list));
+    }
     if let Some(key) = members.get("issuer_key") {
         lines.push(format!("issuer key: {}", key_for_people(key)));
     }
@@ -304,6 +307,23 @@ fn lines_of_claims(members: &Members) -> Vec<String> {
         }
     }
     lines
+}
+
+/// The list that a file is in, and where.
+fn lines_of_list(list: &Value) -> [String; 3] {
+    let text = |name: &str| list[name].as_str().unwrap_or_default();
+    let closed = utc(list["closed_at"].as_u64().unwrap_or_default());
+    [
+        format!("name in the list: {}", text("name")),
+        format!(
+            "list: number {} of {}, line {} of {}",
+            list["number"],
+            text("series"),
+            list["line"],
+            list["lines"]
+        ),
+        format!("list closed at: {closed}, by the word of the issuer"),
+    ]
 }
 
 /// The service that signed a receipt, its time and its key.
@@ -335,7 +355,7 @@ fn lines_of_matches(members: &Members, matches: &[Value]) -> Vec<String> {
         format!("{read} of {size} entries")
     };
     // The words for a search that ended well and found nothing.
-    let is_an_end = |error: &&str| ["no-match", "not-all-read"].contains(error);
+    let is_an_end = |error: &&str| ["no-match", "not-all-read", "nothing-new"].contains(error);
     let broken = members.get("error").and_then(Value::as_str).filter(|error| !is_an_end(error));
     let mut lines: Vec<_> = broken.map(|error| format!("NOT OK: {error}")).into_iter().collect();
     lines.push(match matches.len() {
@@ -352,6 +372,9 @@ fn lines_of_matches(members: &Members, matches: &[Value]) -> Vec<String> {
     }
     if let Some(next) = members["next_before"].as_u64() {
         lines.push(format!("Older entries were not read. Go on with --before {next}"));
+    }
+    if let Some(next) = members.get("next_since").and_then(Value::as_str) {
+        lines.push(format!("For the next run: --since {next}"));
     }
     lines
 }
@@ -394,6 +417,9 @@ fn verdict(proven: &[Value], not_proven: &[Value]) -> String {
         first.make_ascii_uppercase();
     }
     line.push('.');
+    if has(not_proven, "log-to-try") {
+        line.push_str(" By a log to try: this proves nothing to others.");
+    }
     if has(not_proven, "issuer-signature") {
         line.push_str(" The signature of the statement was NOT checked: verify does it.");
     }

@@ -4,7 +4,7 @@
 
 use aws_lc_rs::error::Unspecified;
 use aws_lc_rs::pkcs8::Document;
-use aws_lc_rs::rand::SystemRandom;
+use aws_lc_rs::rand::{self, SystemRandom};
 use aws_lc_rs::signature::{
     ECDSA_P256_SHA256_FIXED_SIGNING, ECDSA_P384_SHA384_FIXED_SIGNING, EcdsaKeyPair,
     EcdsaSigningAlgorithm, Ed25519KeyPair, KeyPair as _, ML_DSA_44_SIGNING, ML_DSA_65_SIGNING,
@@ -37,6 +37,10 @@ const fn kind(key_type: KeyType) -> Result<Kind, KeyError> {
         KeyType::MlDsa87 => Kind::MlDsa(&ML_DSA_87_SIGNING),
         KeyType::Rsa => return Err(KeyError::Unsupported),
     })
+}
+
+pub(crate) fn random(out: &mut [u8]) -> Result<(), KeyError> {
+    rand::fill(out).map_err(|_| KeyError::Invalid)
 }
 
 impl SigningKey {

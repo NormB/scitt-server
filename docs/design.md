@@ -78,7 +78,7 @@ The policy checks these before anything is written:
 | CWT claims | Only `iss`, `sub`, `iat` | Same |
 | Unprotected headers | Refused if not empty. One exception: receipts (394) are dropped, so a statement already logged elsewhere can be registered | Nothing unsigned is taken in |
 | Lengths | `iss` 512, `sub` 256 characters; statement 48 KiB; 4 certificates | Little room to hide data |
-| `sub` pattern | Set per issuer, for example `urn:uuid:` | No names or phone numbers by accident |
+| `sub` prefix | Set per issuer, for example `urn:uuid:` | A subject of another kind is refused. What comes after the prefix is not looked at, so it can hold a name, a number or a time: the issuer has to take a random one |
 
 RFC 9943 section 6.3 lets a service accept unprotected headers but requires
 them to be emptied before logging. Refusing them is stricter and allowed.
@@ -597,7 +597,7 @@ and a formal model of it in its repository, which can be the starting point.
 |---|---|---|
 | `scitt` | Build and check statements; hash envelope; verify receipts (RFC 9162, and the CCF tree for interoperability); tree proofs; checkpoints, cosignatures; the SCRAPI client | Async runtime, sockets, files, policy |
 | `scitt-server` | HTTP, policy, storage, witnesses, operations | - |
-| `scitt-conformance` | Tests a service of anybody from outside; not published yet | Anything a user of a service needs |
+| `scitt-conformance` | Tests a service of anybody from outside | Anything a user of a service needs |
 
 The client performs no input or output: it says which request to send next and
 is given the answer. So sipnab keeps its blocking HTTP code, and vcon-server

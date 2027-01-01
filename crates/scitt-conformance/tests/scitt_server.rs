@@ -5,7 +5,7 @@
 mod common;
 
 use std::io::{Read as _, Write as _};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::time::Duration;
 
 use common::{Ended, ISSUER, run, write_key};
@@ -81,6 +81,20 @@ fn scitt_server_passes_every_check_that_it_can_show() {
     }
 }
 
+/// Passes on what comes, each part of it after `wait`.
+fn pass_on(mut from: TcpStream, mut to: TcpStream, wait: Duration) {
+    std::thread::spawn(move || {
+        let mut part = [0; 8192];
+        while let Ok(length @ 1..) = from.read(&mut part) {
+            std::thread::sleep(wait);
+            if to.write_all(&part[..length]).is_err() {
+                break;
+            }
+        }
+        let _ = to.shutdown(Shutdown::Write);
+    });
+}
+
 /// SRV-507: every receipt waits for a witness that answers late.
 #[test]
 fn it_passes_too_if_receipts_wait_for_a_slow_witness() {
@@ -88,9 +102,10 @@ fn it_passes_too_if_receipts_wait_for_a_slow_witness() {
     let issuer = SigningKey::generate(KeyType::MlDsa65).expect("a key");
     let key = write_key(&place, &issuer);
     let bind = || TcpListener::bind("127.0.0.1:0").expect("a port");
-    let (listener, door) = (bind(), bind());
+    let (listener, door, late) = (bind(), bind(), bind());
     let url = format!("http://{}", listener.local_addr().expect("an address"));
-    let address = door.local_addr().expect("an address");
+    let address = late.local_addr().expect("an address");
+    let witness_at = door.local_addr().expect("an address");
     let state = place.path().join("witness");
     let line = &witness::init(&state, "w.example", false).expect("a witness")[0];
     let setup = Setup::new(&url)
@@ -111,10 +126,19 @@ fn it_passes_too_if_receipts_wait_for_a_slow_witness() {
         scitt_server::serve(service, listener, Options::default().plain_http())
     });
     std::thread::spawn(move || {
-        // Connections wait for it until it runs.
-        std::thread::sleep(Duration::from_secs(4));
         let witness = Witness::open(&state, &logs, &WitnessOptions::default()).expect("a witness");
         scitt_server::serve_witness(witness, door, Options::default().plain_http())
+    });
+    std::thread::spawn(move || {
+        for from in late.incoming() {
+            let from = from.expect("a connection");
+            let to = TcpStream::connect(witness_at).expect("the witness");
+            let ways = [(&from, &to, Duration::ZERO), (&to, &from, Duration::from_secs(2))];
+            for (from, to, wait) in ways {
+                let copy = |stream: &TcpStream| stream.try_clone().expect("a copy");
+                pass_on(copy(from), copy(to), wait);
+            }
+        }
     });
     // The log takes statements when it has asked the witness, or after ten seconds.
     std::thread::sleep(Duration::from_secs(5));

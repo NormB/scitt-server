@@ -182,7 +182,8 @@ mod tests {
     fn the_specification_has_the_same_list() {
         let specification = include_str!("../../../docs/spec.md");
         let start = specification.find("### 22.2 Checks").expect("the section");
-        let rows = specification[start..].lines().filter(|line| line.starts_with("| `"));
+        let section = specification[start..].split("\n### ").next().expect("a part");
+        let rows = section.lines().filter(|line| line.starts_with("| `"));
         let listed: Vec<_> = rows
             .map(|row| {
                 let cells: Vec<_> = row.split('|').map(str::trim).collect();

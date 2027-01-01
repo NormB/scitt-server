@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The scitt-server contributors
-//! Whether the clock of this machine can be right (SRV-314). The time of an
+//! Whether the clock of this machine fits its log (SRV-314, SRV-315). The time of an
 //! entry never goes back and is never taken out again, so one wrong entry would
 //! give every later one a wrong time too.
 
@@ -21,8 +21,8 @@ const INTERVAL: u64 = 3600;
 /// time to compare with.
 const PROGRAM_IS_NEWER: u64 = 1_798_502_400;
 
-/// How far an entry can be ahead of the clock before somebody has to hear of it. A
-/// clock that was set back a little hurts nobody.
+/// How far the newest entry can be ahead of the clock while new ones are made, with
+/// its time. A clock that was set back a little hurts nobody.
 const MAX_AHEAD: u64 = 3600;
 
 /// A log that is made more than ten years after this program most likely has a
@@ -87,20 +87,22 @@ impl Ahead {
 }
 
 /// What the operator has to hear if the newest entry is `behind` seconds ahead of
-/// the clock.
-pub(crate) fn behind_warning(behind: u64) -> Option<String> {
+/// the clock. With more than an hour new entries are made only if `is_allowed`.
+pub(crate) fn behind_warning(behind: u64, is_allowed: bool) -> Option<String> {
     if behind <= 300 {
         return None;
     }
-    let mut text = format!(
-        "CLOCK: the newest entry is {behind} seconds ahead of the clock of this machine. New \
-         entries get its time until the clock has passed it."
-    );
-    if behind > MAX_AHEAD {
-        text += " If the clock is right, the times in this log are wrong. From version 0.5.0 on, \
-                 such a log registers nothing without an option that says so.";
-    }
-    Some(text)
+    let ahead =
+        format!("CLOCK: the newest entry is {behind} seconds ahead of the clock of this machine.");
+    let goes_on = "New entries get its time until the clock has passed it.";
+    Some(match (behind > MAX_AHEAD, is_allowed) {
+        (false, _) => format!("{ahead} {goes_on}"),
+        (true, true) => format!("{ahead} WRONG TIMES ALLOWED: {goes_on} So their times are wrong."),
+        (true, false) => format!(
+            "{ahead} One of the two is wrong, and nothing is registered. If the clock is right, \
+             make a new log, or let this one go on with --allow-wrong-times."
+        ),
+    })
 }
 
 type Source = Box<dyn Fn() -> Result<u64, Error> + Send + Sync>;
@@ -123,6 +125,8 @@ pub(crate) struct Clock {
     is_from_before: AtomicBool,
     /// It did, and the operator has not heard of it.
     is_taken: AtomicBool,
+    /// The operator lets the log go on although its newest entry is ahead of the clock.
+    is_allowed: AtomicBool,
 }
 
 impl std::fmt::Debug for Clock {
@@ -131,23 +135,57 @@ impl std::fmt::Debug for Clock {
     }
 }
 
-/// The clock is too far ahead.
+/// Why no entry can be made at the time `now` of the clock.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct FarAhead {
-    now: u64,
-    known: u64,
+pub(crate) enum Wrong {
+    /// It is too far ahead of the last good time.
+    Ahead { now: u64, known: u64 },
+    /// It is too far behind the newest entry.
+    Behind { now: u64, newest: u64 },
 }
 
-impl std::fmt::Display for FarAhead {
+impl Wrong {
+    /// The same for a client, who need not know the times.
+    pub(crate) const fn for_clients(&self) -> &'static str {
+        match self {
+            Self::Ahead { .. } => {
+                "read-only: the clock of the service is wrong, or it was not used for long"
+            }
+            Self::Behind { .. } => {
+                "read-only: the clock of the service is wrong, or the newest time in its log"
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for Wrong {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "the clock of this machine says {}, and the last good time that this log knows is {}. \
-             Put the clock right, and the log goes on by itself. If the clock is right, start \
-             `serve` once with --confirm-clock",
-            certificate::utc(self.now),
-            certificate::utc(self.known)
-        )
+        match *self {
+            Self::Ahead { now, known: 0 } => write!(
+                formatter,
+                "the clock of this machine says {}, and no good time is written down for this log. \
+                 Put the clock right, and the log goes on by itself. If the clock is right, start \
+                 `serve` once with --confirm-clock",
+                certificate::utc(now)
+            ),
+            Self::Ahead { now, known } => write!(
+                formatter,
+                "the clock of this machine says {}, and the last good time that this log knows is \
+                 {}. Put the clock right, and the log goes on by itself. If the clock is right, \
+                 start `serve` once with --confirm-clock",
+                certificate::utc(now),
+                certificate::utc(known)
+            ),
+            Self::Behind { now, newest } => write!(
+                formatter,
+                "the clock of this machine says {}, and the newest entry of this log has the time \
+                 {}. Put the clock right, and the log goes on by itself. If the clock is right, \
+                 make a new log, or go on with --allow-wrong-times: each new entry gets the time \
+                 of the newest",
+                certificate::utc(now),
+                certificate::utc(newest)
+            ),
+        }
     }
 }
 
@@ -177,7 +215,23 @@ impl Clock {
             is_told: AtomicBool::new(false),
             is_from_before: AtomicBool::new(is_from_before),
             is_taken: AtomicBool::new(false),
+            is_allowed: AtomicBool::new(false),
         }
+    }
+
+    /// Lets entries be made while the newest one is ahead of the clock. Its time says
+    /// nothing about the clock then. Returns whether that was needed.
+    pub(crate) fn allow_wrong_times(&self, now: u64) -> bool {
+        self.is_allowed.store(true, Relaxed);
+        self.is_behind(now)
+    }
+
+    fn is_behind(&self, now: u64) -> bool {
+        self.numbers.ahead_of(now) > MAX_AHEAD
+    }
+
+    pub(crate) fn allows_wrong_times(&self) -> bool {
+        self.is_allowed.load(Relaxed)
     }
 
     /// The time, in seconds since 1970.
@@ -187,25 +241,32 @@ impl Clock {
 
     /// Whether an entry can be made at the time `now` of the clock. If so, it is
     /// the last good time.
-    pub(crate) fn check(&self, now: u64) -> Result<(), FarAhead> {
-        let known = self.numbers.not_before(self.seen.load(Relaxed));
+    pub(crate) fn check(&self, now: u64) -> Result<(), Wrong> {
+        let (seen, is_allowed) = (self.seen.load(Relaxed), self.allows_wrong_times());
+        if !is_allowed && self.is_behind(now) {
+            return Err(Wrong::Behind { now, newest: self.numbers.not_before(now) });
+        }
+        let known = if is_allowed { seen } else { self.numbers.not_before(seen) };
         let can_be = (PROGRAM_IS_NEWER..=TOO_LATE).contains(&now);
-        if can_be && self.is_from_before.swap(false, Relaxed) {
+        // Nothing is there to compare with. A clock from before the program is no good
+        // time, but no entry gets that.
+        let is_first = known == 0 && now <= TOO_LATE;
+        if can_be && (self.is_from_before.swap(false, Relaxed) || is_first) {
             self.is_taken.store(true, Relaxed);
-        } else if now > known.saturating_add(MAX_STEP) {
-            return Err(FarAhead { now, known });
+        } else if now > known.saturating_add(MAX_STEP) && !is_first {
+            return Err(Wrong::Ahead { now, known });
         }
         self.saw(now);
         Ok(())
     }
 
-    /// What the operator has to hear, once, if the clock counted as right because an
-    /// earlier version kept this log.
+    /// What the operator has to hear, once, if the clock counted as right because
+    /// nothing was there to compare with.
     pub(crate) fn taken(&self) -> Option<String> {
         self.is_taken.swap(false, Relaxed).then(|| {
             format!(
-                "CLOCK TAKEN: {} is taken for the right time. An earlier version kept this log, \
-                 and wrote down no time to compare with. Look whether it is right.",
+                "CLOCK TAKEN: {} is taken for the right time. No good time is written down for \
+                 this log, to compare with. Look whether it is right.",
                 certificate::utc(self.seen.load(Relaxed))
             )
         })
@@ -218,14 +279,14 @@ impl Clock {
     }
 
     /// The operator says that the clock is right. Returns what it says, and whether
-    /// that was needed.
+    /// that was needed. It does not help while the newest entry is ahead of the clock.
     pub(crate) fn confirm(&self) -> Result<(u64, bool), Error> {
         let now = self.now()?;
         check_first(now, true)?;
         // Then the operator looked, and need not hear that somebody has to.
         let is_from_before = self.is_from_before.load(Relaxed);
         self.is_from_before.store(false, Relaxed);
-        let is_needed = is_from_before || self.check(now).is_err();
+        let is_needed = is_from_before || matches!(self.check(now), Err(Wrong::Ahead { .. }));
         self.saw(now);
         self.write()?;
         Ok((now, is_needed))
@@ -247,8 +308,8 @@ impl Clock {
     pub(crate) fn watch(&self) -> Result<Option<String>, Error> {
         let now = self.now()?;
         match self.check(now) {
-            Err(far) if !self.is_told.swap(true, Relaxed) => Ok(Some(format!(
-                "READ-ONLY: {far}. Until then receipts are given, and nothing is registered."
+            Err(wrong) if !self.is_told.swap(true, Relaxed) => Ok(Some(format!(
+                "READ-ONLY: {wrong}. Until then receipts are given, and nothing is registered."
             ))),
             Err(_) => Ok(None),
             Ok(()) => {
@@ -329,9 +390,60 @@ mod tests {
         ahead.add(8, Y2027 + 3601);
         ahead.add(9, Y2099);
         assert_eq!(ahead.found, Some((8, 2)));
-        assert_eq!(behind_warning(300), None);
-        let has_more = |behind| behind_warning(behind).map(|text| text.contains("0.5.0"));
-        assert_eq!([301, 3600, 3601].map(has_more), [Some(false), Some(false), Some(true)]);
+        for is_allowed in [false, true] {
+            assert_eq!(behind_warning(300, is_allowed), None);
+            let of_an_hour = behind_warning(3600, is_allowed).expect("a warning");
+            assert!(
+                of_an_hour.ends_with(" New entries get its time until the clock has passed it.")
+            );
+        }
+        let told = behind_warning(3601, false).expect("a warning");
+        assert!(told.contains(" 3601 seconds ahead ") && told.contains("nothing is registered"));
+        let told = behind_warning(3601, true).expect("a warning");
+        assert!(told.contains("WRONG TIMES ALLOWED: ") && !told.contains("nothing is registered"));
+    }
+
+    /// SRV-315: either the clock or the entry is wrong, and waiting is right for both.
+    #[test]
+    fn a_log_more_than_an_hour_ahead_waits_for_the_clock_or_the_operator() {
+        let test = Test::new("behind", Y2027);
+        let clock = test.start(Y2027 - 3601);
+        let wrong = Wrong::Behind { now: Y2027 - 3601, newest: Y2027 };
+        assert_eq!(clock.check(Y2027 - 3601), Err(wrong));
+        assert_eq!(clock.check(Y2027 - 3600), Ok(()));
+        test.time.store(Y2000, Relaxed);
+        let told = clock.watch().expect("a clock").expect("a message");
+        assert!(told.starts_with("READ-ONLY: ") && told.contains("--allow-wrong-times"), "{told}");
+        assert!(told.contains("says 2000-01-01 ") && told.contains("time 2027-01-01 "), "{told}");
+        assert!(clock.allow_wrong_times(Y2000));
+        assert_eq!(clock.check(Y2000), Ok(()));
+        assert!(clock.watch().expect("a clock").expect("a message").starts_with("READ-ONLY ended"));
+    }
+
+    /// The year of the newest entry is no good time to compare with: another wrong
+    /// year would get into the log.
+    #[test]
+    fn a_log_that_goes_on_with_wrong_times_still_looks_at_the_clock() {
+        let test = Test::new("allowed", Y2099);
+        let clock = test.start(Y2027);
+        assert_eq!(clock.confirm(), Ok((Y2027, false)), "that is no help");
+        assert!(matches!(clock.check(Y2027), Err(Wrong::Behind { .. })));
+        std::fs::remove_file(test.directory.join("clock")).expect("the file");
+        let clock = test.start(Y2099 + 10);
+        assert!(!clock.allow_wrong_times(Y2099 + 10));
+        let wrong = clock.check(Y2099 + 10).expect_err("a jump");
+        assert!(wrong.to_string().contains("no good time is written down"), "{wrong}");
+        assert_eq!(clock.check(Y2000), Ok(()), "a new entry gets another time");
+        assert_eq!(clock.taken(), None);
+        let clock = test.start(Y2027);
+        assert!(clock.allow_wrong_times(Y2027));
+        assert_eq!(clock.watch(), Ok(None));
+        assert!(clock.taken().is_some_and(|told| told.starts_with("CLOCK TAKEN: 2027-01-01 ")));
+        assert_eq!(test.file(), Some(format!("{Y2027}\n")));
+        for wrong in [Y2027 + 31 * DAY + 1, Y2099, Y2150] {
+            assert_eq!(clock.check(wrong), Err(Wrong::Ahead { now: wrong, known: Y2027 }));
+        }
+        assert_eq!(clock.check(Y2027 + 31 * DAY), Ok(()));
     }
 
     #[test]
@@ -339,7 +451,7 @@ mod tests {
         let test = Test::new("limit", Y2027);
         let last = Y2027 + 31 * DAY;
         let clock = test.start(last + 1);
-        assert_eq!(clock.check(last + 1), Err(FarAhead { now: last + 1, known: Y2027 }));
+        assert_eq!(clock.check(last + 1), Err(Wrong::Ahead { now: last + 1, known: Y2027 }));
         assert_eq!(clock.check(last), Ok(()));
         // That is a good time now, and it is later than the newest entry.
         assert_eq!(clock.check(last + 31 * DAY), Ok(()));
@@ -432,11 +544,12 @@ mod tests {
         }
         // A machine without a battery: its first time is no time to take.
         let clock = start(Y2000);
-        assert_eq!(clock.watch(), Ok(None));
+        assert!(clock.watch().expect("a clock").is_some(), "and no time for an entry");
         assert_eq!(clock.taken(), None);
         let later = Y2027 + 400 * DAY;
         test.time.store(later, Relaxed);
-        assert_eq!(clock.watch(), Ok(None));
+        let told = clock.watch().expect("a clock").expect("a message");
+        assert!(told.starts_with("READ-ONLY ended: "), "{told}");
         let told = clock.taken().expect("a message");
         assert!(told.starts_with("CLOCK TAKEN: 2028-02-05 00:00:00 UTC "), "{told}");
         assert_eq!((clock.taken(), test.file()), (None, Some(format!("{later}\n"))));
@@ -471,14 +584,13 @@ mod tests {
         assert_eq!(check_signed(None, Y2027), Ok(()));
     }
 
-    /// A log that has an entry of 2099 already. Every new entry gets that time,
-    /// whatever the clock says before it, so no such clock does harm.
+    /// A log that has an entry of 2099 already.
     #[test]
     fn an_entry_of_2099_lets_no_later_year_in() {
         for now in [Y2027, Y2080] {
             let test = Test::new(&format!("2099-{now}"), Y2099);
-            assert_eq!(test.start(now).check(now), Ok(()));
-            assert_eq!(test.numbers.not_before(now), Y2099, "the time of a new entry");
+            let wrong = Wrong::Behind { now, newest: Y2099 };
+            assert_eq!(test.start(now).check(now), Err(wrong));
         }
         let test = Test::new("2099", Y2099);
         assert!(test.start(Y2150).check(Y2150).is_err());
@@ -489,14 +601,15 @@ mod tests {
     fn a_start_in_the_year_2000_does_not_stop_the_right_clock() {
         let test = Test::new("2000", Y2027);
         let clock = test.start(Y2000);
-        assert_eq!(clock.watch(), Ok(None));
+        let told = || clock.watch().expect("a clock").expect("a message");
+        assert!(told().starts_with("READ-ONLY: "), "the newest entry is later");
         assert_eq!(test.file(), None, "no time to compare with");
         test.time.store(Y2027 + DAY, Relaxed);
-        assert_eq!(clock.watch(), Ok(None));
+        assert!(told().starts_with("READ-ONLY ended: "), "by itself");
         assert_eq!(clock.check(Y2027 + DAY), Ok(()));
         // Nor does it take the time that was written down before.
         let clock = test.start(Y2000);
-        assert_eq!(clock.watch(), Ok(None));
+        clock.watch().expect("a clock").expect("a message");
         assert_eq!(test.file(), Some(format!("{}\n", Y2027 + DAY)));
         assert_eq!(clock.check(Y2027 + 32 * DAY), Ok(()));
     }

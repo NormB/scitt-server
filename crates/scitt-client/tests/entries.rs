@@ -11,7 +11,7 @@ use common::{
 use scitt::checkpoint::{Checkpoint, KeyLine, SignedCheckpoint};
 use scitt::key::KeyType;
 use scitt::statement::CoseStatement;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const COSE: [&str; 1] = ["Content-Type: application/cose"];
 
@@ -189,13 +189,15 @@ fn shown_log(is_there: fn(usize) -> bool) -> (Place, Server) {
     (entries[5], entries[300], entries[400]) =
         (Some(first.as_slice()), Some(second.as_slice()), None);
     let files: Vec<_> = entries.chunks(256).map(file_of).collect();
-    let checkpoint = checkpoint(600);
+    let (checkpoint, old) = (checkpoint(600), checkpoint(300));
     let server = Server::start(move |request, _| {
         let number = request.path.strip_prefix("/tlog/1/statements/");
         match number.map(|number| number.parse::<usize>().expect("a number")) {
             Some(number) if is_there(number) => answer("200 OK", &[], &files[number]),
             Some(_) => answer("500 Internal Server Error", &[], b""),
             None if request.path == "/tlog/1/checkpoint" => answer("200 OK", &[], &checkpoint),
+            // It shows an old checkpoint of some sizes only.
+            None if request.path == "/tlog/1/checkpoint/300" => answer("200 OK", &[], &old),
             None => answer("404 Not Found", &[], b""),
         }
     });
@@ -250,6 +252,27 @@ fn a_search_finds_what_fits_all_that_is_given() {
     assert_eq!(output.status.code(), Some(2), "it has to know what to look for");
 }
 
+/// CLI-164: more than the 4,096 newest entries are read only on demand.
+#[test]
+fn all_of_a_long_log_is_read_with_an_option() {
+    const SIZE: usize = 17 * 256;
+    let place = Place::with_statement();
+    let mut first = [None; 256];
+    let statement = place.read("statement");
+    first[5] = Some(statement.as_slice());
+    let (first, other, checkpoint) =
+        (file_of(&first), file_of(&[None; 256]), checkpoint(u64::try_from(SIZE).expect("a size")));
+    let server = Server::start(move |request, _| match request.path.as_str() {
+        "/tlog/1/checkpoint" => answer("200 OK", &[], &checkpoint),
+        "/tlog/1/statements/0" => answer("200 OK", &[], &first),
+        _ => answer("200 OK", &[], &other),
+    });
+    let ended = find(&place, &server, &["--file", "file"]);
+    assert_eq!((ended.status, ended.json["searched"]["entries"].as_u64()), (10, Some(4096)));
+    let ended = find(&place, &server, &["--file", "file", "--all"]);
+    assert_eq!((ended.status, indexes(&ended.json)), (0, vec![5]), "{ended:?}");
+}
+
 /// CLI-164.
 #[test]
 fn a_search_says_which_part_of_the_log_was_read() {
@@ -285,6 +308,86 @@ fn a_search_says_which_part_of_the_log_was_read() {
     assert!(lines[1].starts_with("2026-12-23T04:26:40Z  "), "{text}");
     assert!(lines[2].ends_with("  https://issuer.example  urn:example:1"), "{text}");
     assert_eq!(lines.len(), 3, "{text}");
+}
+
+/// CLI-168: a timer sees each new entry, and is told if entries are gone.
+#[test]
+fn a_search_from_an_entry_on_shows_what_is_new() {
+    let (place, server) = shown_log(|number| number != 1);
+    let issuer = ["--issuer", "https://issuer.example"];
+    let since = |index: &str, more: &[&str]| {
+        find(&place, &server, &[&issuer[..], &["--since", index], more].concat())
+    };
+    let end = format!("600:{}", "07".repeat(32));
+    // Nothing older is read: the second file is not there.
+    let ended = since("512", &[]);
+    assert_eq!((ended.status, ended.json["error"].as_str()), (10, Some("nothing-new")));
+    assert_eq!(
+        (&ended.json["next_since"], &ended.json["next_before"]),
+        (&json!(end), &Value::Null)
+    );
+    assert_eq!(ended.json["searched"]["entries"], 88);
+    assert_eq!(since(&end, &[]).json["next_since"], json!(end));
+    let broken = since("300", &[]);
+    assert_eq!((broken.status, &broken.json["next_since"]), (9, &json!("300")), "not all was read");
+    let fewer = since("601", &[]);
+    assert_eq!((fewer.status, fewer.json["error"].as_str()), (4, Some("older-log")));
+    assert_eq!(fewer.json.get("next_since"), None);
+
+    let (place, server) = shown_log(|_| true);
+    let since = |index: &str, more: &[&str]| {
+        find(&place, &server, &[&issuer[..], &["--since", index], more].concat())
+    };
+    let end = end.as_str();
+    for (index, more, expected, next) in [
+        ("300", &[][..], &[300][..], end),
+        ("301", &[], &[], end),
+        ("0", &[], &[300, 5], end),
+        // The older of the two was not shown, so the next run begins there again.
+        ("5", &["--limit", "1"], &[300], "5"),
+        ("5", &["--before", "300"], &[5], "5"),
+    ] {
+        let ended = since(index, more);
+        assert_eq!(ended.status, if expected.is_empty() { 10 } else { 0 }, "{ended:?}");
+        assert_eq!(
+            (indexes(&ended.json).as_slice(), &ended.json["next_since"]),
+            (expected, &next.into())
+        );
+    }
+    let output =
+        place.output(&["find", "--url", &server.url(), "--file", "file", "--text", "--since", "9"]);
+    let text = String::from_utf8(output.stdout).expect("UTF-8");
+    assert!(text.contains("\nFor the next run: --since 600:"), "{text}");
+}
+
+/// CLI-168: the log is still the one of the run before.
+#[test]
+fn a_search_from_an_entry_on_compares_the_root() {
+    let (place, server) = shown_log(|_| true);
+    let since = |index: &str, root: &str| {
+        let since = format!("{index}:{}", root.repeat(32));
+        find(&place, &server, &["--file", "file", "--since", &since])
+    };
+    let warned = |ended: &Ended| ended.stderr.contains("Nobody compared");
+    let same = since("300", "07");
+    assert!(same.status == 0 && !warned(&same), "{same:?}");
+    for index in ["300", "600"] {
+        let other = since(index, "08");
+        assert_eq!((other.status, other.json["error"].as_str()), (4, Some("other-log")));
+        assert_eq!(other.json.get("next_since"), None);
+    }
+    let unknown = since("200", "08");
+    assert!(unknown.status == 0 && warned(&unknown), "{unknown:?}");
+    assert_eq!(unknown.json["newest"], format!("600:{}", "07".repeat(32)));
+    for (index, is_warned) in [("0", false), ("5", true)] {
+        let plain = find(&place, &server, &["--file", "file", "--since", index]);
+        assert!(plain.status == 0 && warned(&plain) == is_warned, "{plain:?}");
+    }
+    for wrong in ["5:07", "x", "5:"] {
+        let url = server.url();
+        let output = place.output(&["find", "--url", &url, "--file", "file", "--since", wrong]);
+        assert_eq!(output.status.code(), Some(2), "{wrong}");
+    }
 }
 
 /// CLI-165.

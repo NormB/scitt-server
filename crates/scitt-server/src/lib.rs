@@ -44,6 +44,7 @@
 compile_error!("scitt-server needs Unix: it checks who can read a private key");
 
 mod anchor;
+mod backup;
 mod batch;
 #[cfg(test)]
 mod capacity;
@@ -73,10 +74,11 @@ mod tls;
 mod verify;
 pub mod witness;
 
+pub use backup::{Backups, backup, backup_and_keep};
 pub use certificate::{MadeCertificates, make_certificate};
 pub use copies::{
-    Filter, Followed, Found, PublicLog, Restored, SearchedCopy, Watch, export, follow, restore,
-    search, verify_public,
+    Filter, Followed, Found, PublicLog, Restored, SearchedCopy, Watch, export, follow, name_of,
+    restore, search, verify_public,
 };
 pub use cosigners::WitnessAccess;
 pub use error::{Error, ErrorKind, Refusal, RegisterError};
@@ -88,8 +90,13 @@ pub use policy::{Change, KeyState, ReceiptKey};
 pub use rates::{ClientLimits, Network};
 pub use service::{
     Applied, DraftKeys, KeyChanges, PolicyChanges, Registered, Service, Setup, Signed, apply,
-    backup, classical_issuers, init, next_keys, next_policy, operator_keys, sign_change,
+    apply_with_wrong_times, classical_issuers, init, next_keys, next_policy, operator_keys,
+    sign_change,
 };
 pub use store::EntryProof;
 pub use tls::Tls;
 pub use verify::{NewestCheckpoint, Verified, verify};
+
+/// How the name of a log to try begins (docs/spec.md, SRV-909). Such a log proves nothing
+/// to others, and each of its receipts says so.
+pub const TRIAL_NAME: &str = "urn:scitt-server:try:";

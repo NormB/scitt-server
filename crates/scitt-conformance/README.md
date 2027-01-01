@@ -12,7 +12,7 @@ working group.
 **Use it on a service of yours, or with the consent of its operator.**
 
 ```sh
-cargo install --locked --git https://github.com/NormB/scitt-server scitt-conformance
+cargo install --locked scitt-conformance@0.1.0
 ```
 
 It needs Rust 1.85 and a C compiler.

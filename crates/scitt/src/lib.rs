@@ -16,6 +16,8 @@ mod der;
 mod error;
 mod http_date;
 pub mod key;
+#[cfg(feature = "list")]
+pub mod list;
 pub mod log_proof;
 pub mod policy;
 pub mod post_quantum;

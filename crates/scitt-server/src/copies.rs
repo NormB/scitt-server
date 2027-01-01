@@ -20,7 +20,7 @@ use scitt::checkpoint::{KeyLine, SignatureType, SignedCheckpoint};
 use scitt::tile::WIDTH;
 use scitt::tree::Hash;
 
-pub use export::export;
+pub use export::{export, name_of};
 pub use follow::{Followed, Watch, follow};
 pub use restore::{Restored, restore};
 pub use search::{Filter, Found, SearchedCopy, search};
@@ -163,9 +163,9 @@ fn key_of(replay: &Replay) -> Result<KeyLine, Error> {
 
 /// A checkpoint that the log signed.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Signed {
-    size: u64,
-    root: Hash,
+pub(crate) struct Signed {
+    pub(crate) size: u64,
+    pub(crate) root: Hash,
     /// The time in the signature with ML-DSA-44.
     time: u64,
     /// With all signatures, as it came.
@@ -173,7 +173,7 @@ struct Signed {
 }
 
 impl Signed {
-    fn read(note: Vec<u8>, key: &KeyLine) -> Result<Self, Error> {
+    pub(crate) fn read(note: Vec<u8>, key: &KeyLine) -> Result<Self, Error> {
         let keys = std::slice::from_ref(key);
         let verified = SignedCheckpoint::read(&note)?.verify(keys, keys)?;
         let time = verified.cosignatures().first().map_or(0, |signature| signature.time);

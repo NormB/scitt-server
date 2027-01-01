@@ -97,6 +97,12 @@ def main():
         *cases(load("receipt.json"), "receipt"),
         *(bytes.fromhex(case["receipt"]) for case in refusals["receipts"]),
     ])
+    file = load("list.json")
+    lists = [part["lines"] for name in ("lists", "removed_from_7") for part in file[name]]
+    lists = ["".join(f"{line}\n" for line in lines).encode() for lines in lists]
+    seed("list", lists + [bytes.fromhex(case["list"]) for case in file["reject_lists"]])
+    proofs = [case for name in ("accept", "reject_proofs", "reject_with_statement") for case in file[name]]
+    seed("list_proof", [bytes.fromhex(case["proof"]) for case in proofs])
     seed("ccf_receipt", cases(load("ccf.json"), "receipt"))
     keys = load("keys.json")
     seed("signing_key", [made for made in map(pkcs8, keys["keys"]) if made])

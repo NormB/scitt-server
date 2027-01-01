@@ -148,6 +148,8 @@ pub enum Resource<'a> {
     Checkpoint,
     /// The newest checkpoint of all. A service without witnesses need not have it.
     NewestCheckpoint,
+    /// The checkpoint of this size, if the log had one.
+    CheckpointOf(u64),
     /// 256 statements with their times, from the index 256 times this number.
     Statements(u64),
 }
@@ -638,6 +640,9 @@ impl Client {
             Resource::Checkpoint => ("tlog/1/checkpoint".to_owned(), ANY, checkpoint::MAX_LEN),
             Resource::NewestCheckpoint => {
                 ("tlog/1/checkpoint/newest".to_owned(), ANY, checkpoint::MAX_LEN)
+            }
+            Resource::CheckpointOf(size) => {
+                (format!("tlog/1/checkpoint/{size}"), ANY, checkpoint::MAX_LEN)
             }
             Resource::Statements(number) => {
                 (format!("tlog/1/statements/{number}"), ANY, MAX_STATEMENTS_LEN)

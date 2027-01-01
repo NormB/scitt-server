@@ -6,7 +6,7 @@ the choices in [decisions.md](decisions.md).
 
 **Part 1, the library, is complete.** Part 2, the server, is complete enough
 to start building it; what is open is listed in section 19. Part 4, the
-witness, says what `scitt-server witness` does. Part 6 is about copies of a log.
+witness, says what `scitt-server witness` does. Part 6 is about copies of a log, part 7 about lists of files.
 
 ## 1. Conventions
 
@@ -60,7 +60,7 @@ one fault, so the order of checks does not matter for them.
 | `certificate-time` | A certificate had expired at the time that counts, or was not valid yet |
 | `certificate-name` | The issuer's certificate does not have the name of the issuer |
 | `limit` | A size limit is exceeded |
-| `note` | A checkpoint, proof file or witness policy is malformed |
+| `note` | A checkpoint, proof file, witness policy or list of files is malformed |
 | `quorum` | A valid checkpoint has too few witnesses for the policy |
 | `url` | The address of a service has a wrong form, or is not on its host |
 
@@ -727,6 +727,7 @@ n starts again at 0 when polling begins.
 | `refusals.json` | Refuse each with its category. `statements_accept` is read at the SCITT level; `cose_level` is the result at the COSE level where it differs |
 | `client.json` | Give exactly these actions for these events |
 | `client-algorithm.json` | The same, for runs that ask for an algorithm (LIB-616 to LIB-619) |
+| `list.json` | With the feature of section 24: compute the leaves, root, head, payload and every path of `lists`; give the lines of `removed_from_7` and the same head; read and write each `accept` and check it with its file and key. Refuse `reject_lists` with the line and its category, `reject_proofs` when they are read, and `reject_with_statement`, which are signed by `issuer-ed25519`, when they are checked |
 | scitt-cose | Section 5.5 |
 
 A change of one bit in the protected header, payload or signature of an
@@ -938,7 +939,7 @@ well. The statement
 | SRV-306 | If a commit or a sync fails, the process MUST stop writing and exit. It MUST NOT try the same sync again. | Own: after a failed sync the state of the file is not known | Own test with a failing file system |
 | SRV-307 | If free disk space is under a limit (`--min-free-disk`, default 256 MiB), the log MUST become read-only: `GET` works, `POST` gets 503 with the word `read-only`. The disk of the anchor file needs 1 MiB. A line that is missing after a crash and cannot be added at the start has the same effect. The operator MUST hear on standard error which disk it is when this begins, and when it ends, in at most one line a minute. | Own | Own test for each disk. That the limit of the second is 1 MiB and not another small number: review, because a test would need a file system of that size |
 | SRV-314 | If the clock is more than 31 days ahead of the last good time, no entry MUST be made, by the service or by a command that changes the log: `POST` gets 503 with the word `read-only`. A statement that is in the log MUST get its receipt all the same, and reads go on. The last good time is the later of two: that of the newest entry, and what the clock said last while this rule let entries in. The service MUST write that down each hour, in the file `clock` in the directory of the log. A clock from before the release of the program is never written. `serve --confirm-clock` makes the time of the clock a good one, unless it is from before the release of the program, which is an error; if that was not needed, the service MUST say so. If the record of SRV-312 is from a version that wrote no such file, or the log has the format of 0.1.0, one time of the clock up to ten years after the release of the program is a good one, and the operator MUST hear which. A time in the file that is more than 31 days after the clock of the start counts as none. When the clock is right again, the log MUST go on without a restart. The operator MUST hear of the beginning and the end. The file is no part of the log, of a backup or of a copy, and SRV-312 does not hold for it: it only says whether the clock can be right, and without it the newest entry counts. | Own: the time never goes back (SRV-221), so one wrong entry would give all later ones its time | Own test: 31 days and one second more; a jump while it runs, and back; a quiet log; the file missing or damaged; a clock in 2000; an entry of 2099 |
-| SRV-315 | If the newest entry is ahead of the clock, the service MUST say so at the start and once a day, from 5 minutes on, and in the metrics (SRV-904). From an hour on the text MUST say that the clock or the log is wrong, and that version 0.5.0 stops such a log by default. `verify` MUST name the first such entry and their number, and end well: nothing is damaged. | Own: a false time is seen by nobody else (SRV-727) | Own test: an hour, and one second more; a log in a directory and a public one |
+| SRV-315 | If the newest entry is ahead of the clock, the service MUST say so at the start and once a day, from 5 minutes on, and in the metrics (SRV-904). From more than an hour on, no entry MUST be made, as in SRV-314, and the text MUST say that the clock or the log is wrong, unless the operator gives `--allow-wrong-times` to `serve` or to the command that changes the log. The text MUST say then that new entries get a wrong time, and the rule of SRV-314 MUST NOT take the time of the newest entry for a good one: if none is written down, it takes the first time of the clock up to ten years after the release of the program, and the service MUST say which that is. `verify` MUST name the first such entry and their number, and end well: nothing is damaged. | Own: a false time is seen by nobody else (SRV-727) | Own test: an hour, and one second more; with the option and without it; a log in a directory and a public one |
 | SRV-316 | `init` MUST refuse a clock from before the release of the program, and one more than ten years after it if `--confirm-clock` is not given. It MUST print the time of the first entry, and that no time can be changed later. | Own: a new log has no time to compare with | Own test of both limits |
 | SRV-317 | The service MUST write to standard error that statements in the name of an issuer of the policy were refused, with the number and the reason: at most one line a minute for each issuer and reason, and 30 for all. It MUST NOT write an issuer that the policy does not have, nor anything else of the statement: anybody can send one. | Own: the operator sees which partner cannot register | Own test: a known issuer and an unknown one; more than 30 issuers |
 | SRV-308 | At every start the tree state MUST be computed from the stored tiles and compared with the newest checkpoint; a difference stops the start. The start MUST compare the bodies of the newest 65,536 entries with their identifiers and these with the tiles, and MUST say how many older entries are left. Those, with the other tiles and the older lines of the anchor file, MUST be compared while the service runs, and so MUST the list of service statements (section 11.1). How far this is MUST be stored after each 65,536 entries at most. The next start MUST go on there, and compare the next such part before the first answer. Damage that is found MUST stop the service, also for writing, and MUST be noted in the file `damage.txt`; while that exists, a start compares everything first, and removes it if all is right. An error of the disk is no damage. The service MUST warn if the check has no end after a week or three starts. The option `--check-all` compares everything first at any start. | Own (D4) | Own tests: one changed row for each table; a check that goes on after a restart; damage without `damage.txt` |
@@ -1160,6 +1161,7 @@ on a 14-core arm64 at 2.6 GHz.
 | SRV-711 | With `--anchor`, a file that still is at the stored path MUST be locked and compared too, and counts as in SRV-702. | Own: another place must not hide what the first file knows | An older copy, with `--anchor` at a new place |
 | SRV-712 | An anchor file is evidence. No command MUST write over one or delete it. When an `override` starts a new file, the old one MUST get a name that nothing has yet. | Own | A second attempt after a crash between the two steps |
 | SRV-705 | `backup` MUST make a consistent copy while the service runs, and `verify` MUST accept the copy. It MUST leave out the record of SRV-308: that says what was compared in another file, perhaps on another disk. So the first start of the copy compares every entry before it answers. | Own | Own test under load; a copy whose oldest entry is wrong does not start |
+| SRV-713 | `backup --keep N` MUST make the copy in a new directory below `--out`, named by the time, and MUST check it as `verify` does before it deletes anything. Then it MUST delete the copies with the fewest entries, and of those with as many the oldest, so that N are there. It MUST delete only a directory that has such a name, a file that says that `--keep` made it, and no other file than a copy has, and only if the new copy has all its entries: so copies from before entries were lost stay, and so do those of another log. It MUST say what it left alone. What a run that was killed left MUST be deleted by the next one. A directory `--out` that others can write to, or that belongs to another user than this one or root, MUST be refused. | Own | Own test: each case |
 | SRV-706 | `restore` MUST take missing entries from a follower or an export, and MUST check them against the newest checkpoint known before the log is written to again. | Own | Restore to a smaller size, then repair |
 | SRV-707 | If entries are lost, the log MUST NOT be continued. `successor` makes a new log with a new number, origin, checkpoint key and receipt key. | 9943 9.4.2 (new credentials) | Own test |
 | SRV-708 | A planned succession MUST end the old log with a `successor` statement (new origin and keys). The new log's entry 2 MUST be a `predecessor` statement with the old log's final checkpoint and its cosignatures. The old log then refuses every entry and stays readable. | Own | Own test |
@@ -1179,7 +1181,7 @@ on a 14-core arm64 at 2.6 GHz.
 
 | No. | Requirement | Source | Test |
 |---|---|---|---|
-| SRV-901 | Commands: `init`, `serve`, `policy`, `keys`, `backup`, `restore`, `verify`, `follow`, `search`, `export`, `successor`, `remove`, `override`, `witness`, `cert`. | Own | Help text |
+| SRV-901 | Commands: `try`, `init`, `serve`, `policy`, `keys`, `backup`, `restore`, `verify`, `follow`, `search`, `export`, `successor`, `remove`, `override`, `witness`, `cert`. | Own | Help text |
 | SRV-902 | An unknown setting, or one of the wrong type, MUST stop the start. | Own | Own test |
 | SRV-903 | `iss`, `sub`, certificates, tokens and addresses MUST NOT be in metrics. Logs MUST NOT hold statements or tokens. | Own | Own test searches the output |
 | SRV-904 | Metrics MUST include: entries; refusals by first word, and those of each limit for clients; these limits; addresses forgotten too early (section 13.1.1); queue; commit time; age of the newest cosignature of each witness; free disk; read-only and why; entries that the running check has not come to, and when the last whole check ended (SRV-308); entries that wait for a receipt (SRV-516); numbers that could not be read; when each certificate ends, if there is one. | Own | Own test |
@@ -1187,6 +1189,9 @@ on a 14-core arm64 at 2.6 GHz.
 | SRV-906 | The entry rule, the tree and the form of service statements MUST NOT change within a log. From 0.1.0 on, a program MUST open every log, anchor file, key file and state of a witness that a released version made, or MUST have a command that converts it (SRV-905). What an entry was accepted for stays a reason to accept it: a stricter rule holds for new entries only. A later version MAY add types and versions of service statements. Each statement is read by the form that it names, and what is logged MUST NOT be read in another way. A program MUST refuse a log with a type or a version that it does not know, and MUST say so. | Own (D2) | A log and a witness of every released version from 0.1.0 on, in CI |
 | SRV-907 | `unsafe` MUST be forbidden in the crate. | Own | Compile-time |
 | SRV-908 | If the policy asks for no witness, the start page MUST say so. `--help` and the documentation MUST say that a log has none unless its policy names them. The documentation MUST say what users have to trust the operator for, and whether an independent audit has been made. | Own (D16) | Own test |
+| SRV-909 | `try DIRECTORY` MUST make a key of an issuer, certificates and a log for that issuer in a directory that is new or empty, and serve it on 127.0.0.1 only, with TLS. The name of the log MUST be `urn:scitt-server:try:` and a random UUID, so that the first entry and each receipt say what it is. It MUST give the next commands as they have to be typed. Started again, it MUST go on with the same log, however long that rested: it takes the clock for right, and makes new certificates at each start. The directory MUST be private. It MUST refuse every other log, and MUST NOT make one if the port is taken. | Own | Own test; the page runs the commands |
+| SRV-910 | `init` MUST refuse a name that begins as that of a log to try. `serve` MUST refuse such a log on an address that is not a loopback one, without TLS, and behind a proxy. `verify`, `follow` and `export` MUST say what it is. | Own | Own test, each |
+| SRV-911 | The help of `init`, `serve` and `backup` MUST have an example. After each error that ends a command, the program MUST print the address of the page that says what to do. | Own | Own test |
 
 ## 19. Open points
 
@@ -1224,6 +1229,7 @@ on a 14-core arm64 at 2.6 GHz.
 | CLI-120 | `sign --certificates FILE` MUST put the certificates of the file into the statement in place of the `kid`. It MUST refuse a first certificate for another key, and MUST warn if that does not name the issuer or if one is classical. | Section 3.10 | Own test |
 | CLI-121 | `verify --issuer-root FILE`, in place of `--issuer-key`, MUST check the certificates by section 3.10 at the time of registration, if there is a receipt that verifies under a key that is not withdrawn, and else at the time of the machine. It MUST say which of the two it was. If several receipts count (CLI-152: `registered`), the time is the earliest of theirs. A classical signature in the path is treated like one of the issuer (CLI-103, CLI-104). It MUST say that revocation was not checked. It is not possible together with `--allow-nonconforming`. | Section 3.10, SRV-221, CLI-109 | A certificate that expired since; the receipt of another key; two receipts; a withdrawn key; a classical certificate |
 | CLI-122 | If a receipt that counts gives a time more than an hour ahead of the clock of the machine, `register`, `fetch-entry` and `verify` MUST warn, with both times. The result MUST stay what it is: the time of an entry was never proven (SRV-727). | Own | Own test: under an hour, and over |
+| CLI-123 | If a receipt that counts names a log to try (SRV-909), `register`, `fetch-entry` and `verify` MUST say among what is not proven that it proves nothing to others, with the word `log-to-try`, and in a warning, and `--text` MUST say it in its first line. The result MUST stay what it is, so that a newcomer learns the real commands. | Own | Own test |
 
 ### 20.2 The signer command
 
@@ -1332,6 +1338,22 @@ which keys count and what may be registered.
 | CLI-164 | `find` MUST read the newest 4096 entries, or as many as `--newest` says, or with `--all` the whole log. The output MUST say which entries were read, how many the log has, and where to go on. If nothing fits, the exit code MUST be 10, with `no-match` only if the whole log was read, and else with `not-all-read`. The message MUST NOT say that there is no such entry. | MCP-151 | Own test |
 | CLI-165 | What `find` shows MUST be marked as not checked. If an answer fails after others were read, the output MUST have what was found before, and where to go on. | MCP-152 | Own test: the third file is missing |
 | CLI-166 | If more than one file has to be read and standard error is a terminal, `find` MUST say there how many entries it reads, and about how many bytes that is. | Own | By hand |
+| CLI-168 | `find --since N` MUST read the entries from index N on, and nothing older. The output MUST have `next_since`: the size of the log if one run read all of them, else N again, so that a timer misses none. `--before` MUST go on with those that a limit left out. If nothing fits, the exit code MUST be 10, with `nothing-new`. It MUST have the root of the log with it, as `N:ROOT`, and the next run MUST compare that with the checkpoint of size N: another root MUST end with exit code 4 and `other-log`, and a warning MUST come if the service shows no such checkpoint, or if a number other than 0 has no root. The output MUST have the size and root of the log as `newest`. The help MUST say that this is only what the service says itself. If the log has fewer than N entries, it MUST be 4, with `older-log`. | Own | Own test: a limit, a file that is missing |
+
+### 20.7 `list`: many files in one statement
+
+The form of a list, of its statement and of a proof is that of section 24.
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| CLI-170 | `list make` MUST write a new list that only its owner can read, with a line for each file in the order given. The name MUST be the last part of what the user wrote, unless `--keep-paths` is given: a directory can have the name of a person. The list MUST get its name in one step, when all of it is on the disk, and MUST NOT take the place of a file. The random numbers are those of the cryptographic library; if it has none, there MUST NOT be a list. A file that is not a regular one, or that changes while it is read, MUST end the command without a list. A list without files is one. | LIB-902; Own | Own test: a kill at many moments; a pipe; the same files twice |
+| CLI-171 | `list sign` MUST read the whole list from the disk before it signs, and MUST refuse one that breaks a rule, with the number of the line. The time is that of the machine. The help MUST say that a number is signed once. CLI-159 holds for the name of the series. | LIB-910 to LIB-912 | Own test |
+| CLI-172 | `list prove` MUST write the proof for one name, in a file that only its owner can read. `--names-from FILE` MUST give the name without the command line. It MUST refuse a statement that is not about this list. If the statement has no receipt in it, it MUST warn. | LIB-920 | Own test |
+| CLI-174 | `verify --list-proof` MUST check the file or digest with the proof (LIB-921), and the statement in it as any other, with its receipts and those of `--receipt`. It MUST NOT end well without a receipt that counts: a list alone says nothing about a log or a time. It MUST show the series, the number, the time, the name and the line, and MUST say that the list can lack a file. | LIB-922 | Own test: each part changed; no receipt; no service key |
+| CLI-175 | `list remove` MUST remove all names or none, and MUST put the new list in the place of the old one in one step, when it is on the disk. It MUST refuse a link, and MUST NOT run beside another command that writes the same list. `--names-from FILE` MUST give names without the command line, and the output MUST NOT have a name: it says how many lines were removed. | LIB-930, LIB-931 | Own test: a kill at many moments; each file that is left is searched |
+| CLI-176 | It MUST say that the file, its proof and the copies of the list in backups are still there. | LIB-932 | Own test |
+| CLI-177 | `list check` MUST take statements about lists of one series, check the signature of each, and find a number that is missing between them and a number with two different lists (LIB-940, LIB-941). Each MUST end with exit code 4, and MUST name the numbers and the files. It MUST say that it cannot see a list that is missing at the end, and that it checked no receipt. CLI-104 holds. | Own | Own test: a gap, two lists with one number, a new key |
+| CLI-178 | [lists/check-proof.sh](lists/check-proof.sh) MUST check a proof up to the digest that was signed with `sha256sum`, `xxd` and `jq` alone, so that nobody needs a program of this project for it. It MUST look at the form of each number and hash of the proof before it computes with it. If one of the three is not installed, it MUST say so, with another status than for a wrong proof. | Own | Own test runs it |
 
 ## Part 4: the witness
 
@@ -1559,6 +1581,81 @@ is secret, and no command here needs a private key.
 | SRV-742 | It MUST compare the result with every state that it can know: the anchor file, and each `--checkpoint FILE`. If one of them is larger, the entries up to it are still missing: what was found MUST be kept, the exit status is 3, and the text MUST name both sizes. If one has another root, nothing MUST be written, and the status is 4. If there is no anchor file, it MUST say that nothing shows yet that this is the newest state, and that somebody can hold a newer one. | SRV-706; SRV-222 | A checkpoint of a larger size, and of a fork; no anchor file |
 | SRV-743 | If the directory has the keys but no database, it MUST make the database from the source, with `--url`, and with `--anchor` for an anchor file at another place (SRV-709). The checkpoint key in the directory MUST be the one of the log. The database MUST be made under another name, in transactions of limited size, and MUST get its name when all of it is checked; a run that was killed MUST go on where it was. Entries that are added to a database that is there MUST be one transaction. If the write-ahead log of the lost database is still there, `restore` MUST refuse: it can have entries, and SQLite would add it to the new database. | Own | Kills at random moments; another key |
 
+---
+
+## Part 7: a list of files
+
+## 24. Many files in one statement
+
+A list has one line for each file. Its issuer signs one digest over all of them, and
+the log gets one entry. Each file is checked alone, with a proof of its own, and each
+line can be removed without a change of the others. The tree is that of
+[RFC 9162][9162], the statement a hash envelope of [RFC 9995][9995]. Ours are the
+form of a line, the head and the names in the proof. In the library it is the feature
+`list`.
+
+### 24.1 A line
+
+```text
+<random> <algorithm> <digest> <name>
+```
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| LIB-901 | A list is a file of lines. Each has the four fields above with one space between them, and MUST end with one LF, the last one too. All hexadecimal digits are lower case. The bytes of a line without its LF are what is hashed: there is no other form to compute, and a reader MUST refuse every other one, with the number of the line. | Own | `reject_lists` |
+| LIB-902 | `random` is 32 bytes in 64 digits, from the random source of the system, new for each line. It MUST NOT be made from a key, a seed, a counter or the file: whoever knows the rule could undo every removal. Nobody can check that from outside. 32 bytes of zero MUST be refused. | Own | `random-*`; review |
+| LIB-903 | `algorithm` is `sha256`, and no other. `digest` is the SHA-256 of the bytes of the file, in 64 digits. | Own | `digest-*`, `algorithm-in-capitals`, `sha-512`, `md5` |
+| LIB-904 | `name` is the rest of the line: UTF-8, 1 to 1,024 bytes, without U+0000 to U+001F, U+007F to U+009F, U+2028 and U+2029, and without a space at its start or end. Names are compared byte by byte and not normalised, so `é` in its two forms makes two names. | Own | The lists; the names in `reject_lists` |
+| LIB-905 | A name is only text: no command opens a file by the name in a list, and every output for people MUST show control characters and marks of direction escaped. | Own | Own test in the client |
+| LIB-906 | A list MUST NOT have a name or a random number twice, and has at most 1,048,576 lines. A proof cannot show whether that holds. An input without an end MUST be refused with memory that is bounded. | Own | `same-name`, `same-random-number`; own test |
+
+### 24.2 Tree, head and statement
+
+The leaf of a line is `H(0x00 || line)`, and the tree is that of section 4.2 in the
+order of the lines. The **head** has three lines, each with its LF: `scitt-list/1`, the
+number of lines in decimal without a leading zero, and the root in 64 digits.
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| LIB-910 | The statement is a hash envelope with the SHA-256 of the head as its payload and `-16` as label 258. Label 259 MUST be `text/plain; scitt-list=1` in exactly these bytes, else the statement is not about a list and is refused as `header`. | 9995; Own | `lists`; `content-type-*`, `head-*` |
+| LIB-911 | `iat` MUST be there: it is the time when the list was closed. | Own | `no-time` |
+| LIB-912 | `sub` is the name of the series, a slash and the number of the list in it, from 1 to 2^63 - 1 in decimal without a sign or a leading zero. The number is what follows the last slash. The name of the series is not empty, the same for all its lists, and says nothing about persons: whoever reads the log sees it. | Own | `subject-*`, `slash-in-the-series` |
+| LIB-913 | No program may sign a file of somebody else under this content type. Else he could hand in a head as a file, and get a list of his own signed. | Own | CLI-167 |
+
+### 24.3 The proof for one line
+
+One JSON object in UTF-8 with exactly these members, none twice, without a byte order
+mark, and with nothing after it but at most one LF:
+
+| Member | Value |
+|---|---|
+| `format` | `scitt-list-proof/1` |
+| `line` | The line without its LF |
+| `size`, `place` | The number of lines, and the place of this one from 0 on: whole numbers without fraction, exponent or leading zero |
+| `path` | The hashes from the leaf to the root, each in 64 digits. `[]` for a list of one line, where RFC 9942 would want one hash at least |
+| `statement` | The statement with its receipts in the header 394, in base64url without padding |
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| LIB-920 | A reader MUST refuse everything else. Before it computes a hash it MUST check that `size` is 1 to 1,048,576, that `place` is less, and that the path has the length for both. A proof of more than 1,048,576 bytes is `limit`. | Own | `reject_proofs`; own test |
+| LIB-921 | To check a proof: compare the digest in the line with that of the file; compute the root from line, place, size and path; write the head; compare its SHA-256 with the payload; and check LIB-910 to LIB-912 and the signature. This needs no list, no other line and no network. | 9162 2.1.3.2; Own | `accept`, `reject_with_statement`; each bit of a proof changed |
+| LIB-922 | A checked proof says that the issuer signed a list with this file. Only a receipt says that a log has it, and the result MUST NOT say so without one. The proof tells its reader the number of lines and the place of this one, and nothing about another line. | Own | Type of the result; review |
+
+### 24.4 Removal
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| LIB-930 | A line is removed by writing `removed`, a space and its leaf in 64 digits in its place. The root, the head and the proofs of all other lines stay as they were. This is the same before and after the list is signed. | Own | `removed_from_7` |
+| LIB-931 | Several names in one command are removed together or not at all, and a name that is not there is an error. | Own | Own test |
+| LIB-932 | The documentation MUST say that a `removed` line proves no removal: nobody signs it, and a list can have one from the start. It MUST say that the leaf can be personal data until every copy of the random number is gone: in the list, in backups and in proofs that were given out. | Own | Review |
+
+### 24.5 A series
+
+| No. | Requirement | Source | Test |
+|---|---|---|---|
+| LIB-940 | Whoever has several statements of one issuer and one series can see which numbers are missing between the smallest and the largest. A list that is missing before or after them cannot be seen so, and the documentation MUST say it. | Own | Own test: a gap of one and of several |
+| LIB-941 | Two lists with one number and different heads are a fault of the issuer, and both MUST be told. The same list twice is none, also in two entries. | Own | Own test |
+
 [sc]: https://github.com/action-state-group/scitt-cose/tree/9131dcfa2f730938478a2604248dd1fe17c59d75/test-vectors
 [ccf]: https://datatracker.ietf.org/doc/html/draft-ietf-scitt-receipts-ccf-profile-08
 [tiles]: https://github.com/C2SP/C2SP/blob/tlog-tiles/v1.0.0/tlog-tiles.md
@@ -1568,3 +1665,5 @@ is secret, and no command here needs a private key.
 [cosig]: https://github.com/C2SP/C2SP/blob/tlog-cosignature/v1.1.0/tlog-cosignature.md
 [pol]: https://c2sp.org/tlog-policy
 [tp]: https://c2sp.org/tlog-proof
+[9162]: https://www.rfc-editor.org/rfc/rfc9162.html
+[9995]: https://www.rfc-editor.org/rfc/rfc9995.html

@@ -4,7 +4,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write as _};
-use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
 use scitt::certificate;
@@ -23,7 +23,7 @@ const MAX_TEXT_LEN: usize = 8_388_608;
 /// The longest private key file, in bytes. The library reads as much.
 const MAX_PRIVATE_LEN: usize = 16_384;
 
-fn failure(path: &Path, error: &io::Error) -> Failure {
+pub(crate) fn failure(path: &Path, error: &io::Error) -> Failure {
     let word = if error.kind() == io::ErrorKind::AlreadyExists { "exists" } else { "file" };
     let message = if word == "exists" {
         format!("{} is there already, and no file is written over", path.display())
@@ -135,6 +135,38 @@ pub(crate) fn digest_of(
     Ok(hasher.finish())
 }
 
+/// The SHA-256 of a regular file that nobody changes while it is read, and that is not
+/// `own`.
+pub(crate) fn settled_digest(path: &Path, own: &File) -> Result<[u8; 32], Failure> {
+    let wrong = |error: io::Error| failure(path, &error);
+    let refused = |rule| Failure::new(Exit::File, "file", format!("{}: {rule}", path.display()));
+    // Opening a pipe would wait for somebody who writes to it.
+    if !std::fs::metadata(path).map_err(wrong)?.is_file() {
+        return Err(refused("this is not a file"));
+    }
+    let file = File::open(path).map_err(wrong)?;
+    let state = || {
+        let found = file.metadata().map_err(wrong)?;
+        let times = (found.mtime(), found.mtime_nsec(), found.ctime(), found.ctime_nsec());
+        Ok::<_, Failure>(((found.dev(), found.ino()), found.len(), times))
+    };
+    let before = state()?;
+    let own = own.metadata().map_err(wrong)?;
+    if before.0 == (own.dev(), own.ino()) {
+        return Err(refused("this is the new list itself"));
+    }
+    let (mut hasher, mut len) = (HashAlgorithm::Sha256.hasher(), 0);
+    read_pieces(&file, path, &|| false, |piece| {
+        hasher.update(piece);
+        len += piece.len() as u64;
+    })?;
+    if state()? != before || len != before.1 {
+        return Err(refused("the file changed while it was read"));
+    }
+    let digest = hasher.finish().try_into();
+    digest.map_err(|_| refused("its digest has a wrong length"))
+}
+
 /// The digests of a file under every hash that a statement can have.
 pub(crate) fn digests(path: &Path) -> Result<Vec<GivenDigest>, Failure> {
     let file = File::open(path).map_err(|error| failure(path, &error))?;
@@ -216,6 +248,27 @@ impl NewFile {
         self.sync_name()?;
         self.done = true;
         Ok(())
+    }
+
+    /// For content that is written piece by piece.
+    pub(crate) const fn file(&self) -> &File {
+        &self.file
+    }
+
+    /// Gives the whole file the name `path` in one step, if nothing has it yet.
+    pub(crate) fn keep_as(self, path: &Path) -> Result<(), Failure> {
+        self.file.sync_all().map_err(|error| failure(&self.path, &error))?;
+        // This fails if the name is taken. Its own name goes when it is dropped.
+        std::fs::hard_link(&self.path, path).map_err(|error| failure(path, &error))?;
+        self.sync_name()
+    }
+
+    /// Puts the whole file in the place of `path` in one step.
+    pub(crate) fn replace(mut self, path: &Path) -> Result<(), Failure> {
+        self.file.sync_all().map_err(|error| failure(&self.path, &error))?;
+        std::fs::rename(&self.path, path).map_err(|error| failure(path, &error))?;
+        self.done = true;
+        self.sync_name()
     }
 
     /// [`keep`](Self::keep) for two files. If it fails, neither stays.
