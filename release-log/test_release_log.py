@@ -90,8 +90,9 @@ class Releases(unittest.TestCase):
         self.github = Fake(self.root)
 
     def git(self, *words, at=None):
-        return subprocess.run(["git", "-C", str(at or self.root / "remote.git"), *map(str, words)], check=True,
-                              capture_output=True, text=True, errors="replace").stdout.strip()
+        return subprocess.run(
+            ["git", "-c", "user.name=someone", "-c", "user.email=someone@localhost", "-C", str(at or self.root / "remote.git"),
+             *map(str, words)], check=True, capture_output=True, text=True, errors="replace").stdout.strip()
 
     def release(self, tag, **files):
         directory = self.root / "releases" / tag.replace("/", "%2F")
