@@ -307,19 +307,16 @@ fn lock(directory: &Path) -> Result<File, Failure> {
     Ok(file)
 }
 
-/// The file that is written before it gets the name `path`. One that is there is of a
-/// command that was interrupted: the lock says that none is at work.
+/// The file that is written before it gets the name `path`.
 fn new_beside(path: &Path) -> Result<NewFile, Failure> {
-    remove_beside(path)?;
+    remove_beside(path);
     list::beside(path)
 }
 
-fn remove_beside(path: &Path) -> Result<(), Failure> {
-    let old = list::name_beside(path);
-    match std::fs::remove_file(&old) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(files::failure(&old, &error)),
-        _ => Ok(()),
-    }
+/// Deletes what an interrupted command left there: the lock says that none is at work.
+/// If that fails, making the new file fails too, and says why.
+fn remove_beside(path: &Path) {
+    let _ = std::fs::remove_file(list::name_beside(path));
 }
 
 /// What this run has done so far, for the output however it ends.
@@ -396,7 +393,7 @@ fn run(
     if options.has_files() {
         let number = directory.next()?;
         let path = directory.file(number, "list");
-        remove_beside(&path)?;
+        remove_beside(&path);
         let from = options.files_from.as_deref();
         let lines = list::write_list(&path, &options.files, from, options.keep_paths)?;
         // From here on the files are in a list, whatever comes.

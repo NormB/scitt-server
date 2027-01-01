@@ -158,6 +158,66 @@ fn a_missing_file_takes_no_number() {
     assert_eq!(end(&close(&place, &server.url(), &["a"])), json!([0, null, 1, [1], []]));
 }
 
+/// CLI-191: what stands in the way is named, and nothing is made in its place.
+#[test]
+fn a_directory_that_cannot_be_used_is_an_error() {
+    let log = Log::new(KeyType::MlDsa65);
+    let place = place(&log);
+    let server = Server::start(move |request, _| log.created(&request.body));
+    let ended = place.run(&arguments(&server.url(), "missing/calls", &["a"]));
+    assert_eq!((ended.status, &ended.json["error"]), (1, &json!("file")), "{ended:?}");
+    assert!(!ended.stderr.contains("lock"), "{ended:?}");
+
+    std::fs::create_dir(place.path("calls")).expect("a directory");
+    std::os::unix::fs::symlink("series.json", place.path("calls/series.json")).expect("a link");
+    let ended = close(&place, &server.url(), &["a"]);
+    assert_eq!((ended.status, &ended.json["error"]), (1, &json!("file")), "{ended:?}");
+    assert!(ended.stderr.contains("series.json") && !place.has("calls/1.list"), "{ended:?}");
+    std::fs::remove_file(place.path("calls/series.json")).expect("the link");
+
+    std::fs::create_dir(place.path("calls/1.list.new")).expect("a directory");
+    let ended = close(&place, &server.url(), &["a"]);
+    assert_eq!(end(&ended), json!([1, "exists", null, [], []]), "{ended:?}");
+}
+
+/// CLI-191: the highest number is used, and none comes after it.
+#[test]
+fn a_series_ends_with_the_highest_number() {
+    let log = Log::new(KeyType::MlDsa65);
+    let place = place(&log);
+    let server = Server::start(move |request, _| log.created(&request.body));
+    let last = i64::MAX;
+    let ended = close(&place, &server.url(), &["--next-number", &last.to_string(), "a"]);
+    assert_eq!(end(&ended), json!([0, null, last, [last], []]), "{ended:?}");
+    let ended = close(&place, &server.url(), &["b"]);
+    assert_eq!(end(&ended), json!([3, "number", null, [], []]), "{ended:?}");
+}
+
+/// CLI-190: each warning is there once, for as many lists as the run has, also if it fails.
+#[test]
+fn a_run_says_each_warning_once() {
+    let log = Log::new(KeyType::MlDsa65);
+    let place = place(&log);
+    let run = |url: &str, more: &[&str]| {
+        let mut arguments = arguments(url, "calls", more);
+        let series = arguments.iter_mut().find(|argument| **argument == SERIES);
+        *series.expect("the series") = "urn:uuid:017f22e2-79b0-7cc3-98c4-dc0c0c07398f";
+        let ended = place.run(&arguments);
+        let warnings = ended.json["warnings"].as_array().expect("a list").iter();
+        let count = |words: &str| {
+            let texts = warnings.clone().filter_map(|warning| warning.as_str());
+            texts.filter(|text| text.contains(words)).count()
+        };
+        (ended.status, count("--allow-http"), count("holds the time"), warnings.len())
+    };
+    let (address, _kept) = closed_port();
+    assert_eq!(run(&format!("http://{address}"), &["a"]), (7, 1, 1, 2));
+    // The list of this run has the second one from signing, and both lists the first one.
+    let server = Server::start(move |request, _| log.created(&request.body));
+    assert_eq!(run(&server.url(), &["b"]), (0, 1, 1, 2));
+    assert_eq!(server.requests().len(), 2);
+}
+
 /// CLI-194: a copy can be older than the log.
 #[test]
 fn a_copied_directory_needs_the_next_number() {
