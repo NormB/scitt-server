@@ -64,36 +64,6 @@ digest of a file, and not even how many there are.
 - **If the answer of the service is lost,** send the same `calls.statement` again, and do not sign the list a
   second time. The same bytes are the same entry.
 
-## With a timer
-
-From version 0.6 of `scitt-client` on, one command does all of this, and counts the lists. It keeps them in a
-directory of their own:
-
-<!-- docs-test: skip from version 0.6 on -->
-```sh
-scitt-client list close --directory calls --series urn:example:pbx-1 \
-  --key issuer.pem --issuer https://issuer.example \
-  --url https://localhost:8443 --ca tls/ca.pem --service-key log/receipt-public-key.pem \
-  call-1.vcon call-2.vcon call-3.vcon | jq -c '[.closed, .registered, .waiting]'
-```
-
-```text
-[1,[1],[]]
-```
-
-The directory has `1.list`, `1.statement` and `1.scitt`, the statement with its receipt, for the commands below.
-The next run makes list 2.
-
-- **If `closed` has a number, these files are in that list, whatever the exit status is.** Do not give them to the
-  next run again. If `closed` is `null`, they are in no list.
-- **If the service is away,** the list is closed all the same, and its number is in `waiting`. The next run sends
-  it. To send without a new list, leave the files out.
-- **An hour without a call:** `--files-from /dev/null` closes an empty list, so that nobody has to ask where it is.
-- **After a restore** it says `restored` and makes no list: the log can have newer ones, and a number must not be
-  signed twice. Look for the last one with `scitt-client find`, and give the one after it with `--next-number`, once.
-  It sees this if files were copied back, but not if the image of a whole disk was.
-- Keep the directory as you keep the lists: without it there are no new proofs.
-
 ## Prove one file
 
 Somebody asks for the second call. Write the proof, and give it away together with the file:
@@ -197,8 +167,6 @@ A proof can also be checked without any program of ours, up to the digest that w
 | `file`, "changed while it was read" | Somebody still writes the file. List it when it is done |
 | `name` | The list has no such file. Without `--keep-paths` the name is the last part only: `1.vcon` for `calls/1.vcon` |
 | `proof` | The statement is about another list |
-| `busy` | Another `list close` is at work in this directory. Wait until it ends |
-| `restored` | The directory was copied or restored. [With a timer](#with-a-timer) says what to do |
 
 All words are in [errors](@/docs/errors.md#by-exit-status-of-scitt-client).
 

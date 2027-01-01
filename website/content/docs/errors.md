@@ -452,7 +452,7 @@ Nothing was sent. A file or an option breaks a rule:
 | `content-type` | `sign` wrote nothing: `scitt-list` in a content type is kept for lists of files, from version 0.5 on. Give the file another content type. From version 0.4.1 on |
 | `entry` | The address of `--resume` is not one of an entry: `/entries/` and 64 characters |
 | `name` | The list has no file with this name, or it was removed. `list remove` changed nothing. From version 0.5 on |
-| `restored` | `list close` made no list: its directory was copied or restored, and the log can have newer lists. [With a timer](@/docs/lists.md#with-a-timer) says what to do. From version 0.6 on |
+| `restored` | `list close` made no list: its directory was copied or restored, and the log can have newer lists. Look in the log for the last one, and give the number after it with `--next-number`, once. From version 0.6 on |
 | `series`, `number` | The directory of `list close` is of another series or issuer, or `--next-number` is taken: it is for one run, and no timer has it. From version 0.6 on |
 | `limit` | A file, a name or a list is longer than allowed. The message says how much is allowed |
 | `unsupported` | The file uses something that this version does not know |
