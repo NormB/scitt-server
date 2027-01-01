@@ -269,6 +269,11 @@ fn verified_needs_the_issuer_and_the_service() {
         out
     };
     is(&session.verdict(tool, with("file", "other".into())), "not-verified", "file-digest");
+    assert!(found["not_proven"].as_array().is_some_and(|all| all.contains(&json!("subject"))));
+    let found = session.good(tool, with("subject", "urn:example:1".into()));
+    is(&words(&found), "verified", "all-checks-passed");
+    assert!(found["proven"].as_array().is_some_and(|all| all.contains(&json!("subject"))));
+    is(&session.verdict(tool, with("subject", "urn:example:2".into())), "not-verified", "subject");
     let found = session.good(tool, with("receipts", json!([])));
     is(&words(&found), "could-not-check", "no-receipt");
     let hint = "in a file of its own, name it in \"receipts\"";

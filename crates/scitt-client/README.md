@@ -51,8 +51,12 @@ scitt-client register --url "$SERVICE" --service-key service.pem \
 
 # Anybody, at any time, without a network.
 scitt-client verify --statement release.statement --issuer-key issuer.pem.pub \
+  --subject urn:example:release:2.1 \
   --file release.tar.gz --receipt release.receipt --service-key service.pem
 ```
+
+**Give `verify` the subject that you wanted.** A statement about an older release is signed and
+registered too, and without `--subject` nobody compares which one it is.
 
 **`fetch-keys` proves nothing**, and it says so: whoever could forge a receipt
 could also have sent the key. Compare the thumbprint that it prints with the
@@ -64,7 +68,7 @@ The last command says what is proven and what is not:
 
 ```json
 {
-  "proven": ["issuer-signature", "file", "registered"],
+  "proven": ["issuer-signature", "subject", "file", "registered"],
   "not_proven": [
     "issuer-identity", "truth", "service-identity", "time", "position", "one-log", "newest",
     "key-state"
@@ -563,7 +567,7 @@ because a later version can word these lines in another way.
 | 1 | A file could not be read or written, or is there already, or the program of `--signer-command` gave no signature (`signer-command`) |
 | 2 | The command line is wrong |
 | 3 | An input is malformed or breaks a rule |
-| 4 | A check failed: signature, receipt, file or keys statement. If the keys statement is the reason, `register` sent nothing |
+| 4 | A check failed: signature, receipt, subject, file or keys statement. If the keys statement is the reason, `register` sent nothing |
 | 5 | The service refused the statement, or a receipt for it |
 | 6 | The service accepted the statement, and no receipt came in time: `location` is for `--resume`. For `fetch-proof`: the entry is there, and its proof is not yet. `retry_after` has the seconds, if the service says them. For `find`: too few witnesses have signed the log yet (`no-witnessed-checkpoint`) |
 | 7 | Nothing was registered now: no connection, none with ML-KEM, or the service is too busy |

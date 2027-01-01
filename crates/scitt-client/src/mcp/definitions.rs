@@ -129,6 +129,9 @@ fn verify() -> Value {
                 },
                 "file": text(FILE),
                 "digest": text(DIGEST),
+                "subject": text("The subject that the statement has to have, letter for letter, \
+                    such as the name and version that you wanted. An old statement is a good one \
+                    too."),
             }),
             &["statement"],
         ),

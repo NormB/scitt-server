@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: The scitt-server contributors
 //! The service over TLS (SRV-410).
 
+#[path = "common/broken_pem.rs"]
+mod broken_pem;
 mod common;
 
 use std::fs::File;
@@ -453,4 +455,26 @@ fn wrong_files_stop_the_start() {
     assert!(told.contains("no private key in it"), "a certificate in place of the key: {told}");
     std::fs::write(files.path().join("cert.pem"), "").expect("a file");
     assert!(error(files.path()).contains("cert.pem"), "no certificate");
+}
+
+/// The start ends with the name of the file and the kind of fault.
+#[test]
+fn a_file_that_cannot_be_read_as_pem_is_named_without_its_content() {
+    let log = Log::new(Algorithm::MlDsa65);
+    let files = Directory::new();
+    certificate(files.path());
+    for (name, label) in [("cert.pem", "CERTIFICATE"), ("key.pem", "PRIVATE KEY")] {
+        let path = files.path().join(name);
+        let good = std::fs::read(&path).expect("a file");
+        for (fault, text) in broken_pem::unreadable(label) {
+            std::fs::write(&path, text).expect("a file");
+            let output = command(&log, files.path()).output().expect("it ends");
+            assert!(!output.status.success(), "{name}, {fault}: it must not start");
+            let told = String::from_utf8_lossy(&output.stderr);
+            assert!(told.contains(&format!("{name}: ")), "{fault}: {told}");
+            broken_pem::assert_no_content(&told, fault);
+            broken_pem::assert_no_content(&String::from_utf8_lossy(&output.stdout), fault);
+        }
+        std::fs::write(&path, good).expect("a file");
+    }
 }

@@ -3,6 +3,8 @@
 //! What the command does without a network.
 #![cfg(feature = "cli")]
 
+#[path = "../../scitt-server/tests/common/broken_pem.rs"]
+mod broken_pem;
 mod common;
 
 use std::os::unix::fs::PermissionsExt as _;
@@ -282,7 +284,8 @@ fn verify_says_what_is_proven_and_what_is_not() {
 
     let json = place.ok(&VERIFY);
     assert_eq!(words(&json, "proven"), ["issuer-signature"]);
-    assert_eq!(words(&json, "not_proven"), ["issuer-identity", "truth", "file", "registered"]);
+    let not_proven = ["issuer-identity", "truth", "subject", "file", "registered"];
+    assert_eq!(words(&json, "not_proven"), not_proven);
 
     let receipt = ["--receipt", "receipt", "--service-key", "service.pem"];
     let all = verify(&[&["--file", "file"], &receipt[..], &["--service-name", NAME]].concat());
@@ -291,6 +294,7 @@ fn verify_says_what_is_proven_and_what_is_not() {
     let not_proven = [
         "issuer-identity",
         "truth",
+        "subject",
         "service-identity",
         "time",
         "position",
@@ -301,6 +305,31 @@ fn verify_says_what_is_proven_and_what_is_not() {
     assert_eq!(words(&json, "not_proven"), not_proven);
     assert_eq!(json["receipts"][0]["service"]["name"], NAME);
     assert_eq!(json["receipts"][0]["service"]["registered_at"], 1_798_000_000);
+}
+
+/// CLI-195: an old release is signed and registered too, so its files must not pass for
+/// those of a new one.
+#[test]
+fn verify_compares_the_subject() {
+    let place = Place::with_statement();
+    let json = place.ok(&verify(&["--subject", "urn:example:1", "--file", "file"]));
+    assert_eq!(words(&json, "proven"), ["issuer-signature", "subject", "file"]);
+    assert!(!words(&json, "not_proven").contains(&"subject".to_owned()), "{json}");
+
+    // No beginning, no pattern, no other case, and the file is not looked at any more.
+    for given in
+        ["urn:example:2", "urn:example:", "urn:example:*", "urn:example:10", "URN:example:1", ""]
+    {
+        let ended = place.run(&verify(&["--subject", given, "--file", "missing"]));
+        assert_eq!((ended.status, &ended.json["error"]), (4, &"subject".into()), "{given}");
+        assert_eq!(words(&ended.json, "proven"), ["issuer-signature"], "{given}");
+        assert!(ended.stderr.contains("is about \"urn:example:1\""), "{}", ended.stderr);
+    }
+    // Somebody else's signature says nothing about a subject.
+    place.ok(&["keygen", "--out", "other"]);
+    let other = ["verify", "--statement", "statement", "--issuer-key", "other.pub"];
+    let ended = place.run(&[&other[..], &["--subject", "urn:example:2"]].concat());
+    assert_eq!(ended.json["error"], "signature");
 }
 
 #[test]
@@ -500,5 +529,32 @@ fn a_wrong_command_line_ends_with_2_and_the_help_says_the_rest() {
         ["Not in this version", "Exit status", "\n  12  ", "\n  13  ", "FIPS 203", "FIPS 204"]
     {
         assert!(help.contains(word), "{word:?} is in the help");
+    }
+}
+
+/// Of each kind of file: the message names it and the fault, and not its content.
+#[test]
+fn a_file_that_cannot_be_read_as_pem_is_named_without_its_content() {
+    let place = Place::with_statement();
+    let sign = ["sign", "--issuer", "i", "--subject", "s", "--out", "other", "--key"];
+    let certificates = ["key", "--certificates", "broken", "file"];
+    let register = ["find", "--subject", "s", "--url", "https://127.0.0.1:1", "--ca", "broken"];
+    for (arguments, label) in [
+        ([&sign[..], &["broken", "file"]].concat(), "PRIVATE KEY"),
+        ([&sign[..], &certificates].concat(), "CERTIFICATE"),
+        (vec!["verify", "--statement", "statement", "--issuer-key", "broken"], "PUBLIC KEY"),
+        (register.to_vec(), "CERTIFICATE"),
+    ] {
+        for (fault, text) in broken_pem::unreadable(label) {
+            place.write("broken", text.as_bytes());
+            let permissions = std::fs::Permissions::from_mode(0o600);
+            std::fs::set_permissions(place.path("broken"), permissions).expect("a mode");
+            let output = place.output(&arguments);
+            let told = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "{arguments:?}, {fault}: {told}");
+            assert!(told.contains("broken"), "{arguments:?}, {fault}: {told}");
+            broken_pem::assert_no_content(&told, fault);
+            broken_pem::assert_no_content(&String::from_utf8_lossy(&output.stdout), fault);
+        }
     }
 }

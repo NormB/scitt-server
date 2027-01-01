@@ -30,6 +30,10 @@
         "statement": {
           "description": "The file with the statement: a path below a directory that the server was started with.",
           "type": "string"
+        },
+        "subject": {
+          "description": "The subject that the statement has to have, letter for letter, such as the name and version that you wanted. An old statement is a good one too.",
+          "type": "string"
         }
       },
       "required": [

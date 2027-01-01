@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: The scitt-server contributors
 //! The connection: with ML-KEM, unless an option allows less.
 
+#[path = "../../scitt-server/tests/common/broken_pem.rs"]
+mod broken_pem;
 mod common;
 
 use std::io::Read as _;
@@ -128,4 +130,17 @@ fn a_service_without_ml_kem_needs_an_option() {
     assert_eq!(allowed.status, 4, "{allowed:?}");
     assert!(!allowed.stderr.contains("--allow-classical-tls"), "{allowed:?}");
     assert_ne!(allowed.stderr, refused.stderr, "TLS works, and then the answer is missing");
+}
+
+#[test]
+fn authorities_that_cannot_be_read_are_named_without_their_content() {
+    let place = tempfile::tempdir().expect("a directory");
+    let file = place.path().join("broken.pem");
+    for (fault, text) in broken_pem::unreadable("CERTIFICATE") {
+        std::fs::write(&file, text).expect("a file");
+        let ended = run(&["--url", "https://127.0.0.1:1", "--ca", file.to_str().expect("a path")]);
+        assert_ne!(ended.status, 0, "{fault}: {ended:?}");
+        assert!(ended.stderr.contains("broken.pem: "), "{fault}: {ended:?}");
+        broken_pem::assert_no_content(&format!("{} {}", ended.stderr, ended.json), fault);
+    }
 }
