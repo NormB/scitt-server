@@ -17,6 +17,7 @@ cd "$(dirname "$0")/.."
 # to be added here, or nothing tests it.
 features=(--features "scitt/ccf scitt/list scitt/signer")
 
+scripts/check-locks.sh
 cargo fmt --all --check
 rustfmt --edition 2024 --check packaging/health.rs
 cargo clippy --workspace --all-targets "${features[@]}" --locked -- -D warnings
@@ -56,8 +57,9 @@ for manifest in crates/*/Cargo.toml; do
   cargo "+$oldest" check -p "$(basename "$(dirname "$manifest")")" "${features[@]}" --locked
 done
 
-cargo-deny --all-features check
+# With --locked, or it writes a Cargo.lock that does not fit anew.
+cargo-deny --locked --all-features check
 for package in fuzz interop; do
-  cargo-deny --manifest-path "$package/Cargo.toml" --config deny.toml check
+  cargo-deny --locked --manifest-path "$package/Cargo.toml" --config deny.toml check
 done
 echo "check-rust: ok"

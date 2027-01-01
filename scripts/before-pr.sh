@@ -106,12 +106,11 @@ if touches '^fuzz/|^crates/scitt(-client)?/src/|^scripts/fuzz\.sh$|^\.github/wor
   part "fuzz" scripts/fuzz.sh 30
 fi
 
+if [ "$(git rev-parse HEAD)" != "$commit" ] || [ -n "$(git status --porcelain)" ]; then
+  failed+=("the tree changed while it was checked")
+fi
 if [ "${#failed[@]}" -gt 0 ]; then
   printf 'before-pr: FAILED: %s\n' "${failed[@]}" >&2
-  exit 1
-fi
-if [ "$(git rev-parse HEAD)" != "$commit" ] || [ -n "$(git status --porcelain)" ]; then
-  echo "before-pr: FAILED: the tree changed while it was checked" >&2
   exit 1
 fi
 echo "before-pr: ok: $commit, $SECONDS s"
