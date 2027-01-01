@@ -1,7 +1,7 @@
 +++
 title = "Prove what witnesses saw"
 description = "One file that shows, without a network, that a statement is in a log and that witnesses of your choice signed that log."
-weight = 36
+weight = 37
 
 [extra]
 group = "how-to"

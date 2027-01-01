@@ -1,7 +1,7 @@
 +++
 title = "Run it in a container"
 description = "The same service with Docker: try it on your machine, then with Compose, a backup and a certificate for others."
-weight = 27
+weight = 28
 
 [extra]
 group = "how-to"

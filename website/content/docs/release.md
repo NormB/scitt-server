@@ -147,6 +147,7 @@ no harm, but the upload then stops: the files are there already.
 
 ## Next
 
+- [A log for your releases in ten minutes](@/docs/release-log.md), if you have no service: it is a branch of your repository.
 - [Recipes](https://github.com/NormB/scitt-server/blob/main/crates/scitt-client/RECIPES.md) for container images,
   SBOMs, VEX documents and in-toto statements.
 - [Keep it for years](@/docs/keep.md): what to put away with each release.

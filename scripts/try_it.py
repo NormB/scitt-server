@@ -63,7 +63,7 @@ GUIDES = [
 ]
 SYSTEM = [["systemd"], ["container"]]
 # Pages whose commands all have a reason not to run.
-UNTESTED = ["upgrade"]
+UNTESTED = ["release-log", "upgrade"]
 INSTALL = "install"
 
 BLOCK = re.compile(r"^(?:<!-- docs-test: (?P<marker>.*?) -->\n)?```(?P<language>\w*)\n(?P<code>.*?)^```$", re.M | re.S)

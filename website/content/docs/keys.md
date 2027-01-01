@@ -1,7 +1,7 @@
 +++
 title = "Keys"
 description = "Which keys a service has, what a thief of each could do, and what has to reach those who check."
-weight = 41
+weight = 42
 
 [extra]
 group = "concepts"

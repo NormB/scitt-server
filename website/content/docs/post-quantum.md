@@ -1,7 +1,7 @@
 +++
 title = "Post-quantum"
 description = "What the programs require, what that protects and what not, how to serve older peers, and what it costs."
-weight = 21
+weight = 22
 
 [extra]
 group = "how-to"

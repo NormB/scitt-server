@@ -1,7 +1,7 @@
 +++
 title = "Backup and restore"
 description = "Copy the log while it runs, get it back after a broken disk, and what to do when the backup is too old."
-weight = 28
+weight = 29
 
 [extra]
 group = "how-to"

@@ -1,7 +1,7 @@
 +++
 title = "Keep a copy of a log"
 description = "Follow the log of somebody else, get a message when something is registered in your name, and search it offline."
-weight = 29
+weight = 30
 
 [extra]
 group = "how-to"

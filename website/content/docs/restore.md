@@ -1,7 +1,7 @@
 +++
 title = "Get lost entries back"
 description = "A log lost entries, and somebody has a copy: how the operator takes them back, checked one by one."
-weight = 30
+weight = 31
 
 [extra]
 group = "how-to"

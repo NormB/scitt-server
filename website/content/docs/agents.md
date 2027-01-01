@@ -1,7 +1,7 @@
 +++
 title = "Connect an AI agent"
 description = "Give an agent tools to check a file before it uses it and, if you allow it, to register what it did."
-weight = 38
+weight = 39
 
 [extra]
 group = "how-to"
