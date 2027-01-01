@@ -158,7 +158,7 @@ fn a_personal_subject_is_signed_only_if_that_is_allowed() {
 #[test]
 fn a_time_in_a_uuid_of_the_subject_is_a_warning() {
     let place = Place::with_statement();
-    for (at, (uuid, warning)) in [
+    for (at, (id, warning)) in [
         ("017f22e2-79b0-7cc3-98c4-dc0c0c07398f", Some("holds the time")),
         ("2489e9ad-2ee2-8e00-8ec9-32d5f69181c0", Some("can hold the time")),
         ("919108f7-52d1-4320-9bac-f847db4148a8", None),
@@ -166,7 +166,7 @@ fn a_time_in_a_uuid_of_the_subject_is_a_warning() {
     .into_iter()
     .enumerate()
     {
-        let (subject, out) = (format!("urn:uuid:{uuid}"), format!("uuid-{at}"));
+        let (subject, out) = (format!("urn:uuid:{id}"), format!("uuid-{at}"));
         let json = place.ok(&[
             "sign",
             "--key",
@@ -184,7 +184,7 @@ fn a_time_in_a_uuid_of_the_subject_is_a_warning() {
         assert_eq!(warnings.len(), usize::from(warning.is_some()), "{warnings:?}");
         if let Some(warning) = warning {
             let text = warnings[0].as_str().expect("a text");
-            assert!(text.contains(warning) && !text.contains(uuid), "{text}");
+            assert!(text.contains(warning) && !text.contains(id), "{text}");
         }
     }
 }

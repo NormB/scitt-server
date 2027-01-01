@@ -9,6 +9,8 @@ an older, shorter form.
 
 ## [Unreleased]
 
+## [scitt-client 0.5.1] - 2027-01-01
+
 ### Changed
 
 - **`scitt-client`: `sign` and `list sign` warn of a UUID that tells when it was made.**
