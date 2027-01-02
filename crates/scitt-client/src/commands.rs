@@ -501,6 +501,10 @@ pub(crate) struct Verify {
     /// sha-256:HEX, or with sha-384 or sha-512
     #[arg(long, value_name = "HASH:HEX", conflicts_with = "file")]
     digest: Option<GivenDigest>,
+    /// The subject that the statement has to have, letter for letter, such as the
+    /// name and version that you wanted. An old statement is a good one too
+    #[arg(long, value_name = "TEXT")]
+    subject: Option<String>,
     #[command(flatten)]
     receipts: ReceiptOptions,
     #[command(flatten)]
@@ -1094,6 +1098,7 @@ fn verify(options: &Verify) -> Result<Members, Failure> {
         statement: &statement,
         conforming: conforming.as_ref().map_err(|rule| *rule),
         issuer: &issuer,
+        subject: options.subject.as_deref(),
         compared,
         services: &services,
         sources: &sources,
@@ -1154,6 +1159,8 @@ pub(crate) struct Question<'a> {
     /// allows that.
     pub(crate) conforming: Result<&'a Statement, scitt::Error>,
     pub(crate) issuer: &'a Issuer,
+    /// The subject that the statement has to have, if the user gave one.
+    pub(crate) subject: Option<&'a str>,
     pub(crate) compared: Compared<'a>,
     pub(crate) services: &'a [receipts::Service],
     pub(crate) sources: &'a [Source],
@@ -1205,10 +1212,7 @@ impl<'a> Question<'a> {
         if self.sources.is_empty() {
             claims.not_proven("registered", "No receipt was given, so none was checked.");
         }
-        let subject = match self.statement.claims().and_then(|claims| claims.get(2)) {
-            Some(scitt::cbor::Value::Text(subject)) => Some(subject.as_str()),
-            _ => None,
-        };
+        let subject = subject_of(self.statement);
         let proven = self.proof.map(|proof| proof.check(&entry, allowed));
         for (at, receipt) in checked.iter().enumerate() {
             claims.receipt = Some(at + 1);
@@ -1310,8 +1314,16 @@ fn in_doubt(failure: Failure, states: &KeyStates, key: &[u8; 32]) -> Failure {
     ))
 }
 
-/// Checks the file or digest if there is one, for a statement whose issuer is
-/// checked.
+/// The subject that a statement names. One that breaks RFC 9943 can have none.
+fn subject_of(statement: &CoseStatement) -> Option<&str> {
+    match statement.claims()?.get(2) {
+        Some(scitt::cbor::Value::Text(subject)) => Some(subject),
+        _ => None,
+    }
+}
+
+/// Checks the subject, and the file or digest, as far as they were given, for a
+/// statement whose issuer is checked.
 fn check_statement(
     question: &Question<'_>,
     signed: &Signed<'_>,
@@ -1324,6 +1336,18 @@ fn check_statement(
         let text =
             format!("That this is a statement as RFC 9943 defines it. It breaks a rule: {rule}.");
         claims.not_proven("conforming", &text);
+    }
+    if let Some(given) = question.subject {
+        let found = subject_of(question.statement);
+        if found != Some(given) {
+            let found =
+                found.map_or_else(|| "has no subject".to_owned(), |it| format!("is about {it:?}"));
+            let message = format!("the statement {found}, and not about {given:?}");
+            return Err(Failure::new(Exit::Check, "subject", message));
+        }
+        claims.proven("wanted-subject", "The subject of the statement is the one that you gave.");
+    } else {
+        claims.not_proven("wanted-subject", "No subject was given, so none was compared.");
     }
     if let Some(proof) = question.listed {
         out.insert("list".to_owned(), check_listed(question, proof, signed, claims)?);

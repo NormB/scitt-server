@@ -27,7 +27,7 @@ STEPS = {
     ("ci.yml", "repository / Text, secrets, spelling, links, scripts, workflows and test vectors"): ("62c5b755", "repository"),
     # Only GitHub knows who signed a commit, and the title and the text of the pull request.
     ("ci.yml", "repository / Commit messages and sign-offs"): ("5df55804", "commit messages"),
-    ("ci.yml", "repository / Does the change concern the Rust code?"): ("29e44a2e", "no check: the script runs the Rust checks for each change"),
+    ("ci.yml", "repository / Does the change concern the Rust code?"): ("709ce29c", "no check: the script runs the Rust checks for each change"),
     ("ci.yml", "rust / actions/checkout"): ("aaccb973", SETUP),
     ("ci.yml", "rust / Install the toolchain and the pinned tools"): ("d8ce717e", SETUP),
     ("ci.yml", "rust / Swatinem/rust-cache"): ("4e70f523", SETUP),
@@ -93,6 +93,9 @@ STEPS = {
     ("programs.yml", "systemd / actions/checkout"): ("aaccb973", SETUP),
     ("programs.yml", "systemd / actions/download-artifact"): ("52f513f4", SETUP),
     ("programs.yml", "systemd / Start a log and a witness that signs for it"): ("3ecc3481", "only GitHub: it needs a machine that is thrown away"),
+    ("release-log.yml", "test / actions/checkout"): ("aaccb973", SETUP),
+    ("release-log.yml", "test / Releases, jobs at once, killed jobs, old and changed states"): ("a9cfb9e7", "release log"),
+    ("release-log.yml", "test / A log that was quiet for forty days"): ("4c74937e", "only GitHub: it sets the clock of the machine"),
 }
 
 
@@ -151,7 +154,7 @@ class BeforePr(unittest.TestCase):
         conditions = {}
         for form, body in re.findall(r"^if touches '([^']+)'; then\n((?:  .*\n)+)fi$", SCRIPT, re.M):
             conditions.update({part: form for part in re.findall(r'part "([^"]+)"', body)})
-        self.assertEqual(set(conditions), {"interop", "interop (openssl)", "programs", "commands of the docs", "fuzz"})
+        self.assertEqual(set(conditions), {"interop", "interop (openssl)", "programs", "commands of the docs", "fuzz", "release log"})
         files = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.splitlines()
         for (workflow, _), (_, where) in STEPS.items():
             if where not in conditions:

@@ -200,13 +200,17 @@ WantedBy=multi-user.target
 
 ```sh
 sudo systemctl daemon-reload
-sudo systemctl enable --quiet --now scitt-server
+sudo systemctl enable --now scitt-server
 systemctl is-active scitt-server
 ```
 
 ```text
 active
 ```
+
+Before that comes a line with `Created symlink`. If you see `Job for scitt-server.service failed`, the
+service did not start, often because a web server has port 443 already. [If it does not
+work](#if-it-does-not-work) finds the reason.
 
 What it says is in the journal:
 

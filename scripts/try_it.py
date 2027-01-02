@@ -221,6 +221,10 @@ def page_steps(names, system=False):
     steps = [step for name in names for step in read_steps(name, (DOCS / f"{name}.md").read_text(encoding="utf-8"))]
     for step in steps:
         step.skip |= step.system and not system
+        # Some runners of GitHub have a proxy of their own at 127.0.0.2:443, so nothing
+        # else can have port 443 of every address there.
+        step.code = step.code.replace("0.0.0.0:443", "127.0.0.1:443")
+        step.expected = step.expected and step.expected.replace("0.0.0.0:443", "127.0.0.1:443")
     return steps
 
 

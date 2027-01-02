@@ -171,6 +171,13 @@ pub(super) struct Server {
     pub(super) writer: Option<Writer>,
 }
 
+/// What a statement has to be about, as far as an agent said it.
+struct About<'a> {
+    file: Option<&'a str>,
+    digest: Option<&'a str>,
+    subject: Option<&'a str>,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct VerifyArguments {
@@ -179,6 +186,7 @@ struct VerifyArguments {
     receipts: Vec<String>,
     file: Option<String>,
     digest: Option<String>,
+    subject: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -255,6 +263,11 @@ fn wrong_statement(word: &str) -> (Verdict, &'static str) {
     match word {
         "file-digest" => (NotVerified, "The file is NOT the one that this statement is about."),
         "digest" => (NotVerified, "The digest is NOT the one that this statement is about."),
+        "subject" => (
+            NotVerified,
+            "The subject is NOT the one that you gave: this is a statement about something else, \
+                         such as another version.",
+        ),
         "digest-algorithm" => (
             CouldNotCheck,
             "The statement has a digest of another hash algorithm, so the two cannot be \
@@ -281,6 +294,19 @@ fn wrong_statement(word: &str) -> (Verdict, &'static str) {
                          may have made it.",
         ),
         _ => (NotVerified, "A check of the statement failed."),
+    }
+}
+
+/// What a good statement says of the file, by what was given: `compared_with`.
+fn what_was_compared(kind: &str) -> &'static str {
+    match kind {
+        "file" => " The file is the one that the statement is about.",
+        "digest" => {
+            " The digest that you gave is the one that the statement is about; no file was read. \
+             That says something only if the digest comes from the thing itself, and not from \
+             whoever gave you the statement."
+        }
+        _ => " NO file and no digest was compared, so this says nothing about any file.",
     }
 }
 
@@ -344,8 +370,12 @@ impl Server {
         for name in &arguments.receipts {
             receipts.push(Source::from_bytes(self.bytes(name, receipt::MAX_LEN)?));
         }
-        let (file, digest) = (arguments.file.as_deref(), arguments.digest.as_deref());
-        let mut found = self.check(&bytes, receipts, file, digest, false, is_cancelled)?;
+        let about = About {
+            file: arguments.file.as_deref(),
+            digest: arguments.digest.as_deref(),
+            subject: arguments.subject.as_deref(),
+        };
+        let mut found = self.check(&bytes, receipts, &about, false, is_cancelled)?;
         // Some clients drop an argument with a wrong name, and nobody is told.
         if let (Some("no-receipt"), Some(text)) =
             (found["reason"].as_str(), found["explanation"].as_str())
@@ -375,11 +405,11 @@ impl Server {
         &self,
         bytes: &[u8],
         receipts: Vec<Source>,
-        file: Option<&str>,
-        digest: Option<&str>,
+        about: &About<'_>,
         with_content: bool,
         is_cancelled: &dyn Fn() -> bool,
     ) -> Result<Value, ToolError> {
+        let (file, digest) = (about.file, about.digest);
         let given = digest.map(read_digest).transpose()?;
         let opened = file.map(|name| self.places.file(name)).transpose()?;
         if given.is_some() && opened.is_some() {
@@ -434,6 +464,7 @@ impl Server {
             statement: statement.cose(),
             conforming: Ok(&statement),
             issuer,
+            subject: about.subject,
             compared,
             services: &self.services,
             sources: &sources,
@@ -451,14 +482,12 @@ impl Server {
             self.judge(&findings, sources.len())?
         };
         if verdict == Verdict::Verified {
-            text.push_str(match kind {
-                "file" => " The file is the one that the statement is about.",
-                "digest" => {
-                    " The digest that you gave is the one that the statement is about; no file was \
-                     read. That says something only if the digest comes from the thing itself, and \
-                     not from whoever gave you the statement."
-                }
-                _ => " NO file and no digest was compared, so this says nothing about any file.",
+            text.push_str(what_was_compared(kind));
+            text.push_str(if about.subject.is_some() {
+                " Its subject is the one that you gave."
+            } else {
+                " NO subject was given to compare: look at the one that it names, because a \
+                 statement about an older version passes too."
             });
             if matches!(issuer, Issuer::Roots(..)) {
                 text.push_str(" Whether a certificate of the issuer was revoked was not checked.");
@@ -629,9 +658,13 @@ impl Server {
             Err(error) => return Err(no_answer(error)),
         };
         let receipts = receipt.map(Source::from_bytes).into_iter().collect();
-        let (file, digest) = (arguments.file.as_deref(), arguments.digest.as_deref());
+        let about = About {
+            file: arguments.file.as_deref(),
+            digest: arguments.digest.as_deref(),
+            subject: None,
+        };
         let with_content = arguments.include_content;
-        let mut found = self.check(&bytes, receipts, file, digest, with_content, is_cancelled)?;
+        let mut found = self.check(&bytes, receipts, &about, with_content, is_cancelled)?;
         // A scitt-server names an entry by its hash. Another statement than the one
         // that was asked for can be a good one, too.
         if found["statement"]["entry"].as_str().is_some_and(|entry| is_another(id, entry)) {

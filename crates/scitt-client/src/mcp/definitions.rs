@@ -115,7 +115,8 @@ fn verify() -> Value {
         "Checks a signed statement in a file, without a network: the signature of its issuer, \
          the receipts of the transparency service, and that it is about the file or hash that \
          you give. Use it before you trust or run something that comes with a statement. \
-         Without \"file\" or \"digest\" the result says nothing about any file.",
+         Without \"file\" or \"digest\" the result says nothing about any file. Without \
+         \"subject\" a statement about an older version passes too.",
         Kind::ReadsFiles,
         &object(
             &json!({
@@ -129,6 +130,9 @@ fn verify() -> Value {
                 },
                 "file": text(FILE),
                 "digest": text(DIGEST),
+                "subject": text("The subject that the statement has to have, letter for letter, \
+                    such as the name and version that you wanted. An old statement is a good one \
+                    too."),
             }),
             &["statement"],
         ),

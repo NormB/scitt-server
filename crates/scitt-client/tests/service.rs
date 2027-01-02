@@ -161,7 +161,8 @@ fn verify_and_register_say_it_to_people() {
     let verify = ["verify", "--statement", "statement", "--issuer-key", "key.pub"];
     let trusted = [&verify[..], &["--service-key", "service.pem"]].concat();
     let checked = [&trusted[..], &["--receipt", "receipt"]].concat();
-    let (ended, text) = place.verify_for_people(&[&checked[..], &["--file", "file"]].concat());
+    let about = ["--file", "file", "--subject", "urn:example:1"];
+    let (ended, text) = place.verify_for_people(&[&checked[..], &about].concat());
     assert_eq!(ended.status, 0, "{ended:?}");
     let entry = ended.json["entry"].as_str().expect("an entry");
     let issuer_key = PublicKey::from_pem(&String::from_utf8_lossy(&place.read("key.pub")));
@@ -181,16 +182,22 @@ fn verify_and_register_say_it_to_people() {
     for (more, first) in [
         (
             &["--file", "file"][..],
-            "Signed and not changed. Registration was NOT checked: no receipt was given.",
+            "Signed and not changed. Registration was NOT checked: no receipt was given. The \
+             subject was NOT compared: none was given.",
         ),
         (
             &["--receipt", "receipt", "--service-key", "service.pem"],
-            "Signed and registered. The file was NOT checked: no file was given.",
+            "Signed and registered. The file was NOT checked: no file was given. The subject was \
+             NOT compared: none was given.",
         ),
         (
             &["--digest", &digest],
             "Signed. Registration was NOT checked: no receipt was given. The file was NOT \
-             checked: only its digest was given.",
+             checked: only its digest was given. The subject was NOT compared: none was given.",
+        ),
+        (
+            &["--file", "file", "--subject", "urn:example:1"],
+            "Signed and not changed. Registration was NOT checked: no receipt was given.",
         ),
     ] {
         let (ended, text) = place.verify_for_people(&[&verify[..], more].concat());

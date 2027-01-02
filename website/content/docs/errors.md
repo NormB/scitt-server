@@ -465,6 +465,7 @@ Nothing was sent. A file or an option breaks a rule:
 |---|---|
 | `file-digest`, `digest` | [It is another file](#file-digest) than the one that was signed |
 | `signature`, `key` | The key does not fit, or the bytes were changed: [the issuer](#issuer-signature) or [the service](#wrong-service-key) |
+| `subject` | The statement is about something else than what you gave with `--subject`, such as another version. The message names it. From version 0.7 on |
 | `other-entry` | The service sent another statement than the one that you asked for with `fetch-entry`. Nothing was saved. Do not trust this service, and ask its operator. From version 0.4 on |
 | `not-registered` | There is [no receipt of a service that you gave](@/docs/receipts.md#what-each-receipt-shows) |
 | `proof`, `header`, `claims`, `encoding`, `critical`, `unsupported`, `note`, `limit` | The statement, the receipt or the proof breaks a rule, or the receipt is of another statement. Get the file again |

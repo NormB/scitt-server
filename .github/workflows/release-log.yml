@@ -1,0 +1,35 @@
+name: Release log
+
+# Tests the action in release-log/ with the published programs that it names. The
+# repository and the releases are on the runner: nothing at GitHub is changed.
+on:
+  pull_request:
+    paths: ['release-log/**', '.github/workflows/release-log.yml']
+  push:
+    branches: [main]
+    paths: ['release-log/**', '.github/workflows/release-log.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-log-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: release log
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Releases, jobs at once, killed jobs, old and changed states
+        run: python3 -I release-log/test_release_log.py
+      # A log takes nothing after 31 quiet days unless it is told that the clock is right.
+      - name: A log that was quiet for forty days
+        run: |
+          sudo systemctl stop chrony
+          CLOCK=1 python3 -I release-log/test_release_log.py Releases.test_forty_quiet_days

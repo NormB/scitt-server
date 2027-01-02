@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The scitt-server contributors
+name: Release log
+description: Registers a release in a log that lives in a branch of the project, and adds the signed list and its receipt to the release
+inputs:
+  keys:
+    description: The secret RELEASE_LOG_KEYS, which `release_log.py new` made
+    required: true
+  tag:
+    description: The tag of the release, which can be a draft
+    default: ${{ github.event.release.tag_name || github.ref_name }}
+  branch:
+    description: The branch that has the log
+    default: release-log
+  token:
+    description: A token that may write to the contents of the repository
+    default: ${{ github.token }}
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: python3 -I "$GITHUB_ACTION_PATH/release_log.py" add
+      env:
+        RELEASE_LOG_KEYS: ${{ inputs.keys }}
+        RELEASE_LOG_TOKEN: ${{ inputs.token }}
+        RELEASE_LOG_TAG: ${{ inputs.tag }}
+        RELEASE_LOG_BRANCH: ${{ inputs.branch }}

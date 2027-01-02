@@ -102,6 +102,9 @@ fi
 if touches '^website/(content|data)/|^scripts/try_it\.py$|^\.github/workflows/docs\.yml$'; then
   part "commands of the docs" python3 -I scripts/try_it.py
 fi
+if touches '^release-log/|^\.github/workflows/release-log\.yml$'; then
+  part "release log" python3 -I release-log/test_release_log.py
+fi
 if touches '^fuzz/|^crates/scitt(-client)?/src/|^scripts/fuzz\.sh$|^\.github/workflows/fuzz\.yml$'; then
   part "fuzz" scripts/fuzz.sh 30
 fi
