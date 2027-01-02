@@ -22,5 +22,5 @@ text = "The transparency service, with TLS. It has its checkpoints signed by wit
 [[crates]]
 name = "scitt-client"
 state = "released"
-version = "0.6.0"
+version = "0.7.0"
 text = "A command that signs a statement about a file, registers it and checks the receipt. The file stays where it is. It also gives these tools to an AI agent."

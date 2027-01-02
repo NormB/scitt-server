@@ -23,7 +23,8 @@ title = "Check the file, without a network"
 code = '''
 scitt-client verify --text --statement release.statement --issuer-key issuer.pem.pub \
   --file release.txt --receipt release.receipt \
-  --service-key log/receipt-public-key.pem
+  --service-key log/receipt-public-key.pem \
+  --subject urn:example:release:2.1
 '''
 output = '''
 Signed, registered and not changed.
