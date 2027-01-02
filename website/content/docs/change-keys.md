@@ -1,7 +1,7 @@
 +++
 title = "Change the keys"
 description = "Replace the key that signs the receipts, withdraw one that was stolen, and what the users of the service do then."
-weight = 32
+weight = 33
 
 [extra]
 group = "how-to"

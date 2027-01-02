@@ -1,7 +1,7 @@
 +++
 title = "Be a witness"
 description = "Sign the checkpoints of other operators' logs, so that none of them can show two versions of itself unseen."
-weight = 34
+weight = 35
 
 [extra]
 group = "how-to"

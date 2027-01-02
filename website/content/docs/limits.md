@@ -1,7 +1,7 @@
 +++
 title = "Limits and proxies"
 description = "What to set if a proxy is in front, if one client needs more than the others, or if somebody gets the status 429."
-weight = 25
+weight = 26
 
 [extra]
 group = "how-to"

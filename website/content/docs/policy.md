@@ -1,7 +1,7 @@
 +++
 title = "Policy and issuers"
 description = "Who may register: what the policy says, how the operator changes it in three steps, and how to admit an issuer that has no ML-DSA yet."
-weight = 22
+weight = 23
 
 [extra]
 group = "how-to"

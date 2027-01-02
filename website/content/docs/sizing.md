@@ -1,7 +1,7 @@
 +++
 title = "Sizing"
 description = "How much disk and processor time a service needs, and what to set for a large one."
-weight = 39
+weight = 40
 
 [extra]
 group = "how-to"

@@ -15,6 +15,7 @@ an older, shorter form.
   - Effect: The log is a branch of your repository. Each release gets a signed list with its receipt, which users check offline.
   - Do: Run `release_log.py new` once, and add a job.
   - Limit: Until somebody from outside follows the log, it is your own word. Witnesses cannot sign it yet.
+  - Docs: [A log for your releases](https://scitt-server.com/docs/release-log/)
 
 ## [scitt-client 0.7.0] - 2027-01-02
 

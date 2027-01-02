@@ -343,6 +343,7 @@ prints what is proven and what is not.
 | `--issuer-purpose` | Code signing | Require a certificate for this purpose, an object identifier. Can be repeated: one is enough |
 | `--file` | None | The file that the statement is about |
 | `--digest` | None | The digest that the statement has to be about, in place of the file |
+| `--subject` | None | The subject that the statement has to have, letter for letter, such as the name and version that you wanted. An old statement is a good one too, so without this option nothing tells them apart |
 | `--receipt` | None | A receipt that is not in the statement. Can be repeated |
 | `--service-key` | None | The public keys of a service in one file. Once for each service |
 | `--service-name` | None | Require that the receipts of the service name it like this. With several services once for each, in the order of their keys |

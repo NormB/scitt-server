@@ -1,7 +1,7 @@
 +++
 title = "Checkpoints and tiles"
 description = "How everybody can read the log, follow it, and show that nothing in it was changed."
-weight = 42
+weight = 43
 
 [extra]
 group = "concepts"

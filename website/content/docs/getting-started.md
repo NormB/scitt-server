@@ -33,14 +33,14 @@ Download both, and compare them with their checksums:
 url=https://github.com/NormB/scitt-server/releases/download
 cpu=$(uname -m)-unknown-linux-musl
 curl -fsSLO $url/scitt-server-v0.5.0/scitt-server-0.5.0-$cpu.tar.gz
-curl -fsSLO $url/scitt-client-v0.6.0/scitt-client-0.6.0-$cpu.tar.gz
-curl -fsSL $url/scitt-server-v0.5.0/SHA256SUMS $url/scitt-client-v0.6.0/SHA256SUMS \
+curl -fsSLO $url/scitt-client-v0.7.0/scitt-client-0.7.0-$cpu.tar.gz
+curl -fsSL $url/scitt-server-v0.5.0/SHA256SUMS $url/scitt-client-v0.7.0/SHA256SUMS \
   | sha256sum -c --ignore-missing
 ```
 
 ```text
 scitt-server-0.5.0-<cpu>-unknown-linux-musl.tar.gz: OK
-scitt-client-0.6.0-<cpu>-unknown-linux-musl.tar.gz: OK
+scitt-client-0.7.0-<cpu>-unknown-linux-musl.tar.gz: OK
 ```
 
 `OK` means that the download is complete. It does not show who made the programs, because the list
@@ -59,7 +59,7 @@ done
 ```
 
 ```text
-scitt-client-0.6.0-<cpu>-unknown-linux-musl.tar.gz: made by the project
+scitt-client-0.7.0-<cpu>-unknown-linux-musl.tar.gz: made by the project
 scitt-server-0.5.0-<cpu>-unknown-linux-musl.tar.gz: made by the project
 ```
 
@@ -69,16 +69,16 @@ Now unpack and install them:
 ```sh
 cpu=$(uname -m)-unknown-linux-musl
 tar -xzf scitt-server-0.5.0-$cpu.tar.gz
-tar -xzf scitt-client-0.6.0-$cpu.tar.gz
+tar -xzf scitt-client-0.7.0-$cpu.tar.gz
 sudo install scitt-server-0.5.0-$cpu/scitt-server \
-  scitt-client-0.6.0-$cpu/scitt-client /usr/local/bin/
+  scitt-client-0.7.0-$cpu/scitt-client /usr/local/bin/
 scitt-server --version
 scitt-client --version
 ```
 
 ```text
 scitt-server 0.5.0
-scitt-client 0.6.0
+scitt-client 0.7.0
 ```
 
 The two archives and the two directories that `tar` made can go now. On another system, or to build
@@ -267,7 +267,7 @@ scitt-client verify --text --statement release.statement --issuer-key issuer.pem
 ```
 
 ```text
-Signed, registered and not changed.
+Signed, registered and not changed. The subject was NOT compared: none was given.
 issuer: https://issuer.example
 subject: urn:example:release:2.1
 entry: <entry>
@@ -285,8 +285,9 @@ Not proven:
 it and when, and what is proven and what is not. Compare the two thumbprints with those that the owners of the
 keys show you.
 
-**It checks only what you give it, and says so.** Without `--receipt` and `--service-key` the first line is
-`Signed and not changed. Registration was NOT checked: no receipt was given.` The exit status is still 0, because
+**It checks only what you give it, and says so.** Here it compared no subject, because you gave none: the statement
+and the file of an older version would pass too. `--subject` names the version that you want, as in step 7. Without
+`--receipt` and `--service-key` the first line says `Registration was NOT checked: no receipt was given.` The exit status is still 0, because
 everything that you asked for is proven. So a script always has to give all of these options, and then the exit
 status is enough. Without `--text` the answer is JSON, for programs.
 
@@ -320,13 +321,14 @@ To make the new file
 pass, somebody needs your private key and a new statement. That statement would be one more entry
 in the log, where everybody can see it.
 
-Put the old content back, and the check is good again:
+Put the old content back, and the check is good again. This time `--subject` says which version you want:
 
 ```sh
 echo "the content of version 2.1" > release.txt
 scitt-client verify --text --statement release.statement --issuer-key issuer.pem.pub \
   --file release.txt --receipt release.receipt \
-  --service-key log/receipt-public-key.pem
+  --service-key log/receipt-public-key.pem \
+  --subject urn:example:release:2.1
 ```
 
 ```text

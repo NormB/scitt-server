@@ -1,7 +1,7 @@
 +++
 title = "Monitoring"
 description = "Numbers for Prometheus, what to watch, and what the service says on standard error."
-weight = 31
+weight = 32
 
 [extra]
 group = "how-to"

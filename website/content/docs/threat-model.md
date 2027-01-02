@@ -1,7 +1,7 @@
 +++
 title = "Threat model and limits"
 description = "What a service protects against, what it does not, and what you have to trust its operator for."
-weight = 44
+weight = 45
 
 [extra]
 group = "concepts"

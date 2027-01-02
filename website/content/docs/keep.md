@@ -1,7 +1,7 @@
 +++
 title = "Keep it for years"
 description = "What to put into the archive with a file, so that somebody can check it in ten years without the service, and one command that says whether it is complete."
-weight = 20
+weight = 21
 
 [extra]
 group = "how-to"

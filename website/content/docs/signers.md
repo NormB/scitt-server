@@ -1,7 +1,7 @@
 +++
 title = "Keep a key in a device"
 description = "Sign statements, policies and changes of the keys with a key in a KMS, an HSM or a smart card."
-weight = 33
+weight = 34
 
 [extra]
 group = "how-to"

@@ -1,7 +1,7 @@
 +++
 title = "Ask witnesses"
 description = "Let others sign the checkpoints of your log, so that nobody has to take your word that there is only one."
-weight = 35
+weight = 36
 
 [extra]
 group = "how-to"

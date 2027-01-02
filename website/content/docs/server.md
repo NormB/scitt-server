@@ -79,7 +79,7 @@ scitt-client register --text --url https://localhost:9443 --ca ./try/tls/ca.pem 
   --out hello.receipt hello.statement >/dev/null
 scitt-client verify --text --statement hello.statement --file hello.txt \
   --issuer-key ./try/issuer.pem.pub --receipt hello.receipt \
-  --service-key ./try/log/receipt-public-key.pem
+  --service-key ./try/log/receipt-public-key.pem --subject urn:example:hello
 ```
 
 ```text

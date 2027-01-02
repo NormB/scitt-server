@@ -1,7 +1,7 @@
 +++
 title = "Upgrade from 0.1.0"
 description = "Every change that can break something, what to do about it, and the way back."
-weight = 40
+weight = 41
 
 [extra]
 group = "how-to"

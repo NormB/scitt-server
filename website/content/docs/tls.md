@@ -1,7 +1,7 @@
 +++
 title = "TLS"
 description = "Give the service a certificate, renew it without a stop, or put a proxy in front of it."
-weight = 24
+weight = 25
 
 [extra]
 group = "how-to"

@@ -1,7 +1,7 @@
 +++
 title = "Run it under systemd"
 description = "A service that others can use: a user of its own, TLS on port 443, a start at boot and a backup every night."
-weight = 26
+weight = 27
 
 [extra]
 group = "how-to"
@@ -117,7 +117,7 @@ If you used other directories, change them in these lines:
 
 | Line | What it says |
 |---|---|
-| `ExecStart` | The log, the address, and the two files for TLS |
+| `ExecStart` | The log, the address, and the two files for TLS. If another program has port 443 of one address of this machine, name another address here, such as `127.0.0.1:443` to try it on this machine alone |
 | `ReadWritePaths` | The only directories that the service can write to |
 | `RequiresMountsFor`, `After` | What has to be mounted before the start |
 
@@ -208,7 +208,7 @@ systemctl is-active scitt-server
 active
 ```
 
-Before that comes a line with `Created symlink`. If you see `Job for scitt-server.service failed`, the
+The first time, a line with `Created symlink` comes before that. If you see `Job for scitt-server.service failed`, the
 service did not start, often because a web server has port 443 already. [If it does not
 work](#if-it-does-not-work) finds the reason.
 

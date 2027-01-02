@@ -74,6 +74,7 @@ scitt-client verify --statement release.statement --issuer-key issuer.pem.pub \
 ```text
 That this key belongs to the issuer that the statement names. You say so by giving it.
 That what the issuer states is true.
+No subject was given, so none was compared.
 No file was given, so none was compared.
 That this key belongs to the service. You say so by giving it.
 When the statement was registered. The time is what the clock of the service said.

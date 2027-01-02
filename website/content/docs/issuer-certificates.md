@@ -1,7 +1,7 @@
 +++
 title = "Allow a certificate authority"
 description = "Name a root in the policy in place of the keys of an issuer, so that the issuer can renew its key by itself."
-weight = 23
+weight = 24
 
 [extra]
 group = "how-to"

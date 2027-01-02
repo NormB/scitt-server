@@ -44,7 +44,8 @@ They need the two files, what they downloaded, and two public keys: yours, and t
 ```sh
 cd dist
 scitt-client verify --statement SHA256SUMS.scitt --issuer-key ../issuer.pem.pub \
-  --file SHA256SUMS --service-key ../log/receipt-public-key.pem | jq .result
+  --file SHA256SUMS --service-key ../log/receipt-public-key.pem \
+  --subject urn:example:app:1.0 | jq .result
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
@@ -55,7 +56,8 @@ app-1.0-x86_64.tar.gz: OK
 ```
 
 **Both commands are needed.** The first says that the list is yours and registered, the second that the files are
-those in the list. `--ignore-missing` leaves out what the user did not download. **A file that the output does not name was not
+those in the list. `--subject` names the version that the user wanted: without it, an older release under a new name
+passes too. It is there from version 0.7.0 of `scitt-client` on. `--ignore-missing` leaves out what the user did not download. **A file that the output does not name was not
 checked.** On macOS `shasum -a 256 --check` does the same.
 
 ## In a GitHub workflow
@@ -81,7 +83,7 @@ jobs:
     env:
       SERVICE: https://log.example
       ISSUER: https://you.example
-      CLIENT: 0.6.0
+      CLIENT: 0.7.0
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       TAG: ${{ github.event.release.tag_name }}
@@ -147,6 +149,7 @@ no harm, but the upload then stops: the files are there already.
 
 ## Next
 
+- [A log for your releases in ten minutes](@/docs/release-log.md), if you have no service: it is a branch of your repository.
 - [Recipes](https://github.com/NormB/scitt-server/blob/main/crates/scitt-client/RECIPES.md) for container images,
   SBOMs, VEX documents and in-toto statements.
 - [Keep it for years](@/docs/keep.md): what to put away with each release.
