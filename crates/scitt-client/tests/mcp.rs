@@ -257,6 +257,8 @@ fn verified_needs_the_issuer_and_the_service() {
     let found = session.good(tool, by_digest);
     is(&words(&found), "verified", "all-checks-passed");
     assert_eq!(found["compared_with"], "digest");
+    let text = |found: &Value| found["explanation"].as_str().unwrap_or_default().to_owned();
+    assert!(text(&found).contains("The digest that you gave is the one"), "{found}");
 
     let nothing = json!({ "statement": "statement", "receipts": ["receipt"] });
     let found = session.good(tool, nothing);
@@ -272,13 +274,15 @@ fn verified_needs_the_issuer_and_the_service() {
     assert!(
         found["not_proven"].as_array().is_some_and(|all| all.contains(&json!("wanted-subject")))
     );
-    let text = |found: &Value| found["explanation"].as_str().unwrap_or_default().to_owned();
     assert!(text(&found).contains("NO subject was given"), "{found}");
     let found = session.good(tool, with("subject", "urn:example:1".into()));
     assert!(!text(&found).contains("NO subject"), "{found}");
+    assert!(text(&found).contains("The file is the one that the statement is about"), "{found}");
     is(&words(&found), "verified", "all-checks-passed");
     assert!(found["proven"].as_array().is_some_and(|all| all.contains(&json!("wanted-subject"))));
-    is(&session.verdict(tool, with("subject", "urn:example:2".into())), "not-verified", "subject");
+    let found = session.good(tool, with("subject", "urn:example:2".into()));
+    is(&words(&found), "not-verified", "subject");
+    assert!(text(&found).contains("The subject is NOT the one that you gave"), "{found}");
     let found = session.good(tool, with("receipts", json!([])));
     is(&words(&found), "could-not-check", "no-receipt");
     let hint = "in a file of its own, name it in \"receipts\"";

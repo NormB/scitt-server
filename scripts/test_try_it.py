@@ -61,6 +61,12 @@ class Pages(unittest.TestCase):
                 steps = try_it.page_steps(["getting-started"], system)
                 self.assertEqual([step.skip for step in steps if "sudo " in step.code], [not system])
 
+    def test_the_unit_leaves_port_443_of_other_addresses_alone(self):
+        steps = try_it.page_steps(["systemd"], True)
+        self.assertFalse([step.place for step in steps if "0.0.0.0:443" in step.code + (step.expected or "")])
+        unit = next(step for step in steps if step.path == "/etc/systemd/system/scitt-server.service")
+        self.assertIn("--listen 127.0.0.1:443 ", unit.code)
+
     def test_an_unknown_marker_is_refused(self):
         for marker in ["skip", "sometimes", "exit four"]:
             with self.subTest(marker=marker), self.assertRaises(ValueError):
