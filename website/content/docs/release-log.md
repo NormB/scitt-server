@@ -30,7 +30,7 @@ In the commands below, `you/app` is your repository. Load the script:
 
 <!-- docs-test: skip the commit is the one of the action -->
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/NormB/scitt-server/COMMIT/release-log/release_log.py
+curl -fsSLO https://raw.githubusercontent.com/NormB/scitt-server/beb85838d7923153e4019c03f76a35d79843b13e/release-log/release_log.py
 ```
 
 It changes your repository, so read it first, or let somebody read it. Then run it. `--home` is a new directory for the
@@ -91,7 +91,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: NormB/scitt-server/release-log@COMMIT
+      - uses: NormB/scitt-server/release-log@beb85838d7923153e4019c03f76a35d79843b13e
         with:
           keys: ${{ secrets.RELEASE_LOG_KEYS }}
 ```
@@ -120,7 +120,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: NormB/scitt-server/release-log@COMMIT
+      - uses: NormB/scitt-server/release-log@beb85838d7923153e4019c03f76a35d79843b13e
         with:
           keys: ${{ secrets.RELEASE_LOG_KEYS }}
       - run: gh release edit "$GITHUB_REF_NAME" --draft=false
